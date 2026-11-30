@@ -1602,6 +1602,34 @@ def _ppn_catalog_ready(page, check_cancel=None):
         page.wait_for_timeout(100)
 
 
+# Fixed endpoint roles an informational (non-fatal) rejection may name.
+_INFORMATIONAL_ENDPOINTS = frozenset({'getinfotin'})
+
+
+def _informational_endpoint(url):
+    """Map an informational-failure URL to a fixed role, never the URL itself."""
+    name = urlparse(url).path.rsplit('/', 1)[-1] if isinstance(url, str) else ''
+    return name if name in _INFORMATIONAL_ENDPOINTS else 'other'
+
+
+def _record_informational_failures(decoded):
+    """Name a portal-side informational rejection instead of swallowing it.
+
+    An optional prefill endpoint answering 400 is not a capture failure and
+    must not change eligibility, but it is not nothing either: the adapter
+    already marks the event ``informational_failure`` and no consumer read it,
+    so a COMPLETE record reached the operator with no hint the portal had
+    refused a lookup. Fixed enums only -- never the URL, status text or body.
+    """
+    events = (decoded.get('provenance') or {}).get('events') or []
+    for event in events:
+        if not isinstance(event, dict) or event.get('informational_failure') is not True:
+            continue
+        diagnostics.record('corporate.informational_failure', level='WARNING',
+                           informational_endpoint=_informational_endpoint(event.get('url')),
+                           informational_status='http_400')
+
+
 def _capture_failure_message(error):
     """Fixed categories only; never inspect an exception's private message."""
     if isinstance(error, PlaywrightTimeoutError):
@@ -3034,6 +3062,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                                          observed_forms=forms or []) if corporate else None
         if masa:
             decoded = adapt_masa_detail(bodies, record=record, scope=scope, observed_forms=forms or [])
+        if corporate and decoded is not None:
+            # A portal-side informational rejection is not a capture failure and
+            # must not change eligibility; it must still be visible.
+            _record_informational_failures(decoded)
     if not corporate and not masa:
         for packet in bodies:
             _check_cancel(check_cancel)
