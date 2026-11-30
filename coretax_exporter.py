@@ -243,6 +243,10 @@ def validate_export_run(run):
                 for row in table.get('rows', []):
                     for value in row:
                         validate_excel_value(value, f'{location} table cell')
+    if run['records'] and not any(_display_sections(record) for record in run['records']):
+        # Option C, fail-closed half: nothing deliverable means nothing published.
+        raise ValueError('Every selected SPT has zero captured sections; '
+                         f'publication is refused ({NO_SECTIONS_REASON}).')
 
 
 def web_source_url(value):
@@ -318,6 +322,32 @@ def _display_sections(record, *, presentation=True):
         # Exclusion affects the new workbook only, never checkpoint custody.
         return [section for section in sections if section['name'] not in ('L10-B', 'L10-D')]
     return sections
+
+
+# Fixed reason code: a record whose capture produced no display section at all.
+# It is never a capture failure the operator has to guess at from an empty sheet.
+NO_SECTIONS_REASON = 'capture_no_sections'
+
+
+def _render_missing_capture(sheet, record):
+    """State plainly that this SPT has no captured form, instead of an empty grid."""
+    band(sheet, 1, 'CAPTURE TIDAK MENGHASILKAN FORM', cols=8, color=NAVY)
+    rows = [
+        ('SPT', f"{record['meta'].get('Jenis Pajak', '')} "
+                f"{record['meta'].get('Jenis Surat Pemberitahuan Pajak', '')}".strip()),
+        ('Masa Pajak', record['meta'].get('Masa Pajak', '')),
+        ('Status capture', record.get('source_status', '') or 'PARTIAL'),
+        ('Keterangan', 'Tidak ada satu pun bagian formulir yang tertangkap untuk SPT ini, '
+                       'sehingga lembar ini tidak berisi data.'),
+        ('Tindakan', 'Jalankan ulang SPT ini dari Coretax, lalu ekspor kembali. '
+                     f'Kode: {NO_SECTIONS_REASON}.'),
+    ]
+    for row, (label, value) in enumerate(rows, 3):
+        put(sheet, row, 1, label).font = Font(bold=True, color=NAVY)
+        sheet.merge_cells(start_row=row, start_column=2, end_row=row, end_column=8)
+        cell = put(sheet, row, 2, value)
+        cell.alignment = Alignment(wrap_text=True, vertical='top')
+        sheet.row_dimensions[row].height = 30
 
 
 def record_forms(record, *, presentation=True):
@@ -606,6 +636,16 @@ def _export_form_workbook(run, path):
     for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan), 1):
         for form_index, (title, (form, sections)) in enumerate(
                 zip(titles, record_forms(record)), 1):
+            if not sections:
+                # Option C: never publish a normal-looking empty form. Say what
+                # happened on the sheet, and report it as PARTIAL with a reason.
+                detail = wb.create_sheet(title)
+                setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28], 'A3')
+                detail.oddFooter.center.text = None
+                _render_missing_capture(detail, record)
+                reports.append({'file': Path(path).name, 'form': form, 'complete': False,
+                                'derived_complete': False, 'derived_reason': NO_SECTIONS_REASON})
+                continue
             template = templates.get(canonical_form(tax, form))
             if template is not None:
                 detail = wb.copy_worksheet(template)
@@ -739,6 +779,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 'unprojected_l11b_lifecycle': ' L11-B diproyeksikan sebagian: EBITDA dan blok DER belum dibuktikan untuk siklus tampilan tersimpan.',
                 'unprojected_l11b_header_question': ' Pemetaan header/pertanyaan L11-B belum disetujui; blok nilai terbukti tidak menjadikan seluruh formulir COMPLETE.',
                 'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
+                NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',
             }.get(report.get('derived_reason'), '') if report.get('derived_complete') is False else ''
             values = ['Pemetaan template', report.get('unmapped_fields', 0),
                       report.get('unmapped_tables', 0), report.get('unmapped_rows', 0),

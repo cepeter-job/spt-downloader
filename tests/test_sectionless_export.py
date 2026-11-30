@@ -1,0 +1,72 @@
+"""A record with no captured form must never look like a normal empty form.
+
+Option C: the sheet says the capture produced nothing (and the audit row carries
+the fixed reason), while a run where *every* record is section-less is refused
+outright because there is nothing deliverable to publish.
+"""
+import pytest
+from openpyxl import load_workbook
+
+from coretax_exporter import (NO_SECTIONS_REASON, export_split_workbooks,
+                              export_workbook)
+from support_templates import section
+
+
+def _record(key, sections, *, captured):
+    return {'key': key, 'record_id': key, 'source_status': 'Fixture',
+            'meta': {'Jenis Pajak': 'PPh Pasal 21/26',
+                     'Jenis Surat Pemberitahuan Pajak': '1',
+                     'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'},
+            'capture_complete': captured, 'detail_url': '', 'sections': sections}
+
+
+def _run(records):
+    return {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+            'taxpayer_name': 'SYNTHETIC FIXTURE ONLY', 'complete': False,
+            'started_at': 'fixture', 'audit': [], 'errors': [], 'records': records}
+
+
+def _populated():
+    return section('I', fields=[{'label': 'Nama', 'value': 'SYNTHETIC'}])
+
+
+def test_sectionless_record_states_the_failure_instead_of_an_empty_form(tmp_path):
+    run = _run([_record('populated', [_populated()], captured=True),
+                _record('empty', [], captured=False)])
+    reports = []
+    paths = export_split_workbooks(run, tmp_path, mapping_reports=reports)
+    form_name, = [name for name in paths if name != 'resume.xlsx']
+    book = load_workbook(tmp_path / form_name)
+    try:
+        sheet = book['SPT']
+        text = ' '.join(str(cell.value) for row in sheet for cell in row if cell.value)
+        assert 'CAPTURE TIDAK MENGHASILKAN FORM' in text
+        assert NO_SECTIONS_REASON in text
+        # The good record still renders its own populated form.
+        assert book['I']['A1'].value is not None
+    finally:
+        book.close()
+    report, = [item for item in reports if item['form'] == 'SPT']
+    assert report['complete'] is False
+    assert report['derived_complete'] is False
+    assert report['derived_reason'] == NO_SECTIONS_REASON
+    audit = load_workbook(tmp_path / 'resume.xlsx')
+    try:
+        assert any(NO_SECTIONS_REASON in str(cell.value)
+                   or 'tidak memiliki bagian formulir' in str(cell.value)
+                   for row in audit['Audit'] for cell in row)
+    finally:
+        audit.close()
+
+
+def test_run_without_any_captured_section_is_refused(tmp_path):
+    run = _run([_record('empty', [], captured=False)])
+    with pytest.raises(ValueError, match='publication is refused'):
+        export_split_workbooks(run, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_forms_only_export_of_a_sectionless_record_also_states_the_failure(tmp_path):
+    run = _run([_record('empty', [], captured=False)])
+    with pytest.raises(ValueError, match='publication is refused'):
+        export_workbook(run, tmp_path / 'detail.xlsx', include_administration=False)
