@@ -60,12 +60,15 @@ def test_sectionless_record_states_the_failure_instead_of_an_empty_form(tmp_path
         audit.close()
 
 
-def test_publication_is_refused_when_every_record_is_sectionless():
+def test_publication_refuses_a_claimed_capture_that_delivered_nothing():
     from spt_desktop.output import _refuse_sectionless_publication
-    run = _run([_record('empty', [], captured=False)])
+    # capture_complete=True with zero sections is a contradiction.
+    run = _run([_record('empty', [], captured=True)])
     with pytest.raises(ValueError, match='publication is refused'):
         _refuse_sectionless_publication(run)
-    # A run with one captured record is still publishable.
+    # A deliberate not-captured PARTIAL run stays publishable, and so does a run
+    # with one captured record.
+    _refuse_sectionless_publication(_run([_record('empty', [], captured=False)]))
     mixed = _run([_record('empty', [], captured=False),
                   _record('populated', [_populated()], captured=True)])
     _refuse_sectionless_publication(mixed)

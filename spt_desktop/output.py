@@ -766,8 +766,13 @@ def _refuse_sectionless_publication(run):
     behaviour (a json-only run still exits 2), so this gate lives here and not
     in ``validate_export_run``.
     """
-    if run['records'] and not any(record.get('sections') for record in run['records']):
-        raise ValueError('Every selected SPT has zero captured sections; '
+    records = run['records']
+    if (records and not any(record.get('sections') for record in records)
+            and any(record.get('capture_complete') for record in records)):
+        # A record that claims a completed capture but delivered nothing is a
+        # contradiction, not a deliberate json-only PARTIAL (which the operator
+        # already sees as PARTIAL with zero captures and must stay publishable).
+        raise ValueError('A captured SPT delivered zero sections; '
                          f'publication is refused ({NO_SECTIONS_REASON}).')
 
 

@@ -23,14 +23,21 @@ operator opens a workbook that looks like a legitimate empty form; only
    form (fixed reason `capture_no_sections`) instead of an empty grid, and the
    mapping report carries `complete=False`, `derived_complete=False`,
    `derived_reason=capture_no_sections` so the audit sheet prints the reason.
-2. A publication where **every** selected record is section-less is refused by
-   `spt_desktop/output.py` before anything is written: there is nothing
-   deliverable, so nothing is published. The gate deliberately lives on the
-   publication path, not in `validate_export_run` — the export/CLI paths keep
-   their audited PARTIAL behaviour (a json-only run still exits 2), and a record
-   whose only forms are display-excluded (L10-B/L10-D) is not a failed capture.
-   The predicate reads the raw `record['sections']`, never the display-filtered
-   list.
+2. A publication is refused by `spt_desktop/output.py` when **no** record has a
+   section **and** some record claims `capture_complete` — a completed capture
+   that delivered nothing is a contradiction. The gate lives on the publication
+   path, not in `validate_export_run`, and reads the raw `record['sections']`,
+   never the display-filtered list.
+
+### Why the refusal is narrow
+
+A blanket "every record section-less ⇒ refuse" was implemented first and
+rejected by two existing contracts: a deliberate not-captured PARTIAL run must
+stay publishable (`test_period_identity_publication`), and a json-only export is
+a legitimate audited PARTIAL that exits 2. A record whose only forms are
+display-excluded (L10-B/L10-D) is likewise not a failed capture. The 27 Nov
+record is `capture_complete=False`, so the honest fix for it is the visible
+failure sheet (1), not a publication ban.
 
 ## Deliberately unchanged
 
