@@ -23,9 +23,14 @@ operator opens a workbook that looks like a legitimate empty form; only
    form (fixed reason `capture_no_sections`) instead of an empty grid, and the
    mapping report carries `complete=False`, `derived_complete=False`,
    `derived_reason=capture_no_sections` so the audit sheet prints the reason.
-2. A run where **every** selected record is section-less is refused by
-   `validate_export_run` before anything is written: there is nothing
-   deliverable, so nothing is published.
+2. A publication where **every** selected record is section-less is refused by
+   `spt_desktop/output.py` before anything is written: there is nothing
+   deliverable, so nothing is published. The gate deliberately lives on the
+   publication path, not in `validate_export_run` — the export/CLI paths keep
+   their audited PARTIAL behaviour (a json-only run still exits 2), and a record
+   whose only forms are display-excluded (L10-B/L10-D) is not a failed capture.
+   The predicate reads the raw `record['sections']`, never the display-filtered
+   list.
 
 ## Deliberately unchanged
 
@@ -34,6 +39,8 @@ operator opens a workbook that looks like a legitimate empty form; only
 - The terminal-navigation contract: no retry is added.
 - `record_forms`/`record_sheet_titles` naming, so existing sheet titles and the
   physical workbook proof are unaffected for populated records.
+- The json-only / not-captured export path: an empty-sections record still
+  produces an audited PARTIAL workbook and exit 2.
 - Publication consent, staging, custody and rollback in `spt_desktop/output.py`.
 
 ## Verification

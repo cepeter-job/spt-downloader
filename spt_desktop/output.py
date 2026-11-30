@@ -13,8 +13,9 @@ import tempfile
 import uuid
 
 import coretax
-from coretax_exporter import (validate_export_run, validate_scope, workbook_groups,
-                              read_workbook_proof, record_forms, _validate_financial_attachments)
+from coretax_exporter import (NO_SECTIONS_REASON, validate_export_run, validate_scope,
+                              workbook_groups, read_workbook_proof, record_forms,
+                              _validate_financial_attachments)
 from coretax_pdf import (attachment_declarations, verified_declarations, pdf_custody,
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
@@ -757,6 +758,19 @@ def publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                                   overwrite=overwrite, expected_outputs=expected_outputs)
 
 
+def _refuse_sectionless_publication(run):
+    """Option C, fail-closed half: nothing captured means nothing published.
+
+    A publication with zero sections in every selected SPT is refused before a
+    single file is written. The export/CLI paths keep their audited PARTIAL
+    behaviour (a json-only run still exits 2), so this gate lives here and not
+    in ``validate_export_run``.
+    """
+    if run['records'] and not any(record.get('sections') for record in run['records']):
+        raise ValueError('Every selected SPT has zero captured sections; '
+                         f'publication is refused ({NO_SECTIONS_REASON}).')
+
+
 def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                        overwrite=False, expected_outputs=None):
     """Publish a new export, or replace only selected files with explicit consent."""
@@ -767,6 +781,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
     _cancel(check_cancel)
     source, downloads = _safe_path(source), _safe_path(downloads)
     coretax.verify_outputs(run, source)
+    _refuse_sectionless_publication(run)
     names, _ = _selected(run)
     parent = _parent(run, downloads)
     snapshot = expected_outputs if expected_outputs is not None else existing_outputs(run, downloads)

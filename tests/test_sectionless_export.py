@@ -1,8 +1,9 @@
 """A record with no captured form must never look like a normal empty form.
 
 Option C: the sheet says the capture produced nothing (and the audit row carries
-the fixed reason), while a run where *every* record is section-less is refused
-outright because there is nothing deliverable to publish.
+the fixed reason), while publication of a run where *every* record is
+section-less is refused. The export/CLI paths keep their audited PARTIAL
+behaviour, so a json-only run still exits 2.
 """
 import pytest
 from openpyxl import load_workbook
@@ -59,14 +60,22 @@ def test_sectionless_record_states_the_failure_instead_of_an_empty_form(tmp_path
         audit.close()
 
 
-def test_run_without_any_captured_section_is_refused(tmp_path):
+def test_publication_is_refused_when_every_record_is_sectionless():
+    from spt_desktop.output import _refuse_sectionless_publication
     run = _run([_record('empty', [], captured=False)])
     with pytest.raises(ValueError, match='publication is refused'):
-        export_split_workbooks(run, tmp_path)
-    assert not list(tmp_path.iterdir())
+        _refuse_sectionless_publication(run)
+    # A run with one captured record is still publishable.
+    mixed = _run([_record('empty', [], captured=False),
+                  _record('populated', [_populated()], captured=True)])
+    _refuse_sectionless_publication(mixed)
 
 
-def test_forms_only_export_of_a_sectionless_record_also_states_the_failure(tmp_path):
+def test_sectionless_export_keeps_the_audited_partial_path(tmp_path):
+    # json-only / not-captured runs are a legitimate PARTIAL export, not a
+    # publication: they must still produce a workbook (the CLI exits 2).
     run = _run([_record('empty', [], captured=False)])
-    with pytest.raises(ValueError, match='publication is refused'):
-        export_workbook(run, tmp_path / 'detail.xlsx', include_administration=False)
+    paths = export_split_workbooks(run, tmp_path)
+    assert 'resume.xlsx' in paths
+    export_workbook(run, tmp_path / 'detail.xlsx', include_administration=False)
+    assert (tmp_path / 'detail.xlsx').exists()

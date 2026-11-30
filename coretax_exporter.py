@@ -243,10 +243,6 @@ def validate_export_run(run):
                 for row in table.get('rows', []):
                     for value in row:
                         validate_excel_value(value, f'{location} table cell')
-    if run['records'] and not any(_display_sections(record) for record in run['records']):
-        # Option C, fail-closed half: nothing deliverable means nothing published.
-        raise ValueError('Every selected SPT has zero captured sections; '
-                         f'publication is refused ({NO_SECTIONS_REASON}).')
 
 
 def web_source_url(value):
@@ -636,7 +632,7 @@ def _export_form_workbook(run, path):
     for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan), 1):
         for form_index, (title, (form, sections)) in enumerate(
                 zip(titles, record_forms(record)), 1):
-            if not sections:
+            if not record.get('sections'):
                 # Option C: never publish a normal-looking empty form. Say what
                 # happened on the sheet, and report it as PARTIAL with a reason.
                 detail = wb.create_sheet(title)
