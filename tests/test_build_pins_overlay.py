@@ -165,7 +165,6 @@ def test_overlay_without_a_measured_at_stamp_is_expired(reviewed, isolated_overl
 
 def test_expired_overlay_is_replaced_by_the_next_measurement(reviewed, isolated_overlay):
     """Expiry costs availability only until the next drift re-measures."""
-    import coretax_corporate
     url = sorted(reviewed)[0]
     role = pins_mod.role_for_url(url)
     _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_A}},
