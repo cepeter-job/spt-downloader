@@ -2116,7 +2116,10 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
     strong = isinstance(proof, dict) and proof.get('kind') == 'corporate-l4-populated-v2'
     builds = proof.get('builds') if isinstance(proof, dict) else None
     urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE} if strong else {CIT_SOURCE}
-    approved = L4_POPULATED_BUILD_DIGESTS if strong else {CIT_SOURCE: BUILD_DIGESTS.get(CIT_SOURCE)}
+    # Call-time allowlist for the populated profile; the legacy profile keeps
+    # the reviewed single-role snapshot it was proved against.
+    approved = (_corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE)) if strong
+                else {CIT_SOURCE: BUILD_DIGESTS.get(CIT_SOURCE)})
     keys = {'kind', 'builds', 'route', 'tables'} | ({'locale', 'timezone', 'references',
         'visibility_binding'} if strong else set())
     if (not isinstance(proof, dict) or set(proof) != keys

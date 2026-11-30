@@ -502,8 +502,8 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
             or metadata.get('footer_spans') != []):
         return _refuse('table_metadata')
     references, kinds_seen = [], set()
-    observations = _reacquire_reference_observations(page, capture, list(urls), check_cancel)
-    for url, kinds in sorted(urls.items()):
+    observations = _reacquire_reference_observations(page, capture, list(catalogs), check_cancel)
+    for url, kinds in sorted(catalogs.items()):
         sequences = sorted({event['sequence'] for event in observations if event['url'] == url
                             and event['method'] == 'GET' and event['request_json'] is None
                             and event.get('status') in (None, 200)})
@@ -1360,13 +1360,12 @@ def _l4_tables(form):
 def _l4_populated_projection(page, capture, digest, tables, check_cancel):
     """Optional stronger consumer; shared passive registry alone owns admission."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import (L4_CATALOG_KINDS, L4_POPULATED_BUILD_DIGESTS,
-                                              MAIN_SOURCE, VENDOR_SOURCE)
+    from coretax_corporate_projection import L4_CATALOG_KINDS
     from coretax_json import CORPORATE_L4_REFERENCE_URLS
-    urls = {CIT_SOURCE_URL, MAIN_SOURCE, VENDOR_SOURCE}
-    pins = L4_POPULATED_BUILD_DIGESTS
-    if (set(pins) != urls or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
-                              for value in pins.values()) or pins[CIT_SOURCE_URL] != digest):
+    urls, pins = _current_pins()
+    cit_url, main_url, vendor_url = urls
+    if (set(pins) != set(urls) or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
+                              for value in pins.values()) or pins[cit_url] != digest):
         return None
     if not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
         return None
