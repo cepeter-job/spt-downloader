@@ -10,6 +10,7 @@ import coretax_corporate as observer
 import coretax_corporate_projection as projection
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
+from conftest import pin_override
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET
 from test_corporate_l1d_observer import open_selected
 from test_corporate_l9_projection import ROUTE, payload_form
@@ -21,6 +22,8 @@ class Fixture(BaseFixture):
     def __init__(self, browser, monkeypatch, *, migrated=False, natural_refs=None):
         super().__init__(browser, monkeypatch, natural_refs=natural_refs)
         monkeypatch.setattr(projection, 'BUILD_DIGESTS', {ASSET: self.pins[ASSET]})
+        # _observe_l9 resolves the allowlist per call.
+        pin_override(monkeypatch, {ASSET: self.pins[ASSET]})
         monkeypatch.setattr(driver, 'CIT_SOURCE_SHA256', self.pins[ASSET])
         current = corpus.current_form()
         current['MainFormData']['IsMigrated'] = migrated
