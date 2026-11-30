@@ -15,9 +15,16 @@ reviewed file already listed.
 
 The overlay is stamped with the reviewed bundle it was measured against, so
 shipping a new reviewed file invalidates it and the reviewed bundle stays
-authoritative whenever it changes. Admission still requires the re-measured
-CIT asset to equal the digest the page actually loaded, and the structural
-checks in the observer remain the real gate on the build.
+authoritative whenever it changes. It is also stamped with the time it was
+measured and expires after ``_OVERLAY_MAX_AGE_SECONDS``: an override nobody
+re-measured is not evidence, so the reviewed pins regain authority on a fixed
+cadence instead of an overlay from one redeploy governing every later run. The
+expiry is harmless to availability -- the next drift re-measures and records a
+fresh overlay -- and it is the only way a reviewed pin update that does not
+change the bundle (a re-measured value for the same build) can ever take
+effect. Admission still requires the re-measured CIT asset to equal the digest
+the page actually loaded, and the structural checks in the observer remain the
+real gate on the build.
 """
 import contextlib
 import hashlib
@@ -25,12 +32,18 @@ import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 _DIGEST = re.compile(r'\A[0-9a-f]{64}\Z')
 _CHUNK_ID = re.compile(r'(\d{3,4})\.[0-9a-f]{16}\.js\Z')
 _LOCAL_NAME = 'build-pins.local.json'
-_OVERLAY_VERSION = 2
+_OVERLAY_VERSION = 3
+# One week: long enough that a stable portal is not re-measured on every run,
+# short enough that a reviewed pin update is never masked for a whole release
+# cycle. The portal has redeployed twice in one day, so this is not the
+# dominant term in how long an override lives.
+_OVERLAY_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 # The numeric chunk id is stable across rotations; only its hash changes. That
 # is what lets a role follow a rename. Ids are the ones the reviewed bundle
@@ -106,7 +119,8 @@ def _overlay():
         if not isinstance(data, dict):
             return {}
         # A version 1 overlay was URL-keyed and cannot follow a rename; a
-        # version 2 one is role-keyed. Anything else is ignored.
+        # version 2 one is role-keyed but never expires; version 3 is role-keyed
+        # and time-stamped. Anything else is ignored.
         if data.get('version') != _OVERLAY_VERSION:
             return {}
         roles = data.get('roles')
@@ -118,12 +132,42 @@ def _overlay():
         return {}
 
 
-def _roles(base):
-    """Overlay roles measured against this reviewed bundle, else {}."""
+def _measured_at(data):
+    """The overlay's measurement time, or None when it carries none.
+
+    ``type(...) is int`` keeps a bool from passing as a timestamp.
+    """
+    value = data.get('measured_at')
+    return value if type(value) is int and value > 0 else None
+
+
+def _expired(data, now=None):
+    """True when the overlay is too old to override the reviewed bundle.
+
+    An overlay with no usable timestamp is expired: an override nobody can
+    date is not evidence, and treating it as fresh is exactly the permanent
+    override this guard exists to remove.
+    """
+    measured = _measured_at(data)
+    if measured is None:
+        return True
+    current = time.time() if now is None else now
+    return (current - measured) > _OVERLAY_MAX_AGE_SECONDS
+
+
+def _roles(base, *, now=None):
+    """Overlay roles measured against this reviewed bundle, else {}.
+
+    A stale overlay (different bundle, or past its lifetime) contributes
+    nothing, so the reviewed pins regain authority instead of an old
+    measurement governing every later run.
+    """
     data = _overlay()
     if not data or data.get('base') != base:
         # An overlay measured against a retired reviewed bundle must not
         # override the bundle that replaced it.
+        return {}
+    if _expired(data, now=now):
         return {}
     return data['roles']
 
@@ -197,7 +241,8 @@ def record_local_pins(digests):
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as fh:
                 json.dump({'version': _OVERLAY_VERSION, 'base': _base(reviewed),
-                           'roles': roles}, fh, indent=2, sort_keys=True)
+                           'measured_at': int(time.time()), 'roles': roles},
+                          fh, indent=2, sort_keys=True)
             os.replace(tmp, target)
         except Exception:
             with contextlib.suppress(OSError):

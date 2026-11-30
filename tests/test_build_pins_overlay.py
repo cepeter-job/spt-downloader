@@ -109,6 +109,83 @@ def test_overlay_without_a_base_stamp_is_ignored(reviewed, isolated_overlay):
     assert pins_mod.load_build_pins() == reviewed
 
 
+_UNSET = object()
+
+
+def _write_overlay(path, roles, *, version=None, base=None, measured_at=_UNSET):
+    """Write an overlay document, defaulting to a fresh v3 stamp."""
+    import time
+    payload = {
+        'version': pins_mod._OVERLAY_VERSION if version is None else version,
+        'base': base,
+        'roles': roles,
+        'measured_at': int(time.time()) if measured_at is _UNSET else measured_at,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding='utf-8')
+
+
+def test_expired_overlay_stops_overriding_the_reviewed_pins(reviewed, isolated_overlay):
+    """An old measurement must not govern every later run.
+
+    This is the live 30 Nov case: an overlay measured once kept overriding five
+    of six reviewed roles three days later, so a reviewed pin update could never
+    take effect. Past its lifetime the overlay contributes nothing and the
+    reviewed bundle is authoritative again.
+    """
+    url = sorted(reviewed)[0]
+    role = pins_mod.role_for_url(url)
+    stale = pins_mod._base(reviewed)
+    _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_B}},
+                   base=stale,
+                   measured_at=int(pins_mod.time.time()) - pins_mod._OVERLAY_MAX_AGE_SECONDS - 1)
+    assert pins_mod.load_build_pins() == reviewed
+    assert pins_mod.resolve_role_url(role, url) == url
+
+
+def test_fresh_overlay_still_overrides_the_reviewed_pins(reviewed, isolated_overlay):
+    """The lifetime must not disable the self-heal it is bounded by."""
+    url = sorted(reviewed)[0]
+    role = pins_mod.role_for_url(url)
+    _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_B}},
+                   base=pins_mod._base(reviewed))
+    merged = pins_mod.load_build_pins()
+    assert merged[url] == DIGEST_B
+    assert pins_mod.resolve_role_url(role, url) == url
+
+
+def test_overlay_without_a_measured_at_stamp_is_expired(reviewed, isolated_overlay):
+    """An override nobody can date is not evidence, so it does not apply."""
+    url = sorted(reviewed)[0]
+    role = pins_mod.role_for_url(url)
+    _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_B}},
+                   base=pins_mod._base(reviewed), measured_at=None)
+    assert pins_mod.load_build_pins() == reviewed
+
+
+def test_expired_overlay_is_replaced_by_the_next_measurement(reviewed, isolated_overlay):
+    """Expiry costs availability only until the next drift re-measures."""
+    url = sorted(reviewed)[0]
+    role = pins_mod.role_for_url(url)
+    _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_A}},
+                   base=pins_mod._base(reviewed),
+                   measured_at=int(pins_mod.time.time()) - pins_mod._OVERLAY_MAX_AGE_SECONDS - 1)
+    assert pins_mod.load_build_pins() == reviewed
+
+    def evaluate(script, *args):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {}
+        return DIGEST_B
+
+    refreshed = coretax_corporate._auto_refresh_build_pins(
+        SimpleNamespace(evaluate=evaluate), expected_digest=DIGEST_B)
+    assert refreshed is not None
+    stored = json.loads(isolated_overlay.read_text(encoding='utf-8'))
+    assert stored['version'] == pins_mod._OVERLAY_VERSION
+    assert stored['measured_at'] >= int(pins_mod.time.time()) - 5
+    assert stored['roles'][role]['digest'] == DIGEST_B
+
+
 def test_auto_refresh_records_every_pinned_asset(reviewed, isolated_overlay):
     import coretax_corporate
 
@@ -128,7 +205,7 @@ def test_auto_refresh_records_every_pinned_asset(reviewed, isolated_overlay):
     assert set(refreshed) == set(reviewed)
     assert len(seen) == len(refreshed)
     assert isolated_overlay.exists()
-    assert json.loads(isolated_overlay.read_text(encoding='utf-8'))['version'] == 2
+    assert json.loads(isolated_overlay.read_text(encoding='utf-8'))['version'] == 3
 
 
 def test_auto_refresh_uses_the_larger_reader_for_main(reviewed, isolated_overlay):
