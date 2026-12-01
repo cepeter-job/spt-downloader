@@ -1593,8 +1593,7 @@ class DetailJsonCapture:
                   'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
                   'limits': dict(self._limits), 'counts': dict(self._counts),
                   'complete': not self._reasons, 'reasons': list(self._reasons),
-                  'responses': list(self._responses), 'credentials_accessed': False,
-                  'primary_identity_validated': False}
+                  'responses': list(self._responses), 'credentials_accessed': False}
         if lifetime is not None:
             result['component_lifetime'] = lifetime
         if l8_lifetime is not None:
