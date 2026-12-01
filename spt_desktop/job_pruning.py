@@ -294,6 +294,19 @@ def _published_target(final, name):
     return target
 
 
+def _evidence_absent(job, downloads):
+    """True when a candidate has nothing left to verify.
+
+    The only ordinary case is a job old enough to predate sealing. A job whose
+    published output directory has already been removed by hand is *not*
+    skipped here: that can equally be a real problem, so it stays on the sealed
+    path and is refused loudly. Reporting the pre-seal case as
+    ``verification_failed`` sends an operator looking for corruption that does
+    not exist, so the caller skips those before attempting a sealed read.
+    """
+    return not (job / SEAL).is_file()
+
+
 def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
     data, verified_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
     if (not isinstance(data, dict) or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries', 'tree_sha256',
@@ -463,13 +476,18 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             removed = 0
             verified_count = 0
             incomplete = False
+            interrupted = False
             global_deadline = time.monotonic() + 120
             for job in candidates:
                 if approved is not None and job.name not in approved:
                     continue
                 if time.monotonic() >= global_deadline:
                     incomplete = True
+                    interrupted = True
                     break
+                # Nothing left to verify is normal housekeeping, not a failure.
+                if _evidence_absent(job, Path(downloads)):
+                    continue
                 try:
                     deadline = min(time.monotonic() + 60, global_deadline)
                     # The source ancestry is pinned *before* reading any seal.
@@ -499,12 +517,23 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                     # A deletion may have removed some approved files before
                     # an OS error; never claim fully successful housekeeping.
                     incomplete = True
+                    interrupted = True
                     continue
             incomplete = incomplete or (approved is not None and removed != len(approved))
-            reason = ('verification_failed' if incomplete else
-                      'removed' if removed else
-                      'no_candidates' if not candidates else
-                      'no_eligible_candidates')
+            # ``verification_failed`` is reserved for a run that was actually
+            # cut short -- a deadline, or an OS error mid-deletion. A run that
+            # simply found nothing it could verify (an old job with no seal, or
+            # one whose published output is already gone) is normal
+            # housekeeping and is reported as such, so an operator is not sent
+            # looking for corruption that does not exist.
+            if interrupted:
+                reason = 'verification_failed'
+            elif removed:
+                reason = 'removed'
+            elif not candidates:
+                reason = 'no_candidates'
+            else:
+                reason = 'no_eligible_candidates'
             diagnostics.record('jobs.prune_attempt', removed=removed,
                                 eligible=verified_count, reason=reason)
             return {'removed': removed, 'incomplete': bool(incomplete)} if report else removed

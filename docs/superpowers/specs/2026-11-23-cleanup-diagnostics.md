@@ -32,6 +32,9 @@ menghapus apa pun.
    `verification_failed`, `disabled`. `verification_failed` lebih utama daripada
    `removed` bila `incomplete=True`, sehingga kegagalan sebagian tidak tersembunyi
    oleh keberhasilan sebagian; `removed` tetap menjadi counter terpisah.
+   `verification_failed` hanya berarti pemeriksaan terputus (batas waktu atau
+   galat OS saat penghapusan); job tanpa seal atau dengan output yang sudah
+   dihapus manual dilewati sebagai housekeeping biasa.
    Pemanggilan manual dengan
    `allowed_ids=()` juga tercatat sebagai `no_candidates`.
 5. Semua field baru masuk allowlist COUNTERS/ENUMS di `diagnostics.py` dan

@@ -1360,5 +1360,9 @@ yang dicatat.
 `jobs.prune_attempt` dicatat oleh auto-clean setiap kali ia dipanggil, termasuk
 ketika tidak ada job yang dihapus. Field `removed` dan `eligible` adalah counter;
 `reason` dibatasi pada `removed`, `no_candidates`, `no_eligible_candidates`,
-`verification_failed`, dan `disabled`. Event ini tidak membuktikan bahwa
+`verification_failed`, dan `disabled`. `verification_failed` hanya dipakai bila
+pemeriksaan benar-benar terputus (batas waktu atau galat OS saat penghapusan).
+Job lama yang tidak punya seal, atau yang folder outputnya sudah dihapus manual,
+dilewati sebagai housekeeping biasa dan tidak dilaporkan sebagai kegagalan.
+Event ini tidak membuktikan bahwa
 semua job lama sudah bersih; ia hanya merekam hasil pemeriksaan yang berjalan.

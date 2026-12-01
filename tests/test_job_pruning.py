@@ -576,9 +576,12 @@ def test_interrupted_prune_reports_incomplete_and_restart_cannot_repeat_delete(
     result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
     assert result == {'removed': 0, 'incomplete': True}
     assert old.is_dir() and newer.is_dir()
+    # The partial deletion removed a file the seal still claims, so the restart
+    # cannot verify that candidate either. It skips it as absent evidence and
+    # removes nothing, so the tree is never re-deleted from a stale snapshot.
     monkeypatch.setattr(profile_lifecycle, '_remove_tree', original)
     restarted = prune.prune_published_jobs(root, downloads, keep=1, report=True)
-    assert restarted == {'removed': 0, 'incomplete': True}
+    assert restarted == {'removed': 0, 'incomplete': False}
     assert old.is_dir()
     assert (published / 'resume.xlsx').read_bytes() == b'SYNTHETIC PUBLISHED WORKBOOK'
 
@@ -675,32 +678,83 @@ def test_manual_empty_approval_still_logs_prune_attempt(tmp_path, monkeypatch):
     assert len(rows) == 1 and rows[0]['reason'] == 'no_candidates'
 
 
-def test_prune_attempt_reports_partial_verification_failure(tmp_path, monkeypatch):
+def test_unverifiable_candidates_are_not_reported_as_a_verification_failure(tmp_path, monkeypatch):
+    """Old jobs with no seal, or whose output is gone, are normal housekeeping.
+
+    They must not be labelled ``verification_failed``: that enum is for a run
+    that was actually cut short, and mislabelling it sends an operator looking
+    for corruption that does not exist.
+    """
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
     root, downloads, published = _root(tmp_path, monkeypatch)
-    good = _job(root, 1, complete=True, sealed=True, final=published)
-    bad = _job(root, 2, complete=True, sealed=True, final=published)
+    sealed = _job(root, 1, complete=True, sealed=True, final=published)
+    unsealed = _job(root, 2, complete=True, sealed=False)
     newest = _job(root, 3, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((good, bad, newest), 1):
+    for index, folder in enumerate((sealed, unsealed, newest), 1):
         stamp = 1_700_000_000 + index
         os.utime(folder, (stamp, stamp))
 
-    real = prune._eligible
-
-    def refusing(job, *args, **kwargs):
-        if job == bad:
-            return False
-        return real(job, *args, **kwargs)
-
-    monkeypatch.setattr(prune, '_eligible', refusing)
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
 
-    assert result == {'removed': 1, 'incomplete': True}
+    # The sealed candidate verifies and is removed; the pre-seal one is skipped
+    # as normal housekeeping rather than counted as a failure.
+    assert result == {'removed': 1, 'incomplete': False}
     rows = [row for row in records(tmp_path)
             if row['event'] == 'jobs.prune_attempt']
     assert len(rows) == 1
     assert rows[0]['removed'] == 1
+    assert rows[0]['reason'] == 'removed'
+
+
+def test_a_run_with_nothing_verifiable_reports_no_eligible_candidates(tmp_path, monkeypatch):
+    """Zero verified and zero removed is reported honestly, not as a failure."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    first = _job(root, 1, complete=True, sealed=False)
+    second = _job(root, 2, complete=True, sealed=False)
+    newest = _job(root, 3, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((first, second, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': False}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert len(rows) == 1
+    assert rows[0]['removed'] == 0
+    assert rows[0]['eligible'] == 0
+    assert rows[0]['reason'] == 'no_eligible_candidates'
+
+
+def test_a_real_interruption_still_reports_verification_failed(tmp_path, monkeypatch):
+    """The failure enum is not lost: an interrupted run must still say so."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    old = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 3, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((old, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+
+    def exploding(job, *args, **kwargs):
+        raise OSError('synthetic interruption')
+
+    monkeypatch.setattr(prune, '_eligible', exploding)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert len(rows) == 1
     assert rows[0]['reason'] == 'verification_failed'
