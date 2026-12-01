@@ -1,7 +1,7 @@
 """Synthetic L11-C custody, observer and saved-layout contracts; CI only."""
 from copy import deepcopy
 import hashlib
-import importlib
+from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
@@ -210,11 +210,15 @@ class L11CFixture(L7Fixture):
                          trap=trap, frame_url=frame_url)
         self.extra_form = ('L11-C', 'rshshr-citr-l11c-form')
         self.raw = corpus.wire(envelope(model)).encode()
-        projection = importlib.import_module('coretax_corporate_projection')
         # Call-time allowlist: the observer resolves pins per call, so the
-        # fixture overrides the loader rather than a module-level dict.
-        pin_override(monkeypatch, {**projection.BUILD_DIGESTS,
-                                   VENDOR: hashlib.sha256(VENDOR_BUILD).hexdigest()})
+        # fixture overrides the loader rather than a module-level dict. Read the
+        # reviewed bundle verbatim -- the base fixture has already redirected the
+        # loader, so ``load_build_pins()`` would return its synthetic pins.
+        import coretax_build_pins as pins_mod
+        reviewed = pins_mod.load_build_pins(
+            Path(pins_mod.__file__).resolve().parent / 'resources' / 'build-pins.json')
+        pins = {**reviewed, VENDOR: hashlib.sha256(VENDOR_BUILD).hexdigest()}
+        pin_override(monkeypatch, pins)
 
     def route(self, route):
         if route.request.url == COUNTRY:

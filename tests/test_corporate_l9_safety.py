@@ -65,8 +65,11 @@ def test_pin_and_binding_checks_are_positive_and_closed(defect, monkeypatch):
     if defect == 'arbitrary_sha':
         binding['projection']['builds'][module().CIT_SOURCE] = 'a' * 64
     elif defect in ('missing_approved', 'malformed_approved'):
-        monkeypatch.setattr(module(), 'BUILD_DIGESTS', {} if defect == 'missing_approved' else {
-            module().CIT_SOURCE: 'APPROVED'})
+        # The consumer resolves the allowlist at call time, so the defect has to
+        # reach ``load_build_pins``; patching the import-time snapshot is too late.
+        from conftest import pin_override
+        pin_override(monkeypatch, {} if defect == 'missing_approved'
+                     else {module().CIT_SOURCE: 'APPROVED'})
     elif defect == 'locale':
         binding['projection']['locale'] = 'en-US'
     elif defect in ('dependencies', 'responses'):

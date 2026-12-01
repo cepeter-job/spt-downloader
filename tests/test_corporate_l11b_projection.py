@@ -258,8 +258,13 @@ def test_missing_pin_never_matches_missing_asset(monkeypatch, missing):
     forms = observed()
     url = getattr(module(), missing)
     forms[-1]['projection']['builds'][url] = None
-    monkeypatch.setattr(module(), 'BUILD_DIGESTS', {key: value for key, value in
-                       module().BUILD_DIGESTS.items() if key != url})
+    # Call-time allowlist: drop the role through the loader seam so the
+    # consumer sees the same gap the proof declares.
+    from conftest import pin_override
+    from coretax_build_pins import load_build_pins
+    pins = load_build_pins()
+    pins.pop(url, None)
+    pin_override(monkeypatch, pins)
     result = adapt(forms)
     assert not result['eligible'] and result['reason'] == 'unverified_corporate_l11b_binding'
 

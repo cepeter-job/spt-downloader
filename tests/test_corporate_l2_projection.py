@@ -307,7 +307,9 @@ def test_l2_positive_build_proof_requires_the_reviewed_configured_digest(digest)
 
 def test_l2_missing_pin_and_missing_asset_never_form_a_positive_build_proof(monkeypatch):
     forms = observed()
-    monkeypatch.setattr(module(), 'BUILD_DIGESTS', {})
+    # Call-time allowlist: an empty allowlist has to reach ``load_build_pins``.
+    from conftest import pin_override
+    pin_override(monkeypatch, {})
     binding, = [item for item in forms if item['name'] == 'L2']
     binding['projection']['builds'] = {module_or('CIT_SOURCE'): None}
     result = adapt(forms)

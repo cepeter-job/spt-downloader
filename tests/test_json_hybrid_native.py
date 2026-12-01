@@ -81,9 +81,16 @@ class NativeFixture:
         # re-measure. The re-measurement is served the pristine bytes, so it
         # disagrees with what the page loaded and the build stays fail-closed.
         monkeypatch.setattr(driver, 'CIT_SOURCE_SHA256', hashlib.sha256(BUILD).hexdigest(), raising=False)
-        if groups:
-            import coretax_corporate_projection as projection
-            monkeypatch.setitem(projection.BUILD_DIGESTS, ASSET, hashlib.sha256(BUILD).hexdigest())
+        # The per-form validators resolve the allowlist at call time, so the
+        # fixture pins must reach ``load_build_pins`` -- patching the
+        # import-time ``BUILD_DIGESTS`` snapshot is too late for them.
+        from conftest import pin_override
+        from coretax_corporate_projection import CIT_SOURCE
+        # Only the CIT chunk is served by this fixture; the other roles keep
+        # the reviewed digests so the call-time allowlist stays complete.
+        pins = load_build_pins()
+        pins[CIT_SOURCE] = hashlib.sha256(BUILD).hexdigest()
+        pin_override(monkeypatch, pins)
         self.context.route('**/*', self.route)
 
     def close(self):

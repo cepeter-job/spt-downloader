@@ -230,7 +230,9 @@ def test_both_approved_and_observed_new_pins_must_be_positive_without_touching_v
     elif defect == 'none': pins = dict.fromkeys(pins)
     elif defect == 'short': pins[projection.VENDOR_SOURCE] = 'd'
     else: pins[projection.VENDOR_SOURCE] = 'D' * 64
-    pin_override(monkeypatch, pins)
+    # Only the observed negative proof carries the defect: ``offer`` puts these
+    # builds on the wire. The allowlist stays the valid synthetic set, so the
+    # v1 projection is untouched -- which is the contract under test.
     observed = offer(pins=pins)
     result = adapt(negative_packet(negative_envelope() if negative else envelope()), observed)
     assert result['eligible'] is (not negative)

@@ -200,12 +200,16 @@ def test_zero_lexemes_are_retained_and_signed_zero_refuses():
 
 
 def test_pin_requires_exact_configured_digest(monkeypatch):
+    from conftest import pin_override
     binding = bindings()[0]
     valid_binding = deepcopy(binding)
     binding['projection']['builds'][projection.CIT_SOURCE] = 'a' * 64
     with pytest.raises(_UnsupportedMetadata, match='unverified_corporate_l4_binding'):
         apply(binding)
-    monkeypatch.setattr(projection, 'BUILD_DIGESTS', {})
+    # The consumer resolves the allowlist at call time, so an empty allowlist
+    # has to reach ``load_build_pins``; patching the import-time snapshot is
+    # too late for it.
+    pin_override(monkeypatch, {})
     with pytest.raises(_UnsupportedMetadata, match='unverified_corporate_l4_binding'):
         apply(valid_binding)
 
