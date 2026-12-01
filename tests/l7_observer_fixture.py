@@ -18,11 +18,6 @@ class Fixture(BaseFixture):
         pin_override(monkeypatch, {url: digest for url, digest in self.pins.items()
                             if url != projection.VENDOR_SOURCE})
         pin_override(monkeypatch, dict(self.pins))
-        # The L7 v1 branch still reads the reviewed two-role dict, so the
-        # fixture pins must reach that seam as well.
-        monkeypatch.setattr(projection, 'BUILD_DIGESTS', {
-            projection.CIT_SOURCE: self.pins[projection.CIT_SOURCE],
-            projection.MAIN_SOURCE: self.pins[projection.MAIN_SOURCE]})
         value = negative_envelope() if negative else envelope()
         if duplicate_rows:
             current = json.loads(value['Payload']['CurrentFormData'], parse_int=corpus.Number, parse_float=corpus.Number)

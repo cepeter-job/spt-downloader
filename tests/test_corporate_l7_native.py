@@ -8,6 +8,7 @@ import pytest
 
 import coretax
 import coretax_browser as driver
+from coretax_build_pins import load_build_pins
 import coretax_exporter as exporter
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
@@ -220,9 +221,14 @@ class L7Fixture(NativeFixture):
         self.record['source_fields'] = record['source_fields']
         self.raw = corpus.wire(envelope(model)).encode()
         if importlib.util.find_spec('coretax_corporate_projection') is not None:
-            projection = importlib.import_module('coretax_corporate_projection')
-            monkeypatch.setattr(projection, 'BUILD_DIGESTS', {
-                ASSET: hashlib.sha256(BUILD).hexdigest(), MAIN: hashlib.sha256(MAIN_BUILD).hexdigest()})
+            # The L7 validators resolve the allowlist at call time, so the
+            # fixture pins must reach ``load_build_pins``; patching the
+            # import-time ``BUILD_DIGESTS`` snapshot is too late for them.
+            from conftest import pin_override
+            pins = load_build_pins()
+            pins[ASSET] = hashlib.sha256(BUILD).hexdigest()
+            pins[MAIN] = hashlib.sha256(MAIN_BUILD).hexdigest()
+            pin_override(monkeypatch, pins)
 
     def route(self, route):
         if route.request.url == corpus.PRIMARY_URL and self.primary_mime != 'application/json':
