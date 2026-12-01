@@ -181,10 +181,13 @@ def test_safe_integral_lexemes_render_but_are_never_rewritten_in_evidence(value)
 
 
 def test_missing_configured_and_observed_pins_cannot_agree_into_permission(monkeypatch):
+    from conftest import pin_override
     observed = bindings()
     pins = dict.fromkeys(projection.INDUK_SUBMITTED_BUILD_DIGESTS)
     observed[0]['projection']['builds'] = dict(pins)
-    monkeypatch.setattr(projection, 'INDUK_SUBMITTED_BUILD_DIGESTS', pins)
+    # Call-time allowlist: the consumer resolves pins per call, so the empty
+    # allowlist has to reach ``load_build_pins``.
+    pin_override(monkeypatch, {})
     result = adapt(observed=observed)
     assert not result['eligible'] and result['sections'] == []
 
