@@ -903,3 +903,155 @@ def test_approved_candidate_that_vanishes_after_preview_stays_incomplete(tmp_pat
                                             allowed_ids=approved, report=True)
 
     assert result == {'removed': 0, 'incomplete': True}
+
+
+def test_invalid_seal_schema_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """A malformed seal is refused even when its output is also gone."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['schema'] = 999
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_wrong_job_identity_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """A seal naming another job is refused even when its output is gone."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['job_id'] = 'f' * 32
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+
+
+def test_escaping_output_path_with_missing_target_is_a_failure(tmp_path, monkeypatch):
+    """An output path that escapes Downloads is refused, never skipped."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(downloads / '..' / 'outside' / 'run')
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+
+
+def test_damaged_source_tree_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """A damaged tree alongside a missing output is not an expected skip."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    (damaged / 'source.txt').write_bytes(b'CHANGED PRIVATE SOURCE')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+
+
+def test_preview_and_execution_agree_on_a_missing_output(tmp_path, monkeypatch):
+    """Preview must not call a missing output a partial scan."""
+    from spt_desktop import diagnostics
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        preview = prune.preview_published_jobs(root, downloads, keep=1)
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert preview['scan_complete'] is True, 'absent output is not a partial scan'
+    assert preview['eligible_jobs'] == 0
+    assert result == {'removed': 0, 'incomplete': False}
+
+
+def test_vanished_approved_candidate_reports_verification_failed(tmp_path, monkeypatch):
+    """The diagnostic reason must agree with the incomplete result."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    gone = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((gone, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    approved = (gone.name,)
+    import shutil
+    shutil.rmtree(gone)
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1,
+                                            allowed_ids=approved, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
