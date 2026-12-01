@@ -147,12 +147,18 @@ def _expired(data, now=None):
     An overlay with no usable timestamp is expired: an override nobody can
     date is not evidence, and treating it as fresh is exactly the permanent
     override this guard exists to remove.
+
+    A timestamp in the future is expired too. A negative age would otherwise
+    read as freshly measured forever, which is the same permanent override
+    this guard exists to remove -- reached through a clock change or a
+    malformed local file rather than through age.
     """
     measured = _measured_at(data)
     if measured is None:
         return True
     current = time.time() if now is None else now
-    return (current - measured) > _OVERLAY_MAX_AGE_SECONDS
+    age = current - measured
+    return age < 0 or age > _OVERLAY_MAX_AGE_SECONDS
 
 
 def _roles(base, *, now=None):

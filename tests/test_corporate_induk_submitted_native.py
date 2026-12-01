@@ -9,7 +9,6 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l1d_observer_fixture import Fixture, ASSET
@@ -29,7 +28,10 @@ class IndukFixture(Fixture):
         current.update({k: v for k, v in approved.items() if k != 'CurrentFormData'})
         current['CurrentFormData'] = corpus.wire(root)
         self.raw = corpus.wire({'IsSuccessful': True, 'Payload': current}).encode()
-        monkeypatch.setattr(projection, 'INDUK_SUBMITTED_BUILD_DIGESTS', dict(self.pins), raising=False)
+        # Call-time allowlist: the observer resolves pins per call, so the
+        # fixture pins must reach the loader seam.
+        from conftest import pin_override
+        pin_override(monkeypatch, dict(self.pins), raising=False)
 
     def detail(self):
         markup = super().detail()

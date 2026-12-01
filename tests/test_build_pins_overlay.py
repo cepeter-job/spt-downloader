@@ -163,6 +163,22 @@ def test_overlay_without_a_measured_at_stamp_is_expired(reviewed, isolated_overl
     assert pins_mod.load_build_pins() == reviewed
 
 
+def test_overlay_measured_in_the_future_is_expired(reviewed, isolated_overlay):
+    """A clock change must not buy a permanent override.
+
+    A future stamp yields a negative age, which ``> max_age`` alone reads as
+    fresh forever -- the same permanent override the lifetime exists to remove,
+    reached through a skewed clock or a malformed local file instead of age.
+    """
+    url = sorted(reviewed)[0]
+    role = pins_mod.role_for_url(url)
+    _write_overlay(isolated_overlay, {role: {'url': url, 'digest': DIGEST_B}},
+                   base=pins_mod._base(reviewed),
+                   measured_at=int(pins_mod.time.time()) + pins_mod._OVERLAY_MAX_AGE_SECONDS)
+    assert pins_mod.load_build_pins() == reviewed
+    assert pins_mod.resolve_role_url(role, url) == url
+
+
 def test_expired_overlay_is_replaced_by_the_next_measurement(reviewed, isolated_overlay):
     """Expiry costs availability only until the next drift re-measures."""
     url = sorted(reviewed)[0]
