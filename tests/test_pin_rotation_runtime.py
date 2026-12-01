@@ -120,7 +120,6 @@ def test_concurrent_refresh_is_atomic_and_last_writer_wins(monkeypatch, tmp_path
     torn mix that would silently drop a role.
     """
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'local'))
-    reviewed = _reviewed()
     url = projection.CIT_SOURCE
 
     assert pins_mod.record_local_pins({url: DIGEST_A}) is True
