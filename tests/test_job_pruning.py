@@ -887,7 +887,6 @@ def test_invalid_seal_is_not_treated_as_ordinary_absence(tmp_path, monkeypatch):
 def test_approved_candidate_that_vanishes_after_preview_stays_incomplete(tmp_path, monkeypatch):
     """A manual approval whose job disappeared must not report success."""
     from spt_desktop import diagnostics
-    from test_diagnostics import records
 
     root, downloads, published = _root(tmp_path, monkeypatch)
     gone = _job(root, 1, complete=True, sealed=True, final=published)
