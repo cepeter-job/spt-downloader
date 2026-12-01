@@ -34,6 +34,18 @@ def _corporate_pins(urls):
     pins = load_build_pins()
     return {url: pins[url] for url in urls if url in pins}
 
+
+def _current_urls():
+    """Resolve the three corporate roles at call time.
+
+    A rotation can move a chunk mid-run; the observer re-measures and records
+    the new filename, so a consumer holding import-time URLs would compare the
+    fresh proof against a retired URL and refuse.
+    """
+    return (resolve_role_url('cit', CIT_SOURCE),
+            resolve_role_url('main', MAIN_SOURCE),
+            resolve_role_url('vendor', VENDOR_SOURCE))
+
 BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L7_OWNER_CHAIN = ['rshshr-corporate-income-tax-return', 'rshshr-citr-l7-form',
@@ -2115,11 +2127,12 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
     proof = binding['projection']
     strong = isinstance(proof, dict) and proof.get('kind') == 'corporate-l4-populated-v2'
     builds = proof.get('builds') if isinstance(proof, dict) else None
-    urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE} if strong else {CIT_SOURCE}
-    # Call-time allowlist for the populated profile; the legacy profile keeps
-    # the reviewed single-role snapshot it was proved against.
-    approved = (_corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE)) if strong
-                else {CIT_SOURCE: BUILD_DIGESTS.get(CIT_SOURCE)})
+    # Call-time allowlist for both profiles: the gate may have re-measured the
+    # bundle mid-run, so import-time URLs would refuse a fresh proof.
+    cit_url, main_url, vendor_url = _current_urls()
+    urls = {cit_url, main_url, vendor_url} if strong else {cit_url}
+    approved = (_corporate_pins((cit_url, main_url, vendor_url)) if strong
+                else {cit_url: _corporate_pins((cit_url,)).get(cit_url)})
     keys = {'kind', 'builds', 'route', 'tables'} | ({'locale', 'timezone', 'references',
         'visibility_binding'} if strong else set())
     if (not isinstance(proof, dict) or set(proof) != keys
@@ -2411,13 +2424,14 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
                           grid_packets, reference_packets):
     proof = binding['projection']
     # Call-time allowlist, matching the observer's per-call resolution.
-    pins = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+    cit_url, main_url, vendor_url = _current_urls()
+    pins = _corporate_pins((cit_url, main_url, vendor_url))
     if (not isinstance(proof, dict)
             or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables',
                               'references', 'visibility_binding'}
             or proof['kind'] != 'corporate-l10a-populated-v1'
             or proof['visibility_binding'] != 'current-induk-enabled-v1'
-            or set(pins) != {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+            or set(pins) != {cit_url, main_url, vendor_url}
             or any(type(digest) is not str or not re.fullmatch(r'[0-9a-f]{64}', digest)
                    for digest in pins.values())
             or proof['builds'] != pins or proof['route'] != event['frame_url']
@@ -2466,7 +2480,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         # A valid stronger offer cannot disable the independently valid legacy
         # empty path. No catalog label or populated-only flag is consumed here.
         empty = {**binding, 'projection': {'kind': 'corporate-l10a-empty-v1',
-            'builds': {CIT_SOURCE: proof['builds'][CIT_SOURCE]}, 'route': proof['route']}}
+            'builds': {cit_url: proof['builds'][cit_url]}, 'route': proof['route']}}
         empty_forms = [empty if form is binding else form for form in observed_forms]
         report = _apply_l10a(empty, section, empty_forms, root=root, payload=payload,
             record=record, event=event, grid_packets=grid_packets)
@@ -2576,11 +2590,12 @@ def _apply_l10a(binding, section, observed_forms, *, root, payload, record, even
     if isinstance(proof, dict) and proof.get('kind') == 'corporate-l10a-populated-v1':
         return _apply_l10a_populated(binding, section, observed_forms, root=root, payload=payload,
             record=record, event=event, grid_packets=grid_packets, reference_packets=reference_packets or {})
-    approved = BUILD_DIGESTS.get(CIT_SOURCE)
+    cit_url, main_url, vendor_url = _current_urls()
+    approved = _corporate_pins((cit_url,)).get(cit_url)
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}
             or proof['kind'] != 'corporate-l10a-empty-v1'
             or type(approved) is not str or not re.fullmatch(r'[0-9a-f]{64}', approved)
-            or proof['builds'] != {CIT_SOURCE: approved}
+            or proof['builds'] != {cit_url: approved}
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L10A_ROOT]]):
         raise _UnsupportedMetadata('unverified_corporate_l10a_binding')
     fields = record.get('source_fields', {})
@@ -2687,12 +2702,13 @@ def project_l6(form, *, tax_type, locale):
 def _apply_l6(binding, section, observed_forms, *, root, payload, record, event):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
+    cit_url, main_url, vendor_url = _current_urls()
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}
             or proof['kind'] != 'corporate-l6-v1'
-            or not isinstance(builds, dict) or set(builds) != {CIT_SOURCE}
-            or type(builds[CIT_SOURCE]) is not str or len(builds[CIT_SOURCE]) != 64
-            or any(character not in '0123456789abcdef' for character in builds[CIT_SOURCE])
-            or builds[CIT_SOURCE] != BUILD_DIGESTS.get(CIT_SOURCE)
+            or not isinstance(builds, dict) or set(builds) != {cit_url}
+            or type(builds[cit_url]) is not str or len(builds[cit_url]) != 64
+            or any(character not in '0123456789abcdef' for character in builds[cit_url])
+            or builds[cit_url] != _corporate_pins((cit_url,)).get(cit_url)
             or proof['route'] != event['frame_url']
             or binding.get('paths') != [[L6_ROOT]]
             or binding.get('grids') or binding.get('responses') or binding.get('dependencies')):
@@ -2906,10 +2922,11 @@ def project_l2(form, *, tax_type, locale):
 def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, event, reference_packets):
     proof = binding['projection']
     # Call-time allowlist, matching the observer's per-call resolution.
-    pins = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+    cit_url, main_url, vendor_url = _current_urls()
+    pins = _corporate_pins((cit_url, main_url, vendor_url))
     if (set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or not isinstance(proof['builds'], dict)
-            or set(proof['builds']) != {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+            or set(proof['builds']) != {cit_url, main_url, vendor_url}
             or proof['builds'] != pins
             or any(type(value) is not str or not re.fullmatch(r'[0-9a-f]{64}', value)
                    for value in (*proof['builds'].values(), *pins.values()))
@@ -3023,14 +3040,15 @@ def _apply_l2(binding, section, observed_forms, *, root, payload, record, event,
         return _apply_l2_owner(binding, section, observed_forms, root=root, payload=payload,
             record=record, event=event, reference_packets=reference_packets or {})
     builds = proof.get('builds') if isinstance(proof, dict) else None
-    approved = BUILD_DIGESTS.get(CIT_SOURCE)
+    cit_url, main_url, vendor_url = _current_urls()
+    approved = _corporate_pins((cit_url,)).get(cit_url)
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}
             or proof['kind'] != 'corporate-l2-v1'
-            or not isinstance(builds, dict) or set(builds) != {CIT_SOURCE}
-            or type(builds[CIT_SOURCE]) is not str or len(builds[CIT_SOURCE]) != 64
-            or any(character not in '0123456789abcdef' for character in builds[CIT_SOURCE])
+            or not isinstance(builds, dict) or set(builds) != {cit_url}
+            or type(builds[cit_url]) is not str or len(builds[cit_url]) != 64
+            or any(character not in '0123456789abcdef' for character in builds[cit_url])
             or type(approved) is not str or not re.fullmatch(r'[0-9a-f]{64}', approved)
-            or builds[CIT_SOURCE] != approved
+            or builds[cit_url] != approved
             or proof['route'] != event['frame_url']
             or binding.get('paths') != [[L2_ROOT]]
             or binding.get('grids') or binding.get('responses') or binding.get('dependencies')):
@@ -3315,9 +3333,10 @@ def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
     details = isinstance(proof, dict) and proof.get('kind') == 'corporate-l9-details-v1'
     # Resolved at call time: a redeploy the overlay follows mid-run must not
     # leave the consumer comparing the proof against an import-time snapshot.
-    approved = (_corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE)) if details
-                else {CIT_SOURCE: BUILD_DIGESTS.get(CIT_SOURCE)})
-    urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE} if details else {CIT_SOURCE}
+    cit_url, main_url, vendor_url = _current_urls()
+    approved = (_corporate_pins((cit_url, main_url, vendor_url)) if details
+                else {cit_url: _corporate_pins((cit_url,)).get(cit_url)})
+    urls = {cit_url, main_url, vendor_url} if details else {cit_url}
     keys = {'kind', 'builds', 'route', 'locale'} | ({'timezone', 'tables', 'references'} if details else set())
     if (not isinstance(proof, dict) or set(proof) != keys
             or proof['kind'] not in ('corporate-l9-v1', 'corporate-l9-details-v1')
@@ -3504,7 +3523,7 @@ def _apply_l9_details(binding, section, evidence, *, root, record, event,
     else:
         section['projection_reason'] = 'unprojected_l9_detail_grids'
 def _l10b_pins(builds):
-    urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+    urls = set(_current_urls())
     configured = load_build_pins()
     expected = {url: configured.get(url) for url in urls}
     return (isinstance(builds, dict) and set(builds) == urls
@@ -3755,7 +3774,8 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         proof = binding['projection']
         if (binding['name'] != 'L7' or not isinstance(proof, dict)
                 or set(proof) != {'kind', 'builds', 'route', 'locale', 'tables'}
-                or proof['kind'] != 'corporate-l7-v1' or proof['builds'] != BUILD_DIGESTS
+                or proof['kind'] != 'corporate-l7-v1'
+                or proof['builds'] != _corporate_pins(_current_urls()[:2])
                 or proof['route'] != event['frame_url'] or proof['locale'] != 'id-ID'
                 or not isinstance(proof['tables'], list) or len(proof['tables']) != 1
                 or binding.get('paths') != [[L7_ROOT]] or binding.get('grids', [])
@@ -4454,7 +4474,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
             or 'standalone_layout' in proof and proof['standalone_layout'] != 'overseas-controls-v1'
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['kind'] != 'corporate-l3-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[_L3_ROOT]]
             or binding.get('grids', []) or event.get('component_lifetime') is None):
         raise _UnsupportedMetadata('unverified_corporate_l3_semantic_binding')
@@ -4655,7 +4675,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
             or set(proof) - {'visibility_binding'} != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['kind'] != 'corporate-l11a-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[_L11A_ROOT]]
             or binding.get('grids', []) or binding.get('dependencies', [])
             or event.get('component_lifetime') is None):

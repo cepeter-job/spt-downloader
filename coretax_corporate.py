@@ -1850,6 +1850,18 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 # stand between this build and the spreadsheet.
                 diagnostics.record('build.auto_admitted', level='WARNING',
                                    build_source='corporate')
+        # The gate above may have re-measured the bundle and written a new
+        # overlay. Re-read the allowlist so every per-form validator below
+        # compares against the same URLs/digests the gate just admitted --
+        # otherwise the run that *discovers* a rotation refuses itself here.
+        # When the CIT role moved to a new filename, measure the loaded digest
+        # at the new URL so the per-form checks compare like with like.
+        previous_cit_url = cit_url
+        urls, pins = _current_pins()
+        cit_url, main_url, vendor_url = urls
+        if cit_url != previous_cit_url:
+            digest = page.evaluate(_BUILD_HASH, cit_url)
+            _check_cancel(check_cancel)
         _advance('tabs')
         view, tabs = _tabs(page)
         if not tabs.count():
@@ -1897,7 +1909,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 # The legacy proof needs only literal text; the optional amount
                 # proof below owns its separate source/environment requirements.
                 binding['projection'] = {'kind': 'corporate-induk-v1',
-                    'builds': {CIT_SOURCE_URL: digest}, 'route': page.url}
+                    'builds': {cit_url: digest}, 'route': page.url}
                 submitted = _observe_induk_submitted(page, form, capture, digest, check_cancel)
                 if submitted is not None:
                     binding['projection'] = submitted
@@ -1909,7 +1921,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if tables is None:
                     return unavailable()
                 binding['projection'] = {'kind': 'corporate-l4-v1',
-                    'builds': {CIT_SOURCE_URL: digest}, 'route': page.url, 'tables': tables}
+                    'builds': {cit_url: digest}, 'route': page.url, 'tables': tables}
 
             if name == 'L10-A':
                 # Preserve empty-v1 independently. Upgrade only after exact
@@ -1920,7 +1932,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                         fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
                 if page.url == route:
                     binding['projection'] = {'kind': 'corporate-l10a-empty-v1',
-                        'builds': {CIT_SOURCE_URL: digest}, 'route': page.url}
+                        'builds': {cit_url: digest}, 'route': page.url}
                     if ('Induk' in names and fields.get('TaxTypeCode') == 'ICT_RCIT'
                             and callable(getattr(capture, 'observe_corporate_reference_providers', None))):
                         l10a_before = _l10a_table(form, tab)
@@ -1931,19 +1943,20 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 # Same admitted pin; the sheet is a literal scalar form with no
                 # grid, paginator or reference request of its own.
                 binding['projection'] = {'kind': 'corporate-l6-v1',
-                    'builds': {CIT_SOURCE_URL: digest}, 'route': page.url}
+                    'builds': {cit_url: digest}, 'route': page.url}
             if name == 'L2':
                 projection = (_observe_l2(page, form, tab, capture, digest, check_cancel)
                               if 'Induk' in names else None)
                 # A failed stronger proof never grants new permission. The old
                 # v1 whole-owner quarantine still refuses populated bodies.
                 binding['projection'] = projection or {'kind': 'corporate-l2-v1',
-                    'builds': {CIT_SOURCE_URL: digest}, 'route': page.url}
+                    'builds': {cit_url: digest}, 'route': page.url}
             if name == 'L9':
                 # Observer-approved bytes are not automatically a reviewed
                 # numerical projector build (synthetic/legacy callers differ).
-                from coretax_corporate_projection import BUILD_DIGESTS
-                if BUILD_DIGESTS.get(CIT_SOURCE_URL) == digest:
+                # Call-time allowlist: the gate may have just re-measured the
+                # bundle, so an import-time snapshot would refuse here.
+                if pins.get(cit_url) == digest:
                     locale = page.evaluate('() => navigator.language')
                     _check_cancel(check_cancel)
                     # The reviewed projector only admits the id-ID corporate
@@ -1951,7 +1964,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     # instead of claiming a projection it cannot verify.
                     if locale == 'id-ID':
                         binding['projection'] = {'kind': 'corporate-l9-v1', 'locale': locale,
-                            'builds': {CIT_SOURCE_URL: digest}, 'route': page.url}
+                            'builds': {cit_url: digest}, 'route': page.url}
                         if 'Induk' in names:
                             detailed = _observe_l9(page, form, capture, digest, check_cancel)
                             if detailed is not None and _enabled_form_binding(form, tab, name):
@@ -2048,13 +2061,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 binding['projection'] = projection
             if name == 'L7':
                 _advance('l7')
-                from coretax_corporate_projection import BUILD_DIGESTS, MAIN_SOURCE
                 from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
-                if 'Induk' not in names or BUILD_DIGESTS.get(CIT_SOURCE_URL) != digest:
+                if 'Induk' not in names or pins.get(cit_url) != digest:
                     return unavailable()
                 main_digest = page.evaluate(_PPN_MAIN_BUILD_HASH, main_url)
                 _check_cancel(check_cancel)
-                if main_digest != BUILD_DIGESTS.get(MAIN_SOURCE):
+                if main_digest != pins.get(main_url):
                     return unavailable()
                 grid = form.locator('rsh-citr-l7-grid1')
                 if (grid.count() != 1 or grid.locator('p-table').count() != 1
@@ -2063,7 +2075,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 metadata = grid.locator('table').evaluate(TABLE.replace('GROUP', '()=>""'))
                 locale = page.evaluate('() => navigator.language')
                 binding['projection'] = {'kind': 'corporate-l7-v1', 'builds': {
-                    CIT_SOURCE_URL: digest, MAIN_SOURCE: main_digest}, 'route': page.url, 'locale': locale,
+                    cit_url: digest, main_url: main_digest}, 'route': page.url, 'locale': locale,
                     'tables': [{'component': 'rsh-citr-l7-grid1', 'headers': metadata['headers'],
                                 'footer_spans': metadata['footer_spans']}]}
                 strong = _observe_l7_negative(page, form, grid, tab, panel, capture,
