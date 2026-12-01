@@ -297,14 +297,51 @@ def _published_target(final, name):
 def _evidence_absent(job, downloads):
     """True when a candidate has nothing left to verify.
 
-    The only ordinary case is a job old enough to predate sealing. A job whose
-    published output directory has already been removed by hand is *not*
-    skipped here: that can equally be a real problem, so it stays on the sealed
-    path and is refused loudly. Reporting the pre-seal case as
+    Two ordinary cases, both normal housekeeping rather than an integrity
+    failure: a job old enough to predate sealing, and a job whose published
+    output directory is already gone. Reporting either as
     ``verification_failed`` sends an operator looking for corruption that does
-    not exist, so the caller skips those before attempting a sealed read.
+    not exist.
+
+    Everything else stays on the sealed path, which refuses it loudly: a
+    malformed seal, a redirected or shared entry, a permission error, or a
+    present output whose bytes no longer match. Absence is only ever *absence*
+    -- this never authorizes a deletion and never conceals a hash mismatch.
     """
-    return not (job / SEAL).is_file()
+    try:
+        _plain(job, directory=True)
+    except (OSError, ValueError):
+        return False
+    seal = job / SEAL
+    try:
+        _plain(seal)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    try:
+        data = json.loads(seal.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    output = data.get('output')
+    if not isinstance(output, str) or not output:
+        return False
+    try:
+        final = Path(output).absolute()
+        downloads = Path(downloads).absolute()
+    except (OSError, ValueError):
+        return False
+    if not final.is_relative_to(downloads) or final == downloads:
+        return False
+    try:
+        final.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
@@ -477,6 +514,7 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             verified_count = 0
             incomplete = False
             interrupted = False
+            refused = False
             global_deadline = time.monotonic() + 120
             for job in candidates:
                 if approved is not None and job.name not in approved:
@@ -501,7 +539,12 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                             if not _eligible(job, Path(downloads), deadline=deadline,
                                              outputs=outputs, guard=output_guard,
                                              source_inventory=verified):
+                                # The evidence is present but does not verify: a
+                                # changed tree, a changed workbook, a replaced
+                                # seal, a moved fingerprint. That is a genuine
+                                # integrity refusal and must stay loud.
                                 incomplete = True
+                                refused = True
                                 continue
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree
@@ -520,13 +563,13 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                     interrupted = True
                     continue
             incomplete = incomplete or (approved is not None and removed != len(approved))
-            # ``verification_failed`` is reserved for a run that was actually
-            # cut short -- a deadline, or an OS error mid-deletion. A run that
-            # simply found nothing it could verify (an old job with no seal, or
-            # one whose published output is already gone) is normal
-            # housekeeping and is reported as such, so an operator is not sent
-            # looking for corruption that does not exist.
-            if interrupted:
+            # ``verification_failed`` covers every genuine failure: a deadline,
+            # an OS error mid-deletion, or a candidate whose evidence is present
+            # but does not verify. It keeps precedence over a partial success so
+            # one good deletion cannot hide one bad refusal. A run that only met
+            # absent evidence (a pre-seal job, or output already gone) is normal
+            # housekeeping and is reported as such.
+            if interrupted or refused:
                 reason = 'verification_failed'
             elif removed:
                 reason = 'removed'
