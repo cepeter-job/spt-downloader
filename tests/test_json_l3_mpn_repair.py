@@ -348,6 +348,8 @@ def test_late_snapshot_reply_or_decode_keeps_only_prior_verified_rows(context, m
     assert not result['complete'], 'Late final-page host response was accepted as COMPLETE'
     assert result['warning'] == 'Table capture elapsed budget exceeded'
     assert result['pages'] == 1 and result['body_row_count'] == 250
-    assert result['source_total'] == 251 and page.evaluate('moves') == 1
+    # The source-total read is a finalization RPC and is skipped once the
+    # pagination deadline has expired, so it is absent rather than stale.
+    assert 'source_total' not in result and page.evaluate('moves') == 1
     assert state['calls'] == 1, 'Host deadline allowed another pending snapshot RPC'
     page.close()
