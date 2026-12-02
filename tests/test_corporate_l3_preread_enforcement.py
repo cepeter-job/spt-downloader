@@ -10,6 +10,8 @@ classify the result after that operation has already run.
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from playwright.sync_api import ElementHandle
+
 import pytest
 
 import coretax_browser as driver
@@ -330,3 +332,103 @@ def test_late_cursor_creation_prevents_the_cursor_dispatch(page, monkeypatch, tm
     assert 'cursor_init' in stages, 'the cursor was created'
     assert 'cursor_turn' not in stages, 'cursor dispatched after creation overran'
     assert page.evaluate('moves') == 0
+
+
+def test_overlay_wait_budget_is_never_zero(monkeypatch):
+    """Playwright treats timeout=0 as 'no timeout', so it must never be zero."""
+    clock = frozen_clock(monkeypatch)
+    clock['now'] = 0.0
+    with pytest.raises(driver._DeadlineExpired):
+        driver._wait_budget_ms(0.0005)  # sub-millisecond remainder
+    with pytest.raises(driver._DeadlineExpired):
+        driver._wait_budget_ms(0.0)
+    assert driver._wait_budget_ms(1000.0) == driver.TABLE_OVERLAY_TIMEOUT_MS
+
+
+def test_negative_source_total_lookup_after_deadline_is_partial(
+        page, monkeypatch, tmp_path):
+    """A lookup that finds nothing must still be checked against the deadline."""
+    table = fixture(page, total=100, selected=100)
+    # No paginator-current element: the lookup returns None.
+    page.evaluate("() => document.querySelector('.p-paginator-current').remove()")
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    prepared = []
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'total_pre_read':
+            prepared.append(True)
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    real_qs = ElementHandle.query_selector
+
+    def slow_qs(handle, selector):
+        outcome = real_qs(handle, selector)
+        if prepared and selector == '.p-paginator-current':
+            clock['now'] = 181.0  # the lookup overran and found nothing
+        return outcome
+
+    monkeypatch.setattr(ElementHandle, 'query_selector', slow_qs)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert prepared, 'finalization was never reached'
+    assert captured['complete'] is False, 'a negative lookup must not certify'
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert 'source_total' not in captured
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'finalization'
+
+
+def test_legacy_state_lookup_after_deadline_prevents_the_next_click(
+        page, monkeypatch, tmp_path):
+    """The non-cursor path gets the same contract as preparation."""
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    prepared = []
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'total_pre_read':
+            prepared.append(True)
+            clock['now'] = 100.0  # leaves 80 s of the 180 s allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    real_evaluate = ElementHandle.evaluate
+
+    def slow_state(handle, expression, arg=None):
+        outcome = real_evaluate(handle, expression, arg)
+        if prepared and expression == driver.STATE_JS:
+            clock['now'] = 300.0  # the state read overran the allowance
+        return outcome
+
+    monkeypatch.setattr(ElementHandle, 'evaluate', slow_state)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert prepared, 'the legacy pagination path was never reached'
+    assert page.evaluate('moves') == 0, 'Next must not be clicked after expiry'
+    assert captured['complete'] is False
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_next_click'

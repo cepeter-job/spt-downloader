@@ -375,20 +375,25 @@ def test_pagination_expiry_still_stops_the_next_click_after_healthy_preparation(
     Preparation succeeds here, so the expiry belongs to the pagination phase
     and is classified before the next click rather than at the boundary.
     """
-    from itertools import count
     from types import SimpleNamespace
+    from test_corporate_l3_preread_enforcement import ClockProxy
 
     table = fixture(page, total=PAGES * SIZE, selected=100)
     slow_pages(page)
-    # Preparation never expires; the pagination allowance does. The 100-row
-    # path keeps the fake clock away from the host-CPU sampler, which reads
-    # time.thread_time() on the 500-row path.
+    clock = {'now': 0.0}
+    # The 100-row path keeps the fake clock away from the host-CPU sampler,
+    # which reads time.thread_time() on the 500-row path.
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
     monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
-    ticks = count(0, driver.TABLE_CAPTURE_BUDGET_SECONDS + 1)
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+    # The snapshot alone costs 300 s, well past the 180 s pagination allowance.
+    late = ClockProxy(table, clock, 300.0, on_evaluate=True)
 
     with d.session(tmp_path / 'log', 'worker') as log:
-        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        captured = driver.capture_table(page, late, 1, 1000, max_page_size=100)
         assert log.flush()
 
     assert captured['complete'] is False

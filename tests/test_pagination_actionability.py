@@ -177,10 +177,20 @@ def test_stalled_page_reaching_total_elapsed_budget_retains_original_rows(
     from test_diagnostics import records
     table = fixture(page)
     page.evaluate('noAdvance=true')
-    ticks = count(0, 60)
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
     # Preparation must succeed so the expiry belongs to the pagination phase.
     monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 200.0  # the dispatched click consumed the allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
     with diagnostics.session(tmp_path / 'log', 'worker') as log:
         result = driver.capture_table(page, table, 1, max_pages=1000)
         assert log.flush()

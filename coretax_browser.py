@@ -565,6 +565,19 @@ def _remaining_ms(deadline):
     return max(0.0, (deadline - time.monotonic()) * 1000)
 
 
+def _wait_budget_ms(deadline):
+    """Overlay wait budget, never zero.
+
+    Playwright treats timeout=0 as "no timeout", so a sub-millisecond remainder
+    would disable the bound instead of enforcing it. An exhausted allowance
+    raises instead of waiting unbounded.
+    """
+    remaining = int(min(TABLE_OVERLAY_TIMEOUT_MS, _remaining_ms(deadline)))
+    if remaining <= 0:
+        raise _DeadlineExpired()
+    return remaining
+
+
 def _renderer_ceiling_ms(capture_ceiling, cursor_started):
     """Remaining time to the absolute table ceiling, never a fresh constant.
 
@@ -669,27 +682,44 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
         page.wait_for_timeout(180)
 
 
-def maximize_page_size(page, container, *, max_page_size=100):
-    """Choose the largest inspected option within the caller's bounded limit."""
+def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
+    """Choose the largest inspected option within the caller's bounded limit.
+
+    ``deadline`` bounds the several browser RPCs and the click this helper
+    issues. Callers that pass it get the same contract as the rest of the
+    capture path; callers that do not keep the previous unbounded behaviour.
+    """
+    def check():
+        if deadline is not None and time.monotonic() >= deadline:
+            raise _DeadlineExpired()
+
+    check()
     total = container.query_selector('.p-paginator-current')
+    check()
     if total and re.search(r'(?:dari|of)\s+0\s', total.inner_text(), re.I):
         return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
+    check()
     if not trigger:
         return False
     trigger.evaluate('(e)=>e.click()')
+    check()
     options = page.locator('.p-dropdown-items li:visible')
     options.first.wait_for(state='visible', timeout=5000)
+    check()
     numeric = [(int(text.strip()), i) for i, text in enumerate(options.all_inner_texts()) if text.strip().isdigit() and int(text.strip()) <= max_page_size]
     if numeric:
         maximum, index = max(numeric)
         current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+        check()
         if current and current.inner_text().strip() == str(maximum):
             # Re-selecting the same option can trigger another server load.
             page.keyboard.press('Escape')
             return False
         options.nth(index).evaluate('(e)=>e.click()')
-        wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
+        check()
+        wait_idle(page, timeout_ms=(_wait_budget_ms(deadline) if deadline is not None
+                                    else TABLE_OVERLAY_TIMEOUT_MS))
         return True
     else:
         page.keyboard.press('Escape')
@@ -1051,11 +1081,15 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         observer.stage = 'size_action'
     size_started = _diagnostic_clock()
     try:
-        maximize_page_size(page, container_handle, max_page_size=max_page_size)
+        maximize_page_size(page, container_handle, max_page_size=max_page_size,
+                           deadline=pre_read_deadline)
     except PlaywrightTimeoutError as exc:
         if observer is not None:
             observer.emit('size_idle_timeout', error=exc)
         raise
+    except _DeadlineExpired:
+        _record_preparation_overrun(preparation_started)
+        return _empty_partial_table(ordinal)
     finally:
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
@@ -1132,8 +1166,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                            if observer is not None and max_page_size >= 250 else None)
             try:
                 try:
-                    wait_idle(page, timeout_ms=int(min(TABLE_OVERLAY_TIMEOUT_MS,
-                                                       _remaining_ms(pre_read_deadline))))
+                    wait_idle(page, timeout_ms=_wait_budget_ms(pre_read_deadline))
                 except PlaywrightTimeoutError as exc:
                     if observer is not None:
                         observer.emit('first_idle_timeout', error=exc)
@@ -1175,6 +1208,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                     stage='before_previous_lookup', ordinal=ordinal,
                     max_page_size=max_page_size, capture_deadline=capture_deadline,
                     check_cancel=check_cancel)
+                # The optional probe is itself a browser RPC.
+                _require_deadline(pre_read_deadline, check_cancel)
             previous_handle = None
             try:
                 with _timed_existing_rpc('previous_lookup', ordinal, max_page_size,
@@ -1199,8 +1234,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                     rewind_clicks += 1
                 _require_deadline(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_idle'):
-                    wait_idle(page, timeout_ms=int(min(
-                        TABLE_OVERLAY_TIMEOUT_MS, _remaining_ms(pre_read_deadline))))
+                    wait_idle(page, timeout_ms=_wait_budget_ms(pre_read_deadline))
                 _require_deadline(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_verify'):
                     if container_handle.evaluate(STATE_JS) == state:
@@ -1215,6 +1249,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             stage='before_previous_limit_lookup', ordinal=ordinal,
             max_page_size=max_page_size, capture_deadline=capture_deadline,
             check_cancel=check_cancel)
+        # The optional probe is itself a browser RPC.
+        _require_deadline(pre_read_deadline, check_cancel)
         with _timed_existing_rpc('previous_limit_lookup', ordinal, max_page_size,
                                  passive_rpc_slots):
             with _timed_rewind_operation(rewind_timings, 'previous_limit_lookup'):
@@ -1271,6 +1307,13 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_next_click', pages=1,
                            duration_ms=first_read_ms)
+    def expire(stage):
+        """Mark the table PARTIAL at a pagination boundary."""
+        result['complete'] = False
+        result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage=stage, pages=result['pages'])
+
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
     seen = set()
     cursor = None
@@ -1372,6 +1415,10 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                 raise RuntimeError('Unsupported pagination cursor state')
             advance_renderer_ms = advance.get('renderer_ms')
         elif not container_handle.query_selector(next_selector):
+            # No further page. This is the only remaining COMPLETE exit on the
+            # legacy path, so the deadline is checked before accepting it.
+            if time.monotonic() >= capture_deadline:
+                expire('before_next_click')
             break
         # Do not issue another paginator action after a stalled table exhausts
         # its total budget. Keep captured rows but never certify COMPLETE.
@@ -1387,13 +1434,24 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             result['warning'] = f'Table page limit {max_pages} reached'
             break
         if cursor is None:
+            # The legacy path gets the same contract as preparation: the state
+            # read, the Next lookup and the click are each preceded by a check.
+            if time.monotonic() >= capture_deadline:
+                expire('before_next_click')
+                break
             state = container_handle.evaluate(STATE_JS)
+            if time.monotonic() >= capture_deadline:
+                expire('before_next_click')
+                break
             if state in seen:
                 result['complete'] = False
                 result['warning'] = 'Repeated table pagination state'
                 break
             seen.add(state)
             page_started = _diagnostic_clock()
+            if time.monotonic() >= capture_deadline:
+                expire('before_next_click')
+                break
             _click_table_paginator(container_handle.query_selector(next_selector), container_handle, check_cancel)
         poll_started = _diagnostic_clock()
         # On the bundled 500-row path this click time includes the browser's
@@ -1443,7 +1501,11 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         poll_ms = (_diagnostic_clock() - poll_started) * 1000
         idle_started = _diagnostic_clock()
         if cursor is None:
-            wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
+            try:
+                wait_idle(page, timeout_ms=_wait_budget_ms(capture_deadline))
+            except _DeadlineExpired:
+                expire('before_dom_read')
+                break
         idle_ms = (_diagnostic_clock() - idle_started) * 1000
         _check_cancel(check_cancel)
         # Polling already proved a changed page. Read the confirmed state and
@@ -1616,8 +1678,10 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         try:
             _require_deadline(capture_deadline, check_cancel)
             total_element = container_handle.query_selector('.p-paginator-current')
+            # The lookup itself can overrun, whether or not it found anything:
+            # a negative result must not be read as "nothing to verify".
+            _require_deadline(capture_deadline, check_cancel)
             if total_element:
-                _require_deadline(capture_deadline, check_cancel)
                 match = re.search(r'(?:dari|of)\s+([0-9.,]+)',
                                   total_element.inner_text(), re.I)
                 _require_deadline(capture_deadline, check_cancel)
