@@ -1213,3 +1213,131 @@ def test_reader_exception_during_classification_is_contained(tmp_path, monkeypat
             if row['event'] == 'jobs.prune_attempt']
     assert rows[0]['reason'] == 'verification_failed'
     assert old.is_dir() and newest.is_dir()
+
+
+def test_inaccessible_seal_makes_preview_incomplete(tmp_path, monkeypatch):
+    """An inaccessible seal must not yield a confirmable complete preview."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    good = _job(root, 1, complete=True, sealed=True, final=published)
+    locked = _job(root, 2, complete=True, sealed=True, final=published)
+    _job(root, 3, complete=False)
+    for index, folder in enumerate((good, locked), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    real = prune._read_json_fingerprinted
+
+    def deny_locked(path, *args, **kwargs):
+        if path.name == prune.SEAL and path.parent == locked:
+            raise PermissionError('synthetic seal lock')
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', deny_locked)
+
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] is False, 'inaccessible evidence is not a full scan'
+    assert preview['candidate_ids'] == (good.name,)
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 1, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert not good.exists() and locked.is_dir()
+
+
+def test_seal_vanishing_after_inspection_is_refused(tmp_path, monkeypatch):
+    """A seal that disappears after its initial inspection is not absence."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    real = prune._read_json_fingerprinted
+
+    def vanish(path, *args, **kwargs):
+        # The initial _plain() inspection still sees the seal; only the
+        # fingerprinted read reports it gone.
+        if path.name == prune.SEAL and path.parent == orphan:
+            raise FileNotFoundError('synthetic vanished seal')
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', vanish)
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert orphan.is_dir()
+
+
+def test_negative_file_size_with_missing_output_is_refused(tmp_path, monkeypatch):
+    """An impossible negative file size is malformed evidence, not absence."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['files'] = {'resume.xlsx': [-1, 'a' * 64]}
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_missing_output_beneath_redirected_ancestry_is_refused(tmp_path, monkeypatch):
+    """A missing output under a redirected parent is refused, not skipped."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    real_dir = downloads / 'real'
+    real_dir.mkdir()
+    link = downloads / 'link'
+    try:
+        os.symlink(real_dir, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('Directory symlink/junction privileges unavailable')
+
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(link / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert orphan.is_dir()

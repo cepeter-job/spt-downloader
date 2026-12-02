@@ -313,20 +313,33 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     fingerprinted seal the deletion path uses, and only after the *full* seal
     contract (schema, job identity, run.json completeness, run hash, file
     claims and name safety, tree digest, output ancestry) checks out.  A
-    malformed, oversized, redirected, replaced or unreadable seal, a damaged
+    malformed, oversized, redirected, replaced or vanished seal, a damaged
     source tree, an incomplete run, or an output path that escapes Downloads is
     never absence: it returns ``_REFUSED`` and the caller refuses it loudly.
-    This path never authorizes a deletion on its own and never conceals a hash
-    mismatch.
+    Operational errors (OSError, TimeoutError) propagate to the caller, which
+    marks the run interrupted / the preview incomplete.  This path never
+    authorizes a deletion on its own and never conceals a hash mismatch.
     """
+    try:
+        # Initial guarded inspection: only a seal that is missing *here* is a
+        # pre-seal job.  A redirected/shared/unknown entry is a refusal.
+        _plain(job / SEAL)
+    except FileNotFoundError:
+        return _ABSENT
+    except ValueError:
+        return _REFUSED
+    # OSError (e.g. PermissionError) propagates to the caller, which marks the
+    # run interrupted / the preview incomplete (fail-closed).
     try:
         data, verified_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
     except FileNotFoundError:
-        # No seal at all: a job that predates sealing.  Normal housekeeping.
-        return _ABSENT
-    except (OSError, ValueError, TimeoutError):
-        # Unreadable, oversized, redirected or changed while opening.
+        # The seal vanished after its initial inspection: a refusal, not an
+        # absence.  The directory guard pins ancestry, not child existence.
         return _REFUSED
+    except ValueError:
+        # Oversized, malformed, or changed while opening.
+        return _REFUSED
+    # OSError / TimeoutError propagate to the caller's handler.
     if (not isinstance(data, dict)
             or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
                              'tree_sha256', 'output', 'files'}
@@ -351,13 +364,21 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     # is already gone.
     for name, claim in data['files'].items():
         if (not isinstance(claim, list) or len(claim) != 2
-                or type(claim[0]) is not int or not isinstance(claim[1], str)
+                or type(claim[0]) is not int or claim[0] < 0
+                or not isinstance(claim[1], str)
                 or not re.fullmatch(r'[0-9a-f]{64}', claim[1])):
             return _REFUSED
         _published_target(Path(output), name)
+    # Share the present-output ancestry contract even when the output is gone:
+    # absolute (never resolved) paths, a redirected-ancestor refusal, and the
+    # configured Downloads root.  A missing descendant beneath a redirected
+    # parent is therefore refused, not skipped.
+    from .paths import downloads_folder
+    if Path(downloads).absolute() != downloads_folder().absolute():
+        return _REFUSED
     try:
-        final = Path(output).resolve(strict=False)
-        root = Path(downloads).resolve(strict=False)
+        final = Path(output).absolute()
+        root = Path(downloads).absolute()
     except (OSError, ValueError):
         return _REFUSED
     if not final.is_relative_to(root) or final == root:
@@ -371,6 +392,12 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     else:
         # The output is still there, so this is not an absence case at all.
         output_gone = False
+    if output_gone:
+        # Reject a redirected/junction ancestor even for a missing output.
+        try:
+            _checked_ancestors(final.parent)
+        except (OSError, ValueError):
+            return _REFUSED
     tree = _tree_digest(job, deadline=deadline, include_bytes=preview_bytes is not None,
                         inventory=source_inventory)
     count, digest = tree[:2]
@@ -389,7 +416,6 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     # publication declarations when the private seal was created.  Keep the
     # desktop cleanup stdlib-only: importing the worker's openpyxl stack in
     # the frozen GUI would incorrectly make maintenance depend on its venv.
-    from .paths import downloads_folder
     if downloads.absolute() != downloads_folder().absolute():
         return _REFUSED
     for name, claim in data['files'].items():
