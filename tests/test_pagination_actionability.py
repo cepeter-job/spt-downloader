@@ -142,7 +142,7 @@ def test_elapsed_table_budget_stops_next_click_and_preserves_partial_warning(
         result = driver.capture_table(page, table, 1, max_pages=1000)
         assert log.flush()
     assert result['complete'] is False
-    assert result['pages'] == 1
+    assert result['pages'] == 0
     assert result['warning'] == 'Table capture elapsed budget exceeded'
     assert page.evaluate('moves') == 0
     events = [e for e in records(tmp_path / 'log')
@@ -177,6 +177,8 @@ def test_stalled_page_reaching_total_elapsed_budget_retains_original_rows(
     page.evaluate('noAdvance=true')
     ticks = count(0, 60)
     monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    # Preparation must succeed so the expiry belongs to the pagination phase.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
     with diagnostics.session(tmp_path / 'log', 'worker') as log:
         result = driver.capture_table(page, table, 1, max_pages=1000)
         assert log.flush()

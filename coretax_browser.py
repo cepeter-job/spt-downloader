@@ -538,6 +538,48 @@ def _check_cancel(check_cancel):
         check_cancel()
 
 
+class _PreparationExpired(Exception):
+    """Internal: the preparation allowance was exhausted.
+
+    Never escapes _capture_table. It exists so each readiness block can stop
+    at its own action boundary instead of finishing and being judged late.
+    """
+
+
+def _require_preparation(pre_read_deadline, check_cancel):
+    """Stop and preparation expiry are authoritative before further readiness work.
+
+    An already-dispatched synchronous browser RPC may finish late, but its
+    completion must never authorize another preparation action.
+    """
+    _check_cancel(check_cancel)
+    if time.monotonic() >= pre_read_deadline:
+        raise _PreparationExpired()
+
+
+def _renderer_ceiling_ms(capture_ceiling, cursor_started):
+    """Remaining time to the absolute table ceiling, never a fresh constant.
+
+    Passing TABLE_CAPTURE_MAX_SECONDS directly gave every cursor dispatch a
+    fresh 1,800 s window, so a command queued behind a slow page could outlive
+    the host's own ceiling.
+    """
+    return max(0.0, (capture_ceiling - cursor_started) * 1000)
+
+
+def _empty_partial_table(ordinal):
+    """A table that was never read: fail-closed, with no invented rows.
+
+    Used when preparation overran its allowance or the absolute ceiling was
+    already exhausted. The shape matches a real capture so the exporter can
+    still render an empty sheet and the audit can report the failure.
+    """
+    return {'name': f'Tabel {ordinal}', 'complete': False,
+            'warning': 'Table capture elapsed budget exceeded',
+            'headers': [], 'rows': [], 'footer': [], 'footer_spans': [],
+            'pages': 0, 'body_row_count': 0}
+
+
 # Bound to one original large-table First wait, not ordinary other waits.
 # ContextVar keeps the existing wait_idle(page) call and its 180ms settle.
 _FIRST_PAGE_TIMING_SCOPE = ContextVar('spt_first_page_timing_scope', default=None)
@@ -957,6 +999,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     pre_read_deadline = min(capture_ceiling,
                             capture_started + TABLE_PRE_READ_BUDGET_SECONDS)
     capture_deadline = pre_read_deadline
+    preparation_expired = False
     passive_rpc_slots = [0]
     host_cpu_slots = {}
     preparation_started = _diagnostic_clock()
@@ -986,6 +1029,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     pilot_absence_proved = False
     pilot_selected = None
     try:
+        _require_preparation(pre_read_deadline, check_cancel)
         if max_page_size >= 250:
             # A previously selected larger page must not bypass the pilot limit.
             # Resolve the same displayed label from the held paginator owner
@@ -1011,11 +1055,14 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             # Python lookup + click path without extra browser dispatches.
             pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
                                     and label_read.get('first_absent') is True)
+    except _PreparationExpired:
+        preparation_expired = True
     finally:
         _record_large_table_reset('pilot_guard', guard_started, ordinal, max_page_size, 1)
     first_started = _diagnostic_clock()
     first_clicks = 0
     try:
+        _require_preparation(pre_read_deadline, check_cancel)
         lookup_started = _diagnostic_clock()
         first_found = 0
         try:
@@ -1056,6 +1103,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                 _record_large_table_reset('first_idle', idle_started, ordinal, max_page_size, 1)
             if observer is not None:
                 observer.emit('first_idle_complete')
+    except _PreparationExpired:
+        preparation_expired = True
     finally:
         _record_large_table_reset('first_navigation', first_started, ordinal, max_page_size, first_clicks)
     # Sebagian tabel menyimpan halaman terakhir dan hanya menyediakan Prev.
@@ -1070,7 +1119,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     try:
         for attempt in range(max_pages):
             with _timed_rewind_operation(rewind_timings, 'previous_stop_check'):
-                _check_cancel(check_cancel)
+                # Each rewind iteration is its own action boundary: an expired
+                # preparation must not authorize another Previous navigation.
+                _require_preparation(pre_read_deadline, check_cancel)
             if attempt == 0:
                 # Keep main's independently reviewed optional read-only
                 # diagnostic. No extra browser RPC when diagnostic is OFF.
@@ -1106,6 +1157,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                 if previous_handle is not None:
                     _dispose_table_handle(previous_handle)
         # Preserve main's opt-in diagnostic before the independent final check.
+        _require_preparation(pre_read_deadline, check_cancel)
         _observe_dom_rpc_delay(
             container_handle, previous_selector,
             stage='before_previous_limit_lookup', ordinal=ordinal,
@@ -1118,6 +1170,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                         if max_page_size >= 250
                         else container_handle.query_selector(previous_selector)):
                     raise RuntimeError(f'Table reset page limit {max_pages} reached')
+    except _PreparationExpired:
+        preparation_expired = True
     finally:
         if rewind_timings is not None:
             for step, (duration_ms, count) in rewind_timings.items():
@@ -1132,19 +1186,20 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         observer.close()
     _record_large_table_reset('total_pre_read', preparation_started, ordinal, max_page_size, 1)
     # Preparation must succeed inside its own allowance before pagination
-    # begins. An expired preparation earns no pagination allowance: the
-    # deadline is never renewed, so the table fails loudly as PARTIAL instead
-    # of borrowing time from a phase that never started.
+    # begins. An expired preparation earns no pagination allowance, and an
+    # exhausted absolute ceiling authorizes nothing further. In both cases the
+    # table fails loudly as an empty PARTIAL rather than spending unbudgeted
+    # browser calls to retain a page it never earned.
     _check_cancel(check_cancel)
-    preparation_expired = time.monotonic() >= pre_read_deadline
-    if preparation_expired:
+    preparation_expired = preparation_expired or time.monotonic() >= pre_read_deadline
+    if preparation_expired or time.monotonic() >= capture_ceiling:
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_initial_snapshot',
                            pages=0,
                            duration_ms=(_diagnostic_clock() - preparation_started) * 1000)
-    else:
-        capture_deadline = min(capture_ceiling,
-                               time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
+        return _empty_partial_table(ordinal)
+    capture_deadline = min(capture_ceiling,
+                           time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     first_read_started = _diagnostic_clock()
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
@@ -1158,19 +1213,21 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
                        duration_ms=first_read_ms, table_dom_ms=first_read_ms)
     result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
-    if preparation_expired:
-        # Page 1 was read but no pagination allowance was ever granted, so the
-        # table can never be certified COMPLETE.
+    if time.monotonic() >= capture_deadline:
+        # The pagination allowance covers the initial snapshot. A snapshot that
+        # finished after it cannot certify even a single-page table COMPLETE,
+        # so the deadline is applied before the result is accepted.
         result['complete'] = False
         result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='before_next_click', pages=1,
+                           duration_ms=first_read_ms)
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
     seen = set()
     cursor = None
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor_started = 0.0
-    if max_page_size >= 250 and not preparation_expired:
-        # No cursor is created when preparation never earned a pagination
-        # allowance: the extra browser RPC would buy nothing.
+    if max_page_size >= 250:
         _check_cancel(check_cancel)
         # Host clock at cursor creation: the renderer deadline is mapped from
         # this instant, never from a later dispatch time.
@@ -1181,9 +1238,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         resources.callback(_dispose_table_handle, cursor)
     while True:
         _check_cancel(check_cancel)
-        if preparation_expired:
-            # No pagination allowance was granted; the diagnostic was already
-            # recorded once at the phase boundary.
+        if not result['complete']:
+            # The initial snapshot already failed the pagination allowance;
+            # its diagnostic was recorded once when the result was rejected.
             break
         advance_renderer_ms = None
         embedded_snapshot = None
@@ -1207,7 +1264,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                      # ceiling. Passing the raw constant would restart a fresh
                      # 1,800 s at cursor creation and let a queued command
                      # outlive the host's own ceiling.
-                     'ceiling_ms': max(0.0, (capture_ceiling - cursor_started) * 1000),
+                     'ceiling_ms': _renderer_ceiling_ms(capture_ceiling, cursor_started),
                      'overlay_ms': TABLE_OVERLAY_TIMEOUT_MS,
                      'allow': result['pages'] < max_pages})
                 if timing is not None and type(advance) is dict:
@@ -1220,6 +1277,14 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             _check_cancel(check_cancel)
             status = advance['status']
             if status == 'done':
+                # A terminal pagination result must not certify COMPLETE after
+                # the host deadline has already expired.
+                if time.monotonic() >= capture_deadline:
+                    result['complete'] = False
+                    result['warning'] = 'Table capture elapsed budget exceeded'
+                    diagnostics.record('table.elapsed_budget', level='WARNING',
+                                       table_elapsed_stage='before_next_click',
+                                       pages=result['pages'])
                 break
             if status == 'refused':
                 result['complete'] = False
