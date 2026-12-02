@@ -801,7 +801,10 @@ cursor, bukan waktu dispatch) dan dijepit ke plafon keras, sehingga perintah
 yang tertunda di antrean tidak dapat memperpanjang capture. Pada saat batas
 terlampaui, event `table.elapsed_budget` mengirim enum
 `table_elapsed_stage=before_initial_snapshot`, `before_next_click`,
-`state_poll`, atau `before_dom_read` serta jumlah halaman yang sudah dicatat.
+`state_poll`, `before_dom_read`, atau `finalization` serta jumlah halaman yang
+sudah dicatat. `finalization` berarti pembacaan total sumber melewati jatah
+paginasi; baris yang sudah terverifikasi tetap disimpan tetapi tabel tidak
+pernah disertifikasi `COMPLETE`.
 `before_initial_snapshot` berarti fase persiapan (pemilihan ukuran halaman,
 pilot guard, navigasi halaman pertama, inspeksi Previous dan rewind) melewati
 jatahnya sendiri sehingga tidak ada jatah pagination yang diberikan. Tabel

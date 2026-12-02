@@ -213,3 +213,120 @@ def test_failed_snapshot_skips_cursor_initialization(page, monkeypatch, tmp_path
     stages = {r.get('table_existing_rpc_stage') for r in records(tmp_path / 'log')
               if r['event'] == 'table.existing_rpc_timing'}
     assert 'cursor_init' not in stages, 'cursor was created after the snapshot failed'
+
+
+def test_late_source_total_verification_cannot_certify_complete(
+        page, monkeypatch, tmp_path):
+    """A finalization read that overruns must not certify COMPLETE.
+
+    The guard before the paginator lookup is not enough: the text read itself
+    can cross the deadline and the table would still be returned COMPLETE.
+    """
+    table = fixture(page, total=100, selected=100)  # one page, would be COMPLETE
+    clock = frozen_clock(monkeypatch)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    prepared = []
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'total_pre_read':
+            prepared.append(True)
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    real_search = driver.re.search
+    fired = []
+
+    def slow_search(*args, **kwargs):
+        outcome = real_search(*args, **kwargs)
+        if prepared and not fired:
+            fired.append(True)
+            clock['now'] = 181.0  # the source-total text read overran
+        return outcome
+
+    monkeypatch.setattr(driver.re, 'search', slow_search)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert fired, 'the finalization read was never reached'
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'finalization'
+
+
+def test_late_first_click_prevents_the_overlay_wait(page, monkeypatch, tmp_path):
+    """The First click must not authorize an overlay wait after expiry."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    page.evaluate('() => { at = 1; draw(); }')  # First is actionable
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 181.0  # the click itself consumed the allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+
+    waits = []
+    real_wait = driver.wait_idle
+
+    def spy(target, timeout_ms=0):
+        waits.append(timeout_ms)
+        return real_wait(target, timeout_ms=timeout_ms)
+
+    monkeypatch.setattr(driver, 'wait_idle', spy)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert page.evaluate('moves') == 1, 'the First click itself was allowed'
+    assert waits == [], 'overlay wait dispatched after preparation expiry'
+    assert captured['complete'] is False and captured['pages'] == 0
+
+
+def test_late_cursor_creation_prevents_the_cursor_dispatch(page, monkeypatch, tmp_path):
+    """Cursor creation is a browser RPC and must not authorize a dispatch."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_rpc = driver._timed_existing_rpc
+
+    @contextmanager
+    def rpc(stage, *args, **kwargs):
+        with real_rpc(stage, *args, **kwargs) as timing:
+            yield timing
+        if stage == 'cursor_init':
+            clock['now'] = 181.0  # creation overran the pagination allowance
+
+    monkeypatch.setattr(driver, '_timed_existing_rpc', rpc)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    stages = {r.get('table_existing_rpc_stage') for r in records(tmp_path / 'log')
+              if r['event'] == 'table.existing_rpc_timing'}
+    assert 'cursor_init' in stages, 'the cursor was created'
+    assert 'cursor_turn' not in stages, 'cursor dispatched after creation overran'
+    assert page.evaluate('moves') == 0
