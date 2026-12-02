@@ -565,6 +565,20 @@ def _remaining_ms(deadline):
     return max(0.0, (deadline - time.monotonic()) * 1000)
 
 
+def _bounded_rpc(deadline, check_cancel, operation):
+    """Run one browser operation under the deadline contract.
+
+    A check before a synchronous RPC does not authorize the next operation
+    after that RPC returns, so both sides are checked. No late result may
+    authorize another capture operation, append page data, renew an expired
+    deadline or certify COMPLETE.
+    """
+    _require_deadline(deadline, check_cancel)
+    outcome = operation()
+    _require_deadline(deadline, check_cancel)
+    return outcome
+
+
 def _wait_budget_ms(deadline):
     """Overlay wait budget, never zero.
 
@@ -696,8 +710,11 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
     check()
     total = container.query_selector('.p-paginator-current')
     check()
-    if total and re.search(r'(?:dari|of)\s+0\s', total.inner_text(), re.I):
-        return False
+    if total:
+        total_text = total.inner_text()
+        check()
+        if re.search(r'(?:dari|of)\s+0\s', total_text, re.I):
+            return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
     check()
     if not trigger:
@@ -707,15 +724,20 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
     options = page.locator('.p-dropdown-items li:visible')
     options.first.wait_for(state='visible', timeout=5000)
     check()
-    numeric = [(int(text.strip()), i) for i, text in enumerate(options.all_inner_texts()) if text.strip().isdigit() and int(text.strip()) <= max_page_size]
+    option_texts = options.all_inner_texts()
+    check()
+    numeric = [(int(text.strip()), i) for i, text in enumerate(option_texts) if text.strip().isdigit() and int(text.strip()) <= max_page_size]
     if numeric:
         maximum, index = max(numeric)
         current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
         check()
-        if current and current.inner_text().strip() == str(maximum):
-            # Re-selecting the same option can trigger another server load.
-            page.keyboard.press('Escape')
-            return False
+        if current:
+            current_text = current.inner_text()
+            check()
+            if current_text.strip() == str(maximum):
+                # Re-selecting the same option can trigger another server load.
+                page.keyboard.press('Escape')
+                return False
         options.nth(index).evaluate('(e)=>e.click()')
         check()
         wait_idle(page, timeout_ms=(_wait_budget_ms(deadline) if deadline is not None
@@ -1452,7 +1474,13 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             if time.monotonic() >= capture_deadline:
                 expire('before_next_click')
                 break
-            _click_table_paginator(container_handle.query_selector(next_selector), container_handle, check_cancel)
+            # The lookup is a browser call in its own right: it must not
+            # authorize the click that follows it.
+            control = container_handle.query_selector(next_selector)
+            if time.monotonic() >= capture_deadline:
+                expire('before_next_click')
+                break
+            _click_table_paginator(control, container_handle, check_cancel)
         poll_started = _diagnostic_clock()
         # On the bundled 500-row path this click time includes the browser's
         # atomic snapshot when it fits in the same call, not just the click.
@@ -1617,7 +1645,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                                page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
             break
         _check_cancel(check_cancel)
-        if cursor is not None and time.monotonic() >= capture_deadline:
+        # Applies to both pagination implementations: a late snapshot on the
+        # legacy path must not append rows or earn another allowance either.
+        if time.monotonic() >= capture_deadline:
             # A timely browser snapshot may arrive or finish decoding late.
             # Keep only prior verified rows; never grant COMPLETE from it.
             result['complete'] = False

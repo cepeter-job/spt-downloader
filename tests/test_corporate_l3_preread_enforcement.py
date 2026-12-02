@@ -432,3 +432,125 @@ def test_legacy_state_lookup_after_deadline_prevents_the_next_click(
     events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
     assert len(events) == 1
     assert events[0]['table_elapsed_stage'] == 'before_next_click'
+
+
+def test_late_legacy_snapshot_cannot_renew_or_certify(page, monkeypatch, tmp_path):
+    """A late snapshot on the legacy path must not append rows or renew.
+
+    The post-snapshot check used to be cursor-only, so a legacy snapshot that
+    finished after the deadline was accepted, renewed the allowance and could
+    still be certified COMPLETE.
+    """
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_click = driver._click_table_paginator
+    real_evaluate = ElementHandle.evaluate
+    state = {'clicked': False}
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 179.0  # just inside the allowance
+        state['clicked'] = True
+        return outcome
+
+    def slow_snapshot(handle, expression, arg=None):
+        outcome = real_evaluate(handle, expression, arg)
+        if state['clicked'] and expression == driver.TABLE_VERIFIED_JS:
+            clock['now'] = 181.0  # the snapshot finished after the deadline
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+    monkeypatch.setattr(ElementHandle, 'evaluate', slow_snapshot)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert state['clicked'], 'the first Next click was allowed'
+    assert captured['complete'] is False, 'a late snapshot must not certify'
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 1, 'the late page was not appended'
+    assert captured['body_row_count'] == 100, 'no late rows were accepted'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_dom_read'
+
+
+def test_second_next_lookup_after_deadline_prevents_the_click(
+        page, monkeypatch, tmp_path):
+    """The Next lookup must not authorize the click that follows it."""
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_qs = ElementHandle.query_selector
+    lookups = []
+
+    def counting_qs(handle, selector):
+        outcome = real_qs(handle, selector)
+        if selector.startswith('.p-paginator-next'):
+            lookups.append(selector)
+            if len(lookups) >= 2:
+                clock['now'] = 181.0  # the second lookup overran
+        return outcome
+
+    monkeypatch.setattr(ElementHandle, 'query_selector', counting_qs)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert len(lookups) >= 2, 'the second Next lookup was reached'
+    assert page.evaluate('moves') == 0, 'Next must not be clicked after expiry'
+    assert captured['complete'] is False
+
+
+def test_late_page_size_label_read_prevents_the_option_click(
+        page, monkeypatch, tmp_path):
+    """The page-size option must not be clicked after the label read overruns."""
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    prepared = []
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'total_pre_read':
+            prepared.append(True)
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    real_inner = ElementHandle.inner_text
+    fired = []
+
+    def slow_label(handle):
+        outcome = real_inner(handle)
+        # The first digit-only inner_text is the selected page-size label;
+        # page-size selection runs before total_pre_read is recorded.
+        if not fired and outcome.strip().isdigit():
+            fired.append(True)
+            clock['now'] = 181.0  # the label read overran the allowance
+        return outcome
+
+    monkeypatch.setattr(ElementHandle, 'inner_text', slow_label)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert fired, 'the page-size label was read'
+    assert page.evaluate('sizeChanges') == [], 'no page-size option was clicked'
+    assert captured['complete'] is False and captured['pages'] == 0

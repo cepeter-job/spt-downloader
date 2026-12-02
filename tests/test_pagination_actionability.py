@@ -62,10 +62,20 @@ def test_hidden_or_aria_disabled_controls_are_never_programmatically_clicked(pag
 def test_no_advance_is_partial_not_a_success_after_dom_click(page, monkeypatch):
     table = fixture(page)
     page.evaluate('noAdvance=true')
-    ticks=count(0,31)
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
     # Preparation must succeed so the expiry belongs to the pagination phase.
     monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 200.0  # the dispatched click consumed the allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
     result=driver.capture_table(page, table, 1, max_pages=3)
     assert not result['complete'] and result['pages']==1
     assert page.evaluate('moves')==1
