@@ -554,3 +554,105 @@ def test_late_page_size_label_read_prevents_the_option_click(
     assert fired, 'the page-size label was read'
     assert page.evaluate('sizeChanges') == [], 'no page-size option was clicked'
     assert captured['complete'] is False and captured['pages'] == 0
+
+
+def test_expired_legacy_pagination_does_not_dispatch_a_poll(
+        page, monkeypatch, tmp_path):
+    """The poll RPC must not be dispatched after the deadline has passed."""
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_click = driver._click_table_paginator
+    real_evaluate = ElementHandle.evaluate
+    state = {'clicked': False, 'polls': 0}
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 181.0  # the click consumed the allowance
+        state['clicked'] = True
+        return outcome
+
+    def count_polls(handle, expression, arg=None):
+        if state['clicked'] and expression == driver.STATE_JS:
+            state['polls'] += 1
+        return real_evaluate(handle, expression, arg)
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+    monkeypatch.setattr(ElementHandle, 'evaluate', count_polls)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert state['clicked'], 'the Next click was allowed'
+    assert state['polls'] == 0, 'a state poll was dispatched after expiry'
+    assert captured['complete'] is False
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'state_poll'
+
+
+def test_expired_cursor_pagination_does_not_dispatch_a_poll(
+        page, monkeypatch, tmp_path):
+    """The cursor poll RPC must not be dispatched after the deadline."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_rpc = driver._timed_existing_rpc
+
+    @contextmanager
+    def rpc(stage, *args, **kwargs):
+        with real_rpc(stage, *args, **kwargs) as timing:
+            yield timing
+        if stage == 'cursor_turn':
+            clock['now'] = 181.0  # the advance consumed the allowance
+
+    monkeypatch.setattr(driver, '_timed_existing_rpc', rpc)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    stages = [r.get('table_existing_rpc_stage') for r in records(tmp_path / 'log')
+              if r['event'] == 'table.existing_rpc_timing']
+    assert 'cursor_turn' in stages, 'the cursor advance was dispatched'
+    assert 'cursor_poll' not in stages, 'a cursor poll was dispatched after expiry'
+    assert captured['complete'] is False
+
+
+def test_budget_limited_overlay_timeout_retains_partial(page, monkeypatch, tmp_path):
+    """A clamped overlay wait that times out is a PARTIAL, not a failure."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    def budget_timeout(target, timeout_ms=0):
+        clock['now'] = 181.0  # the clamped wait ran out with the allowance
+        raise PlaywrightTimeout('overlay wait exceeded the remaining allowance')
+
+    monkeypatch.setattr(driver, 'wait_idle', budget_timeout)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 1, 'the verified page was retained'
+    assert captured['body_row_count'] == 100
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_dom_read'

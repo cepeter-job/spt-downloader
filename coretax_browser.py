@@ -1256,7 +1256,13 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                     rewind_clicks += 1
                 _require_deadline(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_idle'):
-                    wait_idle(page, timeout_ms=_wait_budget_ms(pre_read_deadline))
+                    try:
+                        wait_idle(page, timeout_ms=_wait_budget_ms(pre_read_deadline))
+                    except PlaywrightTimeoutError:
+                        # A wait cut short by the allowance is an expiry.
+                        if time.monotonic() >= pre_read_deadline:
+                            raise _DeadlineExpired() from None
+                        raise
                 _require_deadline(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_verify'):
                     if container_handle.evaluate(STATE_JS) == state:
@@ -1496,20 +1502,32 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
 
             # A bundled snapshot is issued only after the original state
             # changed. Otherwise the legacy Python poll remains authoritative.
-            while embedded_snapshot is None and unchanged():
+            def poll_expired():
+                result['complete'] = False
+                expired = time.monotonic() >= capture_deadline
+                result['warning'] = ('Table capture elapsed budget exceeded'
+                                     if expired else 'Table pagination did not advance')
+                if expired:
+                    diagnostics.record('table.elapsed_budget', level='WARNING',
+                                       table_elapsed_stage='state_poll',
+                                       pages=result['pages'],
+                                       duration_ms=(_diagnostic_clock()-page_started)*1000,
+                                       table_click_ms=click_ms,
+                                       table_poll_ms=(_diagnostic_clock()-poll_started)*1000)
+
+            while embedded_snapshot is None:
                 _check_cancel(check_cancel)
+                # The deadline is checked before the poll RPC is dispatched,
+                # not only after it returns.
                 if time.monotonic() >= deadline:
-                    result['complete'] = False
-                    expired = time.monotonic() >= capture_deadline
-                    result['warning'] = ('Table capture elapsed budget exceeded'
-                                         if expired else 'Table pagination did not advance')
-                    if expired:
-                        diagnostics.record('table.elapsed_budget', level='WARNING',
-                                           table_elapsed_stage='state_poll',
-                                           pages=result['pages'],
-                                           duration_ms=(_diagnostic_clock()-page_started)*1000,
-                                           table_click_ms=click_ms,
-                                           table_poll_ms=(_diagnostic_clock()-poll_started)*1000)
+                    poll_expired()
+                    break
+                try:
+                    if not _bounded_rpc(deadline, check_cancel, unchanged):
+                        break
+                except _DeadlineExpired:
+                    # The poll RPC itself overran the polling deadline.
+                    poll_expired()
                     break
                 page.wait_for_timeout(120)
         except PlaywrightTimeoutError as error:
@@ -1534,6 +1552,13 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             except _DeadlineExpired:
                 expire('before_dom_read')
                 break
+            except PlaywrightTimeoutError:
+                # The wait was clamped to the remaining allowance, so a timeout
+                # here is a budget expiry, not a genuinely stuck overlay.
+                if time.monotonic() >= capture_deadline:
+                    expire('before_dom_read')
+                    break
+                raise
         idle_ms = (_diagnostic_clock() - idle_started) * 1000
         _check_cancel(check_cancel)
         # Polling already proved a changed page. Read the confirmed state and

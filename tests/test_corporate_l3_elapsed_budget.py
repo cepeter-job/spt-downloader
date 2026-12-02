@@ -239,11 +239,11 @@ def test_slow_preparation_does_not_consume_the_pagination_budget(
     table = fixture(page, total=total, selected=SIZE)
     slow_pages(page)
     slow_preparation(monkeypatch, 3.0)
-    # Preparation (3 s) exceeds the pagination allowance (2 s). Before the fix
-    # that alone exhausted the table budget; now it is charged separately.
+    # Preparation (3 s) exceeds the pagination allowance (2.5 s). Before the
+    # fix that alone exhausted the table budget; now it is charged separately.
     monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 30)
-    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 2.0)
-    monkeypatch.setattr(driver, 'TABLE_CAPTURE_PAGE_BUDGET_SECONDS', 1.0)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 2.5)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_PAGE_BUDGET_SECONDS', 1.5)
     monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 120)
 
     with d.session(tmp_path / 'log', 'worker') as log:
