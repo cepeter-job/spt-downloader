@@ -401,13 +401,14 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         output_gone = False
     if output_gone:
         # A wholly-removed output subtree (e.g. a deleted category/year folder)
-        # is normal housekeeping, but every *existing* ancestor between the
-        # Downloads root and the output must still be a real directory: a
-        # redirected/junction ancestor is a refusal.  Missing components are
-        # skipped (their descendants cannot be reparse points); existing ones
-        # are checked.  ValueError (redirected) -> refusal; OSError (e.g.
-        # permission) propagates to the caller.
+        # is normal housekeeping, but the configured Downloads root and every
+        # *existing* ancestor between it and the output must still be a real
+        # directory: a redirected or non-directory component is a refusal.
+        # Missing components are skipped (their descendants cannot be reparse
+        # points); existing ones are checked.  ValueError (redirected/non-dir)
+        # -> refusal; OSError (e.g. permission) propagates to the caller.
         try:
+            _checked_ancestors(root)
             for parent in (final, *final.parents):
                 if parent == root:
                     break

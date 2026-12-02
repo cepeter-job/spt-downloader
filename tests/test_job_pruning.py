@@ -1417,3 +1417,32 @@ def test_entirely_missing_output_subtree_is_housekeeping(tmp_path, monkeypatch):
             if row['event'] == 'jobs.prune_attempt']
     assert rows[0]['reason'] == 'no_eligible_candidates'
     assert orphan.is_dir()
+
+
+def test_eligible_refuses_redirected_downloads_root(tmp_path, monkeypatch):
+    """_eligible must validate the Downloads root itself, not only descendants."""
+    import time
+    from contextlib import ExitStack
+    from pathlib import Path
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_plain = prune._plain
+
+    def redirected_root(path, *args, **kwargs):
+        # Simulate a redirected or non-directory Downloads root: the root
+        # itself fails physical directory validation.
+        if path == downloads:
+            raise ValueError('synthetic redirected/non-directory Downloads root')
+        return real_plain(path, *args, **kwargs)
+
+    monkeypatch.setattr(prune, '_plain', redirected_root)
+
+    with ExitStack() as outputs:
+        outcome = prune._eligible(orphan, Path(downloads),
+                                  deadline=time.monotonic() + 60,
+                                  outputs=outputs, guard=prune.DirectoryGuard())
+    assert outcome == prune._REFUSED
