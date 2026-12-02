@@ -1055,3 +1055,161 @@ def test_vanished_approved_candidate_reports_verification_failed(tmp_path, monke
     rows = [row for row in records(tmp_path)
             if row['event'] == 'jobs.prune_attempt']
     assert rows[0]['reason'] == 'verification_failed'
+
+
+def test_invalid_file_claims_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """A malformed file claim is refused even when its output is also gone."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['files'] = {'resume.xlsx': [1, 'not-a-64-hex-digest']}
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_incorrect_run_hash_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """A run hash that does not match run.json is refused, not skipped."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['run_sha256'] = '0' * 64
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_incomplete_run_with_missing_output_is_a_failure(tmp_path, monkeypatch):
+    """An incomplete run.json is refused even when its output is gone."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    run = json.loads((damaged / 'run.json').read_text(encoding='utf-8'))
+    run['complete'] = False
+    (damaged / 'run.json').write_text(json.dumps(run), encoding='utf-8')
+    # Re-pin the seal to the modified run.json and tree so the ONLY remaining
+    # defect is the incomplete run; otherwise the stale tree digest masks it.
+    count, tree = prune._tree_digest(damaged, deadline=float('inf'))[:2]
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    claim['run_sha256'] = prune._hash_file(damaged / 'run.json')[1]
+    claim['tree_entries'] = count
+    claim['tree_sha256'] = tree
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_seal_replaced_during_absence_classification_is_a_failure(tmp_path, monkeypatch):
+    """A seal swapped while hashing the tree must not be declared absent."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    original_tree = prune._tree_digest
+    swapped = []
+
+    def swap_seal_while_hashing(job, *args, **kwargs):
+        if not swapped:
+            swapped.append(True)
+            seal = job / prune.SEAL
+            data = json.loads(seal.read_text(encoding='utf-8'))
+            data['tree_sha256'] = 'f' * 64
+            seal.write_text(json.dumps(data), encoding='utf-8')
+        return original_tree(job, *args, **kwargs)
+
+    monkeypatch.setattr(prune, '_tree_digest', swap_seal_while_hashing)
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert orphan.is_dir()
+
+
+def test_reader_exception_during_classification_is_contained(tmp_path, monkeypatch):
+    """A RecursionError from the metadata reader must not escape cleanup."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    old = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((old, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+
+    def exploding(*args, **kwargs):
+        raise RecursionError('synthetic reader recursion')
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', exploding)
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert old.is_dir() and newest.is_dir()

@@ -24,6 +24,12 @@ SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
+# Tri-state result of the single authoritative verification path.  Absence is a
+# classification *within* that path, never a parallel one, so it can never
+# diverge from the deletion contract.
+_ELIGIBLE = 'eligible'
+_ABSENT = 'absent'
+_REFUSED = 'refused'
 # Process-local housekeeping serialization only. The normal Windows GUI
 # holds a per-workspace InstanceLock; independent CLI/external filesystem
 # writers do not share this mutex and must be stopped before maintenance.
@@ -294,93 +300,90 @@ def _published_target(final, name):
     return target
 
 
-def _absent_outcome(job, downloads, *, deadline):
-    """``'absent'`` when the evidence is genuinely gone, else None.
+def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
+    """Single authoritative verification path.
 
-    Two ordinary cases, both normal housekeeping rather than an integrity
-    failure: a job old enough to predate sealing, and a job whose published
-    output directory is already gone. Reporting either as
-    ``verification_failed`` sends an operator looking for corruption that does
-    not exist.
+    Returns ``_ELIGIBLE`` when every seal, source-tree and published-output
+    check passes, ``_ABSENT`` for genuine housekeeping (a job that predates
+    sealing, or a published output that is already gone while the rest of the
+    evidence still verifies), and ``_REFUSED`` for present-but-unverifiable
+    evidence.
 
-    Absence is only ever *absence*. It is declared only after the seal has been
-    read through the same bounded, fingerprinted reader the deletion path uses,
-    and only when the seal's schema, job identity, source-tree digest and
-    output ancestry all check out. A malformed, oversized, redirected or
-    unreadable seal, a damaged source tree, or an output path that escapes
-    Downloads is *not* absence: it returns None and the caller refuses it
-    loudly. This never authorizes a deletion and never conceals a hash
+    Absence is decided here, inside the guarded path, from the same parsed and
+    fingerprinted seal the deletion path uses, and only after the *full* seal
+    contract (schema, job identity, run.json completeness, run hash, file
+    claims and name safety, tree digest, output ancestry) checks out.  A
+    malformed, oversized, redirected, replaced or unreadable seal, a damaged
+    source tree, an incomplete run, or an output path that escapes Downloads is
+    never absence: it returns ``_REFUSED`` and the caller refuses it loudly.
+    This path never authorizes a deletion on its own and never conceals a hash
     mismatch.
     """
-    seal = job / SEAL
     try:
-        data, _ = _read_json_fingerprinted(seal, deadline=deadline)
+        data, verified_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
     except FileNotFoundError:
-        # No seal at all: a job that predates sealing.
-        return 'absent'
+        # No seal at all: a job that predates sealing.  Normal housekeeping.
+        return _ABSENT
     except (OSError, ValueError, TimeoutError):
         # Unreadable, oversized, redirected or changed while opening.
-        return None
+        return _REFUSED
     if (not isinstance(data, dict)
             or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
                              'tree_sha256', 'output', 'files'}
             or data['schema'] != 1 or data['job_id'] != job.name
-            or type(data['tree_entries']) is not int
-            or not 0 <= data['tree_entries'] <= _LIMIT):
-        return None
+            or type(data['tree_entries']) is not int or not 0 <= data['tree_entries'] <= _LIMIT
+            or not isinstance(data['files'], dict) or not data['files']
+            or len(data['files']) > _LIMIT):
+        return _REFUSED
+    run, verified_run = _read_json_fingerprinted(
+        job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
+    if not isinstance(run, dict):
+        return _REFUSED
+    if run.get('complete') is not True or verified_run[-1] != data['run_sha256']:
+        return _REFUSED
+    if any(p.name.startswith('publication-recovery-') for p in job.iterdir()):
+        return _REFUSED
     output = data['output']
     if not isinstance(output, str) or not output:
-        return None
+        return _REFUSED
+    # Validate every declared file claim and name up front.  A malformed claim
+    # or an escaping name is a refusal, never an absence, even when the output
+    # is already gone.
+    for name, claim in data['files'].items():
+        if (not isinstance(claim, list) or len(claim) != 2
+                or type(claim[0]) is not int or not isinstance(claim[1], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', claim[1])):
+            return _REFUSED
+        _published_target(Path(output), name)
     try:
         final = Path(output).resolve(strict=False)
         root = Path(downloads).resolve(strict=False)
     except (OSError, ValueError):
-        return None
+        return _REFUSED
     if not final.is_relative_to(root) or final == root:
-        return None
+        return _REFUSED
     try:
         final.lstat()
     except FileNotFoundError:
-        pass
+        output_gone = True
     except OSError:
-        return None
+        return _REFUSED
     else:
         # The output is still there, so this is not an absence case at all.
-        return None
-    # The output is gone. Only call it housekeeping if the job tree still
-    # matches the seal: a damaged tree alongside a missing output is a real
-    # integrity failure, not an expected skip.
-    try:
-        count, digest = _tree_digest(job, deadline=deadline)[:2]
-    except (OSError, ValueError, TimeoutError):
-        return None
-    if (count, digest) != (data['tree_entries'], data['tree_sha256']):
-        return None
-    return 'absent'
-
-
-def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
-    data, verified_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
-    if (not isinstance(data, dict) or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries', 'tree_sha256',
-                     'output', 'files'}
-            or data['schema'] != 1 or data['job_id'] != job.name
-            or type(data['tree_entries']) is not int or not 0 <= data['tree_entries'] <= _LIMIT
-            or not isinstance(data['files'], dict) or not data['files']
-            or len(data['files']) > _LIMIT):
-        return False
-    run, verified_run = _read_json_fingerprinted(
-        job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
-    if not isinstance(run, dict):
-        return False
-    if run.get('complete') is not True or verified_run[-1] != data['run_sha256']:
-        return False
-    if any(p.name.startswith('publication-recovery-') for p in job.iterdir()):
-        return False
+        output_gone = False
     tree = _tree_digest(job, deadline=deadline, include_bytes=preview_bytes is not None,
                         inventory=source_inventory)
     count, digest = tree[:2]
     if (count, digest) != (data['tree_entries'], data['tree_sha256']):
-        return False
+        return _REFUSED
+    if output_gone:
+        # The output is gone but the rest of the evidence verifies.  Revalidate
+        # the seal and run fingerprints *after* hashing the source tree: a seal
+        # or run.json replaced during inspection is a refusal, never an absence.
+        if (not _matches_fingerprint(job / SEAL, verified_seal, deadline=deadline)
+                or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
+            return _REFUSED
+        return _ABSENT
     final = _inside_downloads(data['output'], downloads)
     # These exact output names were checked against the worker's validated
     # publication declarations when the private seal was created.  Keep the
@@ -388,12 +391,8 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     # the frozen GUI would incorrectly make maintenance depend on its venv.
     from .paths import downloads_folder
     if downloads.absolute() != downloads_folder().absolute():
-        return False
+        return _REFUSED
     for name, claim in data['files'].items():
-        if (not isinstance(claim, list) or len(claim) != 2
-                or type(claim[0]) is not int or not isinstance(claim[1], str)
-                or not re.fullmatch(r'[0-9a-f]{64}', claim[1])):
-            return False
         target = _published_target(final, name)
         # Pin the full ancestry, then retain this file's native read handle.
         # locked_file denies WRITE and DELETE sharing on Windows.  Acquiring
@@ -402,23 +401,23 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         guard.include(_checked_ancestors(target.parent))
         stream = outputs.enter_context(locked_file(target))
         if _hash_held_output(stream, deadline=deadline) != claim:
-            return False
+            return _REFUSED
     # Match the original parsed and authenticated metadata, NOT the current
     # bytes after the potentially long published-output hash. Never authorize
     # deletion of a replacement seal, even if its JSON shape is valid.
     if (not _matches_fingerprint(job / SEAL, verified_seal, deadline=deadline)
             or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
-        return False
+        return _REFUSED
     if source_inventory is not None:
         if source_inventory.get('run.json') != verified_run:
-            return False
+            return _REFUSED
         # Seal is deliberately absent from the publication tree digest.
         # Its inventory entry must come from the *parsed* original handle.
         source_inventory[SEAL] = verified_seal
     if preview_bytes is not None:
         # Only verified bytes contribute to the read-only estimate.
         preview_bytes.append(tree[2] + verified_seal[3])
-    return True
+    return _ELIGIBLE
 
 
 def _candidates(root, keep, exclude):
@@ -467,20 +466,18 @@ def preview_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *, exclude=N
             try:
                 deadline = min(time.monotonic() + 60, global_deadline)
                 measurements = []
-                # Same classification as execution: a genuinely absent output
-                # is an expected skip, never a partial scan.
-                if _absent_outcome(job, Path(downloads), deadline=deadline) == 'absent':
-                    continue
-                # Pin before reading the seal, run.json or source tree.
+                # Pin before reading the seal, run.json or source tree.  The
+                # same authoritative path classifies a genuinely absent output
+                # as an expected skip, never a partial scan.
                 with DirectoryGuard() as source_guard:
                     source_guard.include(_checked_ancestors(job))
                     with DirectoryGuard() as output_guard, ExitStack() as handles:
-                        if not _eligible(job, Path(downloads), deadline=deadline,
-                                         outputs=handles, guard=output_guard,
-                                         preview_bytes=measurements):
-                            continue
-                eligible.append(job.name)
-                bytes_total += measurements[0]
+                        outcome = _eligible(job, Path(downloads), deadline=deadline,
+                                            outputs=handles, guard=output_guard,
+                                            preview_bytes=measurements)
+                if outcome == _ELIGIBLE:
+                    eligible.append(job.name)
+                    bytes_total += measurements[0]
             except (OSError, ValueError, TypeError, KeyError, RecursionError,
                     TimeoutError, UnicodeError):
                 # Keep the safe verified subset, but never confirm a partial
@@ -538,12 +535,7 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                     incomplete = True
                     interrupted = True
                     break
-                # Nothing left to verify is normal housekeeping, not a failure.
-                # The classifier validates the seal before declaring absence.
-                if _absent_outcome(job, Path(downloads),
-                                   deadline=min(time.monotonic() + 60,
-                                                global_deadline)) == 'absent':
-                    continue
+                verified = {}
                 try:
                     deadline = min(time.monotonic() + 60, global_deadline)
                     # The source ancestry is pinned *before* reading any seal.
@@ -553,10 +545,15 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                         expected = _checked_ancestors(job)
                         source_guard.include(expected)
                         with DirectoryGuard() as output_guard, ExitStack() as outputs:
-                            verified = {}
-                            if not _eligible(job, Path(downloads), deadline=deadline,
-                                             outputs=outputs, guard=output_guard,
-                                             source_inventory=verified):
+                            outcome = _eligible(job, Path(downloads), deadline=deadline,
+                                                outputs=outputs, guard=output_guard,
+                                                source_inventory=verified)
+                            if outcome == _ABSENT:
+                                # Nothing left to verify is normal housekeeping,
+                                # not a failure.  Absence was classified inside
+                                # the guarded path on the same parsed seal.
+                                continue
+                            if outcome != _ELIGIBLE:
                                 # The evidence is present but does not verify: a
                                 # changed tree, a changed workbook, a replaced
                                 # seal, a moved fingerprint. That is a genuine
