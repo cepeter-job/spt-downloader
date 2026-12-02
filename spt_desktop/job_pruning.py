@@ -313,12 +313,13 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     fingerprinted seal the deletion path uses, and only after the *full* seal
     contract (schema, job identity, run.json completeness, run hash, file
     claims and name safety, tree digest, output ancestry) checks out.  A
-    malformed, oversized, redirected, replaced or vanished seal, a damaged
-    source tree, an incomplete run, or an output path that escapes Downloads is
-    never absence: it returns ``_REFUSED`` and the caller refuses it loudly.
-    Operational errors (OSError, TimeoutError) propagate to the caller, which
-    marks the run interrupted / the preview incomplete.  This path never
-    authorizes a deletion on its own and never conceals a hash mismatch.
+    malformed, oversized, redirected or replaced seal, a damaged source tree,
+    an incomplete run, a traversal/escaping output path, or a redirected
+    output ancestor is never absence: it returns ``_REFUSED`` and the caller
+    refuses it loudly.  Operational errors (OSError, TimeoutError, or a seal
+    that vanishes mid-inspection) propagate to the caller, which marks the run
+    interrupted / the preview incomplete.  This path never authorizes a
+    deletion on its own and never conceals a hash mismatch.
     """
     try:
         # Initial guarded inspection: only a seal that is missing *here* is a
@@ -333,11 +334,12 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     try:
         data, verified_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
     except FileNotFoundError:
-        # The seal vanished after its initial inspection: a refusal, not an
-        # absence.  The directory guard pins ancestry, not child existence.
-        return _REFUSED
+        # The seal vanished after its initial inspection: an operational
+        # failure, not a definitive refusal.  Propagate so the caller marks the
+        # run interrupted / the preview incomplete (fail-closed).
+        raise
     except ValueError:
-        # Oversized, malformed, or changed while opening.
+        # Oversized, malformed, or changed while opening: definitive refusal.
         return _REFUSED
     # OSError / TimeoutError propagate to the caller's handler.
     if (not isinstance(data, dict)
@@ -358,6 +360,11 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         return _REFUSED
     output = data['output']
     if not isinstance(output, str) or not output:
+        return _REFUSED
+    # Reject parent-traversal components outright.  ``absolute()`` does not
+    # normalise ``..`` and the containment check below is purely lexical, so a
+    # path like ``Downloads/../missing`` would otherwise slip through.
+    if any(part == '..' for part in Path(output).parts):
         return _REFUSED
     # Validate every declared file claim and name up front.  A malformed claim
     # or an escaping name is a refusal, never an absence, even when the output
@@ -387,16 +394,28 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         final.lstat()
     except FileNotFoundError:
         output_gone = True
-    except OSError:
-        return _REFUSED
+    # Other OSError (e.g. PermissionError) propagates as an operational failure
+    # so the caller marks the run interrupted / the preview incomplete.
     else:
         # The output is still there, so this is not an absence case at all.
         output_gone = False
     if output_gone:
-        # Reject a redirected/junction ancestor even for a missing output.
+        # A wholly-removed output subtree (e.g. a deleted category/year folder)
+        # is normal housekeeping, but every *existing* ancestor between the
+        # Downloads root and the output must still be a real directory: a
+        # redirected/junction ancestor is a refusal.  Missing components are
+        # skipped (their descendants cannot be reparse points); existing ones
+        # are checked.  ValueError (redirected) -> refusal; OSError (e.g.
+        # permission) propagates to the caller.
         try:
-            _checked_ancestors(final.parent)
-        except (OSError, ValueError):
+            for parent in (final, *final.parents):
+                if parent == root:
+                    break
+                try:
+                    _plain(parent, directory=True)
+                except FileNotFoundError:
+                    continue
+        except ValueError:
             return _REFUSED
     tree = _tree_digest(job, deadline=deadline, include_bytes=preview_bytes is not None,
                         inventory=source_inventory)

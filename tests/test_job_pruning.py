@@ -1341,3 +1341,79 @@ def test_missing_output_beneath_redirected_ancestry_is_refused(tmp_path, monkeyp
             if row['event'] == 'jobs.prune_attempt']
     assert rows[0]['reason'] == 'verification_failed'
     assert orphan.is_dir()
+
+
+def test_parent_traversal_output_with_existing_parent_is_refused(tmp_path, monkeypatch):
+    """A '..' output whose parent exists is refused, not treated as absent."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    damaged = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((damaged, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
+    # The '..' parent (tmp_path) exists, so only an explicit traversal check
+    # refuses this; the lexical containment check alone would not.
+    claim['output'] = str(downloads / '..' / 'missing')
+    (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert damaged.is_dir()
+
+
+def test_disappearing_seal_blocks_preview(tmp_path, monkeypatch):
+    """A seal that vanishes during preview must not yield a complete scan."""
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    good = _job(root, 1, complete=True, sealed=True, final=published)
+    orphan = _job(root, 2, complete=True, sealed=True, final=published)
+    _job(root, 3, complete=False)
+    for index, folder in enumerate((good, orphan), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    real = prune._read_json_fingerprinted
+
+    def vanish(path, *args, **kwargs):
+        if path.name == prune.SEAL and path.parent == orphan:
+            raise FileNotFoundError('synthetic vanished seal')
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', vanish)
+
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] is False, 'vanished evidence is not a full scan'
+    assert preview['candidate_ids'] == (good.name,)
+
+
+def test_entirely_missing_output_subtree_is_housekeeping(tmp_path, monkeypatch):
+    """A wholly-removed output subtree is housekeeping, not a failure."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    # The whole category subtree is gone, not just the final output folder.
+    claim['output'] = str(downloads / 'missing-category' / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': False}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'no_eligible_candidates'
+    assert orphan.is_dir()
