@@ -64,6 +64,8 @@ def test_no_advance_is_partial_not_a_success_after_dom_click(page, monkeypatch):
     page.evaluate('noAdvance=true')
     ticks=count(0,31)
     monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    # Preparation must succeed so the expiry belongs to the pagination phase.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
     result=driver.capture_table(page, table, 1, max_pages=3)
     assert not result['complete'] and result['pages']==1
     assert page.evaluate('moves')==1

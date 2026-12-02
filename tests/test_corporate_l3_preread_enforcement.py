@@ -1,0 +1,215 @@
+"""Preparation and pagination deadline enforcement at browser RPC boundaries.
+
+Synthetic Edge UI only; no live accounts, endpoints or captured values.
+
+The 2 Dec 2026 live run truncated L3-B at 500 of 4,654 rows because readiness
+was charged against the pagination budget. Separating the allowances is not
+enough on its own: a deadline must stop the next browser operation, not merely
+classify the result after that operation has already run.
+"""
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+import coretax_browser as driver
+from spt_desktop import diagnostics as d
+from support_isolated_browser import browser as browser, context as context
+from test_corporate_dom_page_size import fixture
+from test_diagnostics import records
+
+
+PAGES = 12
+SIZE = 500
+
+
+def slow_pages(page, pages=PAGES):
+    page.evaluate('''ms => {
+        const next=document.querySelector('.p-paginator-next');
+        const draw=window.draw;
+        next.onclick=()=>{
+            moves++;
+            const overlay=document.createElement('div');
+            overlay.className='p-datatable-loading-overlay';
+            overlay.style.cssText='position:absolute;inset:0;width:40px;height:40px';
+            document.querySelector('.p-datatable').append(overlay);
+            setTimeout(()=>{at++;draw();overlay.remove();}, ms);
+        };
+    }''', 400)
+
+
+@pytest.fixture
+def page(context):
+    owned = context.new_page()
+    owned.route('**/*', lambda route: route.abort())
+    owned.set_default_timeout(5000)
+    return owned
+
+
+class ClockProxy:
+    """Forward to a real locator while charging wall time to chosen calls."""
+
+    def __init__(self, target, clock, delay, *, on_evaluate=False, on_handle=False):
+        self._target = target
+        self._clock = clock
+        self._delay = delay
+        self._on_evaluate = on_evaluate
+        self._on_handle = on_handle
+
+    def __getattr__(self, name):
+        return getattr(self._target, name)
+
+    def element_handle(self):
+        handle = self._target.element_handle()
+        if self._on_handle:
+            self._clock['now'] += self._delay
+        return handle
+
+    def evaluate(self, expression, arg=None):
+        outcome = (self._target.evaluate(expression) if arg is None
+                   else self._target.evaluate(expression, arg))
+        if self._on_evaluate:
+            self._clock['now'] += self._delay
+        return outcome
+
+
+def frozen_clock(monkeypatch, *, thread_time=False):
+    clock = {'now': 0.0}
+    fields = {'monotonic': lambda: clock['now']}
+    if thread_time:
+        fields['thread_time'] = lambda: 0.0
+    monkeypatch.setattr(driver, 'time', SimpleNamespace(**fields))
+    return clock
+
+
+def test_expired_owner_acquisition_stops_preparation(page, monkeypatch, tmp_path):
+    """Owner acquisition is browser work and must respect the allowance."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    clock = frozen_clock(monkeypatch)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+    # element_handle() alone returns after the allowance is gone.
+    late = ClockProxy(table, clock, 181.0, on_handle=True)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, late, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False and captured['pages'] == 0
+    steps = {r.get('table_reset_step') for r in records(tmp_path / 'log')
+             if r['event'] == 'table.reset_timing'}
+    assert 'size_action' not in steps, 'page-size selection ran after expiry'
+    assert 'pilot_guard' not in steps
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+
+
+def test_expired_first_lookup_prevents_the_click(page, monkeypatch, tmp_path):
+    """The allowance is rechecked between the First lookup and its click."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    # Start on page 2 so the First control is actionable; at page 1 it is
+    # disabled and the click guard would never be exercised.
+    page.evaluate('() => { at = 1; draw(); }')
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'first_lookup':
+            clock['now'] = 181.0  # the lookup consumed the whole allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert page.evaluate('moves') == 0, 'First must not be clicked after expiry'
+    assert captured['complete'] is False and captured['pages'] == 0
+
+
+def test_expired_previous_lookup_prevents_the_click(page, monkeypatch, tmp_path):
+    """The allowance is rechecked between the Previous lookup and its click."""
+    from test_pagination_actionability import fixture as action_fixture
+
+    table = action_fixture(page, 1)
+    clock = frozen_clock(monkeypatch)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    # The Previous lookup is timed through _timed_rewind_operation, which runs
+    # even when per-stage aggregation is off for small page sizes.
+    real_rewind = driver._timed_rewind_operation
+
+    @contextmanager
+    def rewind(timings, stage):
+        with real_rewind(timings, stage):
+            yield
+        if stage == 'previous_lookup':
+            clock['now'] = 181.0  # the lookup consumed the whole allowance
+
+    monkeypatch.setattr(driver, '_timed_rewind_operation', rewind)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000)
+        assert log.flush()
+
+    # This fixture has no First control, so any click here would be Previous.
+    assert page.evaluate('moves') == 0, 'Previous must not be clicked after expiry'
+    assert captured['complete'] is False and captured['pages'] == 0
+
+
+def test_expired_initial_snapshot_cannot_certify_a_single_page_table(
+        page, monkeypatch, tmp_path):
+    """A single-page table must not be COMPLETE when its snapshot overran.
+
+    Without a post-snapshot deadline check the loop exits on 'no Next control'
+    before any budget test, so a late snapshot was certified COMPLETE. The
+    allowance here is positive; only the snapshot itself is late.
+    """
+    table = fixture(page, total=100, selected=100)  # one page, no Next control
+    clock = frozen_clock(monkeypatch)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+    # The snapshot alone costs 300 s, well past the 180 s pagination allowance.
+    late = ClockProxy(table, clock, 300.0, on_evaluate=True)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, late, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_next_click'
+
+
+def test_failed_snapshot_skips_cursor_initialization(page, monkeypatch, tmp_path):
+    """A snapshot that failed its deadline must not create a cursor."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+    late = ClockProxy(table, clock, 300.0, on_evaluate=True)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, late, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    stages = {r.get('table_existing_rpc_stage') for r in records(tmp_path / 'log')
+              if r['event'] == 'table.existing_rpc_timing'}
+    assert 'cursor_init' not in stages, 'cursor was created after the snapshot failed'

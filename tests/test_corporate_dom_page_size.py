@@ -678,10 +678,13 @@ def test_large_dom_reset_stop_preserves_original_cancel_and_emits_bounded_elapse
               if row['event'] == 'table.reset_timing']
     steps = {row['table_reset_step']: row for row in timing}
     assert steps['previous_rewind']['count'] == 1
-    assert steps['previous_stop_check']['count'] == 2
+    # Stop is now honoured immediately after the Previous click, before the
+    # overlay wait and the state verification, so only one iteration runs.
+    assert steps['previous_stop_check']['count'] == 1
     assert steps['previous_lookup']['count'] == 1
     assert steps['previous_click']['count'] == 1
-    assert steps['previous_verify']['count'] == 1
+    assert 'previous_idle' not in steps
+    assert 'previous_verify' not in steps
     assert 'previous_limit_lookup' not in steps
     assert all(row['duration_ms'] >= 0 for row in timing)
 

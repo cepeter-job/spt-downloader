@@ -804,8 +804,10 @@ terlampaui, event `table.elapsed_budget` mengirim enum
 `state_poll`, atau `before_dom_read` serta jumlah halaman yang sudah dicatat.
 `before_initial_snapshot` berarti fase persiapan (pemilihan ukuran halaman,
 pilot guard, navigasi halaman pertama, inspeksi Previous dan rewind) melewati
-jatahnya sendiri sehingga tidak ada jatah pagination yang diberikan; halaman 1
-tetap terbaca tetapi tabel tidak pernah disertifikasi `COMPLETE`.
+jatahnya sendiri sehingga tidak ada jatah pagination yang diberikan. Tabel
+dikembalikan sebagai PARTIAL kosong: tidak ada snapshot awal, cursor, maupun
+pembacaan total sumber yang dikirim setelah jatah habis, sehingga tidak ada
+halaman yang dipertahankan dan tidak ada baris yang dikarang.
 Kategori ini tidak menambah
 klik, tidak memulihkan data yang hilang, dan belum membuktikan penyebab
 waktu lambat. Pembacaan teks sel tabel menggunakan traversal text node

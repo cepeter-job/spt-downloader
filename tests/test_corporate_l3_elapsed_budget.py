@@ -480,31 +480,3 @@ def test_no_capture_rpc_is_dispatched_after_the_absolute_ceiling(page, monkeypat
     assert not [r for r in rows if r['event'] == 'table.page_timing'
                 and r.get('table_page_stage') == 'initial'], (
         'no initial snapshot may be dispatched past the absolute ceiling')
-
-
-def test_expired_initial_snapshot_cannot_certify_a_single_page_table(
-        page, monkeypatch, tmp_path):
-    """A single-page table must not be COMPLETE when its snapshot overran.
-
-    Without a post-snapshot deadline check the loop exits on 'no Next control'
-    before any budget test, so a late snapshot was certified COMPLETE.
-    """
-    from types import SimpleNamespace
-
-    table = fixture(page, total=100, selected=100)  # one page, no Next control
-    clock = {'now': 0.0}
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: clock['now']))
-    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
-    # Zero pagination allowance: the snapshot can never fit inside it.
-    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 0)
-    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
-
-    with d.session(tmp_path / 'log', 'worker') as log:
-        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
-        assert log.flush()
-
-    assert captured['complete'] is False
-    assert captured['warning'] == 'Table capture elapsed budget exceeded'
-    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
-    assert len(events) == 1
-    assert events[0]['table_elapsed_stage'] == 'before_next_click'

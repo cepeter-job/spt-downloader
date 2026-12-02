@@ -172,7 +172,9 @@ def test_capture_expired_cursor_budget_retains_first_page_without_click(context,
     assert not result['complete']
     assert result['warning'] == 'Table capture elapsed budget exceeded'
     assert result['pages'] == 1 and result['body_row_count'] == 250
-    assert result['source_total'] == 601 and page.evaluate('moves') == 0
+    # The source-total read is a finalization RPC and is skipped once the
+    # pagination deadline has expired.
+    assert 'source_total' not in result and page.evaluate('moves') == 0
     page.close()
 
 

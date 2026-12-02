@@ -567,6 +567,24 @@ def _renderer_ceiling_ms(capture_ceiling, cursor_started):
     return max(0.0, (capture_ceiling - cursor_started) * 1000)
 
 
+def _preparation_overran(pre_read_deadline, check_cancel):
+    """Stop first, then report whether the preparation allowance is gone.
+
+    Used where no enclosing block can catch _PreparationExpired, so the caller
+    returns an empty PARTIAL instead of raising.
+    """
+    _check_cancel(check_cancel)
+    return time.monotonic() >= pre_read_deadline
+
+
+def _record_preparation_overrun(preparation_started):
+    """One fixed-category record for an exhausted preparation allowance."""
+    diagnostics.record('table.elapsed_budget', level='WARNING',
+                       table_elapsed_stage='before_initial_snapshot',
+                       pages=0,
+                       duration_ms=(_diagnostic_clock() - preparation_started) * 1000)
+
+
 def _empty_partial_table(ordinal):
     """A table that was never read: fail-closed, with no invented rows.
 
@@ -1003,13 +1021,22 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     passive_rpc_slots = [0]
     host_cpu_slots = {}
     preparation_started = _diagnostic_clock()
+    # Owner acquisition and page-size selection are browser work too: an
+    # already-exhausted allowance must stop them rather than let them run and
+    # be judged afterwards. Disposal of what was acquired stays permitted.
     handle = table.element_handle()
     resources.callback(_dispose_table_handle, handle)
+    if _preparation_overran(pre_read_deadline, check_cancel):
+        _record_preparation_overrun(preparation_started)
+        return _empty_partial_table(ordinal)
     # Diagnostics ON and OFF use the same inspected, read-only owner path.
     # Both handles are registered exactly once with the owned ExitStack.
     container_handle = handle.evaluate_handle(
         "e=>e.closest('p-table')||e.closest('.p-datatable')||e.parentElement")
     resources.callback(_dispose_table_handle, container_handle)
+    if _preparation_overran(pre_read_deadline, check_cancel):
+        _record_preparation_overrun(preparation_started)
+        return _empty_partial_table(ordinal)
     observer = _InitialLoadingDiagnostics(page, ordinal) if diagnostics.active() else None
     if observer is not None:
         resources.callback(observer.close)
@@ -1076,6 +1103,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         if first:
             if observer is not None:
                 observer.stage = 'first_click'
+            # The lookup itself can take a minute on a slow grid, so the
+            # allowance is rechecked before the click it would authorize.
+            _require_preparation(pre_read_deadline, check_cancel)
             click_started = _diagnostic_clock()
             try:
                 _click_table_paginator(first, container_handle, check_cancel)
@@ -1143,13 +1173,19 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                             previous = container_handle.query_selector(previous_selector)
                 if not previous:
                     break
+                # The Previous lookup is the expensive step (live: 64 s), so
+                # every action it would authorize is rechecked first.
+                _require_preparation(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_state'):
                     state = container_handle.evaluate(STATE_JS)
+                _require_preparation(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_click'):
                     _click_table_paginator(previous, container_handle, check_cancel)
                     rewind_clicks += 1
+                _require_preparation(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_idle'):
                     wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
+                _require_preparation(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_verify'):
                     if container_handle.evaluate(STATE_JS) == state:
                         raise RuntimeError('Table pagination did not return to the first page')
@@ -1193,10 +1229,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     _check_cancel(check_cancel)
     preparation_expired = preparation_expired or time.monotonic() >= pre_read_deadline
     if preparation_expired or time.monotonic() >= capture_ceiling:
-        diagnostics.record('table.elapsed_budget', level='WARNING',
-                           table_elapsed_stage='before_initial_snapshot',
-                           pages=0,
-                           duration_ms=(_diagnostic_clock() - preparation_started) * 1000)
+        _record_preparation_overrun(preparation_started)
         return _empty_partial_table(ordinal)
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
@@ -1227,7 +1260,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     cursor = None
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor_started = 0.0
-    if max_page_size >= 250:
+    if max_page_size >= 250 and result['complete']:
+        # No cursor is created when the initial snapshot already failed its
+        # deadline: the extra browser RPC would buy nothing.
         _check_cancel(check_cancel)
         # Host clock at cursor creation: the renderer deadline is mapped from
         # this instant, never from a later dispatch time.
@@ -1549,7 +1584,11 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         if not result['complete']:
             break
     # Cocokkan baris isi dengan jumlah yang dinyatakan aplikasi bila tersedia.
-    total_element = container_handle.query_selector('.p-paginator-current')
+    # The source-total check is a finalization RPC. Once the pagination
+    # deadline has expired the table is already PARTIAL, so it is skipped
+    # rather than spending more browser time to confirm what is known.
+    total_element = (container_handle.query_selector('.p-paginator-current')
+                     if time.monotonic() < capture_deadline else None)
     if total_element:
         match = re.search(r'(?:dari|of)\s+([0-9.,]+)', total_element.inner_text(), re.I)
         if match:
