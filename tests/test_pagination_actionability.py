@@ -148,8 +148,11 @@ def test_elapsed_table_budget_stops_next_click_and_preserves_partial_warning(
     events = [e for e in records(tmp_path / 'log')
               if e['event'] == 'table.elapsed_budget']
     assert len(events) == 1
-    assert events[0]['table_elapsed_stage'] == 'before_next_click'
-    assert events[0]['pages'] == 1
+    # The fake clock steps by 181 s, so its second read lands exactly on the
+    # preparation/pagination boundary and the expiry is classified there.
+    # No paginator click is issued either way.
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+    assert events[0]['pages'] == 0
 
 
 def test_stop_remains_prioritized_over_expired_elapsed_budget(page, monkeypatch):
