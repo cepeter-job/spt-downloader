@@ -101,10 +101,18 @@ class MainView(ttk.Frame):
         self._build_status()
         self.action_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.action_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(12), self.px(8)))
-        self.start_button = ttk.Button(self.action_bar, text=copy_text('action.start'), command=on_start, underline=0, style='SPT.Primary.TButton')
-        self.stop_button = ttk.Button(self.action_bar, text=copy_text('action.stop'), command=on_stop, state='disabled', style='SPT.TButton')
-        self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result, state='disabled', style='SPT.TButton')
-        self.tools_button = ttk.Button(self.action_bar, text=copy_text('tools.title'), command=on_tools, style='SPT.TButton')
+        # Keep the native button height and use the actual labels for width.
+        style = ttk.Style(self)
+        style.configure('Action.SPT.TButton', padding=self.px(8))
+        style.configure('Action.SPT.Primary.TButton', padding=self.px(8))
+        self.start_button = ttk.Button(self.action_bar, text=copy_text('action.start'), command=on_start,
+                                       underline=0, width=0, style='Action.SPT.Primary.TButton')
+        self.stop_button = ttk.Button(self.action_bar, text=copy_text('action.stop'), command=on_stop,
+                                      state='disabled', width=0, style='Action.SPT.TButton')
+        self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result,
+                                      state='disabled', width=0, style='Action.SPT.TButton')
+        self.tools_button = ttk.Button(self.action_bar, text=copy_text('tools.title'), command=on_tools,
+                                       width=0, style='Action.SPT.TButton')
         self._actions = (self.start_button, self.stop_button, self.open_button, self.tools_button)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.footer.grid(row=4, column=0, sticky='ew')
@@ -330,10 +338,12 @@ class MainView(ttk.Frame):
         if first >= above and last <= below:
             return
         height = max(0, last - first)
-        margin = min(self.px(6), max(0, (self.canvas.winfo_height() - height) // 2))
-        if last > below:
+        viewport_height = below - above
+        margin = min(self.px(6), max(0, (viewport_height - height) // 2))
+        if height <= viewport_height and last > below:
             shift = last - below + margin
         else:
+            # If the whole section cannot fit, keep its leading label visible.
             shift = first - above - margin
         extent = max(1, self.workspace.winfo_height())
         limit = max(0, extent - self.canvas.winfo_height())
@@ -421,11 +431,14 @@ class MainView(ttk.Frame):
         self._wrap(self.subtitle, outer)
         self._wrap(self.results_label, outer)
         self._wrap(self.bugreport_label, outer)
-        action_width = sum(button.winfo_reqwidth() + self.px(8) for button in self._actions)
+        action_gap = self.px(6)
+        last_action = len(self._actions) - 1
+        action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
         for ordinal, button in enumerate(self._actions):
             wrap = action_width > outer and ordinal >= 2
             button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
-                        padx=(0, self.px(8)), pady=(self.px(4) if wrap else 0, 0))
+                        padx=(0, action_gap if ordinal < last_action else 0),
+                        pady=(self.px(4) if wrap else 0, 0))
         self._update_scrollregion()
         if self._pending_reveal is not None and self._reveal_after is None:
             # Tk may still be arranging the newly re-gridded compact summary

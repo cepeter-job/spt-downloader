@@ -338,6 +338,7 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     expected = getattr(app, focus_name)
     assert focus is expected, 'Focus must remain on an actionable visible control after result scroll'
     assert expected.winfo_ismapped() and expected.instate(['!disabled'])
+    assert app.start_button.winfo_y() == app.open_button.winfo_y() == app.view.tools_button.winfo_y()
     assert app.view.result_title_label.winfo_ismapped()
     top = app.view.canvas.winfo_rooty()
     bottom = top + app.view.canvas.winfo_height()

@@ -1121,6 +1121,7 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
 
     root, app, ctl, dialog, path, writes, errors = settings
     token, digest = 'a' * 32, 'b' * 64
+    notices = []
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
                'protected': 1, 'estimated_bytes': 2048,
                'scan_complete': True,
@@ -1141,9 +1142,15 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
                         lambda *a, **kw: {'removed': 1, 'incomplete': False,
                                           'rejected': ()})
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
-    monkeypatch.setattr(gui.messagebox, 'showinfo', lambda *a, **kw: None)
 
-    with diagnostics.session(path, 'gui'):
+    def notify(title, *args, **kwargs):
+        notices.append(title)
+        root.quit()
+
+    monkeypatch.setattr(gui.messagebox, 'showinfo', notify)
+    # Finalize stale Tk variables on their owning thread before creating the sink thread.
+    gc.collect()
+    with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
         _pump_manual_prune(root)
         picker = next(w for w in widgets(root)
@@ -1152,7 +1159,14 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(token)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        _pump_manual_prune(root)
+        if not notices:
+            deadline = root.after(3000, root.quit)
+            try:
+                root.mainloop()
+            finally:
+                root.after_cancel(deadline)
+        assert notices == [copy_text('settings.dialog.title.pembersihan.selesai')]
+        assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
     rows = records(path)
     cleanup = [row for row in rows if row['event'] == 'jobs.incomplete_cleanup']

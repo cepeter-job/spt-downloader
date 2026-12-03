@@ -194,7 +194,9 @@ def _download(page, control, caption, route, destination, check_cancel):
             or not url.query.startswith('enwp1=') or '&' in url.query):
         raise FakturRefused('The Appportal CSV route changed')
     received, children = [], []
-    receive = received.append
+
+    def receive(download):
+        received.append(download)
 
     def watch(popup):
         children.append(popup)
