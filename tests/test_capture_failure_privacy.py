@@ -285,7 +285,9 @@ def test_real_unreadable_request_body_cannot_establish_grid_custody(routed, body
     ('<h1>Pola akses menyerupai bot</h1>', True),
     ('<div role="alert">Pola akses menyerupai bot SYNTHETIC_PRIVATE_MARKER</div>', True),
     ('<h1 style="display:none">Pola akses menyerupai bot</h1>', False),
+    ('<div role="alert">Ordinary error<span hidden>Pola akses menyerupai bot</span></div>', False),
     ('<table><tr><td><h2>Pola akses menyerupai bot</h2></td></tr></table>', False),
+    ('<div class="p-dialog"><table><tr><td>Pola akses menyerupai bot</td></tr></table></div>', False),
     ('<h1>403 Access denied</h1>', False),
     ('<h1>429 Too many requests</h1>', False),
 ])
