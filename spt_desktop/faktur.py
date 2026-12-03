@@ -1,0 +1,279 @@
+"""Read the inspected Appportal e-Faktur module and retain its original CSVs."""
+import csv
+import hashlib
+from pathlib import Path
+import time
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import Error as BrowserError
+
+from .auth import AuthBlocked, _has_challenge
+from .credentials import APPPORTAL_ORIGIN, read_login
+from .paths import FAKTUR_AUDIT_NAME
+
+
+_LOGIN = APPPORTAL_ORIGIN + '/login/'
+_LOGIN_ACTION = APPPORTAL_ORIGIN + '/login/login/loging_simpel'
+_HOME = APPPORTAL_ORIGIN + '/portal/index.php'
+_MODULE = '/portal/objekfakturct/'
+_SEARCH = APPPORTAL_ORIGIN + _MODULE + 'hasil_oracle.php'
+_ROLES = (('1', 'Penjual', 'Faktur Penjualan'), ('2', 'Pembeli', 'Faktur Pembelian'))
+_HEADERS = ['NPWP', 'Nama WP', 'Jalan', 'Telp', 'Kd KLU', 'Tgl PKP',
+            'Download (yang menjadi acuan adalah nilai dpp di header)']
+
+
+class FakturRefused(ValueError):
+    """Identity or route could not be bound to the approved read-only scope."""
+
+
+class FakturIncomplete(RuntimeError):
+    """The portal did not deliver a complete CSV for the current scope."""
+
+
+def _same_document(url, expected):
+    return urlsplit(url)._replace(fragment='').geturl() == expected
+
+
+def _login_saved(page, check_cancel):
+    if page.url != _LOGIN or _has_challenge(page) or page.locator('form').count() != 1:
+        return
+    form = page.locator('form#loginform')
+    try:
+        if form.count() != 1:
+            return
+        owner = form.element_handle(timeout=5000)
+        verified = '''(form, action) => {
+            if (!form.isConnected || location.href !== action.page || form.method !== 'post'
+                    || form.action !== action.submit || form.elements.length !== 3) return false;
+            const [user, password, submit] = form.elements;
+            return user.matches('input[type="text"][name="username"]:enabled:not([readonly])')
+                && password.matches('input#passwordField[type="password"][name="password"]:enabled:not([readonly])')
+                && submit.matches('input#loginsub[type="submit"]:enabled')
+                && submit.value.trim() === 'Login'
+                && !submit.hasAttribute('formaction') && !submit.hasAttribute('formmethod');
+        }'''
+        binding = {'page': _LOGIN, 'submit': _LOGIN_ACTION}
+        if not owner.evaluate(verified, binding):
+            return
+        user = owner.query_selector('input[name="username"]')
+        password = owner.query_selector('#passwordField')
+        submit = owner.query_selector('#loginsub')
+        if not all(control and control.is_visible() for control in (user, password, submit)):
+            return
+        login = read_login(APPPORTAL_ORIGIN)
+        if login is None:
+            return
+        for control, value in ((user, login.identifier), (password, login.password)):
+            check_cancel()
+            if _has_challenge(page) or not owner.evaluate(verified, binding):
+                return
+            control.fill(value, timeout=5000)
+        check_cancel()
+        if not _has_challenge(page) and owner.evaluate(verified, binding):
+            submit.click(timeout=5000)
+    except (OSError, BrowserError):
+        # Browser errors from fill can contain credentials. Leave sign-in visible.
+        return
+
+
+def open_faktur(page, login_required, check_cancel):
+    check_cancel()
+    page.goto(_LOGIN, wait_until='domcontentloaded', timeout=30000)
+    if not _same_document(page.url, _HOME):
+        login_required()
+        _login_saved(page, check_cancel)
+        deadline = time.monotonic() + 300
+        while not _same_document(page.url, _HOME):
+            check_cancel()
+            if time.monotonic() >= deadline or page.is_closed():
+                raise AuthBlocked('Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.')
+            page.wait_for_timeout(250)
+    check_cancel()
+    # The direct PHP page has broken relative dependencies when loaded alone.
+    # This menu inserts that same module under the working portal document.
+    page.get_by_text('APLIKASI KONFIRMASI A', exact=True).and_(page.locator('a')).click(timeout=10000)
+    page.locator('#objekfakturct > a').filter(has_text='Detil e-Faktur CTAS').click(timeout=10000)
+    page.locator('#btnSrc').wait_for(state='visible', timeout=15000)
+    check_cancel()
+
+
+def _search(page, npwp, year, month, role, check_cancel):
+    check_cancel()
+    if not _same_document(page.url, _HOME):
+        raise FakturRefused('Appportal document changed')
+    filters = {'thpj': ('thpj', str(year)), 'masa': ('masa', month),
+               'faktur': ('ddfaktur', role), 'pkpm': ('ddpkpm', '1'), 'status': ('ddsts', '2')}
+    for element, value in filters.values():
+        check_cancel()
+        control = page.locator('#' + element)
+        if control.locator('option[value="' + value + '"]').count() != 1:
+            raise FakturIncomplete('Selected period or filter unavailable in Appportal')
+        control.select_option(value, timeout=5000)
+    page.locator('#txtNPWP').fill(npwp, timeout=5000)
+    expected = {key: [value] for key, (_, value) in filters.items()}
+    expected['npwp'] = [npwp]
+    previous = page.locator('#output #example').element_handles()
+    try:
+        check_cancel()
+        with page.expect_response(lambda response: response.url == _SEARCH
+                                  and response.request.method == 'POST'
+                                  and response.request.frame == page.main_frame, timeout=45000) as event:
+            page.get_by_role('button', name='Cari', exact=True).and_(page.locator('#btnSrc')).click(timeout=5000)
+        response = event.value
+        check_cancel()
+        try:
+            posted = parse_qs(response.request.post_data or '', strict_parsing=True, max_num_fields=6)
+        except ValueError:
+            raise FakturRefused('Unexpected Appportal search fields') from None
+        if posted != expected or response.request.redirected_from or not _same_document(page.url, _HOME):
+            raise FakturRefused('Appportal search binding changed')
+        if response.status != 200 or (response.header_value('content-type') or '').split(';')[0].lower() != 'text/html':
+            raise FakturIncomplete('Appportal search did not return the reviewed HTML results')
+        page.locator('#loading').wait_for(state='hidden', timeout=10000)
+        check_cancel()
+        # A prior empty table carries no role label. The reviewed search replaces
+        # the table, even when buyer and seller have identical empty results.
+        if any(handle.evaluate('(table) => table.isConnected') for handle in previous):
+            raise FakturIncomplete('Appportal still shows the table from an earlier search')
+        return _result(page, npwp, year, month)
+    finally:
+        for handle in previous:
+            handle.dispose()
+
+
+def _result(page, npwp, year, month):
+    section = page.locator('#output:visible')
+    table = section.locator('#example:visible')
+    heading = section.locator('.panel-heading:visible')
+    if table.count() != 1 or heading.count() != 1:
+        raise FakturIncomplete('Expected Appportal result table was unavailable')
+    if ' '.join(heading.inner_text().split()) != f'Hasil Pencarian : Tahun Pajak {year} Masa Pajak {month}':
+        raise FakturRefused('Appportal result period changed')
+    if [text.strip() for text in table.locator('thead th').all_inner_texts()] != _HEADERS:
+        raise FakturRefused('Appportal result headers changed')
+    rows = table.locator('tbody > tr')
+    if rows.count() != 1:
+        raise FakturRefused('Appportal taxpayer result is ambiguous')
+    cells = rows.locator('td')
+    count = cells.count()
+    if count < 7 or cells.nth(0).inner_text().strip() != npwp:
+        raise FakturRefused('Appportal result does not match the requested taxpayer')
+    if count == 7 and cells.nth(6).inner_text().strip() == 'tidak ada data':
+        return None
+    if count != 8:
+        raise FakturRefused('Appportal CSV actions are ambiguous')
+    return cells
+
+
+def _validate_csv(path):
+    with path.open('rb') as stream:
+        sample = stream.read(8192)
+        encoding = 'utf-16' if sample.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+        text = sample.decode(encoding, errors='replace').lstrip()
+        if not text or '\0' in text or text.startswith(('<', '{', '[')):
+            raise FakturIncomplete('The portal did not deliver a CSV document')
+        first_line = text.splitlines()[0]
+        if not any(delimiter in first_line for delimiter in (',', ';', '\t')):
+            raise FakturIncomplete('The portal CSV header could not be recognized')
+        stream.seek(0)
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _download(page, control, caption, route, destination, check_cancel):
+    check_cancel()
+    if (not control.is_visible() or control.inner_text().strip() != caption
+            or control.get_attribute('title') != 'klik untuk download detil'
+            or not control.get_attribute('enwp1')):
+        raise FakturRefused('The Appportal CSV control could not be verified')
+    owner = control.element_handle(timeout=5000)
+    expected = owner.evaluate('''(cell, route) => new URL(route + '?enwp1=' +
+        cell.getAttribute('enwp1'), location.href).href''', 'objekfakturct/' + route)
+    url = urlsplit(expected)
+    if (f'{url.scheme}://{url.netloc}{url.path}' != APPPORTAL_ORIGIN + _MODULE + route
+            or url.fragment or not url.query.removeprefix('enwp1=')
+            or not url.query.startswith('enwp1=') or '&' in url.query):
+        raise FakturRefused('The Appportal CSV route changed')
+    received, children = [], []
+    receive = received.append
+
+    def watch(popup):
+        children.append(popup)
+        popup.on('download', receive)
+
+    context = page.context
+    page.on('download', receive)
+    context.on('page', watch)
+    pending = destination.with_suffix('.part')
+    try:
+        owner.click(timeout=5000)
+        deadline = time.monotonic() + 60
+        while not received:
+            check_cancel()
+            if time.monotonic() >= deadline:
+                raise TimeoutError('The Appportal CSV download did not start')
+            page.wait_for_timeout(250)
+        check_cancel()
+        if len(received) != 1 or received[0].url != expected:
+            raise FakturRefused('The Appportal CSV download could not be bound to its control')
+        download = received[0]
+        if Path(download.suggested_filename).suffix.lower() != '.csv':
+            raise FakturIncomplete('Appportal did not identify the download as CSV')
+        download.save_as(str(pending))
+        check_cancel()
+        digest = _validate_csv(pending)
+        pending.rename(destination)
+        return digest
+    finally:
+        context.remove_listener('page', watch)
+        page.remove_listener('download', receive)
+        for popup in children:
+            if not popup.is_closed():
+                popup.close()
+        pending.unlink(missing_ok=True)
+
+
+def capture_faktur(page, source, npwp, year, progress, check_cancel):
+    """Search both roles per month; only a bound empty result counts as empty."""
+    work = [(f'{month:02d}', *role) for month in range(1, 13) for role in _ROLES]
+    audit = [(year, month, label) for month, _, label, _ in work]
+    results = [('BELUM DIPROSES', '', '')] * len(work)
+    digests = {}
+    for index, (month, role, label, caption) in enumerate(work):
+        check_cancel()
+        summary = detail = ''
+        try:
+            cells = _search(page, npwp, year, month, role, check_cancel)
+            if cells is None:
+                results[index] = ('KOSONG', '', '')
+            else:
+                prefix = f'{year}-{month}-{label}'
+                for column, expected_class, action, route, name in (
+                        (6, 'tomawas1', caption, 'download_oracle1.php', f'{prefix}-Faktur.csv'),
+                        (7, 'tomawas2', 'Detil Objek Faktur', 'download_oracle_detil.php', f'{prefix}-Detail.csv')):
+                    control = cells.nth(column).and_(page.locator('td.' + expected_class))
+                    if control.count() != 1:
+                        raise FakturRefused('Appportal CSV control ownership changed')
+                    digests[name] = _download(page, control, action, route, source / name, check_cancel)
+                    if column == 6:
+                        summary = name
+                    else:
+                        detail = name
+                results[index] = ('LENGKAP', summary, detail)
+        except FakturIncomplete:
+            check_cancel()
+            results[index] = ('PARTIAL', summary, detail)
+        except (BrowserError, TimeoutError):
+            check_cancel()
+            results[index] = ('PARTIAL', summary, detail)
+            break
+        progress(index + 1, len(work))
+    check_cancel()
+    report = source / FAKTUR_AUDIT_NAME
+    with report.open('x', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status', 'Faktur', 'Detil Objek Faktur'))
+        for scope, result in zip(audit, results, strict=True):
+            writer.writerow((npwp, *scope, *result))
+    with report.open('rb') as stream:
+        digests[FAKTUR_AUDIT_NAME] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return all(status in ('LENGKAP', 'KOSONG') for status, _, _ in results), digests

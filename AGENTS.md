@@ -524,9 +524,12 @@ Use the loaded approved Audit body styles even when no SPT audit body exists.
 Do not repair excessive borders by applying formatting to entire columns or by
 rewriting existing private workbooks during normal export.
 
-Full live CLI/desktop jobs additionally require a separate owned Accounting MPN
-capture after SPT details and before browser cleanup, including valid empty SPT
-inventories. Inventory-only and offline legacy exports do not acquire MPN scope.
+Full live CLI jobs require a separate owned Accounting MPN capture after SPT
+details and before browser cleanup, including valid empty SPT inventories. The
+desktop starts MPN only from Tools and reuses the inspected exact taxpayer
+selection and unique submitted link to bind Accounting. It does not enumerate
+SPT pages or open details for an MPN job. Desktop SPT, inventory-only CLI, and
+offline legacy exports do not acquire new MPN scope.
 The inspected same-taxpayer list/listdetail UI reads remain separate from SPT
 native admission. Enumerate the unfiltered non-cancelled parents, including zero
 amounts and other parent years, then capture details only for parents whose
@@ -1287,11 +1290,11 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 ## Desktop boundaries
 
-The selection dialog offers All, Pemb. Terakhir, PPh Potput and PPN checkboxes
-plus a default-off Sedot MPN opt-in in the action row. They prepare visible
-selections only; explicit confirmation remains mandatory. The MPN choice is
-per-job, travels in the selection reply, and gates MPN capture in the worker;
-without a dialog (empty inventory) the required MPN behavior is preserved.
+The selection dialog offers All, Pemb. Terakhir, PPh Potput and PPN checkboxes.
+They prepare visible selections only and still require explicit confirmation.
+The selection reply contains only the confirmed SPT IDs. Tools beside the
+result button starts **Unduh MPN** or **Unduh detail faktur** using the validated
+NPWP and tax year from the main window.
 Potput is exactly PPh Pasal 21/26 plus PPh Unifikasi (case-insensitive full
 captions), and combines with PPN and the latest-model modifier. Rank the whole
 inventory before intersecting search results, using bounded recognized original
@@ -1304,7 +1307,19 @@ year candidates block automatic ranking for both known groups. Keep tied IDs;
 unknown models invalidate automatic ranking for their group and require manual
 selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
-Stop/stale-job guards, empty initial selection and the unchanged worker/MPN gates.
+Stop/stale-job guards and empty initial selection.
+
+Appportal invoice jobs use a fresh visible worker-owned browser, the exact
+Appportal login form, and distinct exact-origin Windows Credential Manager
+credentials. They open Detil e-Faktur CTAS through its inspected portal menu.
+For each month and both roles, bind the observed read-only search POST to its
+exact fields, the rendered same-NPWP and period result, and the reviewed CSV
+controls. Preserve the original bytes of both downloads. Never guess opaque
+download arguments, probe alternate endpoints, or treat an unknown table as
+empty. A verified `tidak ada data` row is the only empty-result claim. Publish
+under a fresh Downloads `Detail Faktur` job folder with `Audit_Faktur.csv`.
+An incomplete CSV or interrupted search cannot make the year COMPLETE. The
+Coretax login, selection, workbook, and publication contracts remain separate.
 
 Owned Windows Playwright driver startup temporarily defaults
 `NODE_USE_SYSTEM_CA=1` through the stdlib-only `coretax_transport` manager wrapper.

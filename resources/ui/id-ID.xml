@@ -17,6 +17,13 @@
   <string id="action.start">Mulai Sedot</string>
   <string id="action.stop">Hentikan Sedotan</string>
   <string id="action.open_result">Buka folder hasil</string>
+  <string id="tools.title">Tools</string>
+  <string id="tools.mpn">Unduh MPN</string>
+  <string id="tools.mpn.preparing">Menyiapkan unduhan MPN…</string>
+  <string id="tools.mpn.progress">Mengambil pembayaran MPN</string>
+  <string id="tools.faktur">Unduh detail faktur</string>
+  <string id="tools.faktur.preparing">Menyiapkan unduhan faktur dari Appportal…</string>
+  <string id="tools.faktur.progress">Mengunduh CSV faktur dari Appportal</string>
   <string id="action.open_partial">Buka hasil sementara</string>
   <string id="action.new">Sedot SPT lain</string>
   <string id="action.details">Lihat rincian</string>
@@ -162,6 +169,10 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.field.label.browser">Browser</string>
   <string id="settings.field.label.jumlah.cache.job.0.nonaktif">jumlah cache job disimpan (0 = nonaktif)</string>
   <string id="settings.field.label.password.baru">Password baru</string>
+  <string id="settings.appportal.username">Username Appportal</string>
+  <string id="settings.appportal.password">Password Appportal</string>
+  <string id="settings.appportal.delete">Hapus login Appportal</string>
+  <string id="settings.appportal.confirm_delete">Hapus akun dan password Appportal dari Windows Credential Manager?</string>
   <string id="settings.field.label.sumber.detail.spt">Sumber detail SPT</string>
   <string id="settings.message.login.sudah.dihapus">Login sudah dihapus</string>
   <string id="settings.message.login.sudah.dihapus.tetapi.pengaturan">Login sudah dihapus, tetapi pengaturan belum tersimpan. Coba Simpan lagi.</string>

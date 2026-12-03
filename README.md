@@ -18,13 +18,22 @@ Aplikasi ditujukan untuk Windows 10/11 x64. Membuka GUI tidak memerlukan adminis
 2. Masukkan **NPWP tepat 16 digit ASCII** dan **tahun pajak empat digit**. Spasi, pemisah, dan perubahan otomatis atas input tidak diterima. Klik **Mulai unduh**. Hanya satu aplikasi/job yang boleh menggunakan profil khusus ini pada saat yang sama.
 3. Persiapan pertama memeriksa runtime yang sesuai atau menyiapkan CPython produksi terisolasi di `%LOCALAPPDATA%\SPTDownloader`, kemudian memasang dependensi dengan `uv` dan pemeriksaan hash. Persiapan membutuhkan akses unduhan paket/runtime; pengambilan SPT membutuhkan koneksi intranet berizin dan Edge/Chrome terpasang. Kegagalan setup dapat dicoba kembali.
 4. Selesaikan CAPTCHA, MFA, atau login yang tidak dikenali pada browser aplikasi yang terlihat. Login otomatis hanya berlaku untuk form yang sudah diperiksa dan kredensial yang cocok dengan origin. Bila pemindahan sesi ke headless ditolak, browser tetap terlihat.
-5. Setelah daftar SPT muncul, cari menurut jenis pajak, masa, pembetulan, atau ID, lalu pilih SPT yang ingin diunduh. Tidak ada pilihan otomatis. Centang **Sedot MPN** (bawaan mati) bila MPN tahun pajak yang sama juga ingin disedot. Klik **Sedot SPT terpilih**; aplikasi hanya mengambil rincian untuk ID yang dikonfirmasi. Menutup dialog pemilihan membatalkan pekerjaan.
+5. Setelah daftar SPT muncul, cari menurut jenis pajak, masa, pembetulan, atau ID, lalu pilih SPT yang ingin diunduh. Klik **Sedot SPT terpilih** untuk mengambil rincian ID yang dikonfirmasi. Menutup dialog pemilihan membatalkan pekerjaan.
 6. `resume.xlsx` diperbarui otomatis tanpa konfirmasi setelah scope dan file lama lolos pemeriksaan. Jika **file SPT/PDF terpilih** sudah ada, periksa **folder yang ditampilkan dan daftar file yang akan diganti**. **Jangan ganti**, Escape, atau menutup dialog mempertahankan seluruh hasil lama dan membatalkan publikasi, termasuk pembaruan resume. **Ganti file tersebut** menyetujui penggantian pada folder itu. File masa lain yang tidak dipilih tetap tersimpan; `resume.xlsx` mengindeks seluruh workbook dalam folder yang scope-nya telah diverifikasi.
 7. Tunggu status terminal. **100% berarti COMPLETE untuk pilihan yang dikonfirmasi, setelah verifikasi workbook, publikasi, dan pembersihan proses milik aplikasi.** Klik **Buka folder hasil** (atau **Buka hasil sementara** untuk PARTIAL) hanya jika lokasi hasil telah disahkan controller.
 
 **Stop** meminta pembatalan pekerjaan; checkpoint yang tersedia tetap disimpan sebagai data belum lengkap. Aplikasi menutup proses worker/browser yang dimilikinya; worker yang tidak berhenti diterminasi setelah 15 detik. Menutup jendela utama saat pekerjaan berjalan meminta konfirmasi. Permintaan atau jawaban lama tidak melanjutkan pekerjaan yang sudah dihentikan. File SPT/PDF hasil terdahulu tidak diganti tanpa persetujuan; pembaruan resume otomatis tetap melewati pemeriksaan scope dan race.
 
 Penulisan checkpoint saat Stop menggunakan file sementara yang di-flush sebelum penggantian atomik. Bila disk penuh atau penggantian gagal, checkpoint lama tetap dipertahankan dan hasil job tetap CANCELLED. Profil login sementara yang kepemilikannya dapat diverifikasi dibersihkan setelah proses milik aplikasi berakhir atau pada persiapan berikutnya. Profil aktif, profil utama, folder lama tanpa penanda, dan path yang berubah tetap dipertahankan; lihat [pemeliharaan data privat](docs/pemeliharaan-privat.md).
+
+### Tools
+
+Isi NPWP dan tahun pajak di jendela utama, lalu buka **Tools** di sebelah **Buka folder hasil**.
+
+- **Unduh MPN** mengambil pembayaran Accounting untuk scope tersebut. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
+- **Unduh detail faktur** menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
+
+Isi **Username Appportal** dan **Password Appportal** pada **Pengaturan** untuk login tersimpan. Kredensial Appportal disimpan terpisah di Windows Credential Manager. Browser aplikasi terbuka untuk login manual atau menyelesaikan challenge. Hasil faktur tersedia melalui **Buka folder hasil** di `<Downloads aktual>\Detail Faktur\<job-id>\`.
 
 ### Log diagnostik untuk bugfixing
 
@@ -75,9 +84,10 @@ Setiap detail dibuka hanya melalui kontrol **View** yang dikenali. URL detail ha
 
 ## Susunan workbook
 
-Setiap job live penuh CLI/desktop mengambil MPN setelah detail SPT, termasuk saat
-inventaris SPT Dilaporkan yang sah kosong. Tahun mengikuti **masa/tahun pajak
-detail**, sehingga pembayaran tahun berikutnya tetap dapat masuk. Semua induk
+Setiap job live penuh CLI mengambil MPN setelah detail SPT, termasuk saat
+inventaris SPT Dilaporkan yang sah kosong. Di desktop, pilih **Tools → Unduh MPN**.
+Tahun mengikuti **masa/tahun pajak induk**, sehingga pembayaran tahun berikutnya
+tetap dapat masuk. Semua induk
 non-cancelled diperiksa, termasuk nilai nol dan masa induk berbeda. Mode DOM
 memakai tampilan detail hanya jika identitas dan seluruh nilai presisinya cocok;
 satu detail induk memakai JSON asli seluruhnya bila DOM tidak lengkap atau ambigu.
@@ -85,7 +95,7 @@ Mode JSON memakai respons XHR asli `list`/`listdetail` dari navigasi baca UI.
 
 Audit MPN mencatat jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
 detail dikecualikan, unresolved, duplikat dan status komponen. Batas atau kegagalan
-MPN membuat keseluruhan job **PARTIAL** meskipun detail SPT berhasil. `--inventory-only`
+MPN membuat pekerjaan MPN atau job live penuh CLI **PARTIAL**. `--inventory-only`
 dan ekspor offline capture lama tidak menambahkan cakupan MPN. Checkpoint dan
 respons Accounting asli tetap privat di folder job; JSON MPN mentah tidak disalin
 ke folder hasil. File MPN yang sudah ada masuk daftar persetujuan penggantian.
@@ -97,7 +107,7 @@ Layout administratif lama tetap dapat diverifikasi saat hasil lama dipertahankan
 | Berkas | Isi |
 | --- | --- |
 | `resume.xlsx` | Ringkasan proses saat ini, Daftar SPT, dan Audit; indeks menaut ke workbook serta lembar detail yang tepat. Pada desktop, ringkasan menyatakan pilihan pengguna. |
-| `MPN_<tahun>.xlsx` | Pembayaran Accounting dengan `Amount` detail negatif dan masa/tahun pajak detail sesuai tahun job; sheet MPN dan Audit terpisah dari hitungan SPT. |
+| `MPN_<tahun>.xlsx` | Pembayaran Accounting dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
 | `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, dan seterusnya memiliki file terpisah; setiap file berisi seluruh form teramati milik model itu. |
 | `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Pasal 21/26, satu sheet per form/tab teramati. |
 | `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Unifikasi, satu sheet per form/tab teramati. |

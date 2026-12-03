@@ -24,6 +24,7 @@ Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontra
 | `spt_desktop/interaction.py` | Permintaan/jawaban pilihan SPT dan penggantian hasil yang terikat pada job; payload privat terpisah dari sinyal stdout/stdin. |
 | `spt_desktop/runtime.py` | Pemilihan interpreter, resource worker eksplisit, fingerprint, setup dependensi, dan verifikasi kesiapan. |
 | `spt_desktop/worker.py` | Proses terisolasi untuk autentikasi dan capture/export. |
+| `spt_desktop/faktur.py` | Pencarian Appportal per bulan dan peran, binding hasil HTML, unduhan CSV portal, serta audit kelengkapan. |
 | `spt_desktop/auth.py`, `credentials.py` | Login pada form yang diperiksa, challenge manual, serta Windows Credential Manager berbasis origin. |
 | `spt_desktop/windows.py` | Instance lock dan Windows Job Object untuk kepemilikan pohon proses. |
 | `spt_desktop/profile_lifecycle.py` | Profil login sementara dengan penanda identitas dan lease proses; pembersihan konservatif setelah proses berakhir. |
@@ -34,6 +35,24 @@ Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontra
 | `build_desktop.py` | Paket GUI tipis, bundel `uv`, allowlist resource, dan pemeriksaan executable hasil build. |
 
 GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prosesnya. Worker memasang dependensi pada runtime terisolasi. `WORKER_FILES` merupakan allowlist eksplisit; modul worker baru harus ditambahkan di sana bersama tes kontraknya. Jangan menggantinya dengan penyalinan direktori rekursif, karena checkout dapat berdampingan dengan profil, hasil, atau environment lokal.
+
+## Detail faktur Appportal
+
+Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`
+ke dalam `portal/index.php`. Pada pengamatan live, halaman modul yang dibuka
+langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
+Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
+menampilkan fragmen HTML. Field pencarian adalah `thpj`, `masa`, `faktur`,
+`pkpm`, `status`, dan `npwp`. Bukti ini menunjukkan kontrak HTML.
+
+Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
+kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
+dari masing-masing kontrol dan tetap di memori selama pengikatan unduhan.
+Pencarian dan unduhan memakai klik UI yang sudah diperiksa. Audit membedakan
+unduhan lengkap, hasil kosong terverifikasi, hasil PARTIAL, dan scope yang belum
+diproses. Bukti struktur portal tidak menyatakan penerimaan live aplikasi.
+
+## Bukti JSON SPT
 
 Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang
 dideklarasikan record terpilih di `json/<nama SPT>/<ordinal>/<attempt>/` dalam folder hasil

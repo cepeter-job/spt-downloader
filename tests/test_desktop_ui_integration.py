@@ -15,15 +15,24 @@ class Controller:
         self.operation = 'export'
         self.job_id = None
         self.starts = []
+        self.faktur_starts = []
         self.stops = 0
         self.closes = 0
 
-    def start(self, *args, detail_source='dom'):
+    def start(self, npwp, year, browser, headless, *, detail_source='dom', account='', mpn_only=False):
         assert not self.active
-        self.starts.append(args)
+        self.starts.append((npwp, year, browser, headless, detail_source, account, mpn_only))
         self.job_id = f'synthetic-{len(self.starts)}'
         self.active = True
         self.operation = 'export'
+        return self.job_id
+
+    def start_faktur(self, npwp, year, browser):
+        assert not self.active
+        self.faktur_starts.append((npwp, year, browser))
+        self.job_id = f'synthetic-faktur-{len(self.faktur_starts)}'
+        self.active = True
+        self.operation = 'faktur'
         return self.job_id
 
     def poll(self):
@@ -128,6 +137,47 @@ def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     assert app._ui_state.job_id == controller.job_id
     assert all(w.instate(['disabled']) for w in (app.start_button, app.settings_button, app.npwp_entry, app.year_entry))
     assert app.stop_button.instate(['!disabled'])
+
+
+@pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
+def test_tools_menu_dispatches_the_selected_job_for_the_main_scope(window, monkeypatch, tool):
+    root, app, controller, messages = window
+    tool_button = app.view.tools_button
+    menu = app._tools_menu
+    popups = []
+    monkeypatch.setattr(menu, 'tk_popup', lambda x, y: popups.append((x, y)))
+    app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
+                           identifier='SYNTHETIC_SATU_ACCOUNT')
+    app.year.set('2024')
+
+    assert tool_button.cget('text') == copy_text('tools.title')
+    tool_button.invoke()
+    assert popups == [(tool_button.winfo_rootx(), tool_button.winfo_rooty() + tool_button.winfo_height())]
+    entries = {menu.entrycget(index, 'label'): index for index in range(menu.index('end') + 1)}
+    assert set(entries) == {copy_text('tools.mpn'), copy_text('tools.faktur')}
+    selected = entries[copy_text(tool)]
+    menu.invoke(selected)
+    assert app.view.npwp_error.get() and not controller.active
+
+    app.npwp.set(NPWP)
+    menu.invoke(selected)
+    root.update()
+    if tool == 'tools.mpn':
+        assert controller.starts == [(NPWP, '2024', 'chrome', True, 'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
+        assert not controller.faktur_starts
+    else:
+        assert controller.faktur_starts == [(NPWP, '2024', 'chrome')]
+        assert not controller.starts
+    assert app.status.get() == copy_text(f'{tool}.preparing')
+    assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == (NPWP, '2024')
+    assert app._ui_state.job_id == controller.job_id
+    assert tool_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
+    assert app._settings_dialog is None and not messages
+
+    tool_button.invoke()
+    menu.invoke(selected)
+    assert len(popups) == 1
+    assert len(controller.starts) + len(controller.faktur_starts) == 1
 
 
 def test_scope_snapshot_does_not_follow_later_stringvar_changes(window):

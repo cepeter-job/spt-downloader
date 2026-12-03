@@ -8,12 +8,14 @@ from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
 _STAGE_INDEX = {'authentication': 0, 'inventory': 1, 'selection': 1,
-                'details': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
+                'details': 2, 'mpn': 2, 'faktur': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
 _TITLES = {
     'preparing': copy_text('view.state.title.menyiapkan.aplikasi'), 'authenticating': copy_text('view.state.title.memeriksa.akses.ke.coretax'),
     'login_required': copy_text('view.state.title.selesaikan.login.di.browser'), 'inventory': copy_text('view.state.title.membaca.daftar.spt'),
     'awaiting_selection': copy_text('view.state.title.pilih.spt.yang.ingin.diunduh'), 'selection_submitted': copy_text('view.state.title.menyiapkan.spt.pilihan'),
     'capturing': copy_text('view.state.title.mengambil.rincian.spt'), 'exported': copy_text('download.exported.title'),
+    'capturing_mpn': copy_text('tools.mpn.progress'),
+    'capturing_faktur': copy_text('tools.faktur.progress'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),
@@ -25,7 +27,7 @@ _TITLES = {
 class MainView(ttk.Frame):
     def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
-                 on_open_result: Callable[[], object]):
+                 on_open_result: Callable[[], object], on_tools: Callable[[], object]):
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -102,7 +104,8 @@ class MainView(ttk.Frame):
         self.start_button = ttk.Button(self.action_bar, text=copy_text('action.start'), command=on_start, underline=0, style='SPT.Primary.TButton')
         self.stop_button = ttk.Button(self.action_bar, text=copy_text('action.stop'), command=on_stop, state='disabled', style='SPT.TButton')
         self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result, state='disabled', style='SPT.TButton')
-        self._actions = (self.start_button, self.stop_button, self.open_button)
+        self.tools_button = ttk.Button(self.action_bar, text=copy_text('tools.title'), command=on_tools, style='SPT.TButton')
+        self._actions = (self.start_button, self.stop_button, self.open_button, self.tools_button)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.footer.grid(row=4, column=0, sticky='ew')
         self.footer.columnconfigure(0, weight=1)
@@ -244,7 +247,7 @@ class MainView(ttk.Frame):
         self.request_reflow()
 
     def set_busy(self, active: bool, *, stopping: bool = False) -> None:
-        for widget in (self.start_button, self.settings_button, self.npwp_entry, self.year_entry):
+        for widget in (self.start_button, self.settings_button, self.tools_button, self.npwp_entry, self.year_entry):
             widget.state(['disabled' if active else '!disabled'])
         self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
 
@@ -418,10 +421,10 @@ class MainView(ttk.Frame):
         self._wrap(self.subtitle, outer)
         self._wrap(self.results_label, outer)
         self._wrap(self.bugreport_label, outer)
-        action_width = sum(button.winfo_reqwidth() for button in self._actions) + self.px(16)
+        action_width = sum(button.winfo_reqwidth() + self.px(8) for button in self._actions)
         for ordinal, button in enumerate(self._actions):
-            wrap = action_width > outer and ordinal == 2
-            button.grid(row=1 if wrap else 0, column=0 if wrap else ordinal, sticky='w',
+            wrap = action_width > outer and ordinal >= 2
+            button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
                         padx=(0, self.px(8)), pady=(self.px(4) if wrap else 0, 0))
         self._update_scrollregion()
         if self._pending_reveal is not None and self._reveal_after is None:

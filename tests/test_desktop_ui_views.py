@@ -30,7 +30,8 @@ def shell():
     try:
         view = MainView(root, year_default='2025',
             on_start=lambda: calls.append('start'), on_stop=lambda: calls.append('stop'),
-            on_settings=lambda: calls.append('settings'), on_open_result=lambda: calls.append('open'))
+            on_settings=lambda: calls.append('settings'), on_open_result=lambda: calls.append('open'),
+            on_tools=lambda: calls.append('tools'))
         view.pack(fill='both', expand=True)
         root.geometry('1120x800')
         settle(root)

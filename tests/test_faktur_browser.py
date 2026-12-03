@@ -1,0 +1,222 @@
+"""Offline invoice UI fixture with distinct listing and detail CSV downloads."""
+import csv
+import hashlib
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from support_isolated_browser import browser as browser, context as context
+from spt_desktop import faktur
+from spt_desktop.credentials import Login
+from spt_desktop.faktur import FakturIncomplete, FakturRefused, _search, capture_faktur
+from spt_desktop.output import publish_faktur
+
+
+SITE = 'https://appportal.intranet.pajak.go.id'
+HOME = SITE + '/portal/index.php'
+NPWP = '0000000000000001'
+LOGIN_FORM = '''<!doctype html><form id="loginform" method="post" action="/login/login/loging_simpel">
+<input type="text" name="username"><input id="passwordField" type="password" name="password">
+<input id="loginsub" type="submit" value="Login"></form>'''
+PORTAL_MENU = '''<!doctype html><a href="#" id="confirm">APLIKASI KONFIRMASI A</a>
+<div id="objekfakturct" hidden><a href="#">Detil e-Faktur CTAS</a></div>
+<button id="btnSrc" hidden>Cari</button><script>
+document.querySelector('#confirm').onclick = () => { document.querySelector('#objekfakturct').hidden = false; };
+document.querySelector('#objekfakturct a').onclick = () => { document.querySelector('#btnSrc').hidden = false; };
+</script>'''
+PORTAL = '''<!doctype html><meta charset="utf-8">
+<select id="thpj"><option value="2025">2025</option></select>
+<select id="masa"></select>
+<select id="ddfaktur"><option value="1">Penjual</option><option value="2">Pembeli</option></select>
+<select id="ddpkpm"><option value="1">Semua</option></select>
+<select id="ddsts"><option value="2">Semua Status</option></select>
+<input id="txtNPWP"><button id="btnSrc">Cari</button>
+<div id="loading" style="display:none">Loading</div><div id="output"></div>
+<script>
+const field = id => document.getElementById(id);
+for (let i = 1; i <= 12; ++i) {
+    const month = String(i).padStart(2, '0');
+    field('masa').add(new Option(month, month));
+}
+field('btnSrc').onclick = async () => {
+    field('loading').style.display = 'block';
+    field('output').replaceChildren();
+    const fields = { thpj: 'thpj', masa: 'masa', faktur: 'ddfaktur', pkpm: 'ddpkpm',
+                     npwp: 'txtNPWP', status: 'ddsts' };
+    const body = new URLSearchParams(Object.entries(fields).map(([key,id]) => [key,field(id).value]));
+    const response = await fetch('objekfakturct/hasil_oracle.php', {method:'POST', body});
+    field('output').innerHTML = await response.text();
+    field('loading').style.display = 'none';
+};
+field('output').addEventListener('click', ({target}) => {
+    if (!target.matches('td.tomawas1, td.tomawas2')) return;
+    const route = target.matches('.tomawas1') ? 'download_oracle1.php' : 'download_oracle_detil.php';
+    window.open('objekfakturct/' + route + '?enwp1=' + target.getAttribute('enwp1'), 'JendelaMawas');
+});
+</script>'''
+HEAD = ('<th>NPWP</th><th>Nama WP</th><th>Jalan</th><th>Telp</th><th>Kd KLU</th><th>Tgl PKP</th>'
+        '<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>')
+
+
+def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01'):
+    queries, downloads = [], []
+
+    def handle(route):
+        url = urlsplit(route.request.url)
+        if url.path == '/portal/index.php':
+            route.fulfill(content_type='text/html', body=portal)
+        elif url.path.endswith('/hasil_oracle.php'):
+            posted = parse_qs(route.request.post_data, strict_parsing=True)
+            month, role = posted['masa'][0], posted['faktur'][0]
+            queries.append(posted)
+            if month == populated_month:
+                caption = 'Faktur Penjualan' if role == '1' else 'Faktur Pembelian'
+                cells = (f'<td class="tomawas1" title="klik untuk download detil" enwp1="summary{role}">{caption}</td>'
+                         f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail{role}">Detil Objek Faktur</td>')
+            else:
+                cells = '<td>tidak ada data</td>'
+            result = (f'<div class="panel-heading">Hasil Pencarian : Tahun Pajak 2025  Masa Pajak {month}</div>'
+                      f'<table id="example"><thead><tr>{HEAD}</tr></thead>'
+                      f'<tbody><tr><td>{npwp}</td>{"<td>synthetic</td>" * 5}{cells}</tr></tbody></table>')
+            route.fulfill(content_type='text/html', body=result)
+        elif url.path.split('/')[-1] in ('download_oracle1.php', 'download_oracle_detil.php'):
+            token = parse_qs(url.query)['enwp1'][0]
+            downloads.append(token)
+            route.fulfill(headers={'content-type': 'text/csv',
+                                   'content-disposition': 'attachment; filename="fixture.csv"'},
+                          body=f'Kind;Amount\r\n{token};1\r\n'.encode())
+        else:
+            route.abort()
+
+    context.route(SITE + '/**', handle)
+    return queries, downloads
+
+
+@pytest.mark.parametrize('saved', [True, False])
+def test_open_faktur_authenticates_then_uses_the_portal_menu(context, monkeypatch, saved):
+    requests, reads, prompts = [], [], []
+
+    def handle(route):
+        path = urlsplit(route.request.url).path
+        if path == '/login/':
+            script = '''<script>
+document.querySelector('form').onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const reply = await fetch(form.action, {method:'POST', body:new URLSearchParams(new FormData(form))});
+    if (reply.ok) location.assign('/portal/index.php');
+};</script>'''
+            route.fulfill(content_type='text/html', body=LOGIN_FORM + script)
+        elif path == '/login/login/loging_simpel':
+            requests.append(parse_qs(route.request.post_data, strict_parsing=True))
+            route.fulfill(status=200, body='OK')
+        elif path == '/portal/index.php':
+            route.fulfill(content_type='text/html', body=PORTAL_MENU)
+        else:
+            route.abort()
+
+    def read(origin):
+        reads.append(origin)
+        return Login('SYNTHETIC_USER', 'SYNTHETIC_PASSWORD')
+
+    context.route(SITE + '/**', handle)
+    monkeypatch.setattr(faktur, 'read_login', read)
+    page = context.new_page()
+
+    def login_required():
+        prompts.append(True)
+        if not saved:
+            page.goto(HOME)
+
+    faktur.open_faktur(page, login_required, lambda: None)
+    assert page.locator('#btnSrc').is_visible() and prompts == [True]
+    assert reads == ([SITE] if saved else [])
+    assert requests == ([{'username': ['SYNTHETIC_USER'], 'password': ['SYNTHETIC_PASSWORD']}] if saved else [])
+
+
+@pytest.mark.parametrize('variant', ['different-action', 'challenge', 'extra-control', 'hidden-password', 'no-saved'])
+def test_login_form_fails_closed_without_credential_submission(context, monkeypatch, variant):
+    change = {
+        'different-action': ('/login/login/loging_simpel', '/unreviewed'),
+        'challenge': ('</form>', '</form><input name="captcha">'),
+        'extra-control': ('</form>', '<input name="unreviewed"></form>'),
+        'hidden-password': ('type="password"', 'type="password" hidden'),
+        'no-saved': ('</form>', '</form>'),
+    }
+    reads = []
+    first, second = change[variant]
+    context.route(SITE + '/login/', lambda route: route.fulfill(
+        content_type='text/html', body=LOGIN_FORM.replace(first, second)))
+    monkeypatch.setattr(faktur, 'read_login', lambda origin: reads.append(origin))
+    page = context.new_page()
+    page.goto(SITE + '/login/')
+    faktur._login_saved(page, lambda: None)
+    assert reads == ([SITE] if variant == 'no-saved' else [])
+    assert page.locator('#passwordField').input_value() == ''
+
+
+def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(context, tmp_path):
+    queries, downloads = invoice_routes(context)
+    page = context.new_page()
+    page.goto(HOME)
+    counts = []
+    complete, digests = capture_faktur(page, tmp_path, NPWP, 2025, lambda *count: counts.append(count), lambda: None)
+    assert complete
+    assert [(q['masa'], q['faktur']) for q in queries] == [
+        ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
+    assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']
+               for q in queries)
+    assert downloads == ['summary1', 'detail1', 'summary2', 'detail2']
+    assert (tmp_path / '2025-01-Penjual-Faktur.csv').read_bytes() == b'Kind;Amount\r\nsummary1;1\r\n'
+    assert (tmp_path / '2025-01-Pembeli-Detail.csv').read_bytes() == b'Kind;Amount\r\ndetail2;1\r\n'
+    with (tmp_path / 'Audit_Faktur.csv').open(encoding='utf-8-sig', newline='') as stream:
+        audit = list(csv.DictReader(stream))
+    assert [row['Status'] for row in audit] == ['LENGKAP'] * 2 + ['KOSONG'] * 22
+    assert counts[-1] == (24, 24)
+    assert digests == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in tmp_path.iterdir()}
+
+
+def test_refuses_download_when_result_belongs_to_another_taxpayer(context, tmp_path):
+    _, downloads = invoice_routes(context, npwp='0000000000000002')
+    page = context.new_page()
+    page.goto(HOME)
+    with pytest.raises(FakturRefused, match='taxpayer'):
+        capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    assert not downloads and not list(tmp_path.iterdir())
+
+
+def test_search_does_not_use_empty_seller_result_for_buyer_of_same_month(context):
+    portal = PORTAL.replace("field('output').replaceChildren();", "").replace(
+        "field('output').innerHTML = await response.text();",
+        "const result = await response.text(); if (field('ddfaktur').value === '1') field('output').innerHTML = result;")
+    queries, _ = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+    assert _search(page, NPWP, 2025, '01', '1', lambda: None) is None
+    with pytest.raises(FakturIncomplete, match='earlier search'):
+        _search(page, NPWP, 2025, '01', '2', lambda: None)
+    assert [query['faktur'] for query in queries] == [['1'], ['2']]
+
+
+def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
+    source = tmp_path / 'private'
+    source.mkdir()
+    report = source / 'Audit_Faktur.csv'
+    report.write_bytes(b'Tahun,Masa,Status\r\n2025,01,KOSONG\r\n')
+    csv_name = '2025-02-Pembeli-Detail.csv'
+    invoice = source / csv_name
+    first = b'Kind,Amount\r\nfixture,1\r\n'
+    invoice.write_bytes(b'Kind,Amount\r\nfixture,2\r\n')
+    checksums = {report.name: hashlib.sha256(report.read_bytes()).hexdigest(),
+                 csv_name: hashlib.sha256(first).hexdigest()}
+    downloads = tmp_path / 'Downloads'
+    job = 'a' * 32
+
+    with pytest.raises(ValueError, match='changed after capture'):
+        publish_faktur(source, downloads, job, checksums, lambda: None)
+    assert not (downloads / 'Detail Faktur' / job).exists()
+
+    invoice.write_bytes(first)
+    published = publish_faktur(source, downloads, job, checksums, lambda: None)
+    assert published == downloads / 'Detail Faktur' / job
+    assert (published / csv_name).read_bytes() == first

@@ -110,6 +110,9 @@ def self_test(report=None):
             require(bugreport_footer=={'text':copy_text('app.bugreport'),'bottom_right':True}, "footer text and placement")
             root.withdraw()
             require(app.start_button.cget('text')==copy_text('action.start'), "start button caption")
+            require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption")
+            require([app._tools_menu.entrycget(index, 'label') for index in range(2)] ==
+                    [copy_text('tools.faktur'), copy_text('tools.mpn')], "desktop tool choices")
             require(app.npwp.get()=='', "blank initial NPWP")
             require(app.stop_button.instate(['disabled']), "stop button initially disabled")
             dialog=app.settings();root.update_idletasks()
@@ -138,6 +141,8 @@ def self_test(report=None):
             require(not {'Cek login','Batalkan cek'}.intersection(labels), "legacy login actions absent")
             require(not dialog.bind('<Alt-c>'), "legacy login shortcut absent")
             require(any(w.winfo_class()=='TEntry' and w.cget('show')=='●' for w in widgets), "password entry masked")
+            require(any(w.winfo_name() == 'appportal_password' and w.cget('show') == '●'
+                        for w in widgets), "Appportal password entry masked")
             background=[w for w in widgets if w.winfo_class()=='TCheckbutton']
             require(len(background)==1, "exactly one background toggle")
             headings=[w for w in descendants(root) if w.winfo_class()=='TLabel'
@@ -237,7 +242,7 @@ def self_test(report=None):
             next(w for w in descendants(selection) if w.winfo_class()=='TButton'
                  and w.cget('text')==copy_text('selection.confirm')).invoke()
             expected_ids=[values[iid][3] for iid in chosen]
-            require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids,'mpn':False}), "selected identifiers forwarded")
+            require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids}), "selected identifiers forwarded")
             require(app._interaction is None, "interaction released")
             sorting['confirmed_ids']=app.controller.selection_reply[2]['selected_ids']
             sorting['selection_preserved']=True

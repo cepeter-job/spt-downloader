@@ -7,6 +7,7 @@ import sys
 LOGIN_ORIGIN = 'https://satu.intranet.pajak.go.id'
 ALLOWED_ORIGINS = (LOGIN_ORIGIN,
                    'https://coretax.intranet.pajak.go.id')
+APPPORTAL_ORIGIN = 'https://appportal.intranet.pajak.go.id'
 _PREFIX = 'SPTDownloader:login:'
 _NOT_FOUND = 1168
 _MAX_BLOB = 2560
@@ -28,7 +29,7 @@ class _Credential(ctypes.Structure):
 
 
 def _target(origin: str) -> str:
-    if origin not in ALLOWED_ORIGINS:
+    if origin != APPPORTAL_ORIGIN and origin not in ALLOWED_ORIGINS:
         raise ValueError('Credential origin must exactly match an approved HTTPS login origin')
     return _PREFIX + origin
 

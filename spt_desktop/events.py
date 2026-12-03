@@ -37,12 +37,22 @@ class Progress:
                    f'SPT diproses {done}/{total}; terverifikasi {verified}.',
                    processed=done,total=total,verified=verified)
 
+    def mpn_scope(self):
+        self._send('mpn', 5, 'Memeriksa NPWP sebelum membaca MPN…')
+
     def mpn(self,done,total,qualified):
         if type(qualified) is not int or qualified < 0:
             raise ValueError('Invalid MPN qualified count')
         self._send('mpn',75+15*self._fraction(done,total),
                    f'MPN: induk dibaca {done}/{total}; pembayaran terpilih {qualified}.',
                    processed=done,total=total,verified=qualified)
+
+    def faktur(self, done, total):
+        self._send('faktur', 5 + 85 * self._fraction(done, total),
+                   f'Detail faktur: {done}/{total} pencarian masa dan peran selesai.')
+
+    def faktur_publishing(self):
+        self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')
 
     def exported(self):
         self._send('export',95,'Workbook telah diekspor dan diverifikasi.')

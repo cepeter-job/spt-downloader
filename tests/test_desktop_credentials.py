@@ -43,6 +43,17 @@ def test_removing_application_login_is_idempotent(vault):
     assert vault.read_login(ORIGIN) is None
 
 
+def test_appportal_login_is_isolated_from_coretax(vault):
+    portal = 'https://appportal.intranet.pajak.go.id'
+    vault.save_login(ORIGIN, 'satu-user', 'satu-password')
+    vault.save_login(portal, 'portal-user', 'portal-password')
+    assert vault.read_login(portal).identifier == 'portal-user'
+    assert portal not in vault.ALLOWED_ORIGINS
+    vault.delete_login(portal)
+    assert vault.read_login(portal) is None
+    assert vault.read_login(ORIGIN).password == 'satu-password'
+
+
 @pytest.mark.parametrize('origin', [
     'http://satu.intranet.pajak.go.id',
     'https://satu.intranet.pajak.go.id.evil.test',

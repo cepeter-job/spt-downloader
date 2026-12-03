@@ -19,7 +19,7 @@ from coretax_exporter import (NO_SECTIONS_REASON, validate_export_run, validate_
 from coretax_pdf import (attachment_declarations, verified_declarations, pdf_custody,
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
-from .paths import safe_taxpayer_name, reject_windows_device_component
+from .paths import FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, safe_taxpayer_name, reject_windows_device_component
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
 
 
@@ -523,6 +523,65 @@ def _remove_owned(folder, identity, guard, directories):
         guard.release(folder)
         directories.pop(str(folder), None)
         folder.rmdir()
+
+
+def publish_faktur(source, downloads, job_id, digests, check_cancel):
+    """Install one verified invoice CSV set at a new Downloads destination."""
+    if not re.fullmatch(r'[0-9a-f]{32}', job_id):
+        raise ValueError('Invalid invoice job identifier')
+    check_cancel()
+    source, downloads = _safe_path(source), _safe_path(downloads)
+    _case_component(downloads, FAKTUR_OUTPUT_FOLDER)
+    parent = _safe_path(downloads / FAKTUR_OUTPUT_FOLDER)
+    final = parent / job_id
+    directories = _directories(source)
+    _include_directories(directories, parent)
+    with DirectoryGuard() as guard:
+        guard.include(directories)
+        _prepare_directory(parent, guard, directories)
+        _case_component(parent, job_id)
+        files = sorted(child.name for child in source.iterdir())
+        if FAKTUR_AUDIT_NAME not in files or set(files) != set(digests) or any(
+                name != FAKTUR_AUDIT_NAME and not re.fullmatch(
+                    r'[0-9]{4}-(?:0[1-9]|1[0-2])-(?:Penjual|Pembeli)-(?:Faktur|Detail)\.csv', name)
+                for name in files):
+            raise ValueError('Unexpected invoice output set')
+        staging = Path(tempfile.mkdtemp(prefix='.spt-faktur-', dir=parent))
+        identity = _identity(staging.lstat())
+        states = {}
+        retain_staging = False
+        try:
+            _include_directories(directories, staging)
+            guard.include(directories)
+            for name in files:
+                check_cancel()
+                with locked_file(source / name):
+                    states[name] = _copy_verified(source / name, staging / name)
+                    if states[name][-1] != digests[name]:
+                        raise ValueError('Invoice CSV changed after capture')
+            check_cancel()
+            _check_directories(directories)
+            _release_tree(staging, guard, directories)
+            _move_no_replace(staging, final)
+            verified = False
+            try:
+                _include_directories(directories, final)
+                guard.include(directories)
+                if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(files)
+                        or any(_fingerprint(final / name) != state for name, state in states.items())):
+                    raise ValueError('Invoice CSV set changed during publication')
+                verified = True
+                check_cancel()
+            except BaseException:
+                retain_staging = not verified
+                if _identity(final.lstat()) == identity:
+                    _release_tree(final, guard, directories)
+                    _move_no_replace(final, staging)
+                raise
+            return final
+        finally:
+            if not retain_staging:
+                _remove_owned(staging, identity, guard, directories)
 
 
 @dataclass
