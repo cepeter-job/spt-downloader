@@ -761,3 +761,69 @@ def test_stop_outranks_a_budget_limited_overlay_timeout(page, monkeypatch, tmp_p
                              max_page_size=100)
 
     assert armed, 'Stop was armed at the budget-limited wait'
+
+
+def test_ordinary_overlay_timeout_after_the_deadline_retains_partial(
+        page, monkeypatch, tmp_path):
+    """An unclamped wait can still return after the capture deadline.
+
+    The budget-limited flag alone is not enough: a full 120 s wait dispatched
+    with 121 s left can return at 122 s, past the deadline, and must be
+    classified as expiry rather than escaping.
+    """
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    def late_timeout(target, timeout_ms=0):
+        # Dispatched with the full overlay budget, but returns past the
+        # capture deadline.
+        clock['now'] = 181.0
+        raise PlaywrightTimeout('overlay cleared too late')
+
+    monkeypatch.setattr(driver, 'wait_idle', late_timeout)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 1, 'the verified page was retained'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_dom_read'
+
+
+def test_page_size_selection_timeout_is_classified_as_preparation_expiry(
+        page, monkeypatch, tmp_path):
+    """Page-size selection uses the same timeout contract as the other waits."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    def late_timeout(target, timeout_ms=0):
+        clock['now'] = 181.0  # the readiness wait outlasted the allowance
+        raise PlaywrightTimeout('page-size overlay cleared too late')
+
+    monkeypatch.setattr(driver, 'wait_idle', late_timeout)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 0, 'preparation expiry yields an empty PARTIAL'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'

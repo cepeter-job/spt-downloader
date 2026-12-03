@@ -582,6 +582,30 @@ def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
     return outcome
 
 
+def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
+    """Wait for readiness under the deadline contract.
+
+    Returns normally when the overlay clears. Raises _DeadlineExpired when the
+    allowance, not the overlay, bounded the wait. Re-raises the original
+    PlaywrightTimeoutError when the overlay itself did not clear while the
+    allowance remained. Stop outranks both.
+
+    The two expiry conditions are complementary: a wait dispatched with a
+    clamped timeout is budget-limited even if it returns just before the
+    absolute deadline, and an ordinary wait can still return after it.
+    """
+    timeout_ms, budget_limited = _overlay_wait_budget(deadline)
+    try:
+        wait_idle(page, timeout_ms=timeout_ms)
+    except PlaywrightTimeoutError as exc:
+        if on_timeout is not None:
+            on_timeout(exc)
+        _check_cancel(check_cancel)
+        if budget_limited or time.monotonic() >= deadline:
+            raise _DeadlineExpired() from None
+        raise
+
+
 def _overlay_wait_budget(deadline):
     """Overlay wait budget, and whether the allowance rather than the overlay bounds it.
 
@@ -747,9 +771,10 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
                 return False
         options.nth(index).evaluate('(e)=>e.click()')
         check()
-        wait_idle(page, timeout_ms=(_overlay_wait_budget(deadline)[0]
-                                    if deadline is not None
-                                    else TABLE_OVERLAY_TIMEOUT_MS))
+        if deadline is not None:
+            _overlay_wait(page, deadline, None)
+        else:
+            wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
         return True
     else:
         page.keyboard.press('Escape')
@@ -1192,22 +1217,15 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             # unproved). The readiness budget itself is TABLE_OVERLAY_TIMEOUT_MS,
             # clamped to whatever preparation allowance is left.
             _require_deadline(pre_read_deadline, check_cancel)
-            first_timeout_ms, first_budget_limited = _overlay_wait_budget(pre_read_deadline)
             scope_token = (_FIRST_PAGE_TIMING_SCOPE.set((ordinal, max_page_size, observer))
                            if observer is not None and max_page_size >= 250 else None)
             try:
-                try:
-                    wait_idle(page, timeout_ms=first_timeout_ms)
-                except PlaywrightTimeoutError as exc:
+                def note_timeout(exc):
                     if observer is not None:
                         observer.emit('first_idle_timeout', error=exc)
-                    # Stop outranks ordinary timeout classification.
-                    _check_cancel(check_cancel)
-                    if first_budget_limited:
-                        # The wait was cut short by the allowance, not by a
-                        # genuinely stuck overlay.
-                        raise _DeadlineExpired() from None
-                    raise
+
+                _overlay_wait(page, pre_read_deadline, check_cancel,
+                              on_timeout=note_timeout)
             finally:
                 if scope_token is not None:
                     _FIRST_PAGE_TIMING_SCOPE.reset(scope_token)
@@ -1266,17 +1284,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                     _click_table_paginator(previous, container_handle, check_cancel)
                     rewind_clicks += 1
                 _require_deadline(pre_read_deadline, check_cancel)
-                rewind_timeout_ms, rewind_budget_limited = _overlay_wait_budget(pre_read_deadline)
                 with _timed_rewind_operation(rewind_timings, 'previous_idle'):
-                    try:
-                        wait_idle(page, timeout_ms=rewind_timeout_ms)
-                    except PlaywrightTimeoutError:
-                        # Stop outranks ordinary timeout classification.
-                        _check_cancel(check_cancel)
-                        # A wait cut short by the allowance is an expiry.
-                        if rewind_budget_limited:
-                            raise _DeadlineExpired() from None
-                        raise
+                    _overlay_wait(page, pre_read_deadline, check_cancel)
                 _require_deadline(pre_read_deadline, check_cancel)
                 with _timed_rewind_operation(rewind_timings, 'previous_verify'):
                     if container_handle.evaluate(STATE_JS) == state:
@@ -1562,21 +1571,10 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         idle_started = _diagnostic_clock()
         if cursor is None:
             try:
-                overlay_timeout_ms, overlay_budget_limited = _overlay_wait_budget(capture_deadline)
+                _overlay_wait(page, capture_deadline, check_cancel)
             except _DeadlineExpired:
                 expire('before_dom_read')
                 break
-            try:
-                wait_idle(page, timeout_ms=overlay_timeout_ms)
-            except PlaywrightTimeoutError:
-                # Stop outranks ordinary timeout classification.
-                _check_cancel(check_cancel)
-                # The wait was clamped to the remaining allowance, so a timeout
-                # here is a budget expiry, not a genuinely stuck overlay.
-                if overlay_budget_limited:
-                    expire('before_dom_read')
-                    break
-                raise
         idle_ms = (_diagnostic_clock() - idle_started) * 1000
         _check_cancel(check_cancel)
         # Polling already proved a changed page. Read the confirmed state and
