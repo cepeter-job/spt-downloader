@@ -27,7 +27,8 @@ from coretax_exporter import (validate_scope, validate_export_run, export_split_
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
                              workbook_proof, read_workbook_proof, workbook_sheet_titles,
                              export_workbook)
-from coretax_browser import SEARCH_URL, collect_inventory, collect_details, _atomic_checkpoint
+from coretax_browser import (SEARCH_URL, PortalAccessBlocked, collect_inventory, collect_details,
+                             _atomic_checkpoint)
 from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
@@ -629,14 +630,15 @@ def _close_cli_page(page):
         page.close()
 
 
-def _failed_cli_run(run, folder, *, interrupted=False):
+def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
     if run is not None:
         try:
             run['complete'] = False
             run.setdefault('errors', []).append({'object': 'Run', 'phase': 'details',
                 'message': ('Interrupted. Resume this output folder to retry incomplete returns.'
-                            if interrupted else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
+                            if interrupted else 'Portal access blocked; checkpoints retained.'
+                            if portal_blocked else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
             validate_export_run(run)
             _check_output_scope(run, folder)
             _atomic_checkpoint(folder / 'run.json', run)
@@ -651,6 +653,9 @@ def _failed_cli_run(run, folder, *, interrupted=False):
     if interrupted:
         print('Interrupted; existing checkpoints retained.', file=sys.stderr)
         return 130
+    if portal_blocked:
+        print(PortalAccessBlocked.public_message, file=sys.stderr)
+        return 3
     print('BLOCKED: capture/export failed; inspect diagnostics and original checkpoints.', file=sys.stderr)
     return 1
 
@@ -775,6 +780,9 @@ def _main(argv=None):
             run['finished_at'] = datetime.now().astimezone().isoformat()
             run['duration_seconds'] = round(time.monotonic() - start, 2)
             output_path = save_output(run, folder)
+    except PortalAccessBlocked as error:
+        diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
+        return _failed_cli_run(run, folder, portal_blocked=True)
     except KeyboardInterrupt as error:
         diagnostics.record('operation.cancelled', error=error, status='CANCELLED')
         return _failed_cli_run(run, folder, interrupted=True)
@@ -799,7 +807,7 @@ def main(argv=None):
                                error=error, level='ERROR')
             raise
         diagnostics.record('operation.finished', exit_code=code,
-                           status={0:'COMPLETE', 2:'PARTIAL', 130:'CANCELLED'}.get(code, 'ERROR'))
+                           status={0:'COMPLETE', 2:'PARTIAL', 3:'BLOCKED', 130:'CANCELLED'}.get(code, 'ERROR'))
         return code
 
 

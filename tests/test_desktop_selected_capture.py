@@ -125,3 +125,26 @@ def test_worker_announces_zero_completed_details_before_starting_capture(tmp_pat
     assert event['total'] == record_count == 1
     assert event['message'] == 'SPT diproses 0/1; terverifikasi 0.'
     assert event['percent'] < 100
+
+
+
+def test_confirmed_portal_block_retains_private_checkpoint_without_publication(tmp_path, monkeypatch):
+    import json
+    from coretax_browser import PortalAccessBlocked
+
+    def blocked(data, events):
+        raise PortalAccessBlocked(PortalAccessBlocked.public_message)
+
+    status, events, state, _ = selected_job(
+        tmp_path, monkeypatch, ['21-january'], before_capture=blocked)
+    assert status == 3
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['output'] is None
+    assert 'pola akses menyerupai bot' in events[-1]['message']
+    assert state['browser_closed'] and state['driver_closed']
+    assert state['captured'] == [] and not state.get('mpn_captured')
+    assert not (tmp_path / 'Downloads').exists()
+    checkpoint = tmp_path / 'workspace' / 'jobs' / 'selected-job' / 'run.json'
+    run = json.loads(checkpoint.read_text(encoding='utf-8'))
+    assert run['complete'] is False
+    assert run['errors'][-1]['message'] == 'Portal access blocked; capture is PARTIAL'

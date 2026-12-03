@@ -278,3 +278,75 @@ def test_real_unreadable_request_body_cannot_establish_grid_custody(routed, body
     observer.page = page
     observer.navigation_source = None
     assert observer._grid_request(observed.value, endpoint) is None
+
+
+
+@pytest.mark.parametrize('markup,confirmed', [
+    ('<h1>Pola akses menyerupai bot</h1>', True),
+    ('<div role="alert">Pola akses menyerupai bot SYNTHETIC_PRIVATE_MARKER</div>', True),
+    ('<h1 style="display:none">Pola akses menyerupai bot</h1>', False),
+    ('<div role="alert">Ordinary error<span hidden>Pola akses menyerupai bot</span></div>', False),
+    ('<table><tr><td><h2>Pola akses menyerupai bot</h2></td></tr></table>', False),
+    ('<div class="p-dialog"><table><tr><td>Pola akses menyerupai bot</td></tr></table></div>', False),
+    ('<h1>403 Access denied</h1>', False),
+    ('<h1>429 Too many requests</h1>', False),
+])
+def test_portal_block_is_visible_warning_only(routed, tmp_path, markup, confirmed):
+    page, requests = routed(control='')
+    page.evaluate('(html) => document.body.insertAdjacentHTML("beforeend", html)', markup)
+    with driver.diagnostics.session(tmp_path, 'worker') as log:
+        if confirmed:
+            with pytest.raises(driver.PortalAccessBlocked):
+                driver._refuse_confirmed_portal_block(
+                    page, None, stage='details', point='table_failure', pages=2)
+        else:
+            driver._refuse_confirmed_portal_block(
+                page, None, stage='details', point='table_failure', pages=2)
+        assert log.flush()
+    events = [r for r in diagnostic_records(tmp_path) if r['event'] == 'portal.access_blocked']
+    assert len(events) == int(confirmed)
+    if confirmed:
+        assert events[0]['portal_block_reason'] == 'automation_blocked'
+        assert events[0]['portal_block_point'] == 'table_failure'
+        assert events[0]['status'] == 'BLOCKED'
+        assert events[0]['pages'] == 2
+    assert 'SYNTHETIC_PRIVATE_MARKER' not in json.dumps(events)
+    assert requests == [('GET', DETAIL)]
+
+
+def test_confirmed_block_during_table_failure_unwinds_panel_traversal(routed, tmp_path, monkeypatch):
+    page, requests = routed(control='')
+    calls = []
+
+    def failed_table(*args, **kwargs):
+        calls.append(True)
+        page.evaluate('document.body.insertAdjacentHTML("beforeend", "<h1>Pola akses menyerupai bot</h1>")')
+        raise driver.PlaywrightTimeoutError('SYNTHETIC_PRIVATE_FAILURE')
+
+    monkeypatch.setattr(driver, 'capture_table', failed_table)
+    with driver.diagnostics.session(tmp_path, 'worker') as log:
+        with pytest.raises(driver.PortalAccessBlocked):
+            driver.capture_detail(page)
+        assert log.flush()
+    assert len(calls) == 1
+    rows = diagnostic_records(tmp_path)
+    assert len([r for r in rows if r['event'] == 'portal.access_blocked']) == 1
+    assert not any(r['event'] == 'phase.cancelled' for r in rows)
+    assert 'SYNTHETIC_PRIVATE_FAILURE' not in json.dumps(rows)
+    assert requests == [('GET', DETAIL)]
+
+
+def test_stop_has_priority_over_visible_portal_warning(routed, tmp_path):
+    page, _ = routed(control='')
+    page.evaluate('document.body.insertAdjacentHTML("beforeend", "<h1>Pola akses menyerupai bot</h1>")')
+
+    def stop():
+        raise driver.CaptureCancelled('Stop')
+
+    with driver.diagnostics.session(tmp_path, 'worker') as log:
+        with pytest.raises(driver.CaptureCancelled) as error:
+            driver._refuse_confirmed_portal_block(
+                page, stop, stage='details', point='table_failure')
+        assert type(error.value) is driver.CaptureCancelled
+        assert log.flush()
+    assert not any(r['event'] == 'portal.access_blocked' for r in diagnostic_records(tmp_path))

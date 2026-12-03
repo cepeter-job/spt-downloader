@@ -1020,6 +1020,18 @@ paginator, source and identity contradictions retain their independent gates.
 
 ## Issue #143 diagnostics boundary
 
+A confirmed visible Coretax warning containing the fixed phrase "pola akses
+menyerupai bot" at an SPT inventory/detail recovery boundary is a portal block,
+not a timeout or user cancellation. Use the trusted origin and visible
+non-grid warning controls only; do not infer automation detection from a bare
+403/429, navigation failure, or hidden text. Emit only fixed
+`portal.access_blocked` reason/point/stage and bounded counters. Stop takes
+priority. Unwind capture without fallback or further navigation after
+confirmation, preserve durable checkpoints, leave the aggregate incomplete
+and report BLOCKED (CLI/worker exit 3); do not publish or seal COMPLETE.
+This first scope does not classify every login, MPN, PDF or network failure.
+Do not alter automation fingerprints, access limits, or challenge handling.
+
 MPN detail-readiness refusals may report `mpn.detail_readiness_failed` only
 from the existing dialog/title/grid `_ready_one` ambiguity/deadline checks.
 Use fixed `mpn_ui_stage`, last observed readiness state and refusal categories,

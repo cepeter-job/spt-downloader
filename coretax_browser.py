@@ -534,9 +534,48 @@ class CaptureCancelled(KeyboardInterrupt):
     """Lewati penanganan Exception per SPT agar Stop tetap menghasilkan PARTIAL."""
 
 
+class PortalAccessBlocked(CaptureCancelled):
+    """Confirmed portal access refusal; unwind recovery just as Stop does."""
+
+    public_message = ('Coretax membatasi akses karena pola akses menyerupai bot. '
+                      'Pengambilan dihentikan; checkpoint lokal yang tersedia tetap disimpan.')
+
+
 def _check_cancel(check_cancel):
     if check_cancel:
         check_cancel()
+
+
+_PORTAL_BLOCK_TEXT = re.compile(r'\bpola\s+akses\s+menyerupai\s+bot\b', re.IGNORECASE)
+# Only visible warning/heading or top-level message paragraphs, not grid or
+# taxpayer fields. Do not read or retain arbitrary page/response text.
+_PORTAL_BLOCK_SELECTOR = (
+    ':is(h1,h2,h3,[role="alert"],[role="alertdialog"],.p-toast-message,'
+    '.p-dialog,body > p):visible:not(table *):not([role="grid"] *):not(form *)'
+    ':not(:has(table,[role="grid"],form,input,textarea))')
+
+
+def _refuse_confirmed_portal_block(page, check_cancel, *, stage, point, pages=None):
+    """One read-only, non-waiting probe at a recovery boundary; no retries."""
+    _check_cancel(check_cancel)
+    try:
+        detected = False
+        if trusted_origin(page.url):
+            # innerText excludes hidden child content of otherwise visible
+            # warning containers. Only the boolean crosses the browser boundary.
+            detected = page.locator(_PORTAL_BLOCK_SELECTOR).evaluate_all(
+                '(els, pattern) => els.some(e => new RegExp(pattern, "i").test(e.innerText || ""))',
+                _PORTAL_BLOCK_TEXT.pattern)
+    except (AttributeError, PlaywrightError):
+        # Missing/detached UI is not evidence of an automation block.
+        _check_cancel(check_cancel)
+        return
+    _check_cancel(check_cancel)
+    if detected is True:
+        diagnostics.record('portal.access_blocked', level='WARNING', stage=stage,
+                           portal_block_reason='automation_blocked',
+                           portal_block_point=point, pages=pages, status='BLOCKED')
+        raise PortalAccessBlocked(PortalAccessBlocked.public_message)
 
 
 class _DeadlineExpired(Exception):
@@ -1120,8 +1159,12 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
 def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
-        return _capture_table(page, table, ordinal, max_pages, check_cancel,
-                              max_page_size=max_page_size, resources=resources)
+        result = _capture_table(page, table, ordinal, max_pages, check_cancel,
+                                max_page_size=max_page_size, resources=resources)
+    if result.get('complete') is False:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details',
+                                       point='table_failure', pages=result.get('pages'))
+    return result
 
 
 def _dispose_table_handle(handle):
@@ -2126,6 +2169,7 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
             except Exception as exc:
+                _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='table_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 errors.append({'object': f'{name}/table {i+1}', 'message': _capture_failure_message(exc)})
         sections.append(section)
@@ -2170,6 +2214,7 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                 _check_cancel(check_cancel)
                 capture_panel(panel, name)
             except Exception as exc:
+                _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 errors.append({'object': name, 'message': _capture_failure_message(exc)})
 
@@ -2180,6 +2225,7 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
         else:
             capture_panel(root, 'Halaman SPT')
     except Exception as exc:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='detail_failure')
         diagnostics.record('capture.partial', level='WARNING', error=exc)
         errors.append({'object': 'SPT detail', 'message': _capture_failure_message(exc)})
     if financial_required and not financial_attempted:
@@ -2982,6 +3028,18 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 @diagnostics.traced('inventory')
 def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None):
+    """Collect inventory; classify explicit portal warnings before recovery."""
+    try:
+        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel)
+    except (PlaywrightError, RuntimeError) as exc:
+        # Invalid input and source-safety refusals are not a reason to query
+        # the page or relabel the original outcome.
+        if not isinstance(exc, JsonSafetyError):
+            _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
+        raise
+
+
+def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -3206,6 +3264,7 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
             except CaptureCancelled:
                 raise
             except Exception as exc:
+                _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 message = _capture_failure_message(exc)
                 errors.append({'object': label, 'message': message})
@@ -3479,6 +3538,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                                           forms=forms, manifest=manifest, decoded=decoded,
                                           projection_complete=projection_complete)
     strict = detail_source == 'json-only'
+    if not eligible:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
     source_used = 'json' if eligible else 'none' if strict else 'dom'
     diagnostics.record('detail.source', source_requested=detail_source,
                        source_used=source_used, source_reason=source_reason)
@@ -3772,6 +3833,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                         record['scope'] = [run['npwp'], run['year'], run['year_basis']]
                         print(f"Detail {ordinal}/{len(run['records'])}: {record['meta'].get('Jenis Pajak', '')} | {record['meta'].get('Masa Pajak', '')}", flush=True)
                         detail, is_popup, json_capture = None, False, None
+                        portal_blocked = False
                         try:
                             taxpayer_id = list_taxpayer_id(record['list_url'])
                             condition = record.get('list_filter')
@@ -3859,7 +3921,8 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             for error in capture['errors']:
                                 _check_cancel(check_cancel)
                                 run['errors'].append({'object': record['record_id'] + '/' + error['object'], 'phase': 'details', 'message': error['message']})
-                        except CaptureCancelled:
+                        except CaptureCancelled as exc:
+                            portal_blocked = isinstance(exc, PortalAccessBlocked)
                             record.update(capture_complete=False, sections=[], attachments=[])
                             record.pop('detail_source', None)
                             raise
@@ -3868,6 +3931,15 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             active_group = None
                             record['capture_complete'] = False
                             if isinstance(exc, JsonSafetyError) and json_capture is not None:
+                                record.update(sections=[], attachments=[])
+                                record.pop('detail_source', None)
+                                raise
+                            try:
+                                _refuse_confirmed_portal_block(
+                                    detail if detail is not None else page, check_cancel,
+                                    stage='details', point='detail_failure')
+                            except PortalAccessBlocked:
+                                portal_blocked = True
                                 record.update(sections=[], attachments=[])
                                 record.pop('detail_source', None)
                                 raise
@@ -3883,7 +3955,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 active_group = None
                             _atomic_checkpoint(checkpoint, record)
                             _atomic_checkpoint(folder / 'run.json', run)
-                            if on_progress:
+                            # CLI progress may export every fifth return. A
+                            # confirmed refusal must not trigger that export.
+                            if on_progress and not portal_blocked:
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))

@@ -53,3 +53,26 @@ def test_stop_while_waiting_for_panel_propagates(page,monkeypatch):
     def cancel():
         if page.evaluate('Boolean(window.middle)'):raise driver.CaptureCancelled()
     with pytest.raises(driver.CaptureCancelled):driver.capture_detail(page,check_cancel=cancel)
+
+
+
+def test_portal_block_during_detail_keeps_checkpoint_and_skips_progress_export(monkeypatch, tmp_path):
+    import json
+    source = SourcePage()
+    monkeypatch.setattr(driver, 'wait_idle', lambda page: None)
+
+    def blocked(*args, **kwargs):
+        raise driver.PortalAccessBlocked(driver.PortalAccessBlocked.public_message)
+
+    monkeypatch.setattr(driver, 'capture_detail', blocked)
+    progress = []
+    run = run_fixture()
+    with pytest.raises(driver.PortalAccessBlocked):
+        driver.collect_details(source, run, tmp_path, max_pages=2,
+                               on_progress=lambda *args: progress.append(args))
+    assert not progress
+    assert not run['complete']
+    record = json.loads((tmp_path / 'returns' / '0001.json').read_text(encoding='utf-8'))
+    assert record['capture_complete'] is False
+    assert record['sections'] == []
+    assert json.loads((tmp_path / 'run.json').read_text(encoding='utf-8'))['complete'] is False
