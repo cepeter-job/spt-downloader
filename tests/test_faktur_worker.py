@@ -10,9 +10,11 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from playwright.sync_api import Error as BrowserError
 
 from coretax_exporter import export_workbook
 from spt_desktop import controller, worker
+from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
 from spt_desktop.paths import UNVERIFIED_TAXPAYER_FOLDER_NAME
 
@@ -33,13 +35,16 @@ def standalone_folder(downloads, source, taxpayer=TAXPAYER_FOLDER):
 
 @pytest.fixture
 def owned_browser(monkeypatch):
-    state = SimpleNamespace(page=object(), login_page=object(), existing_page=True, lifecycle=[], launches=[])
+    state = SimpleNamespace(page=object(), login_page=object(), existing_page=True, lifecycle=[],
+                            launches=[], launch_error=None, close_error=None)
 
     def launch(profile, *, channel, headless, accept_downloads, service_workers, locale, timezone_id):
         state.profile = Path(profile)
         assert state.profile.is_dir()
         assert (channel, accept_downloads) == ('msedge', True)
         state.launches.append((state.profile, headless))
+        if state.launch_error:
+            raise state.launch_error
         owned_page = state.page if len(state.launches) == 1 else state.login_page
         assert (service_workers, locale, timezone_id) == ('block', 'id-ID', 'Asia/Jakarta')
 
@@ -56,10 +61,15 @@ def owned_browser(monkeypatch):
             assert owned_page is state.page and cookies[0]['name'] == 'synthetic_session'
             state.lifecycle.append('accepted_portal_session')
 
+        def close():
+            state.lifecycle.append('browser_closed')
+            if state.close_error:
+                raise state.close_error
+
         return SimpleNamespace(pages=[owned_page] if state.existing_page else [], new_page=new_page,
                                cookies=read_cookies, add_cookies=add_cookies,
                                clear_cookies=lambda: state.lifecycle.append('clear_portal_session'),
-                               close=lambda: state.lifecycle.append('browser_closed'))
+                               close=close)
 
     @contextmanager
     def driver():
@@ -158,6 +168,42 @@ def test_invoice_worker_closes_owned_browser_and_withholds_output_on_failure(
     assert (terminal['status'], terminal['output']) == (status, None)
     assert terminal['percent'] < 100
     assert 'SYNTHETIC_SECRET_DO_NOT_LOG' not in str(events)
+
+
+@pytest.mark.parametrize('boundary', ['browser_launch', 'portal_menu'])
+def test_early_browser_failure_names_the_stage_and_cleanup_cannot_mask_it(
+        tmp_path, monkeypatch, owned_browser, boundary):
+    root = tmp_path / 'workspace'
+    marker = 'SYNTHETIC_PRIVATE_BROWSER_ERROR'
+    events = []
+    owned_browser.close_error = BrowserError(marker)
+    if boundary == 'browser_launch':
+        owned_browser.launch_error = BrowserError(marker)
+
+    def open_portal(page, login_required, check_cancel, *, headless):
+        assert boundary == 'portal_menu'
+        with worker.faktur_browser_step(boundary):
+            raise BrowserError(marker)
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    with session(tmp_path / 'diagnostics', 'worker', level='INFO', job_id=JOB):
+        status = worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False)
+
+    assert status == 1
+    terminal, = events
+    assert (terminal['status'], terminal['output']) == ('ERROR', None)
+    expected = {'browser_launch': 'Browser untuk Appportal tidak dapat dibuka.',
+                'portal_menu': 'Menu Aplikasi Konfirmasi A tidak dapat dibuka.'}
+    assert terminal['message'] == expected[boundary]
+    raw_log, = (tmp_path / 'diagnostics' / 'logs').glob('*.jsonl')
+    raw = raw_log.read_text(encoding='utf-8')
+    assert marker not in raw and marker not in str(events) and NPWP not in raw
+    log = [json.loads(line) for line in raw.splitlines()]
+    phases = [row['faktur_boundary'] for row in log if row['event'] == 'phase.failed']
+    assert phases == ([boundary] if boundary == 'browser_launch' else [boundary, 'browser_close'])
+    failure, = [row for row in log if row['event'] == 'operation.failed']
+    assert (failure['faktur_boundary'], failure['headless']) == (boundary, True)
+    assert not (root / 'jobs' / JOB / 'faktur' / AUDIT).exists()
 
 
 def test_invoice_worker_publishes_only_audit_when_taxpayer_name_is_unavailable(tmp_path, monkeypatch, owned_browser):

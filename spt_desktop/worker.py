@@ -18,7 +18,8 @@ from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
 from .credentials import APPPORTAL_ORIGIN
-from .faktur import FakturManualLogin, authenticate_faktur, capture_faktur, open_faktur
+from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
+                     authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
 from .output import existing_outputs, publish_faktur, publish_workbooks
@@ -197,13 +198,26 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
 @contextlib.contextmanager
 def _faktur_browser(playwright, profile, browser, headless, check_cancel):
     check_cancel()
-    context = playwright.chromium.launch_persistent_context(
-        str(profile), channel=browser, headless=headless, accept_downloads=True,
-        service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+    context = None
+    failed = False
     try:
-        yield context, context.pages[0] if context.pages else context.new_page()
+        with faktur_browser_step('browser_launch'):
+            context = playwright.chromium.launch_persistent_context(
+                str(profile), channel=browser, headless=headless, accept_downloads=True,
+                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+            page = context.pages[0] if context.pages else context.new_page()
+        yield context, page
+    except BaseException:
+        failed = True
+        raise
     finally:
-        context.close()
+        if context is not None:
+            try:
+                with faktur_browser_step('browser_close'):
+                    context.close()
+            except FakturBrowserFailure:
+                if not failed:
+                    raise
 
 
 def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True):
@@ -235,18 +249,25 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                         authenticate_faktur(login_page, login_required, check_cancel, manual_only=True)
                         check_cancel()
                         # Transfer only this owned Appportal session, in memory.
-                        cookies = visible.cookies(APPPORTAL_ORIGIN + '/portal/index.php')
+                        with faktur_browser_step('session_read'):
+                            cookies = visible.cookies(APPPORTAL_ORIGIN + '/portal/index.php')
                     check_cancel()
-                    context.clear_cookies()
-                    context.add_cookies(cookies)
-                    del cookies
+                    with faktur_browser_step('session_restore'):
+                        try:
+                            context.clear_cookies()
+                            context.add_cookies(cookies)
+                        finally:
+                            del cookies
                     open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
                 progress.faktur(0, 24)
-                complete, digests, taxpayer_name = capture_faktur(page, source, npwp, year, progress.faktur, check_cancel)
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
+                    complete, digests, taxpayer_name = capture_faktur(
+                        page, source, npwp, year, progress.faktur, check_cancel)
         check_cancel()
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
-        final, audit_only = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
+        with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
+            final, audit_only = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2
@@ -259,6 +280,17 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
     except AuthBlocked as error:
         progress.finished(False, None, status='BLOCKED', message=str(error))
         return 3
+    except FakturBrowserFailure as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='faktur', level='ERROR',
+                           faktur_boundary=error.boundary, headless=headless, error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR', message=str(error))
+        return 1
+    except FakturRefused as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='faktur', level='ERROR',
+                           faktur_boundary='capture', error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR',
+                          message='Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.')
+        return 1
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')

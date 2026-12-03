@@ -1,4 +1,5 @@
 """Read the inspected Appportal e-Faktur module and retain its original CSVs."""
+from contextlib import contextmanager
 import csv
 import hashlib
 from pathlib import Path
@@ -23,6 +24,18 @@ _STEP_NAMES = {'search': 'Pencarian', 'summary': 'Unduhan Faktur', 'detail': 'Un
 _SEARCH_PHASE_NAMES = {'filters': 'pemilihan filter', 'identifier': 'pengisian NPWP',
                        'request': 'pengiriman Cari', 'response': 'pemeriksaan respons',
                        'render': 'pemuatan tabel hasil'}
+_BROWSER_FAILURES = {
+    'browser_launch': 'Browser untuk Appportal tidak dapat dibuka.',
+    'login_page': 'Halaman login Appportal tidak dapat dibuka.',
+    'login_wait': 'Browser terputus saat menunggu login Appportal.',
+    'portal_menu': 'Menu Aplikasi Konfirmasi A tidak dapat dibuka.',
+    'module_menu': 'Menu Detil e-Faktur CTAS tidak dapat dibuka.',
+    'module_ready': 'Formulir pencarian Detil e-Faktur CTAS tidak siap.',
+    'session_read': 'Sesi Appportal dari login manual tidak dapat dibaca.',
+    'session_restore': 'Sesi Appportal tidak dapat dimuat di browser background.',
+    'session_check': 'Halaman Appportal tidak dapat dibuka kembali di browser background.',
+    'browser_close': 'Browser Appportal terputus saat pekerjaan sedang ditutup.',
+}
 _HEADERS = ['NPWP', 'Nama WP', 'Jalan', 'Telp', 'Kd KLU', 'Tgl PKP',
             'Download (yang menjadi acuan adalah nilai dpp di header)']
 
@@ -43,6 +56,21 @@ class FakturSearchInterrupted(RuntimeError):
     def __init__(self, phase):
         super().__init__('Appportal search was interrupted')
         self.phase = phase
+
+
+class FakturBrowserFailure(RuntimeError):
+    def __init__(self, boundary):
+        super().__init__(_BROWSER_FAILURES[boundary])
+        self.boundary = boundary
+
+
+@contextmanager
+def faktur_browser_step(boundary):
+    try:
+        with diagnostics.measure('faktur', operation='faktur', faktur_boundary=boundary):
+            yield
+    except BrowserError as error:
+        raise FakturBrowserFailure(boundary) from error
 
 
 def _same_document(url, expected):
@@ -109,19 +137,23 @@ def _wait_home(page, timeout, check_cancel):
 
 def authenticate_faktur(page, login_required, check_cancel, *, headless=False, reuse_session=False, manual_only=False):
     check_cancel()
-    page.goto(_HOME if reuse_session else _LOGIN, wait_until='domcontentloaded', timeout=30000)
-    if _same_document(page.url, _HOME) and page.locator('form#loginform').count() == 0:
+    with faktur_browser_step('session_check' if reuse_session else 'login_page'):
+        page.goto(_HOME if reuse_session else _LOGIN, wait_until='domcontentloaded', timeout=30000)
+        at_home = _same_document(page.url, _HOME) and page.locator('form#loginform').count() == 0
+    if at_home:
         return
     if reuse_session:
         raise AuthBlocked('Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.')
     if not headless:
         login_required()
-    if not manual_only and _login_saved(page, check_cancel) and _wait_home(page, 20, check_cancel):
-        return
+    with faktur_browser_step('login_wait'):
+        if not manual_only and _login_saved(page, check_cancel) and _wait_home(page, 20, check_cancel):
+            return
+        if not headless and _wait_home(page, 300, check_cancel):
+            return
     if headless:
         raise FakturManualLogin('Appportal memerlukan login di browser terlihat.')
-    if not _wait_home(page, 300, check_cancel):
-        raise AuthBlocked('Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.')
+    raise AuthBlocked('Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.')
 
 
 def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_session=False):
@@ -129,9 +161,14 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
     check_cancel()
     # The direct PHP page has broken relative dependencies when loaded alone.
     # This menu inserts that same module under the working portal document.
-    page.get_by_text('APLIKASI KONFIRMASI A', exact=True).and_(page.locator('a')).click(timeout=10000)
-    page.locator('#objekfakturct > a').filter(has_text='Detil e-Faktur CTAS').click(timeout=10000)
-    page.locator('#btnSrc').wait_for(state='visible', timeout=15000)
+    with faktur_browser_step('portal_menu'):
+        page.get_by_text('APLIKASI KONFIRMASI A', exact=True).and_(page.locator('a')).click(timeout=10000)
+    check_cancel()
+    with faktur_browser_step('module_menu'):
+        page.locator('#objekfakturct > a').filter(has_text='Detil e-Faktur CTAS').click(timeout=10000)
+    check_cancel()
+    with faktur_browser_step('module_ready'):
+        page.locator('#btnSrc').wait_for(state='visible', timeout=15000)
     check_cancel()
 
 

@@ -255,6 +255,8 @@ ENUMS = {
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
+    'faktur_boundary': frozenset({'browser_launch', 'login_page', 'login_wait', 'portal_menu', 'module_menu',
+        'module_ready', 'session_read', 'session_restore', 'session_check', 'capture', 'browser_close', 'publish'}),
     'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'open_detail', 'json_observe', 'json_project',
@@ -298,17 +300,18 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
-    '_RecoveryRequired', 'ConsentTimeout'})
+    '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'events', 'interaction',
-        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views'))})
+        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
     'ensure_runtime', '_probe_python', '_resources', '_uv', 'worker_source',
     'authenticate_owned', 'try_saved_login', 'check_saved_credentials', '_bind_login_fields',
+    'open_faktur', 'authenticate_faktur', 'capture_faktur', 'faktur_browser_step', '_search', '_result', '_download',
     'collect_inventory', 'collect_details', 'capture_detail', 'capture_panel', 'capture_table',
     '_wait_tab_panel', '_record_panel_timeout', '_find_taxpayer_row',
     '_source_request', '_source_request_failed', '_source_finished', '_catalog',
