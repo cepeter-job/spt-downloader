@@ -118,7 +118,7 @@ ENUMS = {
         'blockui', 'none', 'unavailable'}),
     'table_owner_state': frozenset({'held', 'detached', 'unavailable'}),
     'table_request_scope': frozenset({'other_unbound', 'unavailable'}),
-    'table_elapsed_stage': frozenset({'before_next_click', 'state_poll', 'before_dom_read'}),
+    'table_elapsed_stage': frozenset({'before_initial_snapshot', 'before_next_click', 'state_poll', 'before_dom_read', 'finalization'}),
     'table_dom_stage': frozenset({'post_pagination'}),
     'table_state_stage': frozenset({'poll', 'verify'}),
     'table_locator_state': frozenset({'attached', 'not_attached', 'unavailable'}),

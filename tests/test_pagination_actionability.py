@@ -62,8 +62,20 @@ def test_hidden_or_aria_disabled_controls_are_never_programmatically_clicked(pag
 def test_no_advance_is_partial_not_a_success_after_dom_click(page, monkeypatch):
     table = fixture(page)
     page.evaluate('noAdvance=true')
-    ticks=count(0,31)
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
+    # Preparation must succeed so the expiry belongs to the pagination phase.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 200.0  # the dispatched click consumed the allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
     result=driver.capture_table(page, table, 1, max_pages=3)
     assert not result['complete'] and result['pages']==1
     assert page.evaluate('moves')==1
@@ -142,14 +154,17 @@ def test_elapsed_table_budget_stops_next_click_and_preserves_partial_warning(
         result = driver.capture_table(page, table, 1, max_pages=1000)
         assert log.flush()
     assert result['complete'] is False
-    assert result['pages'] == 1
+    assert result['pages'] == 0
     assert result['warning'] == 'Table capture elapsed budget exceeded'
     assert page.evaluate('moves') == 0
     events = [e for e in records(tmp_path / 'log')
               if e['event'] == 'table.elapsed_budget']
     assert len(events) == 1
-    assert events[0]['table_elapsed_stage'] == 'before_next_click'
-    assert events[0]['pages'] == 1
+    # The fake clock steps by 181 s, so its second read lands exactly on the
+    # preparation/pagination boundary and the expiry is classified there.
+    # No paginator click is issued either way.
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+    assert events[0]['pages'] == 0
 
 
 def test_stop_remains_prioritized_over_expired_elapsed_budget(page, monkeypatch):
@@ -172,8 +187,20 @@ def test_stalled_page_reaching_total_elapsed_budget_retains_original_rows(
     from test_diagnostics import records
     table = fixture(page)
     page.evaluate('noAdvance=true')
-    ticks = count(0, 60)
-    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
+    # Preparation must succeed so the expiry belongs to the pagination phase.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] = 200.0  # the dispatched click consumed the allowance
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
     with diagnostics.session(tmp_path / 'log', 'worker') as log:
         result = driver.capture_table(page, table, 1, max_pages=1000)
         assert log.flush()

@@ -5,7 +5,16 @@ The flat 180 s per-table budget truncated legitimately large L3 grids (live:
 'Table capture elapsed budget exceeded'. Per-page browser cost is already one
 fused owner-bound RPC and is dominated by the server grid fetch, so the host
 budget now scales with verified progress and still stops at a hard ceiling.
+
+Preparation (page-size selection, pilot guard, first-page navigation, Previous
+inspection and rewind) is bounded by its own allowance. Live 2 Dec 2026 it
+consumed 158.5 s of the 180 s initial budget, leaving 20.6 s for a page that
+needed 68.6 s, so a table that captured 4,654 rows the day before truncated at
+500. Readiness and pagination are now timed separately under one ceiling.
 """
+import inspect
+import time
+
 import pytest
 
 import coretax_browser as driver
@@ -205,3 +214,274 @@ def test_cursor_path_overlay_budget_is_threaded_not_hardcoded():
     assert fallback in verified and fallback in advance, (
         'JS fallback must derive from TABLE_OVERLAY_TIMEOUT_MS')
     assert '45000' not in advance, 'advance still carries the retired 45 s cap'
+
+
+def slow_preparation(monkeypatch, seconds):
+    """Make table readiness cost wall time without touching pagination."""
+    real = driver.maximize_page_size
+
+    def slow(*args, **kwargs):
+        time.sleep(seconds)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(driver, 'maximize_page_size', slow)
+
+
+def test_slow_preparation_does_not_consume_the_pagination_budget(
+        page, monkeypatch, tmp_path):
+    """Readiness cost must not starve pagination.
+
+    Live 2 Dec 2026: preparation took 158.5 s of the 180 s initial budget and
+    the table truncated at 500 of 4,654 rows. Preparation now has its own
+    allowance, so a slow-but-healthy readiness path leaves pagination intact.
+    """
+    total = PAGES * SIZE
+    table = fixture(page, total=total, selected=SIZE)
+    slow_pages(page)
+    slow_preparation(monkeypatch, 3.0)
+    # Preparation (3 s) exceeds the pagination allowance (2.5 s). Before the
+    # fix that alone exhausted the table budget; now it is charged separately.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 2.5)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_PAGE_BUDGET_SECONDS', 1.5)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 120)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'], captured.get('warning')
+    assert captured['pages'] == PAGES
+    assert captured['body_row_count'] == total
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert events == [], 'preparation must not consume the pagination budget'
+
+
+def test_expired_preparation_earns_no_pagination_allowance(page, monkeypatch, tmp_path):
+    """A preparation that overruns its own allowance grants no page budget.
+
+    The table must fail loudly as an empty PARTIAL rather than borrow time from
+    a phase that never started, and no initial snapshot may be dispatched to
+    retain a page it never earned.
+    """
+    total = PAGES * SIZE
+    table = fixture(page, total=total, selected=SIZE)
+    slow_pages(page)
+    slow_preparation(monkeypatch, 1.0)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 0.3)
+    # A generous pagination allowance must not rescue an expired preparation.
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_PAGE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 120)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 0, 'no page was ever earned'
+    assert captured['body_row_count'] == 0, 'no rows are invented'
+    assert captured['rows'] == []
+    assert page.evaluate('moves') == 0, 'no paginator click may be issued'
+    rows = records(tmp_path / 'log')
+    events = [r for r in rows if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1, 'the phase boundary is reported exactly once'
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+    assert events[0]['pages'] == 0
+    assert not [r for r in rows if r['event'] == 'table.page_timing'
+                and r.get('table_page_stage') == 'initial'], (
+        'an expired preparation must not dispatch the initial snapshot')
+
+
+def test_preparation_allowance_is_bounded_by_the_absolute_ceiling():
+    """Both phases share one ceiling; preparation cannot outlive it."""
+    assert driver.TABLE_PRE_READ_BUDGET_SECONDS > 0
+    assert driver.TABLE_PRE_READ_BUDGET_SECONDS <= driver.TABLE_CAPTURE_MAX_SECONDS
+    # Preparation must be able to cover the measured live readiness cost
+    # (158.5 s) without being an arbitrarily enlarged timeout.
+    assert driver.TABLE_PRE_READ_BUDGET_SECONDS >= 158.5
+
+
+def test_renderer_ceiling_maps_to_the_absolute_ceiling_not_a_fresh_constant():
+    """A queued renderer command must not restart the 1,800 s ceiling.
+
+    Passing the raw constant as ceiling_ms gave every cursor dispatch a fresh
+    1,800 s window, so a command queued behind a slow page could outlive the
+    host's own ceiling. The dispatched value must be the remaining time to the
+    original absolute ceiling.
+    """
+    ceiling = driver.TABLE_CAPTURE_MAX_SECONDS
+    # At table start the full ceiling is still available.
+    assert driver._renderer_ceiling_ms(ceiling, 0.0) == ceiling * 1000
+    # A cursor created late must receive only the remainder, never a fresh one.
+    assert driver._renderer_ceiling_ms(ceiling, ceiling - 100) == 100_000
+    assert driver._renderer_ceiling_ms(ceiling, ceiling - 1) == 1_000
+    # Past the ceiling the renderer gets nothing, not a negative window.
+    assert driver._renderer_ceiling_ms(ceiling, ceiling + 1) == 0.0
+    # The dispatch must use that mapping rather than the raw constant.
+    source = inspect.getsource(driver._capture_table)
+    assert '_renderer_ceiling_ms(capture_ceiling, cursor_started)' in source
+    assert 'TABLE_CAPTURE_MAX_SECONDS * 1000' not in source
+
+
+def test_stop_is_authoritative_at_the_phase_boundary(page, monkeypatch, tmp_path):
+    """Stop must be honoured between preparation and pagination.
+
+    Cancellation is already checked during preparation, so raising on a fixed
+    call count could fire there instead. Arm Stop only after preparation has
+    recorded its final step, then assert no snapshot or cursor work follows.
+    """
+    total = PAGES * SIZE
+    table = fixture(page, total=total, selected=SIZE)
+    slow_pages(page)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 120)
+
+    prepared = []
+    real_reset = driver._record_large_table_reset
+
+    def mark(step, *args, **kwargs):
+        outcome = real_reset(step, *args, **kwargs)
+        if step == 'total_pre_read':
+            prepared.append(True)
+        return outcome
+
+    monkeypatch.setattr(driver, '_record_large_table_reset', mark)
+
+    def check_cancel():
+        if prepared:
+            raise driver.CaptureCancelled()
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        with pytest.raises(driver.CaptureCancelled):
+            driver.capture_table(page, table, 1, 1000, check_cancel=check_cancel,
+                                 max_page_size=SIZE)
+        assert log.flush()
+
+    assert prepared, 'preparation must have completed before Stop was armed'
+    rows = records(tmp_path / 'log')
+    assert not [r for r in rows if r['event'] == 'table.page_timing'
+                and r.get('table_page_stage') == 'initial'], (
+        'Stop at the boundary must prevent the initial snapshot')
+    assert page.evaluate('moves') == 0, 'no pagination work after Stop'
+
+
+def test_pagination_expiry_still_stops_the_next_click_after_healthy_preparation(
+        page, monkeypatch, tmp_path):
+    """A pagination-phase expiry must still stop the next click.
+
+    Preparation succeeds here, so the expiry belongs to the pagination phase
+    and is classified before the next click rather than at the boundary.
+    """
+    from types import SimpleNamespace
+    from test_corporate_l3_preread_enforcement import ClockProxy
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = {'now': 0.0}
+    # The 100-row path keeps the fake clock away from the host-CPU sampler,
+    # which reads time.thread_time() on the 500-row path.
+    monkeypatch.setattr(driver, 'time',
+                        SimpleNamespace(monotonic=lambda: clock['now'],
+                                        thread_time=lambda: 0.0))
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+    # The snapshot alone costs 300 s, well past the 180 s pagination allowance.
+    late = ClockProxy(table, clock, 300.0, on_evaluate=True)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, late, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['warning'] == 'Table capture elapsed budget exceeded'
+    assert captured['pages'] == 1
+    assert page.evaluate('moves') == 0, 'an expired budget never clicks Next'
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_next_click'
+    assert events[0]['pages'] == 1
+
+
+def test_expired_preparation_stops_first_and_previous_navigation(page, monkeypatch, tmp_path):
+    """Readiness must stop at its own action boundaries, not after the fact."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    slow_preparation(monkeypatch, 1.0)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 0.3)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 120)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    steps = {r.get('table_reset_step') for r in records(tmp_path / 'log')
+             if r['event'] == 'table.reset_timing'}
+    assert 'first_lookup' not in steps, 'First lookup ran after preparation expiry'
+    assert 'previous_lookup' not in steps, 'Previous lookup ran after preparation expiry'
+    assert 'previous_limit_lookup' not in steps
+    assert page.evaluate('moves') == 0, 'no navigation after preparation expiry'
+    assert captured['complete'] is False and captured['pages'] == 0
+
+
+def test_rewind_cannot_continue_after_preparation_expiry(page, monkeypatch, tmp_path):
+    """Each rewind iteration is its own action boundary.
+
+    A deterministic clock makes every navigation cost 100 s, so the allowance
+    expires between the First click and the second Previous iteration.
+    """
+    from types import SimpleNamespace
+    from test_pagination_actionability import fixture as action_fixture
+
+    table = action_fixture(page, 1)  # at=1: First and Previous are actionable
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: clock['now']))
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        clock['now'] += 100.0
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+    # The First click alone (100 s) exhausts the 50 s allowance, so the rewind
+    # loop must refuse to navigate at its very first iteration.
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 50)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000)
+        assert log.flush()
+
+    assert page.evaluate('moves') == 1, 'the rewind must not issue a Previous click'
+    assert captured['complete'] is False and captured['pages'] == 0
+    events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
+    assert len(events) == 1
+    assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+
+
+def test_no_capture_rpc_is_dispatched_after_the_absolute_ceiling(page, monkeypatch, tmp_path):
+    """An exhausted ceiling authorizes no further capture work."""
+    table = fixture(page, total=PAGES * SIZE, selected=SIZE)
+    slow_pages(page)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    # Preparation alone outlives this ceiling.
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 0.001)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=SIZE)
+        assert log.flush()
+
+    assert captured['complete'] is False
+    assert captured['pages'] == 0 and captured['body_row_count'] == 0
+    assert page.evaluate('moves') == 0
+    rows = records(tmp_path / 'log')
+    assert not [r for r in rows if r['event'] == 'table.page_timing'
+                and r.get('table_page_stage') == 'initial'], (
+        'no initial snapshot may be dispatched past the absolute ceiling')
