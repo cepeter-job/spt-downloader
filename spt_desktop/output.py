@@ -548,8 +548,8 @@ def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
     return _safe_path(year_folder / name), None, audit_only
 
 
-def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
-    """Install captured CSVs and their derived workbook in the Downloads tax-year tree."""
+def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False):
+    """Publish the checked workbook and audit, retaining CSV exports for partial jobs."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
@@ -611,7 +611,12 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
                     workbook_path.unlink(missing_ok=True)
                 else:
                     states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
-                    files.append(FAKTUR_WORKBOOK_NAME)
+                    if complete:
+                        for name in files:
+                            check_cancel()
+                            if name != FAKTUR_AUDIT_NAME:
+                                (staging / name).unlink()
+                                del states[name]
             check_cancel()
             _check_directories(directories)
             _release_tree(staging, guard, directories)
@@ -620,9 +625,9 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
             try:
                 _include_directories(directories, final)
                 guard.include(directories)
-                if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(files)
+                if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(states)
                         or any(_fingerprint(final / name) != state for name, state in states.items())):
-                    raise ValueError('Invoice CSV set changed during publication')
+                    raise ValueError('Invoice output set changed during publication')
                 verified = True
                 check_cancel()
             except BaseException:

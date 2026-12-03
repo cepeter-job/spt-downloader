@@ -15,6 +15,7 @@ from playwright.sync_api import Error as BrowserError
 
 from coretax_exporter import export_workbook
 from spt_desktop import controller, worker
+from spt_desktop import faktur_excel
 from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
 from spt_desktop.faktur_excel import write_faktur_workbook
@@ -125,7 +126,10 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
 
     published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
     assert [hidden for _, hidden in owned_browser.launches] == [complete]
-    assert {path.name: path.read_bytes() for path in published.glob('*.csv')} == files
+    output_csvs = {AUDIT: report} if complete else files
+    assert {path.name: path.read_bytes() for path in published.glob('*.csv')} == output_csvs
+    private = root / 'jobs' / JOB / 'faktur'
+    assert {path.name: path.read_bytes() for path in private.glob('*.csv')} == files
     with_excel = load_workbook(published / FAKTUR_WORKBOOK_NAME, read_only=True)
     try:
         assert with_excel.sheetnames == ['Faktur Pembelian', 'Faktur Penjualan']
@@ -181,9 +185,30 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
         workbook.close()
 
 
-def test_invoice_excel_failure_publishes_csv_and_reports_partial(tmp_path, monkeypatch, owned_browser):
+@pytest.mark.parametrize('failure', ['missing-key', 'damaged-zip', 'changed-cell'])
+def test_invoice_excel_failure_publishes_csv_and_reports_partial(tmp_path, monkeypatch, owned_browser, failure):
     root, downloads = tmp_path / 'workspace', tmp_path / 'Downloads'
-    files = {AUDIT: b'synthetic audit\r\n', INVOICE: b'Unknown,Amount\r\nfixture,1\r\n'}
+    files = {AUDIT: b'synthetic audit\r\n', INVOICE: INVOICE_BYTES}
+    if failure == 'missing-key':
+        files[INVOICE] = b'Unknown,Amount\r\nfixture,1\r\n'
+    else:
+        save_original = faktur_excel.Workbook.save
+
+        def corrupt_saved_workbook(book, destination):
+            save_original(book, destination)
+            if not book.write_only:
+                return
+            if failure == 'damaged-zip':
+                destination.write_bytes(b'not an Excel workbook')
+            else:
+                changed = load_workbook(destination)
+                try:
+                    changed['Faktur Penjualan']['H6'] = 'SYNTHETIC_CHANGED_VALUE'
+                    changed.save(destination)
+                finally:
+                    changed.close()
+
+        monkeypatch.setattr(faktur_excel.Workbook, 'save', corrupt_saved_workbook)
 
     def capture(page, destination, npwp, year, progress, check_cancel):
         for name, content in files.items():
@@ -387,8 +412,10 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
 def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()
-    report = b'synthetic audit\r\n'
-    (source / AUDIT).write_bytes(report)
+    files = {AUDIT: b'synthetic audit\r\n', INVOICE: INVOICE_BYTES}
+    for name, content in files.items():
+        (source / name).write_bytes(content)
+    digests = {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}
     downloads = tmp_path / 'Downloads'
     published = standalone_folder(downloads, source)
 
@@ -397,10 +424,10 @@ def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
             raise worker.CaptureCancelled('Synthetic stop after install')
 
     with pytest.raises(worker.CaptureCancelled, match='after install'):
-        publish_faktur(source, downloads, JOB, {AUDIT: hashlib.sha256(report).hexdigest()}, cancel_after_install, scope=SCOPE)
+        publish_faktur(source, downloads, JOB, digests, cancel_after_install, scope=SCOPE, complete=True)
 
     assert list(published.parent.iterdir()) == []
-    assert (source / AUDIT).read_bytes() == report
+    assert {path.name: path.read_bytes() for path in source.glob('*.csv')} == files
 
 
 def test_invoice_publication_never_replaces_existing_job(tmp_path):

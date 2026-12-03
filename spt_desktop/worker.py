@@ -267,7 +267,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
         with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
-            final, audit_only = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
+            final, audit_only = publish_faktur(
+                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete)
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2

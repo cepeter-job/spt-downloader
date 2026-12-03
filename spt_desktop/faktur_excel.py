@@ -2,12 +2,16 @@
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass
+from hashlib import sha256
+import json
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from openpyxl.utils.exceptions import IllegalCharacterError
+from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 
 from .faktur import FakturIncomplete, open_faktur_csv
 from .paths import FAKTUR_CSV_FILENAME
@@ -144,6 +148,32 @@ def _joined_records(folder, reports, columns, check_cancel):
         yield (*invoice.scope, status, invoice.name, '', *fields, *blank_detail)
 
 
+def _hash_row(digest, row):
+    digest.update(json.dumps(row, ensure_ascii=True, separators=(',', ':')).encode('ascii'))
+    digest.update(b'\n')
+
+
+def _verify_workbook(path, expected, width, check_cancel):
+    try:
+        workbook = load_workbook(path, read_only=True, keep_links=False)
+        try:
+            if workbook.sheetnames != list(expected):
+                raise FakturIncomplete('Invoice workbook sheets differed after saving')
+            for name, fingerprint in expected.items():
+                actual = sha256()
+                for cells in workbook[name].iter_rows(min_row=5, min_col=2, max_col=width + 1):
+                    check_cancel()
+                    if any(cell.value is not None and cell.data_type != 's' for cell in cells):
+                        raise FakturIncomplete('Invoice workbook contains non-text source values')
+                    _hash_row(actual, [cell.value if cell.value is not None else '' for cell in cells])
+                if actual.digest() != fingerprint.digest():
+                    raise FakturIncomplete('Invoice workbook rows differed after saving')
+        finally:
+            workbook.close()
+    except (BadZipFile, InvalidFileException, KeyError, ParseError, ValueError) as error:
+        raise FakturIncomplete('Invoice workbook could not be read back') from error
+
+
 def write_faktur_workbook(folder, files, destination, check_cancel):
     """Write separate linked purchase and sales sheets with literal source text."""
     workbook = Workbook(write_only=True)
@@ -154,17 +184,22 @@ def write_faktur_workbook(folder, files, destination, check_cancel):
         header = (*_SOURCE_COLUMNS, *columns['Faktur'], *columns['Detail'])
         sheets = {role: _sheet(workbook, _CAPTIONS[role], _CAPTIONS[role], header) for role in _SHEET_ORDER}
         last_rows = dict.fromkeys(sheets, 5)
+        fingerprints = {sheet.title: sha256() for sheet in sheets.values()}
+        for digest in fingerprints.values():
+            _hash_row(digest, header)
         for row in _joined_records(folder, reports, columns, check_cancel):
             role = row[2]
             last_rows[role] += 1
             if last_rows[role] > 1048576:
                 raise FakturIncomplete('Joined invoice records exceed the Excel row limit')
             _append_text(sheets[role], row)
+            _hash_row(fingerprints[sheets[role].title], row)
         last_column = get_column_letter(len(header) + 1)
         for role, sheet in sheets.items():
             sheet.auto_filter.ref = f'B5:{last_column}{last_rows[role]}'
         check_cancel()
         workbook.save(destination)
+        _verify_workbook(destination, fingerprints, len(header), check_cancel)
     except (csv.Error, IllegalCharacterError, UnicodeError) as error:
         raise FakturIncomplete('Invoice CSV cannot be represented in Excel') from error
     finally:
