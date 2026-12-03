@@ -727,14 +727,17 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
         page.wait_for_timeout(180)
 
 
-def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
+def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
+                       check_cancel=None):
     """Choose the largest inspected option within the caller's bounded limit.
 
     ``deadline`` bounds the several browser RPCs and the click this helper
-    issues. Callers that pass it get the same contract as the rest of the
-    capture path; callers that do not keep the previous unbounded behaviour.
+    issues. ``check_cancel`` gives Stop the same authority here as everywhere
+    else: it is checked before every step and before the option click.
+    Callers that pass neither keep the previous unbounded behaviour.
     """
     def check():
+        _check_cancel(check_cancel)
         if deadline is not None and time.monotonic() >= deadline:
             raise _DeadlineExpired()
 
@@ -772,7 +775,7 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None):
         options.nth(index).evaluate('(e)=>e.click()')
         check()
         if deadline is not None:
-            _overlay_wait(page, deadline, None)
+            _overlay_wait(page, deadline, check_cancel)
         else:
             wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
         return True
@@ -1137,7 +1140,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     size_started = _diagnostic_clock()
     try:
         maximize_page_size(page, container_handle, max_page_size=max_page_size,
-                           deadline=pre_read_deadline)
+                           deadline=pre_read_deadline, check_cancel=check_cancel)
     except PlaywrightTimeoutError as exc:
         if observer is not None:
             observer.emit('size_idle_timeout', error=exc)

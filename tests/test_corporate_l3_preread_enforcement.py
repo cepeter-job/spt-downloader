@@ -827,3 +827,66 @@ def test_page_size_selection_timeout_is_classified_as_preparation_expiry(
     events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
     assert len(events) == 1
     assert events[0]['table_elapsed_stage'] == 'before_initial_snapshot'
+
+
+def test_stop_during_page_size_label_read_prevents_the_option_click(
+        page, monkeypatch, tmp_path):
+    """Stop must be honoured before the page-size option click."""
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    armed = []
+    real_inner = ElementHandle.inner_text
+
+    def arm_on_label(handle):
+        outcome = real_inner(handle)
+        if outcome.strip().isdigit():
+            armed.append(True)  # Stop arrives while the label is read
+        return outcome
+
+    monkeypatch.setattr(ElementHandle, 'inner_text', arm_on_label)
+
+    def stop():
+        if armed:
+            raise driver.CaptureCancelled('synthetic stop')
+
+    with pytest.raises(driver.CaptureCancelled):
+        driver.capture_table(page, table, 1, 1000, check_cancel=stop,
+                             max_page_size=SIZE)
+
+    assert armed, 'Stop was armed during the label read'
+    assert page.evaluate('sizeChanges') == [], 'no option clicked after Stop'
+
+
+def test_stop_during_page_size_overlay_timeout_raises_cancelled(
+        page, monkeypatch, tmp_path):
+    """Stop must outrank a budget-limited page-size overlay timeout."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    armed = []
+
+    def budget_timeout(target, timeout_ms=0):
+        armed.append(True)  # Stop arrives as the wait expires
+        clock['now'] = 181.0
+        raise PlaywrightTimeout('page-size overlay cleared too late')
+
+    monkeypatch.setattr(driver, 'wait_idle', budget_timeout)
+
+    def stop():
+        if armed:
+            raise driver.CaptureCancelled('synthetic stop')
+
+    with pytest.raises(driver.CaptureCancelled):
+        driver.capture_table(page, table, 1, 1000, check_cancel=stop,
+                             max_page_size=SIZE)
+
+    assert armed, 'Stop was armed at the page-size overlay wait'
