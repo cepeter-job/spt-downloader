@@ -148,6 +148,40 @@ def test_authorized_worker_refuses_invoice_stop_before_any_workspace_write(tmp_p
     assert not root.exists()
 
 
+def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsys):
+    authorized = iter([json.dumps({'job_id': JOB, 'command': 'start'}) + '\n'])
+    release_stdin = threading.Event()
+
+    def readline(limit):
+        try:
+            return next(authorized)
+        except StopIteration:
+            release_stdin.wait(5)
+            return ''
+
+    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled):
+        assert not cancelled()
+        assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
+        worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
+        return 3
+
+    def unexpected_export(*args, **kwargs):
+        pytest.fail('Invoice authorization dispatched the Coretax export worker')
+
+    monkeypatch.setattr(worker.sys, 'stdin', SimpleNamespace(readline=readline))
+    monkeypatch.setattr(worker, 'run_faktur', run_invoice)
+    monkeypatch.setattr(worker, 'run_job', unexpected_export)
+
+    try:
+        assert worker.main(['--npwp', NPWP, '--year', '2025', '--root', str(tmp_path),
+                            '--job-id', JOB, '--browser', 'chrome', '--faktur']) == 3
+    finally:
+        release_stdin.set()
+
+    terminal = controller.parse_event(capsys.readouterr().out, JOB, operation='faktur')
+    assert terminal is not None and terminal['status'] == 'BLOCKED'
+
+
 def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()
