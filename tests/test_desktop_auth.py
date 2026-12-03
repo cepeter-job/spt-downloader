@@ -256,135 +256,63 @@ def test_relaunch_backoff_honours_cancellation(monkeypatch):
     assert len(calls) == 2
 
 
-class _SessionContext:
-    """A context whose ``storage_state`` is canned and whose reads are counted."""
+@pytest.mark.parametrize(('account', 'arrival', 'stop', 'expected'), [
+    (None, 'search', False, 'ready'),
+    ('', 'home', False, 'ready'),
+    ('SYNTHETIC_ACCOUNT', 'search', False, 'blocked'),
+    ('SYNTHETIC_ACCOUNT', 'home', False, 'blocked'),
+    (None, 'search', True, 'cancelled'),
+])
+def test_session_discovered_during_login_probe(
+        monkeypatch, tmp_path, account, arrival, stop, expected):
+    """Reuse only the verified owned session; never infer saved-account identity."""
+    from types import SimpleNamespace
 
-    def __init__(self, state):
-        self._state = state
-        self.reads = 0
-        self.added = []
+    mod = auth()
+    launches, closed, events, waits, armed = [], [], [], [], []
+    page = SimpleNamespace(url=mod.LOGIN_ORIGIN + '/login',
+                           goto=lambda *a, **k: None)
+    context = SimpleNamespace(pages=[page], close=lambda: closed.append(True))
 
-    def storage_state(self):
-        self.reads += 1
-        return self._state
+    def launch(profile, **kwargs):
+        launches.append(kwargs['headless'])
+        return context
 
-    def add_cookies(self, cookies):
-        self.added.append(cookies)
+    def probe(candidate, *args, **kwargs):
+        candidate.url = (mod.SEARCH_URL if arrival == 'search'
+                         else mod.CORETAX_ORIGIN + mod.HOME_PATH)
+        if stop:
+            armed.append(True)
+        return False
 
-
-class _SessionPage:
-    """A page that reports an authenticated, approved origin by default."""
-
-    def __init__(self, state, *, url=None, authed=True):
-        self.url = url or auth().SEARCH_URL
-        self.context = _SessionContext(state)
-        self._authed = authed
-
-    def is_authenticated(self):
-        return self._authed
-
-
-_COOKIE = {'name': 'session', 'value': 'SYNTHETIC', 'domain': 'coretax.intranet.pajak.go.id',
-           'path': '/'}
-_VALID_STATE = {'cookies': [_COOKIE],
-                'origins': [{'origin': 'https://coretax.intranet.pajak.go.id',
-                             'localStorage': []}]}
-
-
-def _export(monkeypatch, page, target, **kwargs):
-    module = auth()
-    # The fake page carries no DOM; bind the module's predicate to the fake.
-    monkeypatch.setattr(module, 'authenticated', lambda p: p.is_authenticated())
-    return module.export_session(page, target, **kwargs)
-
-
-def test_export_session_seals_state_not_plaintext(tmp_path, monkeypatch):
-    module = auth()
-    target = tmp_path / 'session.bin'
-    page = _SessionPage(_VALID_STATE)
-    assert _export(monkeypatch, page, target) == target
-    blob = target.read_bytes()
-    # The sealed file must not contain the synthetic cookie value in cleartext.
-    assert b'SYNTHETIC' not in blob
-    assert blob.startswith(module._SESSION_MAGIC)
-    assert page.context.reads == 1
-    # A sealed session round-trips back into a fresh context via import_session.
-    restored = _SessionContext(None)
-    module.import_session(restored, target)
-    assert restored.added == [_VALID_STATE['cookies']]
-
-
-def test_export_session_replaces_existing_file_atomically(tmp_path, monkeypatch):
-    target = tmp_path / 'session.bin'
-    target.write_bytes(b'OLD')
-    _export(monkeypatch, _SessionPage(_VALID_STATE), target)
-    assert target.read_bytes() != b'OLD'
-    # No leftover temp files from the atomic swap.
-    assert [p.name for p in tmp_path.iterdir()] == ['session.bin']
-
-
-@pytest.mark.parametrize('bad', [None, [], {}, {'cookies': []},
-                                 {'cookies': [], 'origins': {}},
-                                 {'cookies': [{'name': 'x'}], 'origins': []},
-                                 {'cookies': [_COOKIE], 'origins': [{'origin': 'https://evil.invalid'}]}])
-def test_export_session_fails_closed_on_malformed_state(tmp_path, monkeypatch, bad):
-    target = tmp_path / 'session.bin'
-    with pytest.raises(ValueError):
-        _export(monkeypatch, _SessionPage(bad), target)
-    assert not target.exists()
-
-
-def test_export_session_refuses_unauthenticated_page(tmp_path, monkeypatch):
-    target = tmp_path / 'session.bin'
-    with pytest.raises(ValueError):
-        _export(monkeypatch, _SessionPage(_VALID_STATE, authed=False), target)
-    assert not target.exists()
-
-
-def test_export_session_refuses_unapproved_origin(tmp_path, monkeypatch):
-    target = tmp_path / 'session.bin'
-    page = _SessionPage(_VALID_STATE, url='https://evil.invalid/returnsheets/x')
-    with pytest.raises(ValueError):
-        _export(monkeypatch, page, target)
-    assert not target.exists()
-
-
-def test_export_session_honours_stop_before_browser_read(tmp_path, monkeypatch):
-    page = _SessionPage(_VALID_STATE)
+    def wait_ready(candidate, *args, **kwargs):
+        waits.append(True)
+        candidate.url = mod.SEARCH_URL
+        return True
 
     def check_cancel():
-        raise KeyboardInterrupt
-
-    with pytest.raises(KeyboardInterrupt):
-        _export(monkeypatch, page, tmp_path / 'session.bin', check_cancel=check_cancel)
-    assert page.context.reads == 0
-    assert not (tmp_path / 'session.bin').exists()
-
-
-def test_export_session_stop_before_swap_keeps_previous_file(tmp_path, monkeypatch):
-    target = tmp_path / 'session.bin'
-    target.write_bytes(b'PREVIOUS')
-    calls = []
-
-    def check_cancel():
-        calls.append(1)
-        if len(calls) == 3:  # third check is the pre-swap guard
+        if armed:
             raise KeyboardInterrupt
 
-    with pytest.raises(KeyboardInterrupt):
-        _export(monkeypatch, _SessionPage(_VALID_STATE), target, check_cancel=check_cancel)
-    assert target.read_bytes() == b'PREVIOUS'
-    assert [p.name for p in tmp_path.iterdir()] == ['session.bin']
+    monkeypatch.setattr(mod, 'authenticated', lambda p: p.url == mod.SEARCH_URL)
+    monkeypatch.setattr(mod, 'try_saved_login', probe)
+    monkeypatch.setattr(mod, '_wait_ready', wait_ready)
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
 
+    def run():
+        return mod.authenticate_owned(
+            pw, str(tmp_path), 'msedge', True,
+            lambda *args: events.append(args), check_cancel, account=account)
 
-def test_export_session_rejects_windows_device_target(tmp_path, monkeypatch):
-    with pytest.raises(ValueError):
-        _export(monkeypatch, _SessionPage(_VALID_STATE), tmp_path / 'NUL.txt')
+    if expected == 'ready':
+        assert run() == (context, page)
+        assert closed == []
+    else:
+        error = mod.AuthBlocked if expected == 'blocked' else KeyboardInterrupt
+        with pytest.raises(error):
+            run()
+        assert closed == [True]
 
-
-def test_import_session_rejects_unsealed_file(tmp_path):
-    module = auth()
-    target = tmp_path / 'session.bin'
-    target.write_bytes(b'not a sealed session')
-    with pytest.raises(ValueError):
-        module.import_session(_SessionContext(None), target)
+    assert launches == [True]
+    assert events == []
+    assert len(waits) == int(expected == 'ready' and arrival == 'home')
