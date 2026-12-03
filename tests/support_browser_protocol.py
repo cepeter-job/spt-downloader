@@ -51,6 +51,12 @@ class SignalSource:
         for callback in list(self.listeners.get(name, [])):
             callback(value)
 
+    def wait_for_function(self, expression, arg=None, timeout=None, polling=None):
+        """The fake paginator advances synchronously, so the change is already
+        visible by the time the poll asks for it. A real page would block here
+        until the predicate held or the timeout elapsed."""
+        return None
+
 
 def response(rows=None, *, url=None, total=None, successful=True, status=200):
     rows = [{'RecordId': RECORD}] if rows is None else rows
