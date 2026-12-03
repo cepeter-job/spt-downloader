@@ -229,8 +229,10 @@ def _download(page, control, caption, route, destination, check_cancel):
         context.remove_listener('page', watch)
         page.remove_listener('download', receive)
         for popup in children:
-            if not popup.is_closed():
-                popup.close()
+            # Chromium closes a new target whose initial navigation becomes a
+            # download. A manual close can wait indefinitely on that target.
+            # The worker closes its entire owned context after capture.
+            popup.remove_listener('download', receive)
         pending.unlink(missing_ok=True)
 
 
