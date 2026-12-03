@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import csv
 import hashlib
+from io import StringIO
 from pathlib import Path
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -38,6 +39,7 @@ _BROWSER_FAILURES = {
 }
 _HEADERS = ['NPWP', 'Nama WP', 'Jalan', 'Telp', 'Kd KLU', 'Tgl PKP',
             'Download (yang menjadi acuan adalah nilai dpp di header)']
+_CSV_DELIMITERS = {',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe'}
 
 
 class FakturRefused(ValueError):
@@ -257,15 +259,44 @@ def _result(page, npwp, year, month):
     return taxpayer_name, cells
 
 
-def _validate_csv(path):
+def _has_csv_header(text, delimiter, caption):
+    records = csv.reader(StringIO(text, newline=''), delimiter=delimiter, strict=True)
+    try:
+        header = next((row for row in records if any(field.strip() for field in row)), [])
+        if caption and len(header) == 1 and header[0].strip() == caption:
+            header = next((row for row in records if any(field.strip() for field in row)), [])
+    except csv.Error:
+        return False
+    labels = [field.strip() for field in header if field.strip()]
+    return len(labels) >= 2 and not labels[0].startswith(('<', '{', '['))
+
+
+def _csv_separator_hint(line):
+    found = [name for delimiter, name in _CSV_DELIMITERS.items() if delimiter in line]
+    if len(found) > 1:
+        return 'multiple'
+    return next(iter(found), 'none')
+
+
+def _validate_csv(path, *, caption=''):
     with path.open('rb') as stream:
         sample = stream.read(8192)
         encoding = 'utf-16' if sample.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
         text = sample.decode(encoding, errors='replace').lstrip()
         if not text or '\0' in text or text.startswith(('<', '{', '[')):
             raise FakturIncomplete('The portal did not deliver a CSV document')
-        first_line = text.splitlines()[0]
-        if not any(delimiter in first_line for delimiter in (',', ';', '\t')):
+        delimiters = _CSV_DELIMITERS
+        if text[:4].casefold() == 'sep=':
+            directive, _, text = text.partition('\n')
+            delimiter = directive[4:].rstrip('\r')
+            if delimiter not in delimiters:
+                raise FakturIncomplete('The portal CSV separator could not be recognized')
+            delimiters = (delimiter,)
+        if not any(_has_csv_header(text, delimiter, caption) for delimiter in delimiters):
+            lines = (line for line in text.splitlines() if line.strip())
+            diagnostics.record('faktur.csv_header_rejected', level='WARNING', operation='faktur',
+                               faktur_csv_first_separator=_csv_separator_hint(next(lines, '')),
+                               faktur_csv_second_separator=_csv_separator_hint(next(lines, '')))
             raise FakturIncomplete('The portal CSV header could not be recognized')
         stream.seek(0)
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -314,7 +345,7 @@ def _download(page, control, caption, route, destination, check_cancel):
             raise FakturIncomplete('Appportal did not identify the download as CSV')
         download.save_as(str(pending))
         check_cancel()
-        digest = _validate_csv(pending)
+        digest = _validate_csv(pending, caption=caption)
         pending.rename(destination)
         return digest
     finally:
@@ -348,6 +379,7 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
                 results[index] = ('KOSONG', '', '', '')
             else:
                 prefix = f'{year}-{month}-{label}'
+                unavailable = []
                 for column, expected_class, action, route, name in (
                         (6, 'tomawas1', caption, 'download_oracle1.php', f'{prefix}-Faktur.csv'),
                         (7, 'tomawas2', 'Detil Objek Faktur', 'download_oracle_detil.php', f'{prefix}-Detail.csv')):
@@ -355,12 +387,19 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
                     control = cells.nth(column).and_(page.locator('td.' + expected_class))
                     if control.count() != 1:
                         raise FakturRefused('Appportal CSV control ownership changed')
-                    digests[name] = _download(page, control, action, route, source / name, check_cancel)
+                    try:
+                        digests[name] = _download(page, control, action, route, source / name, check_cancel)
+                    except FakturIncomplete as error:
+                        check_cancel()
+                        diagnostics.record('capture.partial', level='WARNING', operation='faktur',
+                                           faktur_step=step, error=error)
+                        unavailable.append(f'{_STEP_NAMES[step]} tidak tersedia')
+                        continue
                     if column == 6:
                         summary = name
                     else:
                         detail = name
-                results[index] = ('LENGKAP', summary, detail, '')
+                results[index] = ('PARTIAL' if unavailable else 'LENGKAP', summary, detail, '. '.join(unavailable))
         except FakturIncomplete as error:
             check_cancel()
             diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)

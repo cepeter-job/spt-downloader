@@ -1319,7 +1319,12 @@ Credential Manager. Hapus login removes both entries. Legacy Appportal passwords
 are unused. Open Detil e-Faktur CTAS through its inspected portal menu.
 For each month and both roles, bind the observed read-only search POST to its
 exact fields, the rendered same-NPWP and period result, and the reviewed CSV
-controls. Preserve the original bytes of both downloads. Never guess opaque
+controls. Preserve the original bytes of both downloads. Recognize logical CSV
+headers with comma, semicolon, tab or pipe, an optional supported `sep=`
+directive, and at most one exact title matching the bound download control.
+A missing or invalid payload leaves only that file incomplete and still
+allows its verified companion. An identity or route refusal remains fatal.
+Never guess opaque
 download arguments, probe alternate endpoints, or treat an unknown table as
 empty. A verified `tidak ada data` row is the only empty-result claim. Publish
 under `Detail Faktur/<job-id>` within the latest same-NPWP/year SPT result after
