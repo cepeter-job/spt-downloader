@@ -107,7 +107,7 @@ def _joined_records(folder, reports, columns, check_cancel):
     blank_invoice = ('',) * len(columns['Faktur'])
     blank_detail = ('',) * len(columns['Detail'])
     for report, number, fields in _records(folder, reports['Faktur'], columns['Faktur'], check_cancel):
-        if number:
+        if number.strip():
             by_number[report.scope, number].append(len(invoices))
         if len(invoices) >= 1048571:
             raise FakturIncomplete('Invoice records exceed the Excel row limit')
@@ -129,7 +129,7 @@ def _joined_records(folder, reports, columns, check_cancel):
         if index in paired:
             continue
         status = 'Detil tidak ditemukan'
-        if not number:
+        if not number.strip():
             status = 'Nomor faktur kosong'
         elif len(by_number[invoice.scope, number]) > 1:
             status = 'Nomor faktur ambigu'

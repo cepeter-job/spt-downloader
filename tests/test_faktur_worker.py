@@ -145,9 +145,9 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
 
 def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_path):
     files = {
-        '2025-01-Penjual-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|100\n8|180\n8|181\n',
+        '2025-01-Penjual-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|100\n8|180\n8|181\n |190\n',
         '2025-01-Pembeli-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|900\n',
-        '2025-01-Penjual-Detail.csv': 'NO_FAKTUR|ITEM\n0007|item-a\n0007|item-b\n7|other\n8|ambiguous\n',
+        '2025-01-Penjual-Detail.csv': 'NO_FAKTUR|ITEM\n0007|item-a\n0007|item-b\n7|other\n8|ambiguous\n |blank\n',
         '2025-02-Penjual-Detail.csv': 'NO_FAKTUR|ITEM\n0007|later\n',
     }
     for name, body in files.items():
@@ -158,17 +158,19 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
     try:
         assert workbook.sheetnames == ['Faktur Gabungan']
         sheet = workbook.active
-        assert sheet.freeze_panes == 'A6' and sheet.auto_filter.ref == 'B5:K13'
+        assert sheet.freeze_panes == 'A6' and sheet.auto_filter.ref == 'B5:K15'
         rows = list(sheet.iter_rows(min_row=6, min_col=2, values_only=True))
         assert [(r[3], r[6], r[7], r[8], r[9]) for r in rows] == [
             ('Cocok', '0007', '100', '0007', 'item-a'),
             ('Cocok', '0007', '100', '0007', 'item-b'),
             ('Faktur tidak ditemukan', None, None, '7', 'other'),
             ('Nomor faktur ambigu', None, None, '8', 'ambiguous'),
+            ('Faktur tidak ditemukan', None, None, ' ', 'blank'),
             ('Faktur tidak ditemukan', None, None, '0007', 'later'),
             ('Detil tidak ditemukan', '0007', '900', None, None),
             ('Nomor faktur ambigu', '8', '180', None, None),
             ('Nomor faktur ambigu', '8', '181', None, None),
+            ('Nomor faktur kosong', ' ', '190', None, None),
         ]
     finally:
         workbook.close()
