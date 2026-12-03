@@ -599,7 +599,14 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
                 workbook_path = staging / FAKTUR_WORKBOOK_NAME
                 try:
                     with diagnostics.measure('faktur', operation='faktur', faktur_boundary='workbook'):
-                        write_faktur_workbook(staging, files, workbook_path, check_cancel)
+                        with ExitStack() as csv_inputs:
+                            for name in files:
+                                check_cancel()
+                                path = staging / name
+                                csv_inputs.enter_context(locked_file(path))
+                                if _fingerprint(path) != states[name]:
+                                    raise ValueError('Invoice CSV changed before workbook generation')
+                            write_faktur_workbook(staging, files, workbook_path, check_cancel)
                 except (FakturIncomplete, OSError):
                     workbook_path.unlink(missing_ok=True)
                 else:

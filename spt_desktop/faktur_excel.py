@@ -1,5 +1,5 @@
 """Join verified invoice CSVs on the exact scoped invoice number."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass
 
@@ -14,6 +14,7 @@ from .paths import FAKTUR_CSV_FILENAME
 
 
 _CAPTIONS = {'Penjual': 'Faktur Penjualan', 'Pembeli': 'Faktur Pembelian'}
+_SHEET_ORDER = ('Pembeli', 'Penjual')
 _KEYS = {'Faktur': 'TAX_INVOICE_NUMBER', 'Detail': 'NO_FAKTUR'}
 _SOURCE_COLUMNS = ('Tahun', 'Masa', 'Peran', 'Status pencocokan', 'CSV Faktur', 'CSV Detil')
 _HEADER_FILL = PatternFill('solid', fgColor='F2F2F2')
@@ -55,7 +56,11 @@ def _sheet(workbook, name, title, header):
     sheet.row_dimensions[2].height = 20
     sheet.row_dimensions[5].height = 27
     for index, caption in enumerate(header, 2):
-        width = 34 if caption in ('File sumber', 'Faktur', 'Detil Objek Faktur') else max(12, len(caption) + 4)
+        width = max(12, len(caption) + 4)
+        if caption in ('CSV Faktur', 'CSV Detil', 'Status pencocokan'):
+            width = 34
+        elif caption in ('NAMA_BARANG_JASA', 'SELLER_TAXPAYER_NAME', 'BUYER_TAXPAYER_NAME'):
+            width = 46
         sheet.column_dimensions[get_column_letter(index)].width = min(width, 52)
     heading = WriteOnlyCell(sheet, value=title)
     heading.font = Font(name='Calibri', size=14, bold=True, color='233B50')
@@ -102,15 +107,18 @@ def _records(folder, reports, columns, check_cancel):
 
 def _joined_records(folder, reports, columns, check_cancel):
     invoices = []
+    invoice_counts = Counter()
     by_number = defaultdict(list)
     paired = set()
     blank_invoice = ('',) * len(columns['Faktur'])
     blank_detail = ('',) * len(columns['Detail'])
     for report, number, fields in _records(folder, reports['Faktur'], columns['Faktur'], check_cancel):
+        role = report.scope[2]
+        invoice_counts[role] += 1
+        if invoice_counts[role] > 1048571:
+            raise FakturIncomplete('Invoice records exceed the Excel row limit')
         if number.strip():
             by_number[report.scope, number].append(len(invoices))
-        if len(invoices) >= 1048571:
-            raise FakturIncomplete('Invoice records exceed the Excel row limit')
         invoices.append((report, number, fields))
 
     for detail, number, fields in _records(folder, reports['Detail'], columns['Detail'], check_cancel):
@@ -137,20 +145,24 @@ def _joined_records(folder, reports, columns, check_cancel):
 
 
 def write_faktur_workbook(folder, files, destination, check_cancel):
-    """Write one filterable sheet. Preserve unmatched records and source text."""
+    """Write separate linked purchase and sales sheets with literal source text."""
     workbook = Workbook(write_only=True)
     try:
         reports = _reports(folder, files, check_cancel)
         columns = {kind: tuple(dict.fromkeys(label for report in entries for label in report.header))
                    for kind, entries in reports.items()}
         header = (*_SOURCE_COLUMNS, *columns['Faktur'], *columns['Detail'])
-        sheet = _sheet(workbook, 'Faktur Gabungan', 'Faktur Gabungan', header)
-        last_row = 5
-        for last_row, row in enumerate(_joined_records(folder, reports, columns, check_cancel), 6):
-            if last_row > 1048576:
+        sheets = {role: _sheet(workbook, _CAPTIONS[role], _CAPTIONS[role], header) for role in _SHEET_ORDER}
+        last_rows = dict.fromkeys(sheets, 5)
+        for row in _joined_records(folder, reports, columns, check_cancel):
+            role = row[2]
+            last_rows[role] += 1
+            if last_rows[role] > 1048576:
                 raise FakturIncomplete('Joined invoice records exceed the Excel row limit')
-            _append_text(sheet, row)
-        sheet.auto_filter.ref = f'B5:{get_column_letter(len(header) + 1)}{last_row}'
+            _append_text(sheets[role], row)
+        last_column = get_column_letter(len(header) + 1)
+        for role, sheet in sheets.items():
+            sheet.auto_filter.ref = f'B5:{last_column}{last_rows[role]}'
         check_cancel()
         workbook.save(destination)
     except (csv.Error, IllegalCharacterError, UnicodeError) as error:

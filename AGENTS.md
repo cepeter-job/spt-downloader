@@ -1324,8 +1324,9 @@ headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
-For verified named destinations, build one `Faktur Gabungan.xlsx` sheet from
-the staged, verified CSVs in the same publication transaction. Match
+For verified named destinations, build one `Faktur Gabungan.xlsx` workbook
+with separate purchase and sales sheets from the held, verified CSVs in the
+same publication transaction. Match
 `TAX_INVOICE_NUMBER` to `NO_FAKTUR` literally within the same year, month,
 and role. Retain each detail row and all unmatched records. Never select
 among duplicate invoice candidates or coerce original cells to formulas or

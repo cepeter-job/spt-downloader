@@ -128,8 +128,8 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     assert {path.name: path.read_bytes() for path in published.glob('*.csv')} == files
     with_excel = load_workbook(published / FAKTUR_WORKBOOK_NAME, read_only=True)
     try:
-        assert with_excel.sheetnames == ['Faktur Gabungan']
-        values = tuple(with_excel.active.iter_rows(min_row=6, min_col=2, max_col=9))[0]
+        assert with_excel.sheetnames == ['Faktur Pembelian', 'Faktur Penjualan']
+        values = tuple(with_excel['Faktur Penjualan'].iter_rows(min_row=6, min_col=2, max_col=9))[0]
         assert [cell.value for cell in values[:4]] == ['2025', '01', 'Penjual', 'Faktur tidak ditemukan']
         assert values[-2].value == '0000123'
         assert (values[-1].value, values[-1].data_type) == ('=1+1', 's')
@@ -156,10 +156,16 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
     write_faktur_workbook(tmp_path, sorted(files), destination, lambda: None)
     workbook = load_workbook(destination)
     try:
-        assert workbook.sheetnames == ['Faktur Gabungan']
-        sheet = workbook.active
-        assert sheet.freeze_panes == 'A6' and sheet.auto_filter.ref == 'B5:K15'
+        assert workbook.sheetnames == ['Faktur Pembelian', 'Faktur Penjualan']
+        buyer = workbook['Faktur Pembelian']
+        sheet = workbook['Faktur Penjualan']
+        assert buyer.freeze_panes == sheet.freeze_panes == 'A6'
+        assert buyer.auto_filter.ref == 'B5:K6' and sheet.auto_filter.ref == 'B5:K14'
+        buyer_row, = buyer.iter_rows(min_row=6, min_col=2, values_only=True)
+        assert buyer_row[2] == 'Pembeli'
+        assert (buyer_row[3], *buyer_row[6:]) == ('Detil tidak ditemukan', '0007', '900', None, None)
         rows = list(sheet.iter_rows(min_row=6, min_col=2, values_only=True))
+        assert all(row[2] == 'Penjual' for row in rows)
         assert [(r[3], r[6], r[7], r[8], r[9]) for r in rows] == [
             ('Cocok', '0007', '100', '0007', 'item-a'),
             ('Cocok', '0007', '100', '0007', 'item-b'),
@@ -167,7 +173,6 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
             ('Nomor faktur ambigu', None, None, '8', 'ambiguous'),
             ('Faktur tidak ditemukan', None, None, ' ', 'blank'),
             ('Faktur tidak ditemukan', None, None, '0007', 'later'),
-            ('Detil tidak ditemukan', '0007', '900', None, None),
             ('Nomor faktur ambigu', '8', '180', None, None),
             ('Nomor faktur ambigu', '8', '181', None, None),
             ('Nomor faktur kosong', ' ', '190', None, None),
