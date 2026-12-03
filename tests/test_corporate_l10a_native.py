@@ -14,7 +14,9 @@ import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET
 import support_json_corpus as corpus
-from test_corporate_l10a_projection import FRAME, GRID, ROOT, owned, observed, request, row, selected
+from test_corporate_l10a_projection import (
+    FRAME, GRID, ROOT, grid_packet, observed, owned, request, row, selected,
+)
 from test_corporate_l3_observer import open_selected
 from test_json_hybrid_native import browser as browser
 from conftest import pin_override
@@ -56,14 +58,15 @@ def marker(pins=None):
 def packets(rows=None, value=None):
     rows = [row(), row()] if rows is None else rows
     raw = [owned(corpus.packet(envelope() if value is None else value)),
-           owned(corpus.packet({'IsSuccessful': True, 'Payload': {
-               'Data': rows, 'TotalRecords': len(rows), 'Index': None}}, 2,
-               endpoint=GRID, request=request()))]
+           grid_packet(rows[:10], total=len(rows))]
     for index, kind in enumerate(KINDS, 3):
         item = owned(corpus.packet({'IsSuccessful': True, 'Payload': catalog(kind)}, index,
                                   endpoint=URLS[kind]))
         item['context'].update(method='GET', request_json=None)
         raw.append(item)
+    for offset in range(10, len(rows), 10):
+        raw.append(grid_packet(rows[offset:offset + 10], len(raw) + 1,
+                               total=len(rows), query=request(offset)))
     provider = {'kind': 'corporate-reference-providers-v1', 'attempt': corpus.ATTEMPT,
         'record_id': corpus.RECORD_ID, 'source_url': corpus.LIST_URL, 'detail_url': FRAME,
         'builds': dict(projection.L10A_BUILD_DIGESTS)}
@@ -138,10 +141,36 @@ def test_populated_row_accepts_index_and_null_action_metadata():
 
 def test_populated_row_rejects_mismatched_index_or_unknown_metadata():
     for rows in ([row(Index=1, Action=None)], [row(Index=0, Action='delete')],
-                 [row(Index=0, Action=None, Extra=1)]):
+                 [row(Index=0, Action=None, Extra=1)],
+                 [row(Index=False)], [row(Index='0')], [row(Index=None)],
+                 [row(Index=corpus.Number('-0'))], [row(Index=corpus.Number('0.0'))]):
         result = adapt(packets(rows=rows))
         assert not result['eligible']
         assert result['reason'] == 'unsupported_corporate_l10a_row'
+
+
+@pytest.mark.parametrize('profile', ['constant-zero', 'page-position', 'mixed'])
+def test_populated_index_profiles_cover_the_whole_grid(profile):
+    names = ['SYNTHETIC FIRST'] + ['SYNTHETIC DUPLICATE'] * 9 + ['SYNTHETIC LAST'] * 2
+    rows = [row(Name=name, Index=index % 10 if profile == 'page-position'
+                or profile == 'mixed' and index >= 10 else 0)
+            for index, name in enumerate(names)]
+    raw = packets(rows)
+    before = deepcopy(raw)
+    forms = observed(marker())
+    forms[-1]['grids'][0]['pages'].append({'request_json': request(10), 'offset': 10})
+
+    result = adapt(list(reversed(raw)), forms)
+    assert raw == before
+    if profile == 'mixed':
+        assert not result['eligible'] and result['sections'] == []
+        assert result['reason'] == 'unsupported_corporate_l10a_row'
+    else:
+        assert result['eligible'] and result['coverage']['complete'], result['reason']
+        section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+        table, = section['tables']
+        assert table['complete'] and table['body_row_count'] == table['source_total'] == 12
+        assert [values[0] for values in table['rows']] == names
 
 
 @pytest.mark.parametrize('defect', ['catalog', 'provider', 'main-pin', 'locale', 'timezone', 'owner',
@@ -209,6 +238,8 @@ class Fixture(BaseFixture):
         self.rows = [row(TransactionValue=value) for value in values]
         self.rows += [deepcopy(self.rows[0]), row(Country=None, RelationshipCode=None,
             TypeOfTransaction=None, PricingMethod=None, TransactionValue=None)]
+        for source_row in self.rows:
+            source_row['Index'] = 0
         super().__init__(browser, monkeypatch, defect=defect)
         self.raw = corpus.wire(envelope()).encode()
         pin_override(monkeypatch, dict(self.pins))
