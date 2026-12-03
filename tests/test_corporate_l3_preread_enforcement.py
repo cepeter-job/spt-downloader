@@ -679,9 +679,9 @@ def test_slow_successful_poll_is_accepted_within_the_capture_allowance(
         page, monkeypatch, tmp_path):
     """A poll slower than the 30 s polling deadline is still valid if it succeeded.
 
-    The polling deadline bounds repeated unsuccessful checks; it must not
-    reject a result that proved the page advanced while the capture allowance
-    still has time left.
+    The polling deadline bounds repeated unsuccessful waits; it must not reject
+    a wait that proved the page advanced while the capture allowance still has
+    time left.
     """
     table = fixture(page, total=200, selected=100)  # two pages
     slow_pages(page)
@@ -691,9 +691,8 @@ def test_slow_successful_poll_is_accepted_within_the_capture_allowance(
     monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
 
     real_click = driver._click_table_paginator
-    real_evaluate = ElementHandle.evaluate
-    state = {'clicked': False, 'polled': False}
-    seen = []
+    real_wait = driver._wait_for_advance
+    state = {'clicked': False, 'waited': False}
 
     def click(*args, **kwargs):
         outcome = real_click(*args, **kwargs)
@@ -702,27 +701,47 @@ def test_slow_successful_poll_is_accepted_within_the_capture_allowance(
             state['clicked'] = True
         return outcome
 
-    def slow_state(handle, expression, arg=None):
-        outcome = real_evaluate(handle, expression, arg)
-        if state['clicked'] and expression == driver.STATE_JS:
-            if not seen:
-                seen.append(outcome)
-            elif outcome != seen[0] and not state['polled']:
-                # Only the poll that actually proved advancement is slow.
-                state['polled'] = True
-                clock['now'] = 40.0  # past the polling deadline, inside capture
+    def slow_wait(*args, **kwargs):
+        outcome = real_wait(*args, **kwargs)
+        if state['clicked'] and not state['waited']:
+            state['waited'] = True
+            clock['now'] = 40.0  # past the polling deadline, inside capture
         return outcome
 
     monkeypatch.setattr(driver, '_click_table_paginator', click)
-    monkeypatch.setattr(ElementHandle, 'evaluate', slow_state)
+    monkeypatch.setattr(driver, '_wait_for_advance', slow_wait)
 
     with d.session(tmp_path / 'log', 'worker') as log:
         captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
         assert log.flush()
 
-    assert state['polled'], 'the slow poll was reached'
+    assert state['waited'], 'the slow wait was reached'
     assert captured['pages'] == 2, 'a slow but successful poll was rejected'
     assert captured['complete'] is True, captured.get('warning')
+
+
+def test_pagination_poll_waits_in_the_renderer_not_per_iteration(
+        page, monkeypatch, tmp_path):
+    """One wait per page advance, not one round trip every 120 ms."""
+    table = fixture(page, total=300, selected=100)  # three pages
+    slow_pages(page)
+    slices = []
+    real_wait = driver._wait_for_advance
+
+    def record(target, cursor, container, state, timeout_ms):
+        slices.append(timeout_ms)
+        return real_wait(target, cursor, container, state, timeout_ms)
+
+    monkeypatch.setattr(driver, '_wait_for_advance', record)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['pages'] == 3
+    # One wait per advance, and never more than the slice constant.
+    assert len(slices) == captured['pages'] - 1, f'{len(slices)} waits'
+    assert all(0 < ms <= driver.TABLE_POLL_SLICE_MS for ms in slices), slices
 
 
 def test_stop_outranks_a_budget_limited_overlay_timeout(page, monkeypatch, tmp_path):
