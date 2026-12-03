@@ -30,7 +30,8 @@ def shell():
     try:
         view = MainView(root, year_default='2025',
             on_start=lambda: calls.append('start'), on_stop=lambda: calls.append('stop'),
-            on_settings=lambda: calls.append('settings'), on_open_result=lambda: calls.append('open'))
+            on_settings=lambda: calls.append('settings'), on_open_result=lambda: calls.append('open'),
+            on_tools=lambda: calls.append('tools'))
         view.pack(fill='both', expand=True)
         root.geometry('1120x800')
         settle(root)
@@ -280,6 +281,12 @@ def test_tiny_initial_window_shows_npwp_entry_without_scroll_action(shell):
     root, view, _ = shell
     root.geometry('540x390')
     settle(root)
+    actions = (view.start_button, view.stop_button, view.open_button, view.tools_button)
+    assert len({action.winfo_y() for action in actions}) == 1
+    assert all(action.winfo_ismapped() for action in actions)
+    assert all(left.winfo_x() + left.winfo_width() <= right.winfo_x()
+               for left, right in zip(actions[:-1], actions[1:], strict=True))
+    assert view.tools_button.winfo_x() + view.tools_button.winfo_width() <= view.action_bar.winfo_width()
     assert view.scope_panel.winfo_ismapped(), 'The summary remains reachable by scrolling up'
     assert _fits_scroll_viewport(view, view.npwp_entry)
     caption = next(widget for widget in view.npwp_field.winfo_children()

@@ -12,7 +12,8 @@ import tkinter as tk
 from tkinter import ttk,messagebox
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
-from .credentials import ALLOWED_ORIGINS,LOGIN_ORIGIN,save_login,delete_login
+from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
+                          read_appportal_username, save_appportal_username, save_login)
 from .ui_copy import copy_text, format_text
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
@@ -222,6 +223,7 @@ class App:
         if self._owns_controller:
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False;self._result=None
+        self._tools_dialog = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
@@ -252,7 +254,8 @@ class App:
         root.title(copy_text('app.title'))
         self.view = MainView(root, year_default=str(date.today().year),
                             on_start=self.start, on_stop=self.stop,
-                            on_settings=self.settings, on_open_result=self.open_result)
+                            on_settings=self.settings, on_open_result=self.open_result,
+                            on_tools=self.show_tools)
         self.view.pack(fill='both', expand=True)
         for name in ('npwp', 'year', 'status', 'percent', 'npwp_entry', 'year_entry',
                      'start_button', 'stop_button', 'settings_button', 'open_button',
@@ -326,6 +329,7 @@ class App:
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
+                                   or self._tools_dialog is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -824,9 +828,77 @@ class App:
                          daemon=True).start()
         self.root.after(100, receive)
 
-    def start(self):
+    def show_tools(self):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
+        dialog = self._tools_dialog
+        if dialog is not None and dialog.winfo_exists():
+            dialog.lift()
+            dialog.focus_lastfor().focus_set()
+            return
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tools_dialog = dialog
+        dialog.title(copy_text('tools.title'))
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(600, 390))
+
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(24), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.TLabel',
+                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(12)))
+        choices = (
+            (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
+            (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
+        )
+        for row, (caption, detail, command) in enumerate(choices, start=1):
+            body.rowconfigure(row, weight=1, uniform='tools')
+            option = ttk.Frame(body, style='SPT.Card.TFrame')
+            option.grid(row=row, column=0, sticky='ew', pady=px(8))
+            ttk.Button(option, text=caption, style='SPT.Primary.TButton',
+                       command=command).pack(fill='x', ipady=px(4))
+            ttk.Label(option, text=detail, style='SPT.TLabel', wraplength=px(460)).pack(
+                anchor='w', pady=(px(6), 0))
+        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.TButton',
+                           command=self._close_tools)
+        close.grid(row=3, column=0, sticky='e', pady=(px(12), 0))
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tools)
+        dialog.bind('<Escape>', lambda _event: self._close_tools())
+        dialog.grab_set()
+        dialog.lift()
+        close.focus_set()
+
+    def _close_tools(self):
+        dialog = self._tools_dialog
+        if dialog is None:
+            return
+        self._tools_dialog = None
+        try:
+            if dialog.grab_current() is dialog:
+                dialog.grab_release()
+            if dialog.winfo_exists():
+                dialog.destroy()
+            if not self._disposed:
+                self.view.tools_button.focus_set()
+        except tk.TclError:
+            # The owner may already have destroyed the dialog during shutdown.
+            pass
+
+    def start_mpn(self):
+        self.start(mpn_only=True)
+
+    def download_faktur(self):
+        self.start(faktur=True)
+
+    def start(self, *, mpn_only=False, faktur=False):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
+        self._close_tools()
         errors = scope_errors(self.npwp.get(), self.year.get())
         self.view.show_errors(errors)
         if errors:
@@ -839,7 +911,13 @@ class App:
             options = {} if self.preferences['detail_source']=='dom' else {'detail_source':self.preferences['detail_source']}
             if self.preferences['identifier']:
                 options['account']=self.preferences['identifier']
-            job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
+            if mpn_only:
+                options['mpn_only'] = True
+            if faktur:
+                job_id = self.controller.start_faktur(
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'])
+            else:
+                job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
             self._ui_state = begin_export(job_id, npwp, str(year))
         except (ValueError, RuntimeError) as error:
             messagebox.showerror(copy_text('main.dialog.title.tidak.dapat.mulai'), str(error), parent=self.root)
@@ -848,7 +926,12 @@ class App:
         self._interaction_stopped_job = None
         self._poll_failed = False
         self._result = None
-        self.status.set(copy_text('main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'))
+        status_key = 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'
+        if faktur:
+            status_key = 'tools.faktur.preparing'
+        elif mpn_only:
+            status_key = 'tools.mpn.preparing'
+        self.status.set(copy_text(status_key))
         self.view.render(self._ui_state, active=True)
         self.stop_button.focus_set()
 
@@ -942,6 +1025,7 @@ class App:
         if self._disposed:
             return
         self._disposed = True
+        self._close_tools()
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:
             try:
@@ -1231,10 +1315,6 @@ class App:
         actions = ttk.Frame(frame, name='actions')
         actions.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(px(10), 0))
         actions.columnconfigure(0, weight=1)
-        mpn_var = tk.BooleanVar(dialog, False)
-        mpn_choice = ttk.Checkbutton(actions, name='mpn', text=copy_text('selection.mpn'),
-                                     variable=mpn_var)
-        mpn_choice.grid(row=0, column=0, sticky='w')
         stop = ttk.Button(actions, name='stop', text=copy_text('action.stop'), style='SPT.TButton',
                           command=lambda: self._cancel_interaction(interaction))
         stop.grid(row=0, column=1, padx=(0, px(8)), sticky='e')
@@ -1384,7 +1464,7 @@ class App:
                 return
             chosen = selected_ids()
             if chosen:
-                self._reply_interaction(interaction, {'selected_ids': chosen, 'mpn': mpn_var.get()})
+                self._reply_interaction(interaction, {'selected_ids': chosen})
 
         def confirm_key(event):
             if self._interaction_current(interaction) and submit.instate(['!disabled']):
@@ -1704,6 +1784,12 @@ class App:
         dialog.transient(self.root);dialog.grab_set()
         frame=ttk.Frame(dialog,padding=20);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
         identifier=tk.StringVar(dialog,value=self.preferences['identifier']);password=tk.StringVar(dialog)
+        try:
+            saved_appportal = read_appportal_username() if self._owns_controller else None
+        except OSError:
+            saved_appportal = None
+        appportal_account = saved_appportal or ''
+        appportal_user = tk.StringVar(dialog, value=appportal_account)
         browser=tk.StringVar(dialog,value=self.preferences['browser']);hidden=tk.BooleanVar(dialog,value=self.preferences['headless'])
         detail_source=tk.StringVar(dialog,value=DETAIL_SOURCE_LABELS[self.preferences['detail_source']])
         keep_jobs=tk.StringVar(dialog,value=str(self.preferences['keep_jobs']))
@@ -1714,20 +1800,23 @@ class App:
                   (copy_text('settings.field.label.sumber.detail.spt'),ttk.Combobox(frame,textvariable=detail_source,
                     values=tuple(DETAIL_SOURCE_LABELS.values()),state='readonly',width=25)),
                   (copy_text('settings.field.label.jumlah.cache.job.0.nonaktif'),ttk.Spinbox(frame,from_=0,to=100,
-                    textvariable=keep_jobs,width=8))]
+                    textvariable=keep_jobs,width=8)),
+                  (copy_text('settings.appportal.username'),ttk.Entry(frame,name='appportal_user',textvariable=appportal_user,width=40))]
         for row,(label,widget) in enumerate(controls):
-            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=7)
-            widget.grid(row=row,column=1,sticky='ew',pady=7)
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=5)
+            widget.grid(row=row,column=1,sticky='ew',pady=5)
+        ttk.Label(frame,text=copy_text('settings.appportal.shared_password'),wraplength=520).grid(
+            row=6,column=0,columnspan=2,sticky='w',pady=5)
         hidden_button=ttk.Checkbutton(frame,text=copy_text('settings.background.label'),variable=hidden)
-        hidden_button.grid(row=5,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=6,column=0,columnspan=2,sticky='w',pady=8)
-        buttons=ttk.Frame(frame);buttons.grid(row=7,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=9,column=0,columnspan=2,sticky='w',pady=(4,0))
+        hidden_button.grid(row=7,column=0,sticky='w',pady=8)
+        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
+        buttons=ttk.Frame(frame);buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
+        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
+        ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
         ttk.Button(frame, text=copy_text('settings.widget.cek.pembaruan'), command=lambda:self.check_updates(manual=True)).grid(
-            row=10,column=0,columnspan=2,sticky='w',pady=(4,0))
+            row=12,column=0,columnspan=2,sticky='w',pady=(4,0))
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
-        storage_frame.grid(row=11,column=0,columnspan=2,sticky='ew',pady=(12,4))
+        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
             for name in ('total','complete','partial','failed','protected','size')}
@@ -1759,7 +1848,8 @@ class App:
             return {'browser':browser.get(),'headless':hidden.get(),'login_origin':LOGIN_ORIGIN,
                     'identifier':identifier.get(),'detail_source':mode,'keep_jobs':parsed}
         def dirty():
-            return pending_preferences or bool(password.get()) or selected()!=self.preferences
+            return (pending_preferences or bool(password.get())
+                    or appportal_user.get() != appportal_account or selected()!=self.preferences)
         def refresh(*args,preserve_status=False):
             active=self.controller.active
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
@@ -1836,9 +1926,13 @@ class App:
             prompt.grab_set()
             return_button.focus_set()
         def save():
-            nonlocal pending_preferences, credential_account, credential_changed, credential_action
+            nonlocal pending_preferences, credential_account, credential_changed, credential_action, appportal_account
             if self.controller.active or self._manual_prune_busy:return False
             try:
+                appportal_username = appportal_user.get()
+                appportal_changed = appportal_username != appportal_account
+                if appportal_changed and (not appportal_username.strip() or '\0' in appportal_username):
+                    raise ValueError('Appportal username required')
                 if password.get():
                     if not identifier.get().strip():raise ValueError('Masukkan akun sebelum menyimpan password.')
                     save_login(LOGIN_ORIGIN,identifier.get(),password.get())
@@ -1850,6 +1944,11 @@ class App:
                     password.set('')
                 elif identifier.get() and identifier.get()!=credential_account:
                     raise ValueError('Isi password baru ketika mengganti akun; atau pertahankan akun kosong untuk login manual.')
+                if appportal_changed:
+                    save_appportal_username(appportal_username)
+                    appportal_account = appportal_username
+                    credential_changed = pending_preferences = True
+                    credential_action = 'appportal_saved'
                 preferences=selected()
                 save_preferences(self.workspace,preferences);self.preferences=preferences
                 if self._owns_controller:
@@ -1860,7 +1959,12 @@ class App:
                 return False
             except OSError as error:
                 diagnostics.record('settings.failed', error=error, level='ERROR')
-                change = (copy_text('settings.message.login.sudah.dihapus') if credential_action == 'deleted' else copy_text('settings.message.password.sudah.disimpan'))
+                if credential_action == 'appportal_saved':
+                    change = copy_text('settings.appportal.username_saved')
+                elif credential_action == 'deleted':
+                    change = copy_text('settings.message.login.sudah.dihapus')
+                else:
+                    change = copy_text('settings.message.password.sudah.disimpan')
                 message = ((format_text('settings.message.value1.tetapi.pengaturan.belum.tersimpan', value1=change) if pending_preferences else copy_text('settings.message.pengaturan.belum.disimpan.windows.menolak')))
                 self._credential_status.set(message)
                 refresh(preserve_status=True)
@@ -1874,10 +1978,14 @@ class App:
                 self._refresh_storage()
             return True
         def remove():
-            nonlocal pending_preferences, credential_account, credential_changed, credential_action
+            nonlocal pending_preferences, credential_account, credential_changed, credential_action, appportal_account
             if self.controller.active or self._manual_prune_busy:return
             if not messagebox.askyesno(copy_text('settings.dialog.title.hapus.login.yang.disimpan'),copy_text('settings.dialog.body.hapus.login.satu.yang.disimpan'),parent=dialog,default='no'):return
-            try:delete_login(LOGIN_ORIGIN)
+            try:
+                delete_appportal_username()
+                appportal_account = ''
+                appportal_user.set('')
+                delete_login(LOGIN_ORIGIN)
             except OSError:messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog);return
             credential_account = ''
             credential_changed = pending_preferences = True
@@ -1910,7 +2018,8 @@ class App:
         ttk.Button(buttons,text=copy_text('settings.widget.tutup'),command=close).pack(side='left')
         self._settings_close=close
         self._settings_refresh=refresh
-        for variable in (identifier,password,browser,hidden,detail_source,keep_jobs):traces.append((variable,variable.trace_add('write',refresh)))
+        for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs):
+            traces.append((variable,variable.trace_add('write',refresh)))
         dialog.protocol('WM_DELETE_WINDOW',close);dialog.bind('<Escape>',lambda e:close())
         refresh()
         controls[0][1].focus_set()

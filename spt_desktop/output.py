@@ -19,11 +19,9 @@ from coretax_exporter import (NO_SECTIONS_REASON, validate_export_run, validate_
 from coretax_pdf import (attachment_declarations, verified_declarations, pdf_custody,
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
-from .paths import safe_taxpayer_name, reject_windows_device_component
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_CSV_FILENAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER,
+                    UNVERIFIED_TAXPAYER_FOLDER_NAME, safe_taxpayer_name, reject_windows_device_component)
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
-
-
-_EXPORT_FOLDER = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]{1,12}')
 
 
 def _cancel(check_cancel):
@@ -341,7 +339,7 @@ def _inspect(run, downloads, target):
     names, selected_identities = _selected(run)
     parent = _parent(run, downloads)
     target = _safe_path(target)
-    if target.parent != parent or not _EXPORT_FOLDER.fullmatch(target.name) or not target.is_dir():
+    if target.parent != parent or not SPT_EXPORT_FOLDER.fullmatch(target.name) or not target.is_dir():
         raise ValueError('Output destination changed or is outside the approved Downloads scope')
     directories = _directories(target)
     actual = coretax.workbook_files(target)
@@ -439,7 +437,7 @@ def existing_outputs(run, downloads):
         return None
     candidates = []
     for child in parent.iterdir():
-        if _EXPORT_FOLDER.fullmatch(child.name):
+        if SPT_EXPORT_FOLDER.fullmatch(child.name):
             _safe_path(child)
             if not child.is_dir():
                 raise ValueError('Unknown existing output destination')
@@ -523,6 +521,125 @@ def _remove_owned(folder, identity, guard, directories):
         guard.release(folder)
         directories.pop(str(folder), None)
         folder.rmdir()
+
+
+def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
+    npwp, year = validate_scope(run['npwp'], run['year'])
+    candidates = []
+    if downloads.is_dir():
+        for taxpayer in downloads.iterdir():
+            check_cancel()
+            if not taxpayer.name.startswith(f'{npwp} - '):
+                continue
+            year_folder = _safe_path(taxpayer / str(year))
+            if year_folder.is_dir():
+                candidates.extend(_safe_path(child) for child in year_folder.iterdir()
+                                  if SPT_EXPORT_FOLDER.fullmatch(child.name))
+    if candidates:
+        newest = max(candidates, key=lambda path: path.name)
+        if sum(path.name.casefold() == newest.name.casefold() for path in candidates) != 1:
+            raise ValueError('The SPT output destination is ambiguous')
+        return newest, _safe_path(newest / 'resume.xlsx'), False
+    audit_only = not run.get('taxpayer_name')
+    scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
+    year_folder = _parent(scope, downloads)
+    name = f'{stamp}-{job_id[:12]}-faktur'
+    _case_component(year_folder, name)
+    return _safe_path(year_folder / name), None, audit_only
+
+
+def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False):
+    """Publish the checked workbook and audit, retaining CSV exports for partial jobs."""
+    if not re.fullmatch(r'[0-9a-f]{32}', job_id):
+        raise ValueError('Invalid invoice job identifier')
+    check_cancel()
+    source, downloads = _safe_path(source), _safe_path(downloads)
+    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
+    home, resume, audit_only = _faktur_scope_folder(scope, downloads, stamp, job_id, check_cancel)
+    _case_component(home, FAKTUR_OUTPUT_FOLDER)
+    parent = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
+    final = parent / job_id
+    directories = _directories(source)
+    _include_directories(directories, parent)
+    with DirectoryGuard() as guard, ExitStack() as opened:
+        guard.include(directories)
+        if resume is not None:
+            workbook = coretax.load_workbook(opened.enter_context(locked_file(resume)), read_only=True)
+            try:
+                previous = coretax.summary_scope(workbook)
+                if any(previous[key] != scope[key] for key in ('npwp', 'year', 'year_basis')):
+                    raise ValueError('Existing SPT workbook scope differs from invoice scope')
+            finally:
+                workbook.close()
+        _prepare_directory(parent, guard, directories)
+        _case_component(parent, job_id)
+        files = sorted(child.name for child in source.iterdir())
+        if FAKTUR_AUDIT_NAME not in files or set(files) != set(digests) or any(
+                name != FAKTUR_AUDIT_NAME and not FAKTUR_CSV_FILENAME.fullmatch(name) for name in files):
+            raise ValueError('Unexpected invoice output set')
+        if audit_only:
+            files = [FAKTUR_AUDIT_NAME]
+        staging = Path(tempfile.mkdtemp(prefix='.spt-faktur-', dir=parent))
+        identity = _identity(staging.lstat())
+        states = {}
+        retain_staging = False
+        try:
+            _include_directories(directories, staging)
+            guard.include(directories)
+            for name in files:
+                check_cancel()
+                with locked_file(source / name):
+                    states[name] = _copy_verified(source / name, staging / name)
+                    if states[name][-1] != digests[name]:
+                        raise ValueError('Invoice CSV changed after capture')
+            if not audit_only:
+                from .faktur import FakturIncomplete
+                from .faktur_excel import write_faktur_workbook
+
+                workbook_path = staging / FAKTUR_WORKBOOK_NAME
+                try:
+                    with diagnostics.measure('faktur', operation='faktur', faktur_boundary='workbook'):
+                        with ExitStack() as csv_inputs:
+                            for name in files:
+                                check_cancel()
+                                path = staging / name
+                                csv_inputs.enter_context(locked_file(path))
+                                if _fingerprint(path) != states[name]:
+                                    raise ValueError('Invoice CSV changed before workbook generation')
+                            write_faktur_workbook(staging, files, workbook_path, check_cancel)
+                except (FakturIncomplete, OSError):
+                    workbook_path.unlink(missing_ok=True)
+                else:
+                    states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
+                    if complete:
+                        for name in files:
+                            check_cancel()
+                            if name != FAKTUR_AUDIT_NAME:
+                                (staging / name).unlink()
+                                del states[name]
+            check_cancel()
+            _check_directories(directories)
+            _release_tree(staging, guard, directories)
+            _move_no_replace(staging, final)
+            verified = False
+            try:
+                _include_directories(directories, final)
+                guard.include(directories)
+                if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(states)
+                        or any(_fingerprint(final / name) != state for name, state in states.items())):
+                    raise ValueError('Invoice output set changed during publication')
+                verified = True
+                check_cancel()
+            except BaseException:
+                retain_staging = not verified
+                if _identity(final.lstat()) == identity:
+                    _release_tree(final, guard, directories)
+                    _move_no_replace(final, staging)
+                raise
+            return final, audit_only
+        finally:
+            if not retain_staging:
+                _remove_owned(staging, identity, guard, directories)
 
 
 @dataclass

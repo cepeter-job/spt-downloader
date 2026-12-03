@@ -3,7 +3,6 @@
 Protocol doubles isolate event ordering, budgets and failure injection. Native
 Edge fixtures below verify initial prefill ownership against real Playwright.
 """
-import gc
 import hashlib
 import importlib
 import importlib.util
@@ -502,12 +501,17 @@ def test_completed_response_wrappers_are_released_after_drain(tmp_path):
     page = Page(context, DETAIL_URL)
     with new_capture(module, context, page, tmp_path) as capture:
         response = exchange(context, page)
-        reference = weakref.ref(response)
+        request = response.request
+        response_ref = weakref.ref(response)
+        request_ref = weakref.ref(request)
         capture.bind_detail_page(page)
         result = capture.drain()
-        del response
-        gc.collect()
-        assert reference() is None, 'Processed driver responses must not accumulate in capture state'
+        # Break only the fixture's driver back-reference so the assertion does
+        # not depend on whether cyclic collection can run at this point.
+        request._response = None
+        del request, response
+        assert response_ref() is None, 'Processed driver responses must not accumulate in capture state'
+        assert request_ref() is None, 'Processed driver requests must not accumulate in capture state'
         assert result['responses'] and all('body' not in d and 'payload' not in d for d in result['responses'])
 
 

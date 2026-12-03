@@ -40,6 +40,7 @@ WORKER_FILES = (
     'spt_desktop/credentials.py', 'spt_desktop/windows.py',
     'spt_desktop/events.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
+    'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
     'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py',

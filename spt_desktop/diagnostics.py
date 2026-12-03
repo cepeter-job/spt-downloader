@@ -49,6 +49,7 @@ EVENTS = frozenset({
     'table.browser_rpc_probe', 'table.existing_rpc_timing',
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
+    'faktur.csv_header_rejected',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
 })
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
@@ -256,13 +257,20 @@ ENUMS = {
     'informational_endpoint': frozenset({'getinfotin', 'other'}),
     'informational_status': frozenset({'http_400'}),
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
-    'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn',
+    'faktur_step': frozenset({'search', 'summary', 'detail'}),
+    'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
+    'faktur_csv_first_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
+    'faktur_csv_second_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
+    'faktur_boundary': frozenset({'browser_launch', 'login_page', 'login_wait', 'portal_menu', 'module_menu',
+        'module_ready', 'session_read', 'session_restore', 'session_check', 'capture', 'browser_close', 'publish',
+        'workbook'}),
+    'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'open_detail', 'json_observe', 'json_project',
                        'panel_ready', 'accordion_expand', 'panel_extract'}),
-    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'export',
+    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite'}),
-    'operation': frozenset({'export', 'login_check', 'offline', 'resume'}),
+    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'start', 'stop'}),
@@ -299,17 +307,18 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
-    '_RecoveryRequired', 'ConsentTimeout'})
+    '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'events', 'interaction',
-        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views'))})
+        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
     'ensure_runtime', '_probe_python', '_resources', '_uv', 'worker_source',
     'authenticate_owned', 'try_saved_login', 'check_saved_credentials', '_bind_login_fields',
+    'open_faktur', 'authenticate_faktur', 'capture_faktur', 'faktur_browser_step', '_search', '_result', '_download',
     'collect_inventory', 'collect_details', 'capture_detail', 'capture_panel', 'capture_table',
     '_wait_tab_panel', '_record_panel_timeout', '_find_taxpayer_row',
     '_source_request', '_source_request_failed', '_source_finished', '_catalog',

@@ -267,12 +267,19 @@ def test_automatic_notice_deferred_until_active_job_finishes(tmp_path):
         root.destroy()
 
 
-def test_automatic_notice_deferred_until_settings_closed(tmp_path):
+@pytest.mark.parametrize('dialog_kind', ['settings', 'tools'])
+def test_automatic_notice_deferred_until_idle_dialog_closed(tmp_path, dialog_kind):
     root = tk.Tk()
     try:
         app = gui.App(root, tmp_path, controller=Controller())
         root.update()
-        settings = app.settings()
+        if dialog_kind == 'settings':
+            dialog = app.settings()
+            close_text = copy_text('settings.widget.tutup')
+        else:
+            app.show_tools()
+            dialog = app._tools_dialog
+            close_text = copy_text('tools.close')
         notice = update_notice.UpdateNotice('b' * 40, '420', 1)
         app._update_pending = True
         app._update_results.put(('ok', notice))
@@ -280,10 +287,10 @@ def test_automatic_notice_deferred_until_settings_closed(tmp_path):
         assert app._update_pending
         assert app._update_results.qsize() == 1
         assert app._update_dialog is None
-        assert root.grab_current() is settings
+        assert root.grab_current() is dialog
 
         root.after_cancel(app._update_after)
-        app._settings_close()
+        button(dialog, close_text).invoke()
         app._receive_update(manual=False)
         assert not app._update_pending
         assert app._update_results.empty()

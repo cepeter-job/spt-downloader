@@ -6,8 +6,9 @@ import tkinter as tk
 import pytest
 
 from spt_desktop import app as gui
+from spt_desktop.credentials import LOGIN_ORIGIN
 from spt_desktop.ui_copy import copy_text
-from support_gui import Controller, button, widgets
+from support_gui import Controller, button, named_widget, widgets
 
 
 @pytest.fixture
@@ -15,7 +16,9 @@ def settings(tmp_path, monkeypatch):
     gui.save_preferences(tmp_path, dict(gui.DEFAULTS, identifier='SYNTHETIC_ACCOUNT'))
     writes, errors, callbacks = [], [], []
     monkeypatch.setattr(gui, 'save_login', lambda *args: writes.append(args))
+    monkeypatch.setattr(gui, 'save_appportal_username', lambda *args: writes.append(args))
     monkeypatch.setattr(gui, 'delete_login', lambda *args: None)
+    monkeypatch.setattr(gui, 'delete_appportal_username', lambda: None)
     monkeypatch.setattr(gui.messagebox, 'showerror', lambda *args, **kwargs: errors.append(args))
     root = tk.Tk()
     root.report_callback_exception = lambda *args: callbacks.append(args)
@@ -85,6 +88,116 @@ def test_settings_shows_requested_cache_and_login_copy(settings):
     assert copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu') in labels
     assert button(dialog, copy_text('settings.widget.bersihkan.cache.job'))
     assert not writes and not errors
+
+
+def test_appportal_settings_save_a_username_without_a_separate_password(settings):
+    _, app, controller, dialog, path, writes, errors = settings
+    named_widget(dialog, 'appportal_user').insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+    masked = [w for w in widgets(dialog) if w.winfo_class() == 'TEntry' and w.cget('show')]
+    assert len(masked) == 1 and not masked[0].get()
+    button(dialog, copy_text('settings.widget.simpan')).invoke()
+    assert writes == [('SYNTHETIC_PORTAL_ACCOUNT',)]
+    assert not masked[0].get() and not errors
+    assert app.preferences['identifier'] == 'SYNTHETIC_ACCOUNT'
+    assert 'SYNTHETIC_PORTAL' not in (path / 'preferences.json').read_text(encoding='utf-8')
+    assert not controller.active and not controller.exports
+
+
+def test_changed_appportal_username_leaves_the_saved_satu_password_alone(settings):
+    root, app, _, dialog, path, writes, errors = settings
+    account = named_widget(dialog, 'appportal_user')
+    save = button(dialog, copy_text('settings.widget.simpan'))
+    account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+    save.invoke()
+    assert not errors and len(writes) == 1
+
+    account.delete(0, 'end')
+    account.insert(0, 'SYNTHETIC_SECOND_PORTAL_ACCOUNT')
+    prompt = decision(root, app, dialog)
+    button(prompt, copy_text('settings.widget.kembali')).invoke()
+    change_browser(dialog)
+    save.invoke()
+    assert account.get() == 'SYNTHETIC_SECOND_PORTAL_ACCOUNT'
+    assert writes == [('SYNTHETIC_PORTAL_ACCOUNT',), ('SYNTHETIC_SECOND_PORTAL_ACCOUNT',)]
+    assert not errors and not password_entry(dialog).get()
+    assert persisted(path)['identifier'] == 'SYNTHETIC_ACCOUNT'
+    assert persisted(path)['browser'] == 'chrome'
+
+
+def test_appportal_vault_save_error_retains_edits_and_sanitizes_the_dialog(settings, monkeypatch):
+    _, app, _, dialog, path, writes, errors = settings
+    original = (path / 'preferences.json').read_bytes()
+    account = named_widget(dialog, 'appportal_user')
+    account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+
+    def fail(identifier):
+        assert identifier == 'SYNTHETIC_PORTAL_ACCOUNT'
+        raise OSError('SYNTHETIC_VAULT_ERROR')
+
+    monkeypatch.setattr(gui, 'save_appportal_username', fail)
+    button(dialog, copy_text('settings.widget.simpan')).invoke()
+    message = copy_text('settings.message.pengaturan.belum.disimpan.windows.menolak')
+    assert errors == [(copy_text('settings.dialog.title.pengaturan.belum.disimpan'), message)]
+    assert app._credential_status.get() == message
+    assert account.get() == 'SYNTHETIC_PORTAL_ACCOUNT'
+    assert not writes and (path / 'preferences.json').read_bytes() == original
+
+
+@pytest.mark.parametrize('outcome', ['cancel', 'portal-error', 'satu-error', 'delete'])
+def test_one_delete_action_clears_both_saved_logins(settings, monkeypatch, outcome):
+    _, app, controller, dialog, path, writes, errors = settings
+    account = named_widget(dialog, 'appportal_user')
+    secret = password_entry(dialog)
+    remove = button(dialog, copy_text('settings.delete'))
+    assert 'Hapus username Appportal' not in [
+        item.cget('text') for item in widgets(dialog) if item.winfo_class() == 'TButton']
+    account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+    button(dialog, copy_text('settings.widget.simpan')).invoke()
+    assert len(writes) == 1 and not errors
+    original = (path / 'preferences.json').read_bytes()
+    secret.insert(0, 'SYNTHETIC_UNSAVED_PASSWORD')
+    confirmations, deletes = [], []
+
+    def confirm(title, message, *, parent, default):
+        confirmations.append((title, message, parent, default))
+        return outcome != 'cancel'
+
+    def delete_portal():
+        deletes.append('appportal')
+        if outcome == 'portal-error':
+            raise OSError('SYNTHETIC_VAULT_ERROR')
+
+    def delete_satu(origin):
+        deletes.append(origin)
+        if outcome == 'satu-error':
+            raise OSError('SYNTHETIC_VAULT_ERROR')
+
+    monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
+    monkeypatch.setattr(gui, 'delete_appportal_username', delete_portal)
+    monkeypatch.setattr(gui, 'delete_login', delete_satu)
+    remove.invoke()
+    assert confirmations == [(copy_text('settings.dialog.title.hapus.login.yang.disimpan'),
+                              copy_text('settings.dialog.body.hapus.login.satu.yang.disimpan'), dialog, 'no')]
+    expected = {'cancel': [], 'portal-error': ['appportal'],
+                'satu-error': ['appportal', LOGIN_ORIGIN], 'delete': ['appportal', LOGIN_ORIGIN]}
+    assert deletes == expected[outcome]
+    if outcome == 'delete':
+        assert not account.get()
+        assert not secret.get()
+        assert persisted(path)['identifier'] == ''
+        assert app.preferences['identifier'] == ''
+    else:
+        assert account.get() == ('' if outcome == 'satu-error' else 'SYNTHETIC_PORTAL_ACCOUNT')
+        assert secret.get() == 'SYNTHETIC_UNSAVED_PASSWORD'
+        assert (path / 'preferences.json').read_bytes() == original
+    if outcome.endswith('-error'):
+        assert errors == [(copy_text('settings.dialog.title.tidak.dapat.menghapus'),
+                           copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'))]
+    else:
+        assert not errors
+    if outcome != 'delete':
+        assert app.preferences['identifier'] == 'SYNTHETIC_ACCOUNT'
+    assert len(writes) == 1 and not controller.active and not controller.exports
 
 
 def test_dirty_close_defaults_to_return_and_preserves_edits(settings):
@@ -166,9 +279,15 @@ def test_failed_save_keeps_settings_and_does_not_claim_success(settings, monkeyp
     assert len(writes) == (1 if failure == 'preferences' else 0)
 
 
-def test_partial_password_save_stays_pending_and_retry_does_not_repeat_vault_write(settings, monkeypatch):
+@pytest.mark.parametrize('kind', ['password', 'appportal'])
+def test_partial_credential_save_stays_pending_and_retry_does_not_repeat_vault_write(settings, monkeypatch, kind):
     root, app, ctl, dialog, path, writes, errors = settings
-    password_entry(dialog).insert(0, 'SYNTHETIC_NEW_PASSWORD_ONLY')
+    if kind == 'password':
+        password_entry(dialog).insert(0, 'SYNTHETIC_NEW_PASSWORD_ONLY')
+        saved_message = 'settings.message.password.sudah.disimpan'
+    else:
+        named_widget(dialog, 'appportal_user').insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+        saved_message = 'settings.appportal.username_saved'
     real_save = gui.save_preferences
     def fail(*args):
         raise OSError('SYNTHETIC_PREFERENCES_FAILURE')
@@ -176,7 +295,7 @@ def test_partial_password_save_stays_pending_and_retry_does_not_repeat_vault_wri
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     root.update()
     assert len(writes) == 1 and password_entry(dialog).get() == ''
-    assert copy_text('settings.message.password.sudah.disimpan') in app._credential_status.get()
+    assert copy_text(saved_message) in app._credential_status.get()
     prompt = decision(root, app, dialog)
     monkeypatch.setattr(gui, 'save_preferences', real_save)
     button(prompt, copy_text('settings.widget.simpan')).invoke()
@@ -1008,6 +1127,7 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
 
     root, app, ctl, dialog, path, writes, errors = settings
     token, digest = 'a' * 32, 'b' * 64
+    notices = []
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
                'protected': 1, 'estimated_bytes': 2048,
                'scan_complete': True,
@@ -1028,9 +1148,15 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
                         lambda *a, **kw: {'removed': 1, 'incomplete': False,
                                           'rejected': ()})
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
-    monkeypatch.setattr(gui.messagebox, 'showinfo', lambda *a, **kw: None)
 
-    with diagnostics.session(path, 'gui'):
+    def notify(title, *args, **kwargs):
+        notices.append(title)
+        root.quit()
+
+    monkeypatch.setattr(gui.messagebox, 'showinfo', notify)
+    # Finalize stale Tk variables on their owning thread before creating the sink thread.
+    gc.collect()
+    with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
         _pump_manual_prune(root)
         picker = next(w for w in widgets(root)
@@ -1039,7 +1165,14 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(token)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        _pump_manual_prune(root)
+        if not notices:
+            deadline = root.after(3000, root.quit)
+            try:
+                root.mainloop()
+            finally:
+                root.after_cancel(deadline)
+        assert notices == [copy_text('settings.dialog.title.pembersihan.selesai')]
+        assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
     rows = records(path)
     cleanup = [row for row in rows if row['event'] == 'jobs.incomplete_cleanup']

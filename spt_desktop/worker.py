@@ -10,18 +10,20 @@ import threading
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
-from coretax_browser import (CaptureCancelled, PortalAccessBlocked, TaxpayerSearchTimeout,
+from coretax_browser import (CaptureCancelled, PortalAccessBlocked, TaxpayerSearchTimeout, bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
-from coretax_mpn import require_mpn
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
+from .credentials import APPPORTAL_ORIGIN
+from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
+                     authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .output import existing_outputs, publish_workbooks
-from .paths import downloads_folder
+from .output import existing_outputs, publish_faktur, publish_workbooks
+from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_pruning import seal_completed_job
 
@@ -31,11 +33,11 @@ def playwright_factory():
     return sync_playwright()
 
 
-def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=None,detail_source='dom',account=None):
+def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=None,detail_source='dom',account=None,mpn_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
 
     Validate literal scope/job identity, obtain operator selection/overwrite
-    consent, capture SPT plus required MPN, verify outputs and publish under byte
+    consent, capture SPT or standalone MPN, verify outputs and publish under byte
     custody. Return 0 for COMPLETE, 2 PARTIAL, 4 cancellation, 3 blocked auth or
     1 failure. Diagnostics sanitize exceptions; no raw browser messages enter
     the GUI. A zero exit alone never substitutes for verified terminal output."""
@@ -69,51 +71,52 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
             context,page=authenticate_owned(playwright,profile,browser,headless,auth_event,check_cancel,**auth_options)
             try:
                 progress.authenticated()
-                run=collect_inventory(page,npwp,year,'period',folder,
-                    on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
-                    check_cancel=check_cancel)
-                check_cancel()
-                # MPN is opt-in from the selection dialog (default off).
-                # Without a dialog (empty inventory) there is no choice to
-                # honor, so the required MPN behavior is preserved.
-                mpn_enabled = True
-                if requests is None:
-                    raise RuntimeError('A private selection channel is required before detail capture')
-                if run['records']:
-                    inventory = {'records': [{'record_id': record['record_id'], 'meta': record['meta']}
-                                              for record in run['records']]}
-                    reply = requests.request('selection', inventory, progress.percent)
-                    check_cancel()
-                    if (not isinstance(reply, dict) or set(reply) != {'selected_ids', 'mpn'}
-                            or type(reply['mpn']) is not bool):
-                        raise ValueError('Invalid selection response')
-                    mpn_enabled = reply['mpn']
-                    run = select_records(run, reply['selected_ids'])
-                    persist_selection(run, folder, detail_source=detail_source)
-                if mpn_enabled:
-                    require_mpn(run, detail_source)
-                run['started_at']=datetime.now().astimezone().isoformat()
-                verified=0
-                def details_progress(data,ordinal):
-                    nonlocal verified
-                    # collect_details melapor sekali per urutan, termasuk checkpoint.
-                    # Baca hanya detail terbaru agar total biaya progress tetap linear.
-                    verified+=bool(data['records'][ordinal-1].get('capture_complete'))
-                    progress.details(ordinal,len(data['records']),verified)
-                if run['records']:
-                    progress.details(0,len(run['records']),0)
-                # Default DOM keeps its existing call contract; only the
-                # explicitly selected hybrid mode adds capture options.
-                source_options = {'detail_source': detail_source} if detail_source == 'json-first' else {}
-                run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
-                                    **source_options)
-                if not run['records']:progress.details(0,0,0)
-                check_cancel()
-                if mpn_enabled:
-                    progress.mpn(0, 0, 0)
+                if mpn_only:
+                    if requests is None:
+                        raise RuntimeError('A private overwrite channel is required for MPN')
+                    progress.mpn_scope()
+                    scope = bind_mpn_taxpayer(page, npwp, year, check_cancel)
+                    # Every prerequisite of this run is in the MPN scope. The
+                    # collector sets complete=False before writing its checkpoint.
+                    run = {**scope, 'records': [], 'complete': True,
+                           'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan.',
+                           'started_at': datetime.now().astimezone().isoformat()}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
                                       on_progress=progress.mpn, check_cancel=check_cancel)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
+                else:
+                    run=collect_inventory(page,npwp,year,'period',folder,
+                        on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
+                        check_cancel=check_cancel)
+                    check_cancel()
+                    if requests is None:
+                        raise RuntimeError('A private selection channel is required before detail capture')
+                    if run['records']:
+                        inventory = {'records': [{'record_id': record['record_id'], 'meta': record['meta']}
+                                                  for record in run['records']]}
+                        reply = requests.request('selection', inventory, progress.percent)
+                        check_cancel()
+                        if not isinstance(reply, dict) or set(reply) != {'selected_ids'}:
+                            raise ValueError('Invalid selection response')
+                        run = select_records(run, reply['selected_ids'])
+                        persist_selection(run, folder, detail_source=detail_source)
+                    run['started_at']=datetime.now().astimezone().isoformat()
+                    verified=0
+                    def details_progress(data,ordinal):
+                        nonlocal verified
+                        # collect_details melapor sekali per urutan, termasuk checkpoint.
+                        # Baca hanya detail terbaru agar total biaya progress tetap linear.
+                        verified+=bool(data['records'][ordinal-1].get('capture_complete'))
+                        progress.details(ordinal,len(data['records']),verified)
+                    if run['records']:
+                        progress.details(0,len(run['records']),0)
+                    # Default DOM keeps its existing call contract; only the
+                    # explicitly selected hybrid mode adds capture options.
+                    source_options = {'detail_source': detail_source} if detail_source == 'json-first' else {}
+                    run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
+                                        **source_options)
+                    if not run['records']:progress.details(0,0,0)
+                    check_cancel()
             finally:
                 context.close()
         # Browser dan driver sudah ditutup sebelum ekspor workbook dimulai;
@@ -201,6 +204,112 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         return 1
 
 
+@contextlib.contextmanager
+def _faktur_browser(playwright, profile, browser, headless, check_cancel):
+    check_cancel()
+    context = None
+    failed = False
+    try:
+        with faktur_browser_step('browser_launch'):
+            context = playwright.chromium.launch_persistent_context(
+                str(profile), channel=browser, headless=headless, accept_downloads=True,
+                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+            page = context.pages[0] if context.pages else context.new_page()
+        yield context, page
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if context is not None:
+            try:
+                with faktur_browser_step('browser_close'):
+                    context.close()
+            except FakturBrowserFailure:
+                if not failed:
+                    raise
+
+
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True):
+    diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
+    progress = Progress(job_id, emit)
+
+    def check_cancel():
+        if cancelled():
+            raise CaptureCancelled('Stop requested')
+
+    def login_required():
+        emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication',
+              'percent': progress.percent, 'message': 'Selesaikan login Appportal di browser aplikasi.'})
+
+    try:
+        npwp, year = validate_scope(npwp, year)
+        if not re.fullmatch(r'[0-9a-f]{32}', job_id):
+            raise ValueError('Invalid invoice job identifier')
+        check_cancel()
+        source = Path(root) / 'jobs' / job_id / 'faktur'
+        source.mkdir(parents=True, exist_ok=False)
+        with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
+            with _faktur_browser(playwright, profile, browser, headless, check_cancel) as (context, page):
+                try:
+                    open_faktur(page, login_required, check_cancel, headless=headless)
+                except FakturManualLogin:
+                    with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
+                            playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
+                        authenticate_faktur(login_page, login_required, check_cancel, manual_only=True)
+                        check_cancel()
+                        # Transfer only this owned Appportal session, in memory.
+                        with faktur_browser_step('session_read'):
+                            cookies = visible.cookies(APPPORTAL_ORIGIN + '/portal/index.php')
+                    check_cancel()
+                    with faktur_browser_step('session_restore'):
+                        try:
+                            context.clear_cookies()
+                            context.add_cookies(cookies)
+                        finally:
+                            del cookies
+                    open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
+                progress.faktur(0, 24)
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
+                    complete, digests, taxpayer_name = capture_faktur(
+                        page, source, npwp, year, progress.faktur, check_cancel)
+        check_cancel()
+        progress.faktur_publishing()
+        scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
+        with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
+            final, audit_only = publish_faktur(
+                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete)
+        if audit_only:
+            progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
+            return 2
+        if not (final / FAKTUR_WORKBOOK_NAME).is_file():
+            progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
+            return 2
+        progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
+            'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
+        return 0 if complete else 2
+    except CaptureCancelled:
+        progress.finished(False, None, status='CANCELLED', message='Unduhan detail faktur dihentikan.')
+        return 4
+    except AuthBlocked as error:
+        progress.finished(False, None, status='BLOCKED', message=str(error))
+        return 3
+    except FakturBrowserFailure as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='faktur', level='ERROR',
+                           faktur_boundary=error.boundary, headless=headless, error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR', message=str(error))
+        return 1
+    except FakturRefused as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='faktur', level='ERROR',
+                           faktur_boundary='capture', error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR',
+                          message='Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.')
+        return 1
+    except Exception as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
+        return 1
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Owned read-only Coretax GUI worker')
     parser.add_argument('--npwp')
@@ -210,6 +319,9 @@ def main(argv=None):
     parser.add_argument('--job-id',required=True)
     parser.add_argument('--browser',choices=['msedge','chrome'],default='msedge')
     parser.add_argument('--visible',action='store_true')
+    tool = parser.add_mutually_exclusive_group()
+    tool.add_argument('--mpn-only', action='store_true')
+    tool.add_argument('--faktur', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
@@ -256,8 +368,13 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
+        if args.faktur:
+            return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
+                              headless=not args.visible)
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
+        if args.mpn_only:
+            source_options['mpn_only'] = True
         return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
                        emit,cancelled.is_set,requests=requests,**source_options)
 

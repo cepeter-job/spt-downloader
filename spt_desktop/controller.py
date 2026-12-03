@@ -11,7 +11,8 @@ import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
 from . import diagnostics
 from .windows import ProcessJob
-from .paths import downloads_folder
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
 from .interaction import read_message, select_records, write_reply
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
@@ -48,7 +49,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation!='export':return None
+    if operation not in ('export', 'faktur'):return None
     if kind=='terminal':
         status=event.get('status')
         if status not in ('COMPLETE','PARTIAL','CANCELLED','BLOCKED','ERROR'):return None
@@ -60,12 +61,30 @@ def parse_event(line,job_id,operation='export'):
     return event
 
 
+def _valid_faktur_output(output, downloads, job_id, scope):
+    if scope is None or not output.is_relative_to(downloads):
+        return False
+    npwp, year = scope
+    parts = output.relative_to(downloads).parts
+    if (len(parts) != 5 or not parts[0].startswith(f'{npwp} - ')
+            or parts[1] != str(year) or parts[-2:] != (FAKTUR_OUTPUT_FOLDER, job_id)):
+        return False
+    standalone = FAKTUR_EXPORT_FOLDER.fullmatch(parts[2])
+    if standalone:
+        if standalone[1] != job_id[:12]:
+            return False
+    elif not SPT_EXPORT_FOLDER.fullmatch(parts[2]) or not (output.parents[1] / 'resume.xlsx').is_file():
+        return False
+    return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
+
+
 class JobController:
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event
         self.active=False
         self.operation='export'
+        self._faktur_scope=None
         self.job_id=None
         self.process=None
         self._job=None
@@ -90,7 +109,7 @@ class JobController:
             try:self._queue.put_nowait(event)
             except queue.Full:pass
 
-    def start(self,npwp,year,browser='msedge',headless=True,*,detail_source='dom',account=''):
+    def start(self,npwp,year,browser='msedge',headless=True,*,detail_source='dom',account='',mpn_only=False):
         if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
         validate_detail_source(detail_source)
         if detail_source == 'json-only':
@@ -100,7 +119,16 @@ class JobController:
             raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
         arguments=['--npwp',npwp,'--year',str(year),'--detail-source',detail_source]
         if account:arguments.extend(['--account',account])
+        if mpn_only:arguments.append('--mpn-only')
         return self._start_worker(arguments,browser,headless,'export')
+
+    def start_faktur(self, npwp, year, browser='msedge', headless=True):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        npwp, year = validate_job_scope(npwp, year)
+        job_id = self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, headless, 'faktur')
+        self._faktur_scope = (npwp, year)
+        return job_id
 
     def _start_worker(self,arguments,browser,headless,operation):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -218,7 +246,7 @@ class JobController:
         request=self.read_request({'job_id':job_id,'type':kind+'_required','request_id':request_id})
         if not isinstance(payload,dict):raise ValueError('Invalid consent response')
         if kind=='selection':
-            if set(payload)!={'selected_ids','mpn'} or type(payload['mpn']) is not bool:
+            if set(payload) != {'selected_ids'}:
                 raise ValueError('Invalid selection response')
             select_records(request,payload['selected_ids'])
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
@@ -301,8 +329,13 @@ class JobController:
         if event.get('output'):
             try:
                 output=Path(event['output']).resolve()
-                valid=(output.is_dir() and output.is_relative_to(downloads_folder().resolve())
-                       and (output/'resume.xlsx').is_file())
+                downloads = downloads_folder().resolve()
+                if self.operation == 'faktur':
+                    valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                             and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+                else:
+                    valid = (output.is_dir() and output.is_relative_to(downloads)
+                             and (output/'resume.xlsx').is_file())
             except OSError:valid=False
             if not valid:
                 event={**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
@@ -312,6 +345,7 @@ class JobController:
         self._pending_request=None
         self._seen_requests.clear()
         self._readers=[]
+        self._faktur_scope=None
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
@@ -322,7 +356,7 @@ class JobController:
         # All owned worker and reader handles are closed.  Prune only older
         # successfully sealed jobs, asynchronously so the UI stays responsive.
         # Never delete this run, and never change its terminal status.
-        if self.keep_jobs:
+        if self.keep_jobs and self.operation == 'export':
             root, keep, finished_job = self.root, self.keep_jobs, self.job_id
 
             def prune_after_terminal():
