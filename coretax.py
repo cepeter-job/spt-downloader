@@ -738,6 +738,7 @@ def _main(argv=None):
             else:
                 owned_context = playwright.chromium.launch_persistent_context(str(args.profile.resolve()), channel=args.browser,
                     headless=False, no_viewport=True, service_workers='block',
+                    chromium_sandbox=True,
                     locale='id-ID', timezone_id='Asia/Jakarta',
                     args=['--no-first-run', '--no-default-browser-check'])
                 register(owned_context.close)
