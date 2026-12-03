@@ -182,24 +182,28 @@ Native observers read navigation and inspected structure, never business input v
 
 Native listing period binding accepts the exact literal source code or its already reviewed exact caption, after source custody, month bounds and scope-year checks. Preserve inventory/checkpoint metadata without normalization. Corporate annual codes must still be January-to-December. Monthly ranges remain unsupported. Primary-source period codes must also equal a selected literal code even when listing evidence is unavailable; a different code/year is a contradiction, never a caption repair or a successful DOM fallback.
 
-The L10-A correction admits only the separately versioned
-`corporate-l10a-empty-v1` capability: one completely captured original zero-row
-grid with the exact reviewed seven-field id-ID First=0/Rows=10 request. Require
-a positive loaded CIT digest equal to the reviewed configured pin, the exact
-selected submitted ordinary-Rupiah `?view=true` route, preceding observed
+The separately versioned `corporate-l10a-empty-v1` capability admits one
+completely captured original zero-row grid with the exact reviewed seven-field
+id-ID First=0/Rows=10 request. Require a positive loaded CIT digest equal to the
+reviewed configured pin, the exact selected submitted ordinary-Rupiah
+`?view=true` route, preceding observed
 Induk and capture-owned component lifetime. The declared decoded source root
 must be absent, null, an empty object or an empty array; preserve these distinct
 presence/type states. Retain original root/container/path/primary sequence and
 typed Data/count/Index with the earliest successful exact-query response
-sequence. Preserve earlier packet/count/snapshot refusals; never select custody
-by shared offset or iterator order. Every populated row, including duplicates,
-null reference codes and empty row objects, remains unsupported and retains
-whole-record DOM fallback. Country/relationship/transaction/pricing cells need
-original same-attempt catalog descriptions; raw codes are not labels, and the
-transaction amount is not a two-decimal field. Keep populated support closed
-until catalog transport/order/version/clock, rendering and held-replay proofs
-are reviewed. Empty-grid CI green is not populated or live acceptance. This
-contract adds no endpoint, request, gate exception or template permission. See
+sequence. Preserve earlier packet/count/snapshot refusals. Never select
+custody by shared offset or packet iterator order.
+
+The existing `corporate-l10a-populated-v1` capability requires the reviewed
+loaded CIT/MAIN/VENDOR pins, owned submitted form and complete original page
+coverage and same-attempt reference catalog proof. Order rows by verified
+request offset and original `Data` order, retaining duplicates. Row `Index`
+is metadata. Admit optional numeric page-local positions as before, or an
+explicit literal numeric zero on every row of the whole grid. Preserve the
+original tokens and the existing null-only `Action` rule. Unsupported index
+shapes retain whole-record DOM fallback. Keep typed source custody, reviewed
+reference descriptions, zero-digit amount rendering and the existing partial
+header mapping. Live acceptance requires separate application-owned evidence. See
 [L10-A review](docs/superpowers/specs/2026-11-17-l10a-projection-review.md).
 
 The L9 recap candidate is deliberately partial: project only six recap controls

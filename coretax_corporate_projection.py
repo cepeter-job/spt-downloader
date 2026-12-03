@@ -2327,7 +2327,7 @@ def _l10a_number(value):
         raise _UnsupportedMetadata('unsupported_corporate_l10a_number_precision') from None
 
 
-def project_l10a_populated(rows, *, headers, tax_type, locale, labels):
+def project_l10a_populated(rows, *, headers, tax_type, locale, labels, constant_zero_index=False):
     """Pure active-grid consumer; caller proves original catalog and SPA custody.
 
     This is additive to empty-v1, never a raw-code fallback. Complete catalog
@@ -2344,12 +2344,13 @@ def project_l10a_populated(rows, *, headers, tax_type, locale, labels):
         raise _UnsupportedMetadata('unverified_corporate_l10a_catalogs')
     rendered, evidence = [], []
     for index, source in enumerate(rows):
+        expected_index = '0' if constant_zero_index else str(index)
         if (not isinstance(source, dict) or not set(L10A_COLUMNS) <= set(source)
                 or set(source) - set(L10A_COLUMNS) - {'RecordId', 'Index', 'Action'}
                 or 'RecordId' in source and (type(source['RecordId']) is not str
                     or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', source['RecordId']))
                 or 'Index' in source and (type(source['Index']) not in (int, _CorporateNumber)
-                    or str(source['Index']) != str(index))
+                    or str(source['Index']) != expected_index)
                 or 'Action' in source and source['Action'] is not None):
             raise _UnsupportedMetadata('unsupported_corporate_l10a_row')
         output = []
@@ -2514,6 +2515,14 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_header_sources')
     catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets,
         kinds=tuple(L10A_LABELS.values()), event=event, builds=proof['builds'])
+    # The live grid can send a literal zero in every row's Index metadata.
+    # Verify that profile across all selected packets before projecting any page.
+    page_rows = (source['payload']['Data'] for source, _ in pages)
+    constant_zero_index = all(
+        isinstance(data, list) and data and all(
+            isinstance(row, dict) and type(row.get('Index')) in (int, _CorporateNumber)
+            and str(row['Index']) == '0' for row in data)
+        for data in page_rows)
     rows, values, queries, total = [], [], [], None
     for source, query in sorted(pages, key=lambda item: item[1]['First']):
         page, source_event = source['payload'], source['event']
@@ -2525,7 +2534,8 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         total = count
         result = project_l10a_populated(data, headers=proof['tables'][0]['headers'],
             tax_type=fields['TaxTypeCode'], locale=proof['locale'],
-            labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()})
+            labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()},
+            constant_zero_index=constant_zero_index)
         for entry in result['provenance']:
             entry['destination']['row'] += len(rows)
             entry.update(response_sequence=source_event['sequence'], container=['Payload'])
