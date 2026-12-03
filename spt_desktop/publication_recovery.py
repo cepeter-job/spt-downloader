@@ -14,6 +14,7 @@ import sys
 import uuid
 
 from .output_windows import DirectoryGuard, delete_verified, locked_file
+from .paths import SPT_EXPORT_FOLDER
 
 
 _MAX_MANIFEST = 64 * 1024 * 1024
@@ -128,7 +129,7 @@ def _recover_one(source, downloads, notice):
     run = _read(source / 'run.json')
     target = output._safe_path(saved['target'])
     if (target.parent != output._parent(run, downloads)
-            or not output._EXPORT_FOLDER.fullmatch(target.name)
+            or not SPT_EXPORT_FOLDER.fullmatch(target.name)
             or saved['scope'] != [run['npwp'], run['year'], run['year_basis']]):
         raise ValueError('Publication recovery target does not match the saved scope')
     selected, _ = output._selected(run)
