@@ -10,7 +10,8 @@ import threading
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
-from coretax_browser import CaptureCancelled,TaxpayerSearchTimeout,collect_inventory,collect_details,_atomic_checkpoint
+from coretax_browser import (CaptureCancelled, PortalAccessBlocked, TaxpayerSearchTimeout,
+                             collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
 from coretax_mpn import require_mpn
 from coretax_transport import system_ca_manager
@@ -151,19 +152,28 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         progress.finished(bool(run['complete']),final)
         return 0 if run['complete'] else 2
     except CaptureCancelled as error:
-        diagnostics.record('operation.cancelled', job_id=job_id, error=error, status='CANCELLED')
+        blocked = isinstance(error, PortalAccessBlocked)
+        status = 'BLOCKED' if blocked else 'CANCELLED'
+        diagnostics.record('operation.failed' if blocked else 'operation.cancelled',
+                           job_id=job_id, error=error, status=status,
+                           level='WARNING' if blocked else 'INFO')
         if run is not None and folder is not None:
             run['complete']=False
-            run.setdefault('errors',[]).append({'object':'Cancellation','message':'User stopped the job; capture is PARTIAL'})
+            run.setdefault('errors',[]).append({
+                'object': 'Portal access' if blocked else 'Cancellation',
+                'message': ('Portal access blocked; capture is PARTIAL' if blocked
+                            else 'User stopped the job; capture is PARTIAL')})
             try:
                 _atomic_checkpoint(folder/'run.json',run)
             except Exception as checkpoint_error:
                 # Preserve the last durable checkpoint and the Stop terminal
                 # even when storage is full or the aggregate is locked.
                 diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
-                                   error=checkpoint_error, status='CANCELLED')
-        progress.finished(False,None,status='CANCELLED',message='Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.')
-        return 4
+                                   error=checkpoint_error, status=status)
+        progress.finished(False,None,status=status,
+                          message=(PortalAccessBlocked.public_message if blocked else
+                                   'Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.'))
+        return 3 if blocked else 4
     except ConsentTimeout as error:
         # No publication without affirmative consent. A 10-minute prompt
         # expiry is operator BLOCKED, not a failed Coretax DOM scrape.

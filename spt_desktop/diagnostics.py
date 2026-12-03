@@ -27,7 +27,7 @@ SCHEMA = 1
 LEVELS = {'DEBUG': 10, 'INFO': 20, 'WARNING': 30, 'ERROR': 40, 'OFF': 100}
 EVENTS = frozenset({
     'session.started', 'session.closed', 'operation.started', 'operation.finished', 'detail.source',
-    'operation.failed', 'operation.cancelled', 'phase.started', 'phase.completed',
+    'operation.failed', 'operation.cancelled', 'portal.access_blocked', 'phase.started', 'phase.completed',
     'phase.failed', 'phase.cancelled', 'progress', 'runtime.reused', 'runtime.install',
     'runtime.command', 'worker.spawned', 'worker.authorized', 'worker.protocol_rejected',
     'worker.stderr_discarded', 'worker.finished', 'jobs.pruned',
@@ -56,6 +56,9 @@ _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 ENUMS = {
+    'portal_block_reason': frozenset({'automation_blocked'}),
+    'portal_block_point': frozenset({'table_failure', 'panel_failure', 'detail_failure',
+                                     'before_dom_fallback', 'inventory_failure'}),
     'table_first_page_step': frozenset({
         'pilot_label_lookup', 'pilot_label_text', 'first_overlay_wait', 'first_settle_wait'}),
     'table_first_page_outcome': frozenset({'returned', 'raised'}),
@@ -294,7 +297,7 @@ COUNTERS = frozenset({'count', 'selected', 'removed', 'rejected', 'eligible',
 ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', 'PermissionError',
     'FileNotFoundError', 'FileExistsError', 'TimeoutError', 'TaxpayerSearchTimeout', 'TimeoutExpired', 'CalledProcessError',
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
-    'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled',
+    'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
@@ -672,10 +675,11 @@ def measure(phase, **fields):
     try:
         yield fields
     except BaseException as error:
-        cancelled = isinstance(error, KeyboardInterrupt) or type(error).__name__ == 'SetupCancelled'
+        blocked = type(error).__name__ == 'PortalAccessBlocked'
+        cancelled = not blocked and (isinstance(error, KeyboardInterrupt) or type(error).__name__ == 'SetupCancelled')
         record('phase.cancelled' if cancelled else 'phase.failed', phase=phase,
-               level='INFO' if cancelled else 'ERROR', error=error,
-               **{**fields, 'status': 'CANCELLED' if cancelled else 'ERROR',
+               level='WARNING' if blocked else 'INFO' if cancelled else 'ERROR', error=error,
+               **{**fields, 'status': 'BLOCKED' if blocked else 'CANCELLED' if cancelled else 'ERROR',
                   'duration_ms': (time.monotonic() - start) * 1000})
         raise
     record('phase.completed', phase=phase,
