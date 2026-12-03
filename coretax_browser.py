@@ -2934,6 +2934,52 @@ def _open_inventory_source(page, source, taxpayer_id, observer):
     return response
 
 
+def _open_taxpayer_search(page, npwp, check_cancel):
+    page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
+    if not trusted_origin(page.url) or urlparse(page.url).path != urlparse(SEARCH_URL).path:
+        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
+    return _find_taxpayer_row(page, npwp, check_cancel)
+
+
+def _bind_submitted_taxpayer(page, row, observer, check_cancel):
+    before = observer.sequence
+    _check_cancel(check_cancel)
+    row.get_by_role('button', name='Pilih', exact=True).evaluate('(e)=>e.click()')
+    observer.wait(before)
+    taxpayer_id = list_taxpayer_id(page.url)
+    links = page.locator('a[href]').evaluate_all('(els)=>els.map(e=>({href:e.getAttribute(\"href\"),label:e.innerText.trim()}))')
+    sources = []
+    for link in links:
+        _check_cancel(check_cancel)
+        # Fragment variants are one document, not independent status grids.
+        url = urldefrag(urljoin(page.url, link['href'])).url
+        try:
+            linked_taxpayer = list_taxpayer_id(url)
+        except RuntimeError:
+            continue
+        if (linked_taxpayer == taxpayer_id and link['label'] == 'SPT Dilaporkan'
+                and urlparse(url).path.rstrip('/') == '/returnsheets/id-ID/submitted-returnsheets/' + taxpayer_id):
+            if url not in [s['url'] for s in sources]:
+                sources.append({'url': url, 'label': link['label']})
+    if len(sources) != 1:
+        raise RuntimeError('No unique inspected submitted SPT list; refusing inventory capture')
+    return taxpayer_id, sources
+
+
+def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
+    """Bind MPN to Coretax's inspected taxpayer selection before reading Accounting."""
+    _check_cancel(check_cancel)
+    npwp, year = validate_scope(npwp, year)
+    row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
+    observer = ListObserver(page, check_cancel=check_cancel)
+    try:
+        _, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
+    finally:
+        observer.close()
+    return {'npwp': npwp, 'year': year, 'year_basis': 'period',
+            'taxpayer_name': taxpayer_name, 'sources': sources}
+
+
 @diagnostics.traced('inventory')
 def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None):
     """Collect the inspected same-taxpayer submitted list into a private run.
@@ -2950,32 +2996,11 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
     if batch_path.exists():
         raise FileExistsError(f'Use a new output directory; checkpoint already exists: {batch_path}')
     batch_path.touch()
-    page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
-    if not trusted_origin(page.url) or urlparse(page.url).path != urlparse(SEARCH_URL).path:
-        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
-    row, taxpayer_name = _find_taxpayer_row(page, npwp, check_cancel)
+    row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
-    errors, audit, sources = [], [], []
+    errors, audit = [], []
     try:
-        before = observer.sequence
-        row.get_by_role('button', name='Pilih', exact=True).evaluate('(e)=>e.click()')
-        observer.wait(before)
-        taxpayer_id = list_taxpayer_id(page.url)
-        links = page.locator('a[href]').evaluate_all('(els)=>els.map(e=>({href:e.getAttribute(\"href\"),label:e.innerText.trim()}))')
-        for link in links:
-            _check_cancel(check_cancel)
-            # Fragment variants are one document, not independent status grids.
-            url = urldefrag(urljoin(page.url, link['href'])).url
-            try:
-                linked_taxpayer = list_taxpayer_id(url)
-            except RuntimeError:
-                continue
-            if (linked_taxpayer == taxpayer_id and link['label'] == 'SPT Dilaporkan'
-                    and urlparse(url).path.rstrip('/') == '/returnsheets/id-ID/submitted-returnsheets/' + taxpayer_id):
-                if url not in [s['url'] for s in sources]:
-                    sources.append({'url': url, 'label': link['label']})
-        if len(sources) != 1:
-            raise RuntimeError('No unique inspected submitted SPT list; refusing inventory capture')
+        taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
         retry_missing_catalog = False
         try:
             diagnostics.record('catalog.checkpoint', catalog_stage='planning')

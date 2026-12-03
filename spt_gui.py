@@ -108,14 +108,29 @@ def self_test(report=None):
                 del settled
             bugreport_footer={'text':str(contact.cget('text')),'bottom_right':all(positions)}
             require(bugreport_footer=={'text':copy_text('app.bugreport'),'bottom_right':True}, "footer text and placement")
-            root.withdraw()
+
+            def descendants(widget):
+                for child in widget.winfo_children():
+                    yield child
+                    yield from descendants(child)
+
             require(app.start_button.cget('text')==copy_text('action.start'), "start button caption")
+            require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption")
+            app.view.tools_button.invoke()
+            root.update_idletasks()
+            tools = app._tools_dialog
+            require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
+                    "desktop tools window")
+            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
+            require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')},
+                    "desktop tool choices")
+            tool_buttons[copy_text('tools.close')].invoke()
+            require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
+                    "desktop tools window closes")
+            root.withdraw()
             require(app.npwp.get()=='', "blank initial NPWP")
             require(app.stop_button.instate(['disabled']), "stop button initially disabled")
             dialog=app.settings();root.update_idletasks()
-            def descendants(widget):
-                for child in widget.winfo_children():
-                    yield child;yield from descendants(child)
             main_labels={w.cget('text') for w in descendants(root) if w.winfo_class()=='TLabel'}
             personal_use_labels=sorted(text for text in main_labels if text == copy_text('app.subtitle'))
             require(personal_use_labels==[copy_text('app.subtitle')], "personal-use heading")
@@ -136,8 +151,12 @@ def self_test(report=None):
                      copy_text('settings.widget.perbarui.penggunaan.storage')}<=labels,
                     "maintenance controls present")
             require(not {'Cek login','Batalkan cek'}.intersection(labels), "legacy login actions absent")
+            require('Hapus username Appportal' not in labels, "one saved login removal action")
             require(not dialog.bind('<Alt-c>'), "legacy login shortcut absent")
-            require(any(w.winfo_class()=='TEntry' and w.cget('show')=='●' for w in widgets), "password entry masked")
+            passwords = [w for w in widgets if w.winfo_class() == 'TEntry' and w.cget('show') == '●']
+            require(len(passwords) == 1, "one shared password entry masked")
+            require(any(w.winfo_class() == 'TEntry' and w.winfo_name() == 'appportal_user' and not w.cget('show')
+                        for w in widgets), "separate Appportal username entry")
             background=[w for w in widgets if w.winfo_class()=='TCheckbutton']
             require(len(background)==1, "exactly one background toggle")
             headings=[w for w in descendants(root) if w.winfo_class()=='TLabel'
@@ -237,7 +256,7 @@ def self_test(report=None):
             next(w for w in descendants(selection) if w.winfo_class()=='TButton'
                  and w.cget('text')==copy_text('selection.confirm')).invoke()
             expected_ids=[values[iid][3] for iid in chosen]
-            require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids,'mpn':False}), "selected identifiers forwarded")
+            require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids}), "selected identifiers forwarded")
             require(app._interaction is None, "interaction released")
             sorting['confirmed_ids']=app.controller.selection_reply[2]['selected_ids']
             sorting['selection_preserved']=True

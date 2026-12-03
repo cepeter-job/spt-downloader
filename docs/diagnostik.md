@@ -44,6 +44,14 @@ Pesan exception, chain, locals, baris kode, path lengkap, URL, NPWP, tahun/nama 
 
 `phase.completed` berarti fungsi keluar normal, **bukan** bukti hasil pajak COMPLETE. Gunakan `worker.finished` yang berasal dari rekonsiliasi controller, beserta Audit hasil untuk lingkup data. Error yang sudah ditangani sebagai PARTIAL tetap mempunyai event diagnostik tanpa mengubah status bisnis.
 
+Detail Faktur memakai label tetap `faktur_boundary` untuk membedakan
+pembukaan browser, halaman login, sesi background, menu portal, formulir
+pencarian, capture, penutupan browser, dan publikasi. Gunakan
+`faktur_search_phase` jika kegagalan terjadi saat pencarian. Untuk kegagalan
+browser, `operation.failed` mencatat tahap utama, termasuk ketika penutupan
+browser menghasilkan error tambahan. Label dan frame sumber yang disanitasi
+tidak memuat pesan Playwright, isi formulir, atau cookie.
+
 ## Diagnostik pemeriksaan pembaruan
 
 `update.check` merekam status pemeriksaan **manifest publik** Cloudflare Worker

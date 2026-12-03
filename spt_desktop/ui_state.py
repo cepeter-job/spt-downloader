@@ -30,7 +30,8 @@ class ExportState:
 
 _STAGE_STATES = {
     'authentication': 'authenticating', 'inventory': 'inventory',
-    'details': 'capturing', 'export': 'exported', 'publish': 'publishing',
+    'details': 'capturing', 'mpn': 'capturing_mpn', 'faktur': 'capturing_faktur',
+    'export': 'exported', 'publish': 'publishing',
 }
 _TERMINAL_STATES = {
     'COMPLETE': 'complete', 'PARTIAL': 'partial', 'CANCELLED': 'cancelled',

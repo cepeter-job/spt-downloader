@@ -2,6 +2,7 @@
 import inspect
 import json
 from types import SimpleNamespace
+from coretax_mpn import require_mpn
 from spt_desktop import worker
 from support_runs import fixture_run
 
@@ -22,13 +23,15 @@ def synthetic_browser(module,monkeypatch,state):
 
 def synthetic_mpn(module, monkeypatch, state):
     """Replace only the authorized portal component with an explicit empty MPN."""
-    def capture(page, run, folder, *, on_progress=None, check_cancel=None, **kwargs):
+    def capture(page, run, folder, *, detail_source, on_progress=None, check_cancel=None):
         if check_cancel:
             check_cancel()
         assert not state.get('browser_closed') and not state.get('driver_closed')
         state['mpn_captured'] = True
-        value = run['mpn']
+        ready = run['complete']
+        value = require_mpn(run, detail_source)
         value.update(status='COMPLETE', inventory_complete=True, details_complete=True)
+        run['complete'] = ready
         if on_progress:
             on_progress(0, 0, 0)
         return run
@@ -58,7 +61,7 @@ def selected_job(tmp_path, monkeypatch, selected_ids, *, overwrite=None, stop_on
             assert [record['record_id'] for record in payload['records']] == [
                 'badan-normal', 'badan-amendment', '21-january', '21-february', 'unifikasi']
             stopped = stop_on_choice
-            return {'selected_ids': selected_ids, 'mpn': True}
+            return {'selected_ids': selected_ids}
         assert kind == 'overwrite' and overwrite is not None
         assert payload['files']
         return {'overwrite': overwrite}

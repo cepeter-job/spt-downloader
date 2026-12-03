@@ -22,43 +22,32 @@ def capture_result(run, *, complete=True):
     return run
 
 
-@pytest.mark.parametrize('empty,mpn_complete', [(False, True), (True, True), (False, False)])
-def test_worker_collects_required_mpn_with_open_browser_even_for_no_spt(tmp_path, monkeypatch, empty, mpn_complete):
+@pytest.mark.parametrize('mpn_complete', [True, False])
+def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_complete):
     from spt_desktop import worker
     state = {}
     synthetic_browser(worker, monkeypatch, state)
-    run = scope_run() if empty else fixture_run()
-    run['sources'] = scope_run()['sources']
-    run['inventory_complete'] = True
-    calls = []
-    def inventory(page, npwp, year, basis, folder, **kwargs):
-        (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
-        return run
-    monkeypatch.setattr(worker, 'collect_inventory', inventory)
-    def details(page, data, folder, **kwargs):
-        assert data['mpn']['required'] is True and data['mpn']['status'] == 'PENDING'
-        calls.append('SPT')
-        data['complete'] = True
-        return data
-    monkeypatch.setattr(worker, 'collect_details', details)
+    scope = scope_run()
+    keys = ('npwp', 'year', 'year_basis', 'taxpayer_name', 'sources')
+    monkeypatch.setattr(worker, 'bind_mpn_taxpayer', lambda *args: {key: scope[key] for key in keys})
+
     def mpn(page, data, folder, **kwargs):
         assert not state.get('browser_closed') and not state.get('driver_closed')
-        calls.append('MPN')
+        assert not data['records']
         kwargs['check_cancel']()
         kwargs['on_progress'](0, 0, 0)
         return capture_result(data, complete=mpn_complete)
-    monkeypatch.setattr(worker, 'collect_mpn', mpn, raising=False)
+
+    monkeypatch.setattr(worker, 'collect_mpn', mpn)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
-    request = SimpleNamespace(request=lambda kind, payload, percent:
-                              {'selected_ids': [record['record_id'] for record in payload['records']], 'mpn': True})
     events = []
-    result = worker.run_job(run['npwp'], 2025, tmp_path / 'root', 'synthetic-mpn-flow',
-                            'msedge', True, events.append, lambda: False, requests=request)
-    assert calls == ['SPT', 'MPN']
+    result = worker.run_job(scope['npwp'], 2025, tmp_path / 'root', 'synthetic-mpn-flow',
+                            'msedge', True, events.append, lambda: False, requests=object(), mpn_only=True)
     assert result == (0 if mpn_complete else 2)
     assert state['browser_closed'] and state['driver_closed']
     assert events[-1]['status'] == ('COMPLETE' if mpn_complete else 'PARTIAL')
     assert (Path(events[-1]['output']) / 'MPN_2025.xlsx').is_file()
+    assert not (tmp_path / 'root' / 'jobs' / 'synthetic-mpn-flow' / 'selection.json').exists()
     assert any(event['stage'] == 'mpn' for event in events)
     if not mpn_complete:
         assert all(event['percent'] < 100 for event in events)
@@ -83,11 +72,12 @@ def test_stop_during_spt_never_starts_a_later_mpn_stage(tmp_path, monkeypatch):
     assert not any(event['stage'] == 'mpn' for event in events)
 
 
-def test_worker_skips_mpn_when_selection_opts_out(tmp_path, monkeypatch):
+@pytest.mark.parametrize('empty', [True, False])
+def test_spt_worker_skips_mpn_for_empty_or_populated_inventory(tmp_path, monkeypatch, empty):
     from spt_desktop import worker
     state = {}
     synthetic_browser(worker, monkeypatch, state)
-    run = fixture_run()
+    run = scope_run() if empty else fixture_run()
     run['sources'] = scope_run()['sources']
     run['inventory_complete'] = True
     def inventory(page, npwp, year, basis, folder, **kwargs):
@@ -99,12 +89,11 @@ def test_worker_skips_mpn_when_selection_opts_out(tmp_path, monkeypatch):
         return data
     monkeypatch.setattr(worker, 'collect_details', details)
     def never(*args, **kwargs):
-        pytest.fail('MPN collected despite opt-out')
+        pytest.fail('MPN collected during SPT-only export')
     monkeypatch.setattr(worker, 'collect_mpn', never, raising=False)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     request = SimpleNamespace(request=lambda kind, payload, percent:
-                              {'selected_ids': [record['record_id'] for record in payload['records']],
-                               'mpn': False})
+                              {'selected_ids': [record['record_id'] for record in payload['records']]})
     events = []
     result = worker.run_job(run['npwp'], 2025, tmp_path / 'root', 'synthetic-mpn-off',
                             'msedge', True, events.append, lambda: False, requests=request)

@@ -1,4 +1,4 @@
-"""Read only this application's exact-origin Windows generic credentials."""
+"""Read and write this application's Windows Credential Manager entries."""
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
@@ -7,7 +7,9 @@ import sys
 LOGIN_ORIGIN = 'https://satu.intranet.pajak.go.id'
 ALLOWED_ORIGINS = (LOGIN_ORIGIN,
                    'https://coretax.intranet.pajak.go.id')
+APPPORTAL_ORIGIN = 'https://appportal.intranet.pajak.go.id'
 _PREFIX = 'SPTDownloader:login:'
+_APPPORTAL_TARGET = _PREFIX + APPPORTAL_ORIGIN
 _NOT_FOUND = 1168
 _MAX_BLOB = 2560
 
@@ -51,7 +53,7 @@ def _api():
 
 def _write_credential(target: str, username: str, blob: bytes) -> None:
     api = _api()
-    buffer = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
+    buffer = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob) if blob else None
     credential = _Credential()
     credential.Type = 1  # Generic; this does not impersonate a Windows/network account.
     credential.TargetName = target
@@ -63,10 +65,11 @@ def _write_credential(target: str, username: str, blob: bytes) -> None:
         if not api.CredWriteW(ctypes.byref(credential), 0):
             raise ctypes.WinError(ctypes.get_last_error())
     finally:
-        ctypes.memset(buffer, 0, len(blob))
+        if buffer is not None:
+            ctypes.memset(buffer, 0, len(blob))
 
 
-def _read_credential(target: str) -> tuple[str, bytes] | None:
+def _read_credential(target: str, *, read_blob: bool = True) -> tuple[str, bytes] | None:
     api = _api()
     allocated = ctypes.POINTER(_Credential)()
     if not api.CredReadW(target, 1, 0, ctypes.byref(allocated)):
@@ -76,6 +79,8 @@ def _read_credential(target: str) -> tuple[str, bytes] | None:
         raise ctypes.WinError(error)
     try:
         credential = allocated.contents
+        if not read_blob:
+            return credential.UserName or '', b''
         if credential.CredentialBlobSize > _MAX_BLOB or credential.CredentialBlobSize % 2:
             raise OSError('Application credential data is invalid; replace it in Settings')
         blob = ctypes.string_at(credential.CredentialBlob, credential.CredentialBlobSize)
@@ -92,10 +97,14 @@ def _delete_credential(target: str) -> None:
             raise ctypes.WinError(error)
 
 
-def save_login(origin: str, identifier: str, password: str) -> None:
-    target = _target(origin)
+def _validate_identifier(identifier: str) -> None:
     if not isinstance(identifier, str) or not identifier.strip() or '\0' in identifier:
         raise ValueError('Account identifier is empty or invalid')
+
+
+def save_login(origin: str, identifier: str, password: str) -> None:
+    target = _target(origin)
+    _validate_identifier(identifier)
     if not isinstance(password, str) or not password or '\0' in password:
         raise ValueError('Password is empty or invalid')
     blob = password.encode('utf-16-le')
@@ -117,3 +126,20 @@ def read_login(origin: str) -> Login | None:
 
 def delete_login(origin: str) -> None:
     _delete_credential(_target(origin))
+
+
+def save_appportal_username(identifier: str) -> None:
+    _validate_identifier(identifier)
+    _write_credential(_APPPORTAL_TARGET, identifier, b'')
+
+
+def read_appportal_username() -> str | None:
+    # Keep legacy UserName values without copying or decoding the old password blob.
+    saved = _read_credential(_APPPORTAL_TARGET, read_blob=False)
+    if saved is None or not saved[0].strip():
+        return None
+    return saved[0]
+
+
+def delete_appportal_username() -> None:
+    _delete_credential(_APPPORTAL_TARGET)

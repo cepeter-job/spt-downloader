@@ -40,13 +40,41 @@ def test_complete_event_is_after_browser_cleanup_and_verified_downloads(tmp_path
         messages.append(event)
     def choose(kind, payload, percent):
         assert kind == 'selection'
-        return {'selected_ids': [record['record_id'] for record in payload['records']], 'mpn': True}
+        return {'selected_ids': [record['record_id'] for record in payload['records']]}
     result=module.run_job('0000000000000001','2025',tmp_path/'workspace','synthetic-job','msedge',True,
                           emit,lambda:False,requests=SimpleNamespace(request=choose))
     assert result==0
     assert messages[-1]['status']=='COMPLETE' and messages[-1]['percent']==100
     assert (Path(messages[-1]['output'])/'resume.xlsx').is_file()
+    assert not state.get('mpn_captured')
     assert not list(downloads.rglob('*.json'))
+
+
+def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkeypatch):
+    module = worker()
+    state = {}
+    synthetic_browser(module, monkeypatch, state)
+    fixture = fixture_run()
+    scope = {key: fixture[key] for key in ('npwp', 'year', 'year_basis', 'taxpayer_name', 'sources')}
+    monkeypatch.setattr(module, 'bind_mpn_taxpayer', lambda *args, **kwargs: scope)
+    downloads = tmp_path / 'Downloads'
+    monkeypatch.setattr(module, 'downloads_folder', lambda: downloads)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Standalone MPN asked to collect or select SPT')
+
+    monkeypatch.setattr(module, 'collect_inventory', unexpected)
+    monkeypatch.setattr(module, 'collect_details', unexpected)
+    messages = []
+    result = module.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+                            'synthetic-mpn', 'msedge', True, messages.append, lambda: False,
+                            requests=SimpleNamespace(request=unexpected), mpn_only=True)
+
+    assert result == 0 and state['mpn_captured']
+    assert state['browser_closed'] and state['driver_closed']
+    assert messages[-1]['status'] == 'COMPLETE'
+    output = Path(messages[-1]['output'])
+    assert {file.name for file in output.iterdir()} == {'MPN_2025.xlsx', 'resume.xlsx'}
 
 
 def test_stop_during_inventory_closes_browser_and_never_publishes(tmp_path,monkeypatch):
