@@ -79,13 +79,13 @@ def _same_document(url, expected):
     return urlsplit(url)._replace(fragment='').geturl() == expected
 
 
-def _login_saved(page, check_cancel):
+def _login_saved(page, check_cancel) -> bool:
     if page.url != _LOGIN or _has_challenge(page) or page.locator('form').count() != 1:
-        return
+        return False
     form = page.locator('form#loginform')
     try:
         if form.count() != 1:
-            return
+            return False
         owner = form.element_handle(timeout=5000)
         verified = '''(form, action) => {
             if (!form.isConnected || location.href !== action.page || form.method !== 'post'
@@ -99,23 +99,23 @@ def _login_saved(page, check_cancel):
         }'''
         binding = {'page': _LOGIN, 'submit': _LOGIN_ACTION}
         if not owner.evaluate(verified, binding):
-            return
+            return False
         user = owner.query_selector('input[name="username"]')
         password = owner.query_selector('#passwordField')
         submit = owner.query_selector('#loginsub')
         if not all(control and control.is_visible() for control in (user, password, submit)):
-            return
+            return False
         check_cancel()
         username = read_appportal_username()
         if username is None:
-            return
+            return False
         login = read_login(LOGIN_ORIGIN)
         if login is None or not login.password or '\0' in login.password:
-            return
+            return False
         for control, value in ((user, username), (password, login.password)):
             check_cancel()
             if _has_challenge(page) or not owner.evaluate(verified, binding):
-                return
+                return False
             control.fill(value, timeout=5000)
         check_cancel()
         if not _has_challenge(page) and owner.evaluate(verified, binding):
@@ -123,7 +123,8 @@ def _login_saved(page, check_cancel):
             return True
     except (OSError, BrowserError):
         # Browser errors from fill can contain credentials. Leave sign-in visible.
-        return
+        return False
+    return False
 
 
 def _wait_home(page, timeout, check_cancel):
