@@ -642,7 +642,9 @@ def _pace_between_pages(page, deadline, check_cancel):
     _check_cancel(check_cancel)
     if deadline is not None and time.monotonic() >= deadline:
         return
-    delay = TABLE_PAGE_PACING_SECONDS + random.uniform(0, TABLE_PAGE_PACING_JITTER_SECONDS)
+    # B311 is about cryptographic randomness; this only spaces out requests.
+    jitter = random.uniform(0, TABLE_PAGE_PACING_JITTER_SECONDS)  # nosec B311
+    delay = TABLE_PAGE_PACING_SECONDS + jitter
     if deadline is not None:
         delay = min(delay, max(0.0, deadline - time.monotonic()))
     if delay <= 0:
