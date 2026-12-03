@@ -338,11 +338,18 @@ def test_overlay_wait_budget_is_never_zero(monkeypatch):
     """Playwright treats timeout=0 as 'no timeout', so it must never be zero."""
     clock = frozen_clock(monkeypatch)
     clock['now'] = 0.0
+    # A sub-millisecond remainder rounds up to 1 ms, never to a disabled bound.
+    assert driver._overlay_wait_budget(0.0005) == (1, True)
     with pytest.raises(driver._DeadlineExpired):
-        driver._wait_budget_ms(0.0005)  # sub-millisecond remainder
-    with pytest.raises(driver._DeadlineExpired):
-        driver._wait_budget_ms(0.0)
-    assert driver._wait_budget_ms(1000.0) == driver.TABLE_OVERLAY_TIMEOUT_MS
+        driver._overlay_wait_budget(0.0)
+    # A full allowance uses the overlay timeout and is not budget-limited.
+    timeout_ms, budget_limited = driver._overlay_wait_budget(1000.0)
+    assert timeout_ms == driver.TABLE_OVERLAY_TIMEOUT_MS
+    assert budget_limited is False
+    # A short remainder is clamped and flagged as budget-limited.
+    timeout_ms, budget_limited = driver._overlay_wait_budget(10.0)
+    assert timeout_ms == 10_000
+    assert budget_limited is True
 
 
 def test_negative_source_total_lookup_after_deadline_is_partial(
@@ -643,6 +650,16 @@ def test_budget_limited_overlay_timeout_retains_partial(page, monkeypatch, tmp_p
         clock['now'] = 181.0  # the clamped wait ran out with the allowance
         raise PlaywrightTimeout('overlay wait exceeded the remaining allowance')
 
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        # Leave only half a second of the allowance, so the overlay wait is
+        # dispatched budget-limited and its timeout is an expiry.
+        clock['now'] = 179.5
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
     monkeypatch.setattr(driver, 'wait_idle', budget_timeout)
 
     with d.session(tmp_path / 'log', 'worker') as log:
@@ -656,3 +673,91 @@ def test_budget_limited_overlay_timeout_retains_partial(page, monkeypatch, tmp_p
     events = [r for r in records(tmp_path / 'log') if r['event'] == 'table.elapsed_budget']
     assert len(events) == 1
     assert events[0]['table_elapsed_stage'] == 'before_dom_read'
+
+
+def test_slow_successful_poll_is_accepted_within_the_capture_allowance(
+        page, monkeypatch, tmp_path):
+    """A poll slower than the 30 s polling deadline is still valid if it succeeded.
+
+    The polling deadline bounds repeated unsuccessful checks; it must not
+    reject a result that proved the page advanced while the capture allowance
+    still has time left.
+    """
+    table = fixture(page, total=200, selected=100)  # two pages
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    real_click = driver._click_table_paginator
+    real_evaluate = ElementHandle.evaluate
+    state = {'clicked': False, 'polled': False}
+    seen = []
+
+    def click(*args, **kwargs):
+        outcome = real_click(*args, **kwargs)
+        if not state['clicked']:
+            clock['now'] = 5.0  # the polling deadline becomes 35 s
+            state['clicked'] = True
+        return outcome
+
+    def slow_state(handle, expression, arg=None):
+        outcome = real_evaluate(handle, expression, arg)
+        if state['clicked'] and expression == driver.STATE_JS:
+            if not seen:
+                seen.append(outcome)
+            elif outcome != seen[0] and not state['polled']:
+                # Only the poll that actually proved advancement is slow.
+                state['polled'] = True
+                clock['now'] = 40.0  # past the polling deadline, inside capture
+        return outcome
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+    monkeypatch.setattr(ElementHandle, 'evaluate', slow_state)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert state['polled'], 'the slow poll was reached'
+    assert captured['pages'] == 2, 'a slow but successful poll was rejected'
+    assert captured['complete'] is True, captured.get('warning')
+
+
+def test_stop_outranks_a_budget_limited_overlay_timeout(page, monkeypatch, tmp_path):
+    """Stop must win over ordinary timeout classification."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    table = fixture(page, total=PAGES * SIZE, selected=100)
+    slow_pages(page)
+    clock = frozen_clock(monkeypatch, thread_time=True)
+    monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 10_000)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 180)
+    monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
+
+    armed = []
+    real_click = driver._click_table_paginator
+
+    def click(*args, **kwargs):
+        return real_click(*args, **kwargs)
+
+    def budget_timeout(target, timeout_ms=0):
+        # Arm Stop exactly when the budget-limited wait expires, so only the
+        # timeout handler can observe it.
+        armed.append(True)
+        clock['now'] = 181.0
+        raise PlaywrightTimeout('overlay wait exceeded the remaining allowance')
+
+    def stop():
+        if armed:
+            raise driver.CaptureCancelled('synthetic stop')
+
+    monkeypatch.setattr(driver, '_click_table_paginator', click)
+    monkeypatch.setattr(driver, 'wait_idle', budget_timeout)
+
+    with pytest.raises(driver.CaptureCancelled):
+        driver.capture_table(page, table, 1, 1000, check_cancel=stop,
+                             max_page_size=100)
+
+    assert armed, 'Stop was armed at the budget-limited wait'
