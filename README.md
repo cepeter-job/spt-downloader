@@ -37,6 +37,8 @@ Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai
 
 Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuat folder hasil bertanggal di `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
 
+Setelah unduhan, `Faktur Gabungan.xlsx` memuat satu tab yang mencocokkan `TAX_INVOICE_NUMBER` dan `NO_FAKTUR` secara persis untuk tahun, masa, dan peran yang sama. Setiap baris detail yang cocok membawa kolom faktur dan nama kedua CSV sumber. Baris tanpa pasangan atau dengan nomor ambigu tetap terlihat melalui kolom **Status pencocokan**. Nilai sumber disimpan sebagai teks. CSV dan audit tetap tersedia jika pembuatan Excel gagal, dengan hasil `PARTIAL`.
+
 **Jalankan browser di background** juga berlaku untuk Detail Faktur. Jika login manual diperlukan, jendela browser hanya dipakai untuk login dan aplikasi memverifikasi sesi background sebelum memulai pencarian. **Hapus login** menghapus kedua username dan password bersama dari penyimpanan aplikasi.
 
 ### Log diagnostik untuk bugfixing

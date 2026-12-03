@@ -23,7 +23,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
 from .output import existing_outputs, publish_faktur, publish_workbooks
-from .paths import downloads_folder
+from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_pruning import seal_completed_job
 
@@ -270,6 +270,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
             final, audit_only = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
+            return 2
+        if not (final / FAKTUR_WORKBOOK_NAME).is_file():
+            progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
             return 2
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))

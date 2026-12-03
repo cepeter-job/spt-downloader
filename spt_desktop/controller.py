@@ -11,7 +11,8 @@ import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
 from . import diagnostics
 from .windows import ProcessJob
-from .paths import FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
 from .interaction import read_message, select_records, write_reply
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
@@ -330,7 +331,8 @@ class JobController:
                 output=Path(event['output']).resolve()
                 downloads = downloads_folder().resolve()
                 if self.operation == 'faktur':
-                    valid = _valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                    valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                             and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())

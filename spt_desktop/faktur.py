@@ -259,16 +259,12 @@ def _result(page, npwp, year, month):
     return taxpayer_name, cells
 
 
-def _has_csv_header(text, delimiter, caption):
-    records = csv.reader(StringIO(text, newline=''), delimiter=delimiter, strict=True)
-    try:
+def _csv_header(records, caption):
+    header = next((row for row in records if any(field.strip() for field in row)), [])
+    if caption and len(header) == 1 and header[0].strip() == caption:
         header = next((row for row in records if any(field.strip() for field in row)), [])
-        if caption and len(header) == 1 and header[0].strip() == caption:
-            header = next((row for row in records if any(field.strip() for field in row)), [])
-    except csv.Error:
-        return False
     labels = [field.strip() for field in header if field.strip()]
-    return len(labels) >= 2 and not labels[0].startswith(('<', '{', '['))
+    return header if len(labels) >= 2 and not labels[0].startswith(('<', '{', '[')) else []
 
 
 def _csv_separator_hint(line):
@@ -278,28 +274,59 @@ def _csv_separator_hint(line):
     return next(iter(found), 'none')
 
 
+def _csv_layout(sample, caption):
+    encoding = 'utf-16' if sample.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+    text = sample.decode(encoding, errors='replace')
+    prefix = text.lstrip()
+    if not prefix or '\0' in text or prefix.startswith(('<', '{', '[')):
+        raise FakturIncomplete('The portal did not deliver a CSV document')
+    delimiters = _CSV_DELIMITERS
+    directive_present = prefix[:4].casefold() == 'sep='
+    if directive_present:
+        directive, _, text = prefix.partition('\n')
+        delimiter = directive[4:].rstrip('\r')
+        if delimiter not in delimiters:
+            raise FakturIncomplete('The portal CSV separator could not be recognized')
+        delimiters = (delimiter,)
+    candidates = {}
+    for delimiter in delimiters:
+        try:
+            header = _csv_header(csv.reader(StringIO(text, newline=''), delimiter=delimiter, strict=True), caption)
+        except csv.Error:
+            continue
+        if header:
+            candidates[delimiter] = header
+    if not candidates:
+        lines = (line for line in text.splitlines() if line.strip())
+        diagnostics.record('faktur.csv_header_rejected', level='WARNING', operation='faktur',
+                           faktur_csv_first_separator=_csv_separator_hint(next(lines, '')),
+                           faktur_csv_second_separator=_csv_separator_hint(next(lines, '')))
+        raise FakturIncomplete('The portal CSV header could not be recognized')
+    return encoding, directive_present, candidates
+
+
 def _validate_csv(path, *, caption=''):
     with path.open('rb') as stream:
-        sample = stream.read(8192)
-        encoding = 'utf-16' if sample.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
-        text = sample.decode(encoding, errors='replace').lstrip()
-        if not text or '\0' in text or text.startswith(('<', '{', '[')):
-            raise FakturIncomplete('The portal did not deliver a CSV document')
-        delimiters = _CSV_DELIMITERS
-        if text[:4].casefold() == 'sep=':
-            directive, _, text = text.partition('\n')
-            delimiter = directive[4:].rstrip('\r')
-            if delimiter not in delimiters:
-                raise FakturIncomplete('The portal CSV separator could not be recognized')
-            delimiters = (delimiter,)
-        if not any(_has_csv_header(text, delimiter, caption) for delimiter in delimiters):
-            lines = (line for line in text.splitlines() if line.strip())
-            diagnostics.record('faktur.csv_header_rejected', level='WARNING', operation='faktur',
-                               faktur_csv_first_separator=_csv_separator_hint(next(lines, '')),
-                               faktur_csv_second_separator=_csv_separator_hint(next(lines, '')))
-            raise FakturIncomplete('The portal CSV header could not be recognized')
+        _csv_layout(stream.read(8192), caption)
         stream.seek(0)
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+@contextmanager
+def open_faktur_csv(path, caption):
+    with path.open('rb') as raw:
+        encoding, directive_present, candidates = _csv_layout(raw.read(8192), caption)
+    if len(candidates) != 1:
+        raise FakturIncomplete('The portal CSV separator is ambiguous for Excel')
+    delimiter, = candidates
+    with path.open(encoding=encoding, newline='') as stream:
+        if directive_present:
+            next((line for line in stream if line.strip()), None)
+        records = csv.reader(stream, delimiter=delimiter, strict=True)
+        header = _csv_header(records, caption)
+        if header != candidates[delimiter]:
+            raise FakturIncomplete('The portal CSV header changed while reading')
+        yield header, records
 
 
 def _download(page, control, caption, route, destination, check_cancel):

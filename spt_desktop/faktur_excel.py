@@ -1,0 +1,162 @@
+"""Join verified invoice CSVs on the exact scoped invoice number."""
+from collections import defaultdict
+import csv
+from dataclasses import dataclass
+
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.exceptions import IllegalCharacterError
+
+from .faktur import FakturIncomplete, open_faktur_csv
+from .paths import FAKTUR_CSV_FILENAME
+
+
+_CAPTIONS = {'Penjual': 'Faktur Penjualan', 'Pembeli': 'Faktur Pembelian'}
+_KEYS = {'Faktur': 'TAX_INVOICE_NUMBER', 'Detail': 'NO_FAKTUR'}
+_SOURCE_COLUMNS = ('Tahun', 'Masa', 'Peran', 'Status pencocokan', 'CSV Faktur', 'CSV Detil')
+_HEADER_FILL = PatternFill('solid', fgColor='F2F2F2')
+_HEADER_FONT = Font(name='Calibri', size=10, bold=True, color='233B50')
+_HEADER_ALIGNMENT = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+
+@dataclass(frozen=True)
+class _Report:
+    name: str
+    scope: tuple[str, str, str]
+    header: tuple[str, ...]
+    caption: str
+    key_index: int
+
+
+def _append_text(sheet, values, *, header=False):
+    row = [None]
+    for value in values:
+        if len(value) > 16383 and len(value.encode('utf-16-le')) > 65534:
+            raise FakturIncomplete('Invoice value exceeds the Excel cell limit')
+        cell = WriteOnlyCell(sheet, value=value)
+        cell.data_type = 's'
+        if header:
+            cell.fill = _HEADER_FILL
+            cell.font = _HEADER_FONT
+            cell.alignment = _HEADER_ALIGNMENT
+        row.append(cell)
+    sheet.append(row)
+
+
+def _sheet(workbook, name, title, header):
+    if not header or len(header) >= 16384:
+        raise FakturIncomplete('Invoice columns exceed the Excel layout')
+    sheet = workbook.create_sheet(name)
+    sheet.sheet_view.showGridLines = False
+    sheet.freeze_panes = 'A6'
+    sheet.column_dimensions['A'].width = 2
+    sheet.row_dimensions[2].height = 20
+    sheet.row_dimensions[5].height = 27
+    for index, caption in enumerate(header, 2):
+        width = 34 if caption in ('File sumber', 'Faktur', 'Detil Objek Faktur') else max(12, len(caption) + 4)
+        sheet.column_dimensions[get_column_letter(index)].width = min(width, 52)
+    heading = WriteOnlyCell(sheet, value=title)
+    heading.font = Font(name='Calibri', size=14, bold=True, color='233B50')
+    sheet.append([])
+    sheet.append([None, heading])
+    _append_text(sheet, [name])
+    sheet.append([])
+    _append_text(sheet, header, header=True)
+    return sheet
+
+
+def _reports(folder, files, check_cancel):
+    reports = {kind: [] for kind in _KEYS}
+    for name in files:
+        check_cancel()
+        match = FAKTUR_CSV_FILENAME.fullmatch(name)
+        if match is None:
+            continue
+        year, month, role, kind = match.groups()
+        caption = _CAPTIONS[role] if kind == 'Faktur' else 'Detil Objek Faktur'
+        with open_faktur_csv(folder / name, caption) as (columns, _):
+            if len(set(columns)) != len(columns) or _KEYS[kind] not in columns:
+                raise FakturIncomplete('Invoice join key is unavailable or ambiguous')
+            reports[kind].append(_Report(name, (year, month, role), tuple(columns), caption,
+                                         columns.index(_KEYS[kind])))
+    return reports
+
+
+def _records(folder, reports, columns, check_cancel):
+    for report in reports:
+        check_cancel()
+        with open_faktur_csv(folder / report.name, report.caption) as (header, records):
+            if tuple(header) != report.header:
+                raise FakturIncomplete('Invoice columns changed before joining')
+            for row in records:
+                check_cancel()
+                if not row or (len(row) != len(header) and not any(field.strip() for field in row)):
+                    continue
+                if len(row) != len(header):
+                    raise FakturIncomplete('Invoice record width differs from its header')
+                fields = dict(zip(header, row, strict=True))
+                yield report, row[report.key_index], tuple(fields.get(column, '') for column in columns)
+
+
+def _joined_records(folder, reports, columns, check_cancel):
+    invoices = []
+    by_number = defaultdict(list)
+    paired = set()
+    blank_invoice = ('',) * len(columns['Faktur'])
+    blank_detail = ('',) * len(columns['Detail'])
+    for report, number, fields in _records(folder, reports['Faktur'], columns['Faktur'], check_cancel):
+        if number:
+            by_number[report.scope, number].append(len(invoices))
+        if len(invoices) >= 1048571:
+            raise FakturIncomplete('Invoice records exceed the Excel row limit')
+        invoices.append((report, number, fields))
+
+    for detail, number, fields in _records(folder, reports['Detail'], columns['Detail'], check_cancel):
+        candidates = by_number.get((detail.scope, number), ())
+        if len(candidates) == 1:
+            index, = candidates
+            paired.add(index)
+            invoice, _, invoice_fields = invoices[index]
+            yield (*detail.scope, 'Cocok', invoice.name, detail.name, *invoice_fields, *fields)
+        else:
+            status = 'Nomor faktur ambigu' if candidates else 'Faktur tidak ditemukan'
+            yield (*detail.scope, status, '', detail.name, *blank_invoice, *fields)
+
+    for index, (invoice, number, fields) in enumerate(invoices):
+        check_cancel()
+        if index in paired:
+            continue
+        status = 'Detil tidak ditemukan'
+        if not number:
+            status = 'Nomor faktur kosong'
+        elif len(by_number[invoice.scope, number]) > 1:
+            status = 'Nomor faktur ambigu'
+        yield (*invoice.scope, status, invoice.name, '', *fields, *blank_detail)
+
+
+def write_faktur_workbook(folder, files, destination, check_cancel):
+    """Write one filterable sheet. Preserve unmatched records and source text."""
+    workbook = Workbook(write_only=True)
+    try:
+        reports = _reports(folder, files, check_cancel)
+        columns = {kind: tuple(dict.fromkeys(label for report in entries for label in report.header))
+                   for kind, entries in reports.items()}
+        header = (*_SOURCE_COLUMNS, *columns['Faktur'], *columns['Detail'])
+        sheet = _sheet(workbook, 'Faktur Gabungan', 'Faktur Gabungan', header)
+        last_row = 5
+        for last_row, row in enumerate(_joined_records(folder, reports, columns, check_cancel), 6):
+            if last_row > 1048576:
+                raise FakturIncomplete('Joined invoice records exceed the Excel row limit')
+            _append_text(sheet, row)
+        sheet.auto_filter.ref = f'B5:{get_column_letter(len(header) + 1)}{last_row}'
+        check_cancel()
+        workbook.save(destination)
+    except (csv.Error, IllegalCharacterError, UnicodeError) as error:
+        raise FakturIncomplete('Invoice CSV cannot be represented in Excel') from error
+    finally:
+        for sheet in workbook.worksheets:
+            if not sheet.closed:
+                sheet.close()
+        workbook.close()

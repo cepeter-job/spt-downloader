@@ -10,13 +10,15 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import load_workbook
 from playwright.sync_api import Error as BrowserError
 
 from coretax_exporter import export_workbook
 from spt_desktop import controller, worker
 from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
-from spt_desktop.paths import UNVERIFIED_TAXPAYER_FOLDER_NAME
+from spt_desktop.faktur_excel import write_faktur_workbook
+from spt_desktop.paths import FAKTUR_WORKBOOK_NAME, UNVERIFIED_TAXPAYER_FOLDER_NAME
 
 
 NPWP = '0000000000000001'
@@ -25,7 +27,7 @@ TAXPAYER_FOLDER = f'{NPWP} - SYNTHETIC'
 JOB = 'a' * 32
 AUDIT = 'Audit_Faktur.csv'
 INVOICE = '2025-01-Penjual-Detail.csv'
-INVOICE_BYTES = b'Kind;Amount\r\nfixture;1\r\n'
+INVOICE_BYTES = b'NO_FAKTUR;NAMA_BARANG_JASA\r\n0000123;=1+1\r\n'
 
 
 def standalone_folder(downloads, source, taxpayer=TAXPAYER_FOLDER):
@@ -123,13 +125,73 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
 
     published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
     assert [hidden for _, hidden in owned_browser.launches] == [complete]
-    assert {path.name: path.read_bytes() for path in published.iterdir()} == files
+    assert {path.name: path.read_bytes() for path in published.glob('*.csv')} == files
+    with_excel = load_workbook(published / FAKTUR_WORKBOOK_NAME, read_only=True)
+    try:
+        assert with_excel.sheetnames == ['Faktur Gabungan']
+        values = tuple(with_excel.active.iter_rows(min_row=6, min_col=2, max_col=9))[0]
+        assert [cell.value for cell in values[:4]] == ['2025', '01', 'Penjual', 'Faktur tidak ditemukan']
+        assert values[-2].value == '0000123'
+        assert (values[-1].value, values[-1].data_type) == ('=1+1', 's')
+    finally:
+        with_excel.close()
     assert owned_browser.lifecycle == ([] if complete else ['new_page']) + ['browser_closed', 'driver_closed']
     assert [(event['type'], event['stage']) for event in events] == [
         ('login_required', 'authentication'), ('progress', 'faktur'), ('progress', 'faktur'),
         ('progress', 'publish'), ('terminal', 'finished'),
     ]
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
+
+
+def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_path):
+    files = {
+        '2025-01-Penjual-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|100\n8|180\n8|181\n',
+        '2025-01-Pembeli-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|900\n',
+        '2025-01-Penjual-Detail.csv': 'NO_FAKTUR|ITEM\n0007|item-a\n0007|item-b\n7|other\n8|ambiguous\n',
+        '2025-02-Penjual-Detail.csv': 'NO_FAKTUR|ITEM\n0007|later\n',
+    }
+    for name, body in files.items():
+        (tmp_path / name).write_text(body, encoding='utf-8')
+    destination = tmp_path / FAKTUR_WORKBOOK_NAME
+    write_faktur_workbook(tmp_path, sorted(files), destination, lambda: None)
+    workbook = load_workbook(destination)
+    try:
+        assert workbook.sheetnames == ['Faktur Gabungan']
+        sheet = workbook.active
+        assert sheet.freeze_panes == 'A6' and sheet.auto_filter.ref == 'B5:K13'
+        rows = list(sheet.iter_rows(min_row=6, min_col=2, values_only=True))
+        assert [(r[3], r[6], r[7], r[8], r[9]) for r in rows] == [
+            ('Cocok', '0007', '100', '0007', 'item-a'),
+            ('Cocok', '0007', '100', '0007', 'item-b'),
+            ('Faktur tidak ditemukan', None, None, '7', 'other'),
+            ('Nomor faktur ambigu', None, None, '8', 'ambiguous'),
+            ('Faktur tidak ditemukan', None, None, '0007', 'later'),
+            ('Detil tidak ditemukan', '0007', '900', None, None),
+            ('Nomor faktur ambigu', '8', '180', None, None),
+            ('Nomor faktur ambigu', '8', '181', None, None),
+        ]
+    finally:
+        workbook.close()
+
+
+def test_invoice_excel_failure_publishes_csv_and_reports_partial(tmp_path, monkeypatch, owned_browser):
+    root, downloads = tmp_path / 'workspace', tmp_path / 'Downloads'
+    files = {AUDIT: b'synthetic audit\r\n', INVOICE: b'Unknown,Amount\r\nfixture,1\r\n'}
+
+    def capture(page, destination, npwp, year, progress, check_cancel):
+        for name, content in files.items():
+            (destination / name).write_bytes(content)
+        return True, {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}, 'SYNTHETIC'
+
+    monkeypatch.setattr(worker, 'open_faktur', lambda *_, **options: None)
+    monkeypatch.setattr(worker, 'capture_faktur', capture)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    events = []
+    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == 2
+    published = Path(events[-1]['output'])
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'Excel gabungan gagal dibuat' in events[-1]['message']
+    assert {path.name: path.read_bytes() for path in published.iterdir()} == files
 
 
 @pytest.mark.parametrize(('failure', 'code', 'status'), [
@@ -414,6 +476,7 @@ def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(t
 
 @pytest.mark.parametrize(('location', 'audit_exists', 'exit_code', 'status'), [
     ('owned', True, 0, 'COMPLETE'),
+    ('missing-workbook', True, 0, 'ERROR'),
     ('owned', False, 0, 'ERROR'),
     ('nested', True, 0, 'COMPLETE'),
     ('sibling', True, 0, 'ERROR'),
@@ -425,8 +488,10 @@ def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(t
 def test_invoice_controller_exposes_only_matching_published_job(
         tmp_path, monkeypatch, location, audit_exists, exit_code, status):
     downloads = tmp_path / 'Downloads'
+    standalone = downloads / TAXPAYER_FOLDER / '2025' / f'20251202-100000-000000-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB
     output = {
-        'owned': downloads / TAXPAYER_FOLDER / '2025' / f'20251202-100000-000000-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB,
+        'owned': standalone,
+        'missing-workbook': standalone,
         'nested': downloads / TAXPAYER_FOLDER / '2025' / '20251202-100000-000000-abcd' / 'Detail Faktur' / JOB,
         'sibling': downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / ('b' * 32),
         'wrong-npwp': downloads / '0000000000000002 - SYNTHETIC' / '2025' / 'Detail Faktur' / JOB,
@@ -438,6 +503,8 @@ def test_invoice_controller_exposes_only_matching_published_job(
         (output.parents[1] / 'resume.xlsx').touch()
     if audit_exists:
         (output / AUDIT).write_bytes(b'synthetic audit\r\n')
+    if location != 'missing-workbook':
+        (output / FAKTUR_WORKBOOK_NAME).touch()
     monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
     events, closed = [], []
     instance = controller.JobController(tmp_path / 'workspace', events.append)

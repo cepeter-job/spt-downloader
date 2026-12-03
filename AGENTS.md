@@ -1324,6 +1324,13 @@ headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
+For verified named destinations, build one `Faktur Gabungan.xlsx` sheet from
+the staged, verified CSVs in the same publication transaction. Match
+`TAX_INVOICE_NUMBER` to `NO_FAKTUR` literally within the same year, month,
+and role. Retain each detail row and all unmatched records. Never select
+among duplicate invoice candidates or coerce original cells to formulas or
+numbers. A workbook failure keeps the verified CSVs and audit available
+with PARTIAL status. Audit-only destinations do not receive a workbook.
 Never guess opaque
 download arguments, probe alternate endpoints, or treat an unknown table as
 empty. A verified `tidak ada data` row is the only empty-result claim. Publish

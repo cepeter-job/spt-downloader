@@ -19,7 +19,7 @@ from coretax_exporter import (NO_SECTIONS_REASON, validate_export_run, validate_
 from coretax_pdf import (attachment_declarations, verified_declarations, pdf_custody,
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
-from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_CSV_FILENAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER,
                     UNVERIFIED_TAXPAYER_FOLDER_NAME, safe_taxpayer_name, reject_windows_device_component)
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
 
@@ -549,7 +549,7 @@ def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
 
 
 def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
-    """Install captured CSVs or an audit-only fallback in the Downloads tax-year tree."""
+    """Install captured CSVs and their derived workbook in the Downloads tax-year tree."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
@@ -575,9 +575,7 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
         _case_component(parent, job_id)
         files = sorted(child.name for child in source.iterdir())
         if FAKTUR_AUDIT_NAME not in files or set(files) != set(digests) or any(
-                name != FAKTUR_AUDIT_NAME and not re.fullmatch(
-                    r'[0-9]{4}-(?:0[1-9]|1[0-2])-(?:Penjual|Pembeli)-(?:Faktur|Detail)\.csv', name)
-                for name in files):
+                name != FAKTUR_AUDIT_NAME and not FAKTUR_CSV_FILENAME.fullmatch(name) for name in files):
             raise ValueError('Unexpected invoice output set')
         if audit_only:
             files = [FAKTUR_AUDIT_NAME]
@@ -594,6 +592,19 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
                     states[name] = _copy_verified(source / name, staging / name)
                     if states[name][-1] != digests[name]:
                         raise ValueError('Invoice CSV changed after capture')
+            if not audit_only:
+                from .faktur import FakturIncomplete
+                from .faktur_excel import write_faktur_workbook
+
+                workbook_path = staging / FAKTUR_WORKBOOK_NAME
+                try:
+                    with diagnostics.measure('faktur', operation='faktur', faktur_boundary='workbook'):
+                        write_faktur_workbook(staging, files, workbook_path, check_cancel)
+                except (FakturIncomplete, OSError):
+                    workbook_path.unlink(missing_ok=True)
+                else:
+                    states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
+                    files.append(FAKTUR_WORKBOOK_NAME)
             check_cancel()
             _check_directories(directories)
             _release_tree(staging, guard, directories)
