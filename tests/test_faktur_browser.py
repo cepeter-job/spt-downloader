@@ -59,7 +59,7 @@ HEAD = ('<th>NPWP</th><th>Nama WP</th><th>Jalan</th><th>Telp</th><th>Kd KLU</th>
         '<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>')
 
 
-def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01'):
+def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD):
     queries, downloads = [], []
 
     def handle(route):
@@ -77,7 +77,7 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01'):
             else:
                 cells = '<td>tidak ada data</td>'
             result = (f'<div class="panel-heading">Hasil Pencarian : Tahun Pajak 2025  Masa Pajak {month}</div>'
-                      f'<table id="example"><thead><tr>{HEAD}</tr></thead>'
+                      f'<table id="example"><thead><tr>{headers}</tr></thead>'
                       f'<tbody><tr><td>{npwp}</td>{"<td>synthetic</td>" * 5}{cells}</tr></tbody></table>')
             route.fulfill(content_type='text/html', body=result)
         elif url.path.split('/')[-1] in ('download_oracle1.php', 'download_oracle_detil.php'):
@@ -175,12 +175,14 @@ def test_login_form_fails_closed_without_credential_submission(context, monkeypa
 
 
 def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(context, tmp_path):
-    queries, downloads = invoice_routes(context)
+    wrapped_headers = HEAD.replace('<th>Download (', '<th>Download <br>(')
+    queries, downloads = invoice_routes(context, headers=wrapped_headers)
     page = context.new_page()
     page.goto(HOME)
     counts = []
     complete, digests, taxpayer_name = capture_faktur(page, tmp_path, NPWP, 2025, lambda *count: counts.append(count), lambda: None)
     assert complete and taxpayer_name == 'synthetic'
+    assert '\n' in page.locator('#output #example thead th').last.inner_text()
     assert [(q['masa'], q['faktur']) for q in queries] == [
         ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
     assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']

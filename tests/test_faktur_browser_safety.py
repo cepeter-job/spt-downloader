@@ -41,6 +41,8 @@ def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tm
     pytest.param('class="panel-heading"', 'class="unexpected"', FakturIncomplete, 'unavailable', id='missing-period'),
     pytest.param(RESULT_TITLE, RESULT_TITLE.replace('01', '02'), FakturRefused, 'period', id='wrong-period'),
     pytest.param('<th>Nama WP</th>', '<th>Unexpected</th>', FakturRefused, 'headers', id='changed-header'),
+    pytest.param('<th>NPWP</th><th>Nama WP</th>', '<th>Nama WP</th><th>NPWP</th>',
+                 FakturRefused, 'headers', id='reordered-headers'),
     pytest.param(EMPTY_ROW, '', FakturRefused, 'ambiguous', id='missing-taxpayer-row'),
     pytest.param(EMPTY_ROW, EMPTY_ROW * 2, FakturRefused, 'ambiguous', id='duplicate-taxpayer-rows'),
     pytest.param('<td>tidak ada data</td>', '', FakturRefused, 'taxpayer', id='missing-result-cell'),

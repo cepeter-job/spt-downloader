@@ -239,7 +239,8 @@ def _result(page, npwp, year, month):
         raise FakturIncomplete('Expected Appportal result table was unavailable')
     if ' '.join(heading.inner_text(timeout=5000).split()) != f'Hasil Pencarian : Tahun Pajak {year} Masa Pajak {month}':
         raise FakturRefused('Appportal result period changed')
-    if [text.strip() for text in table.locator('thead th').all_inner_texts()] != _HEADERS:
+    # Bind the inspected DOM captions before visual wrapping or CSS changes the text.
+    if [text.strip() for text in table.locator('thead th').all_text_contents()] != _HEADERS:
         raise FakturRefused('Appportal result headers changed')
     rows = table.locator('tbody > tr')
     if rows.count() != 1:

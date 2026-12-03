@@ -44,6 +44,8 @@ langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
 Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
 menampilkan fragmen HTML. Field pencarian adalah `thpj`, `masa`, `faktur`,
 `pkpm`, `status`, dan `npwp`. Bukti ini menunjukkan kontrak HTML.
+Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
+diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
 
 Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
 kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
