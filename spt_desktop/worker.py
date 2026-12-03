@@ -17,10 +17,11 @@ from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
-from .faktur import capture_faktur, open_faktur
+from .credentials import APPPORTAL_ORIGIN
+from .faktur import FakturManualLogin, authenticate_faktur, capture_faktur, open_faktur
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .output import FakturDestinationUnavailable, existing_outputs, publish_faktur, publish_workbooks
+from .output import existing_outputs, publish_faktur, publish_workbooks
 from .paths import downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_pruning import seal_completed_job
@@ -193,8 +194,20 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         return 1
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled):
-    diagnostics.record('operation.started', job_id=job_id, operation='faktur')
+@contextlib.contextmanager
+def _faktur_browser(playwright, profile, browser, headless, check_cancel):
+    check_cancel()
+    context = playwright.chromium.launch_persistent_context(
+        str(profile), channel=browser, headless=headless, accept_downloads=True,
+        service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+    try:
+        yield context, context.pages[0] if context.pages else context.new_page()
+    finally:
+        context.close()
+
+
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True):
+    diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
     def check_cancel():
@@ -213,20 +226,30 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled):
         source = Path(root) / 'jobs' / job_id / 'faktur'
         source.mkdir(parents=True, exist_ok=False)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
-            context = playwright.chromium.launch_persistent_context(
-                str(profile), channel=browser, headless=False, accept_downloads=True,
-                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
-            try:
-                page = context.pages[0] if context.pages else context.new_page()
-                open_faktur(page, login_required, check_cancel)
+            with _faktur_browser(playwright, profile, browser, headless, check_cancel) as (context, page):
+                try:
+                    open_faktur(page, login_required, check_cancel, headless=headless)
+                except FakturManualLogin:
+                    with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
+                            playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
+                        authenticate_faktur(login_page, login_required, check_cancel, manual_only=True)
+                        check_cancel()
+                        # Transfer only this owned Appportal session, in memory.
+                        cookies = visible.cookies(APPPORTAL_ORIGIN + '/portal/index.php')
+                    check_cancel()
+                    context.clear_cookies()
+                    context.add_cookies(cookies)
+                    del cookies
+                    open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
                 progress.faktur(0, 24)
                 complete, digests, taxpayer_name = capture_faktur(page, source, npwp, year, progress.faktur, check_cancel)
-            finally:
-                context.close()
         check_cancel()
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
-        final = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
+        final, audit_only = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
+        if audit_only:
+            progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
+            return 2
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2
@@ -236,10 +259,6 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled):
     except AuthBlocked as error:
         progress.finished(False, None, status='BLOCKED', message=str(error))
         return 3
-    except FakturDestinationUnavailable as error:
-        diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='PARTIAL')
-        progress.finished(False, None, message='PARTIAL: Nama wajib pajak belum terverifikasi. Audit tersedia di folder kerja privat.')
-        return 2
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
@@ -305,7 +324,8 @@ def _authorized(args):
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
         if args.faktur:
-            return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set)
+            return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
+                              headless=not args.visible)
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
         if args.mpn_only:

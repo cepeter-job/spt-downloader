@@ -914,7 +914,8 @@ class App:
             if mpn_only:
                 options['mpn_only'] = True
             if faktur:
-                job_id = self.controller.start_faktur(npwp, str(year), self.preferences['browser'])
+                job_id = self.controller.start_faktur(
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'])
             else:
                 job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
             self._ui_state = begin_export(job_id, npwp, str(year))
@@ -1854,7 +1855,6 @@ class App:
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
                     prune_button,incomplete_button,storage_refresh_button]:
                 widget.state(['disabled' if active or self._manual_prune_busy else '!disabled'])
-            remove_appportal_button.state(['disabled' if active or self._manual_prune_busy or not appportal_account else '!disabled'])
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))
         def finish_close():
@@ -1978,10 +1978,14 @@ class App:
                 self._refresh_storage()
             return True
         def remove():
-            nonlocal pending_preferences, credential_account, credential_changed, credential_action
+            nonlocal pending_preferences, credential_account, credential_changed, credential_action, appportal_account
             if self.controller.active or self._manual_prune_busy:return
             if not messagebox.askyesno(copy_text('settings.dialog.title.hapus.login.yang.disimpan'),copy_text('settings.dialog.body.hapus.login.satu.yang.disimpan'),parent=dialog,default='no'):return
-            try:delete_login(LOGIN_ORIGIN)
+            try:
+                delete_appportal_username()
+                appportal_account = ''
+                appportal_user.set('')
+                delete_login(LOGIN_ORIGIN)
             except OSError:messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog);return
             credential_account = ''
             credential_changed = pending_preferences = True
@@ -2003,24 +2007,6 @@ class App:
             pending_preferences = False
             refresh()
             self._credential_status.set(copy_text('settings.status.login.satu.yang.disimpan.sudah'))
-        def remove_appportal():
-            nonlocal appportal_account
-            if self.controller.active or self._manual_prune_busy or not appportal_account:
-                return
-            if not messagebox.askyesno(copy_text('settings.appportal.delete'),
-                                      copy_text('settings.appportal.confirm_delete'), parent=dialog, default='no'):
-                return
-            try:
-                delete_appportal_username()
-            except OSError:
-                messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),
-                    copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog)
-                return
-            appportal_account = ''
-            appportal_user.set('')
-            refresh()
-        remove_appportal_button=ttk.Button(frame,text=copy_text('settings.appportal.delete'),command=remove_appportal)
-        remove_appportal_button.grid(row=7,column=1,sticky='w',pady=8)
         save_button=ttk.Button(buttons,text=copy_text('settings.widget.simpan'),command=save);save_button.pack(side='left',padx=(0,8))
         remove_button=ttk.Button(buttons,text=copy_text('settings.delete'),command=remove);remove_button.pack(side='left',padx=(0,8))
         prune_button=ttk.Button(buttons,text=copy_text('settings.widget.bersihkan.cache.job'),

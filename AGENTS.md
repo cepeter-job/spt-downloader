@@ -1309,11 +1309,14 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
-Appportal invoice jobs use a fresh visible worker-owned browser and the exact
-Appportal login form. Coretax and Appportal use separate saved usernames and
-the single Coretax/Satu password held in Windows Credential Manager. Legacy
-Appportal passwords are not used. The invoice flow opens Detil e-Faktur CTAS
-through its inspected portal menu.
+Appportal invoice jobs honor the background setting in a fresh worker-owned
+browser. If the background session requires manual login, use a separate owned
+visible browser, transfer only cookies applicable to Appportal in worker memory,
+close the visible browser, and verify the portal home again before capture. No
+CAPTCHA/MFA automation or cookie export is supported. Coretax and Appportal use
+separate saved usernames with a single Coretax/Satu password in Windows
+Credential Manager. Hapus login removes both entries. Legacy Appportal passwords
+are unused. Open Detil e-Faktur CTAS through its inspected portal menu.
 For each month and both roles, bind the observed read-only search POST to its
 exact fields, the rendered same-NPWP and period result, and the reviewed CSV
 controls. Preserve the original bytes of both downloads. Never guess opaque
@@ -1321,9 +1324,11 @@ download arguments, probe alternate endpoints, or treat an unknown table as
 empty. A verified `tidak ada data` row is the only empty-result claim. Publish
 under `Detail Faktur/<job-id>` within the latest same-NPWP/year SPT result after
 checking the held `resume.xlsx`. When no result exists, use the regular SPT
-taxpayer/year folder from a positively bound Appportal name. When neither is
-available, keep the audit private with PARTIAL status. An incomplete CSV or
-interrupted search cannot make the year COMPLETE. Record only fixed failure
+taxpayer/year tree with an invoice-only timestamped run folder. Keep its suffix
+outside the SPT overwrite/recovery namespace. If no positively bound name is
+available, the explicitly unverified name folder receives only the audit with
+PARTIAL status. Keep any captured CSVs private in that case. An incomplete CSV
+or interrupted search cannot make the year COMPLETE. Record only fixed failure
 stages and sanitized classes in diagnostics. The
 Coretax login, selection, workbook, and publication contracts remain separate.
 

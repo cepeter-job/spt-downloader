@@ -254,6 +254,7 @@ ENUMS = {
     'informational_status': frozenset({'http_400'}),
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
+    'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'open_detail', 'json_observe', 'json_project',

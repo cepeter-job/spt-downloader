@@ -6,6 +6,7 @@ import tkinter as tk
 import pytest
 
 from spt_desktop import app as gui
+from spt_desktop.credentials import LOGIN_ORIGIN
 from spt_desktop.ui_copy import copy_text
 from support_gui import Controller, button, named_widget, widgets
 
@@ -142,16 +143,17 @@ def test_appportal_vault_save_error_retains_edits_and_sanitizes_the_dialog(setti
     assert not writes and (path / 'preferences.json').read_bytes() == original
 
 
-@pytest.mark.parametrize('outcome', ['cancel', 'error', 'delete'])
-def test_appportal_delete_preserves_satu_settings(settings, monkeypatch, outcome):
+@pytest.mark.parametrize('outcome', ['cancel', 'portal-error', 'satu-error', 'delete'])
+def test_one_delete_action_clears_both_saved_logins(settings, monkeypatch, outcome):
     _, app, controller, dialog, path, writes, errors = settings
     account = named_widget(dialog, 'appportal_user')
     secret = password_entry(dialog)
-    remove = button(dialog, copy_text('settings.appportal.delete'))
-    assert remove.instate(['disabled'])
+    remove = button(dialog, copy_text('settings.delete'))
+    assert 'Hapus username Appportal' not in [
+        item.cget('text') for item in widgets(dialog) if item.winfo_class() == 'TButton']
     account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
     button(dialog, copy_text('settings.widget.simpan')).invoke()
-    assert remove.instate(['!disabled']) and len(writes) == 1 and not errors
+    assert len(writes) == 1 and not errors
     original = (path / 'preferences.json').read_bytes()
     secret.insert(0, 'SYNTHETIC_UNSAVED_PASSWORD')
     confirmations, deletes = [], []
@@ -160,32 +162,41 @@ def test_appportal_delete_preserves_satu_settings(settings, monkeypatch, outcome
         confirmations.append((title, message, parent, default))
         return outcome != 'cancel'
 
-    def delete():
+    def delete_portal():
         deletes.append('appportal')
-        if outcome == 'error':
+        if outcome == 'portal-error':
+            raise OSError('SYNTHETIC_VAULT_ERROR')
+
+    def delete_satu(origin):
+        deletes.append(origin)
+        if outcome == 'satu-error':
             raise OSError('SYNTHETIC_VAULT_ERROR')
 
     monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
-    monkeypatch.setattr(gui, 'delete_appportal_username', delete)
-    monkeypatch.setattr(gui, 'delete_login', lambda origin: deletes.append(origin))
+    monkeypatch.setattr(gui, 'delete_appportal_username', delete_portal)
+    monkeypatch.setattr(gui, 'delete_login', delete_satu)
     remove.invoke()
-    assert confirmations == [(copy_text('settings.appportal.delete'),
-                              copy_text('settings.appportal.confirm_delete'), dialog, 'no')]
-    assert deletes == ([] if outcome == 'cancel' else ['appportal'])
+    assert confirmations == [(copy_text('settings.dialog.title.hapus.login.yang.disimpan'),
+                              copy_text('settings.dialog.body.hapus.login.satu.yang.disimpan'), dialog, 'no')]
+    expected = {'cancel': [], 'portal-error': ['appportal'],
+                'satu-error': ['appportal', LOGIN_ORIGIN], 'delete': ['appportal', LOGIN_ORIGIN]}
+    assert deletes == expected[outcome]
     if outcome == 'delete':
         assert not account.get()
-        assert remove.instate(['disabled'])
+        assert not secret.get()
+        assert persisted(path)['identifier'] == ''
+        assert app.preferences['identifier'] == ''
     else:
-        assert account.get() == 'SYNTHETIC_PORTAL_ACCOUNT'
-        assert remove.instate(['!disabled'])
-    assert secret.get() == 'SYNTHETIC_UNSAVED_PASSWORD'
-    if outcome == 'error':
+        assert account.get() == ('' if outcome == 'satu-error' else 'SYNTHETIC_PORTAL_ACCOUNT')
+        assert secret.get() == 'SYNTHETIC_UNSAVED_PASSWORD'
+        assert (path / 'preferences.json').read_bytes() == original
+    if outcome.endswith('-error'):
         assert errors == [(copy_text('settings.dialog.title.tidak.dapat.menghapus'),
                            copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'))]
     else:
         assert not errors
-    assert app.preferences['identifier'] == 'SYNTHETIC_ACCOUNT'
-    assert (path / 'preferences.json').read_bytes() == original
+    if outcome != 'delete':
+        assert app.preferences['identifier'] == 'SYNTHETIC_ACCOUNT'
     assert len(writes) == 1 and not controller.active and not controller.exports
 
 

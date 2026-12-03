@@ -122,7 +122,7 @@ Tahun pajak permintaan: {year}</string>
   <!-- settings: application presentation only -->
   <string id="settings.dialog.body.ada.file.job.yang.tidak">Ada file job yang tidak dapat diverifikasi. Tidak ada job dihapus; periksa izin, link dan recovery.</string>
   <string id="settings.dialog.body.folder.downloads.windows.tidak.dapat">Folder Downloads Windows tidak dapat diverifikasi.</string>
-  <string id="settings.dialog.body.hapus.login.satu.yang.disimpan">Hapus login Satu yang disimpan oleh aplikasi ini?</string>
+  <string id="settings.dialog.body.hapus.login.satu.yang.disimpan">Hapus username Coretax dan Appportal beserta password yang disimpan oleh aplikasi ini?</string>
   <string id="settings.dialog.body.kandidat.job.tidak.cocok.dengan">Kandidat job tidak cocok dengan jumlah yang diverifikasi.</string>
   <string id="settings.dialog.body.pemangkasan.dibatalkan.karena.ada.pekerjaan">Pemangkasan dibatalkan karena ada pekerjaan aktif.</string>
   <string id="settings.dialog.body.pembersihan.dibatalkan.selama.scraping.berjalan">Pembersihan dibatalkan selama scraping berjalan.</string>
@@ -177,8 +177,6 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.appportal.password">Password Appportal</string>
   <string id="settings.appportal.shared_password">Login otomatis Appportal memakai password akun Coretax/Satu yang tersimpan.</string>
   <string id="settings.appportal.username_saved">Username Appportal sudah disimpan</string>
-  <string id="settings.appportal.delete">Hapus username Appportal</string>
-  <string id="settings.appportal.confirm_delete">Hapus username Appportal dari Windows Credential Manager?</string>
   <string id="settings.field.label.sumber.detail.spt">Sumber detail SPT</string>
   <string id="settings.message.login.sudah.dihapus">Login sudah dihapus</string>
   <string id="settings.message.login.sudah.dihapus.tetapi.pengaturan">Login sudah dihapus, tetapi pengaturan belum tersimpan. Coba Simpan lagi.</string>
@@ -191,7 +189,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.message.tidak.tersedia">Tidak tersedia</string>
   <string id="settings.message.value1.tetapi.pengaturan.belum.tersimpan">{value1}, tetapi pengaturan belum tersimpan. Coba Simpan lagi.</string>
   <string id="settings.status.akun.tersimpan.dipakai.saat.mulai">Akun tersimpan dipakai saat Mulai sedot; akun kosong memakai login manual.</string>
-  <string id="settings.status.login.satu.yang.disimpan.sudah">Login Satu yang disimpan sudah dihapus. Isi akun/password lalu Simpan untuk login otomatis saat Mulai sedot.</string>
+  <string id="settings.status.login.satu.yang.disimpan.sudah">Login Coretax dan Appportal yang disimpan sudah dihapus. Isi username dan password lalu pilih Simpan untuk login otomatis.</string>
   <string id="settings.status.memangkas.hanya.job.lama.yang">Memangkas hanya job lama yang masih aman...</string>
   <string id="settings.status.memeriksa.job.lama.yang.aman">Memeriksa job lama yang aman untuk dipangkas...</string>
   <string id="settings.status.memeriksa.job.partial.gagal.secara">Memeriksa job PARTIAL/gagal secara aman…</string>

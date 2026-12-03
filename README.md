@@ -35,7 +35,9 @@ Isi NPWP dan tahun pajak di jendela utama, lalu klik **Tools** di sebelah **Buka
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
 
-Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuka folder tahun pajak yang sama dengan struktur SPT setelah nama wajib pajak terverifikasi dari Appportal. Jika keduanya belum tersedia, audit disimpan di folder kerja privat. Kolom **Keterangan** pada audit menunjukkan tahap pencarian atau unduhan yang terhenti.
+Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuat folder hasil bertanggal di `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
+
+**Jalankan browser di background** juga berlaku untuk Detail Faktur. Jika login manual diperlukan, jendela browser hanya dipakai untuk login dan aplikasi memverifikasi sesi background sebelum memulai pencarian. **Hapus login** menghapus kedua username dan password bersama dari penyimpanan aplikasi.
 
 ### Log diagnostik untuk bugfixing
 

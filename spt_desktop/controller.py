@@ -11,7 +11,7 @@ import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
 from . import diagnostics
 from .windows import ProcessJob
-from .paths import FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder
+from .paths import FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder
 from .interaction import read_message, select_records, write_reply
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
@@ -65,11 +65,14 @@ def _valid_faktur_output(output, downloads, job_id, scope):
         return False
     npwp, year = scope
     parts = output.relative_to(downloads).parts
-    if (len(parts) not in (4, 5) or not parts[0].startswith(f'{npwp} - ')
+    if (len(parts) != 5 or not parts[0].startswith(f'{npwp} - ')
             or parts[1] != str(year) or parts[-2:] != (FAKTUR_OUTPUT_FOLDER, job_id)):
         return False
-    if len(parts) == 5 and (not SPT_EXPORT_FOLDER.fullmatch(parts[2])
-                            or not (output.parents[1] / 'resume.xlsx').is_file()):
+    standalone = FAKTUR_EXPORT_FOLDER.fullmatch(parts[2])
+    if standalone:
+        if standalone[1] != job_id[:12]:
+            return False
+    elif not SPT_EXPORT_FOLDER.fullmatch(parts[2]) or not (output.parents[1] / 'resume.xlsx').is_file():
         return False
     return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
 
@@ -118,11 +121,11 @@ class JobController:
         if mpn_only:arguments.append('--mpn-only')
         return self._start_worker(arguments,browser,headless,'export')
 
-    def start_faktur(self, npwp, year, browser='msedge'):
+    def start_faktur(self, npwp, year, browser='msedge', headless=True):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         npwp, year = validate_job_scope(npwp, year)
-        job_id = self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, False, 'faktur')
+        job_id = self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, headless, 'faktur')
         self._faktur_scope = (npwp, year)
         return job_id
 

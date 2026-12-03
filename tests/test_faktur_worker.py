@@ -1,6 +1,7 @@
 """Synthetic invoice worker lifecycle and desktop publication protocol."""
 
 from contextlib import contextmanager
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -12,7 +13,8 @@ import pytest
 
 from coretax_exporter import export_workbook
 from spt_desktop import controller, worker
-from spt_desktop.output import FakturDestinationUnavailable, publish_faktur
+from spt_desktop.output import publish_faktur
+from spt_desktop.paths import UNVERIFIED_TAXPAYER_FOLDER_NAME
 
 
 NPWP = '0000000000000001'
@@ -24,21 +26,39 @@ INVOICE = '2025-01-Penjual-Detail.csv'
 INVOICE_BYTES = b'Kind;Amount\r\nfixture;1\r\n'
 
 
+def standalone_folder(downloads, source, taxpayer=TAXPAYER_FOLDER):
+    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
+    return downloads / taxpayer / '2025' / f'{stamp}-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB
+
+
 @pytest.fixture
 def owned_browser(monkeypatch):
-    state = SimpleNamespace(page=object(), existing_page=True, lifecycle=[])
+    state = SimpleNamespace(page=object(), login_page=object(), existing_page=True, lifecycle=[], launches=[])
 
     def launch(profile, *, channel, headless, accept_downloads, service_workers, locale, timezone_id):
         state.profile = Path(profile)
         assert state.profile.is_dir()
-        assert (channel, headless, accept_downloads) == ('msedge', False, True)
+        assert (channel, accept_downloads) == ('msedge', True)
+        state.launches.append((state.profile, headless))
+        owned_page = state.page if len(state.launches) == 1 else state.login_page
         assert (service_workers, locale, timezone_id) == ('block', 'id-ID', 'Asia/Jakarta')
 
         def new_page():
             state.lifecycle.append('new_page')
-            return state.page
+            return owned_page
 
-        return SimpleNamespace(pages=[state.page] if state.existing_page else [], new_page=new_page,
+        def read_cookies(url):
+            assert owned_page is state.login_page and url == worker.APPPORTAL_ORIGIN + '/portal/index.php'
+            state.lifecycle.append('read_portal_session')
+            return [{'name': 'synthetic_session', 'value': 'synthetic', 'url': url}]
+
+        def add_cookies(cookies):
+            assert owned_page is state.page and cookies[0]['name'] == 'synthetic_session'
+            state.lifecycle.append('accepted_portal_session')
+
+        return SimpleNamespace(pages=[owned_page] if state.existing_page else [], new_page=new_page,
+                               cookies=read_cookies, add_cookies=add_cookies,
+                               clear_cookies=lambda: state.lifecycle.append('clear_portal_session'),
                                close=lambda: state.lifecycle.append('browser_closed'))
 
     @contextmanager
@@ -63,8 +83,9 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     report = b'Tahun,Masa,Status\r\n2025,01,' + (b'LENGKAP' if complete else b'PARTIAL') + b'\r\n'
     files = {AUDIT: report, INVOICE: INVOICE_BYTES}
 
-    def open_portal(page, login_required, check_cancel):
+    def open_portal(page, login_required, check_cancel, *, headless):
         assert page is owned_browser.page
+        assert headless == complete
         check_cancel()
         login_required()
 
@@ -88,9 +109,10 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     monkeypatch.setattr(worker, 'downloads_folder', after_cleanup)
     events = []
 
-    assert worker.run_faktur(NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False) == code
+    assert worker.run_faktur(NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False, headless=complete) == code
 
-    published = downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / JOB
+    published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
+    assert [hidden for _, hidden in owned_browser.launches] == [complete]
     assert {path.name: path.read_bytes() for path in published.iterdir()} == files
     assert owned_browser.lifecycle == ([] if complete else ['new_page']) + ['browser_closed', 'driver_closed']
     assert [(event['type'], event['stage']) for event in events] == [
@@ -110,7 +132,7 @@ def test_invoice_worker_closes_owned_browser_and_withholds_output_on_failure(
     downloads = tmp_path / 'Downloads'
     stop = threading.Event()
 
-    def open_portal(page, login_required, check_cancel):
+    def open_portal(page, login_required, check_cancel, *, headless):
         if failure == 'login':
             raise worker.AuthBlocked('Synthetic Appportal sign-in needed')
 
@@ -138,23 +160,65 @@ def test_invoice_worker_closes_owned_browser_and_withholds_output_on_failure(
     assert 'SYNTHETIC_SECRET_DO_NOT_LOG' not in str(events)
 
 
-def test_invoice_worker_keeps_audit_private_when_taxpayer_name_is_unavailable(tmp_path, monkeypatch, owned_browser):
+def test_invoice_worker_publishes_only_audit_when_taxpayer_name_is_unavailable(tmp_path, monkeypatch, owned_browser):
     root, downloads = tmp_path / 'workspace', tmp_path / 'Downloads'
     audit = b'synthetic audit\r\n'
 
     def capture(page, destination, npwp, year, on_progress, check_cancel):
         (destination / AUDIT).write_bytes(audit)
-        return False, {AUDIT: hashlib.sha256(audit).hexdigest()}, ''
+        (destination / INVOICE).write_bytes(INVOICE_BYTES)
+        return True, {AUDIT: hashlib.sha256(audit).hexdigest(),
+                      INVOICE: hashlib.sha256(INVOICE_BYTES).hexdigest()}, ''
 
-    monkeypatch.setattr(worker, 'open_faktur', lambda *_: None)
+    monkeypatch.setattr(worker, 'open_faktur', lambda *_, **options: None)
     monkeypatch.setattr(worker, 'capture_faktur', capture)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
     events = []
     assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == 2
     assert owned_browser.lifecycle == ['browser_closed', 'driver_closed']
-    assert (events[-1]['status'], events[-1]['output']) == ('PARTIAL', None)
-    assert (root / 'jobs' / JOB / 'faktur' / AUDIT).read_bytes() == audit
-    assert not downloads.exists()
+    source = root / 'jobs' / JOB / 'faktur'
+    published = standalone_folder(downloads, source, f'{NPWP} - {UNVERIFIED_TAXPAYER_FOLDER_NAME}')
+    assert (events[-1]['status'], events[-1]['output']) == ('PARTIAL', str(published))
+    assert {file.name: file.read_bytes() for file in published.iterdir()} == {AUDIT: audit}
+    assert (source / INVOICE).read_bytes() == INVOICE_BYTES
+
+
+def test_manual_login_returns_to_owned_background_browser_before_capture(tmp_path, monkeypatch, owned_browser):
+    root, downloads = tmp_path / 'workspace', tmp_path / 'Downloads'
+    lifecycle = owned_browser.lifecycle
+
+    def open_portal(page, login_required, check_cancel, *, headless, reuse_session=False):
+        assert headless and page is owned_browser.page
+        if not reuse_session:
+            raise worker.FakturManualLogin('Synthetic manual login')
+        assert lifecycle[-1] == 'accepted_portal_session'
+        lifecycle.append('reopened_portal')
+
+    def authenticate(page, login_required, check_cancel, *, manual_only):
+        assert page is owned_browser.login_page and manual_only
+        login_required()
+        lifecycle.append('visible_login')
+
+    def capture(page, destination, npwp, year, on_progress, check_cancel):
+        assert page is owned_browser.page and lifecycle[-1] == 'reopened_portal'
+        audit = b'synthetic audit\r\n'
+        (destination / AUDIT).write_bytes(audit)
+        return True, {AUDIT: hashlib.sha256(audit).hexdigest()}, 'SYNTHETIC'
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    monkeypatch.setattr(worker, 'authenticate_faktur', authenticate)
+    monkeypatch.setattr(worker, 'capture_faktur', capture)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    events = []
+    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == 0
+
+    (hidden_profile, hidden), (visible_profile, visible) = owned_browser.launches
+    assert hidden and not visible and hidden_profile != visible_profile
+    assert not hidden_profile.exists() and not visible_profile.exists()
+    assert lifecycle == ['visible_login', 'read_portal_session', 'browser_closed', 'clear_portal_session',
+                         'accepted_portal_session', 'reopened_portal', 'browser_closed', 'driver_closed']
+    assert sum(event['type'] == 'login_required' for event in events) == 1
+    assert events[-1]['status'] == 'COMPLETE'
 
 
 def test_authorized_worker_refuses_invoice_stop_before_any_workspace_write(tmp_path, monkeypatch, capsys):
@@ -181,8 +245,9 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
             release_stdin.wait(5)
             return ''
 
-    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled):
+    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless):
         assert not cancelled()
+        assert not headless
         assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
         worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
         return 3
@@ -196,7 +261,7 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
 
     try:
         assert worker.main(['--npwp', NPWP, '--year', '2025', '--root', str(tmp_path),
-                            '--job-id', JOB, '--browser', 'chrome', '--faktur']) == 3
+                            '--job-id', JOB, '--browser', 'chrome', '--faktur', '--visible']) == 3
     finally:
         release_stdin.set()
 
@@ -210,7 +275,7 @@ def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
     report = b'synthetic audit\r\n'
     (source / AUDIT).write_bytes(report)
     downloads = tmp_path / 'Downloads'
-    published = downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / JOB
+    published = standalone_folder(downloads, source)
 
     def cancel_after_install():
         if published.is_dir():
@@ -229,7 +294,7 @@ def test_invoice_publication_never_replaces_existing_job(tmp_path):
     report = b'new synthetic audit\r\n'
     (source / AUDIT).write_bytes(report)
     downloads = tmp_path / 'Downloads'
-    published = downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / JOB
+    published = standalone_folder(downloads, source)
     published.mkdir(parents=True)
     (published / AUDIT).write_bytes(b'existing synthetic audit\r\n')
 
@@ -258,23 +323,22 @@ def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
 
     # The verified Coretax workbook supplies the destination even if Appportal
     # failed before rendering its taxpayer name.
-    destination = publish_faktur(source, downloads, JOB, digests, lambda: None,
-                                 scope=dict(SCOPE, taxpayer_name=''))
+    destination, audit_only = publish_faktur(source, downloads, JOB, digests, lambda: None,
+                                             scope=dict(SCOPE, taxpayer_name=''))
+    assert not audit_only
     assert destination == latest / 'Detail Faktur' / JOB
     assert (destination / AUDIT).read_bytes() == report
     assert (latest / 'resume.xlsx').read_bytes() == receipt
     assert not (older / 'Detail Faktur').exists()
 
 
-def test_invoice_publication_refuses_wrong_spt_scope_or_unavailable_name(tmp_path):
+def test_invoice_publication_refuses_wrong_spt_scope(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()
     report = b'synthetic audit\r\n'
     (source / AUDIT).write_bytes(report)
     downloads = tmp_path / 'Downloads'
     digests = {AUDIT: hashlib.sha256(report).hexdigest()}
-    with pytest.raises(FakturDestinationUnavailable):
-        publish_faktur(source, downloads, JOB, digests, lambda: None, scope=dict(SCOPE, taxpayer_name=''))
     latest = downloads / TAXPAYER_FOLDER / '2025' / '20251202-100000-000000-abcd'
     latest.mkdir(parents=True)
     wrong_scope = dict(SCOPE, npwp='0000000000000002', complete=True, records=[], errors=[], audit=[])
@@ -286,7 +350,8 @@ def test_invoice_publication_refuses_wrong_spt_scope_or_unavailable_name(tmp_pat
     assert (source / AUDIT).read_bytes() == report
 
 
-def test_invoice_controller_starts_visible_job_with_literal_validated_scope(tmp_path, monkeypatch):
+@pytest.mark.parametrize('headless', [True, False])
+def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(tmp_path, monkeypatch, headless):
     instance = controller.JobController(tmp_path, lambda event: None)
     launches = []
 
@@ -297,8 +362,8 @@ def test_invoice_controller_starts_visible_job_with_literal_validated_scope(tmp_
     monkeypatch.setattr(instance, '_start_worker', start)
     with pytest.raises(ValueError, match='NPWP'):
         instance.start_faktur(NPWP + ' ', '2025', 'chrome')
-    assert instance.start_faktur(NPWP, '2025', 'chrome') == JOB
-    assert launches == [(['--npwp', NPWP, '--year', '2025', '--faktur'], 'chrome', False, 'faktur')]
+    assert instance.start_faktur(NPWP, '2025', 'chrome', headless) == JOB
+    assert launches == [(['--npwp', NPWP, '--year', '2025', '--faktur'], 'chrome', headless, 'faktur')]
 
 
 @pytest.mark.parametrize(('location', 'audit_exists', 'exit_code', 'status'), [
@@ -315,7 +380,7 @@ def test_invoice_controller_exposes_only_matching_published_job(
         tmp_path, monkeypatch, location, audit_exists, exit_code, status):
     downloads = tmp_path / 'Downloads'
     output = {
-        'owned': downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / JOB,
+        'owned': downloads / TAXPAYER_FOLDER / '2025' / f'20251202-100000-000000-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB,
         'nested': downloads / TAXPAYER_FOLDER / '2025' / '20251202-100000-000000-abcd' / 'Detail Faktur' / JOB,
         'sibling': downloads / TAXPAYER_FOLDER / '2025' / 'Detail Faktur' / ('b' * 32),
         'wrong-npwp': downloads / '0000000000000002 - SYNTHETIC' / '2025' / 'Detail Faktur' / JOB,

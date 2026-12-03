@@ -1,5 +1,6 @@
 """Offline invoice UI fixture with distinct listing and detail CSV downloads."""
 import csv
+from datetime import datetime
 import hashlib
 from urllib.parse import parse_qs, urlsplit
 
@@ -216,6 +217,16 @@ def test_search_does_not_use_empty_seller_result_for_buyer_of_same_month(context
     assert [query['faktur'] for query in queries] == [['1'], ['2']]
 
 
+def test_search_waits_for_module_result_with_an_additional_hidden_portal_loader(context):
+    portal = PORTAL.replace('<div id="output"></div>', '<div id="output"></div><div id="loading" hidden></div>')
+    queries, downloads = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+
+    assert _search(page, NPWP, 2025, '01', '1', lambda: None) == ('synthetic', None)
+    assert len(queries) == 1 and not downloads
+
+
 def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
     source = tmp_path / 'private'
     source.mkdir()
@@ -230,13 +241,34 @@ def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
     downloads = tmp_path / 'Downloads'
     job = 'a' * 32
     scope = {'npwp': NPWP, 'year': 2025, 'year_basis': 'period', 'taxpayer_name': 'SYNTHETIC'}
-    final = downloads / f'{NPWP} - SYNTHETIC' / '2025' / 'Detail Faktur' / job
+    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
+    final = downloads / f'{NPWP} - SYNTHETIC' / '2025' / f'{stamp}-{job[:12]}-faktur' / 'Detail Faktur' / job
 
     with pytest.raises(ValueError, match='changed after capture'):
         publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)
     assert not final.exists()
 
     invoice.write_bytes(first)
-    published = publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)
-    assert published == final
+    published, audit_only = publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)
+    assert published == final and not audit_only
     assert (published / csv_name).read_bytes() == first
+
+
+def test_search_error_identifies_control_phase_and_keeps_audit_partial(context, tmp_path, monkeypatch):
+    portal = PORTAL.replace('<input id="txtNPWP">', '<input id="txtNPWP"><input id="txtNPWP">')
+    queries, downloads = invoice_routes(context, portal=portal)
+    page = context.new_page()
+    page.goto(HOME)
+    captured = []
+    monkeypatch.setattr(faktur.diagnostics, 'record', lambda event, **fields: captured.append((event, fields)))
+
+    complete, digests, name = capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+
+    assert not complete and not name and not queries and not downloads
+    assert set(digests) == {'Audit_Faktur.csv'}
+    event, fields = captured[0]
+    assert (event, fields['faktur_step'], fields['faktur_search_phase']) == ('capture.partial', 'search', 'identifier')
+    with (tmp_path / 'Audit_Faktur.csv').open(encoding='utf-8-sig', newline='') as stream:
+        audit = list(csv.DictReader(stream))
+    assert audit[0]['Keterangan'] == 'Pencarian terhenti saat pengisian NPWP'
+    assert [row['Status'] for row in audit] == ['PARTIAL'] + ['BELUM DIPROSES'] * 23

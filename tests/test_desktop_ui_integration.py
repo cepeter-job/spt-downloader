@@ -27,9 +27,9 @@ class Controller:
         self.operation = 'export'
         return self.job_id
 
-    def start_faktur(self, npwp, year, browser):
+    def start_faktur(self, npwp, year, browser, headless):
         assert not self.active
-        self.faktur_starts.append((npwp, year, browser))
+        self.faktur_starts.append((npwp, year, browser, headless))
         self.job_id = f'synthetic-faktur-{len(self.faktur_starts)}'
         self.active = True
         self.operation = 'faktur'
@@ -223,7 +223,7 @@ def test_tools_dialog_dispatches_the_selected_job_for_the_main_scope(window, mon
         assert controller.starts == [(NPWP, '2024', 'chrome', True, 'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
         assert not controller.faktur_starts
     else:
-        assert controller.faktur_starts == [(NPWP, '2024', 'chrome')]
+        assert controller.faktur_starts == [(NPWP, '2024', 'chrome', True)]
         assert not controller.starts
     assert app.status.get() == copy_text(f'{tool}.preparing')
     assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == (NPWP, '2024')

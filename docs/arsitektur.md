@@ -52,6 +52,13 @@ Pencarian dan unduhan memakai klik UI yang sudah diperiksa. Audit membedakan
 unduhan lengkap, hasil kosong terverifikasi, hasil PARTIAL, dan scope yang belum
 diproses. Bukti struktur portal tidak menyatakan penerimaan live aplikasi.
 
+Jika mode background memerlukan login manual, worker memverifikasi sesi yang
+baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
+memakai folder SPT terverifikasi dengan NPWP dan tahun yang sama jika tersedia.
+Run faktur tersendiri memakai folder bertanggal dengan akhiran `-faktur`, di
+luar pemilihan target penggantian workbook SPT. Jika nama belum terverifikasi
+dan belum ada hasil SPT, hanya audit PARTIAL yang dipublikasikan.
+
 ## Bukti JSON SPT
 
 Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang

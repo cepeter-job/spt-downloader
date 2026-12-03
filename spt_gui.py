@@ -151,6 +151,7 @@ def self_test(report=None):
                      copy_text('settings.widget.perbarui.penggunaan.storage')}<=labels,
                     "maintenance controls present")
             require(not {'Cek login','Batalkan cek'}.intersection(labels), "legacy login actions absent")
+            require('Hapus username Appportal' not in labels, "one saved login removal action")
             require(not dialog.bind('<Alt-c>'), "legacy login shortcut absent")
             passwords = [w for w in widgets if w.winfo_class() == 'TEntry' and w.cget('show') == '●']
             require(len(passwords) == 1, "one shared password entry masked")

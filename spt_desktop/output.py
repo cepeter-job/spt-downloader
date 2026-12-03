@@ -20,7 +20,7 @@ from coretax_pdf import (attachment_declarations, verified_declarations, pdf_cus
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
-                    safe_taxpayer_name, reject_windows_device_component)
+                    UNVERIFIED_TAXPAYER_FOLDER_NAME, safe_taxpayer_name, reject_windows_device_component)
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
 
 
@@ -523,11 +523,7 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-class FakturDestinationUnavailable(ValueError):
-    """No scope-bound taxpayer name was available for a first export."""
-
-
-def _faktur_scope_folder(run, downloads, check_cancel):
+def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
     npwp, year = validate_scope(run['npwp'], run['year'])
     candidates = []
     if downloads.is_dir():
@@ -543,19 +539,23 @@ def _faktur_scope_folder(run, downloads, check_cancel):
         newest = max(candidates, key=lambda path: path.name)
         if sum(path.name.casefold() == newest.name.casefold() for path in candidates) != 1:
             raise ValueError('The SPT output destination is ambiguous')
-        return newest, _safe_path(newest / 'resume.xlsx')
-    if not run.get('taxpayer_name'):
-        raise FakturDestinationUnavailable('Appportal did not establish a taxpayer name')
-    return _parent(run, downloads), None
+        return newest, _safe_path(newest / 'resume.xlsx'), False
+    audit_only = not run.get('taxpayer_name')
+    scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
+    year_folder = _parent(scope, downloads)
+    name = f'{stamp}-{job_id[:12]}-faktur'
+    _case_component(year_folder, name)
+    return _safe_path(year_folder / name), None, audit_only
 
 
 def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
-    """Install the invoice CSVs beneath the latest verified same-scope SPT result."""
+    """Install captured CSVs or an audit-only fallback in the Downloads tax-year tree."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
     source, downloads = _safe_path(source), _safe_path(downloads)
-    home, resume = _faktur_scope_folder(scope, downloads, check_cancel)
+    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
+    home, resume, audit_only = _faktur_scope_folder(scope, downloads, stamp, job_id, check_cancel)
     _case_component(home, FAKTUR_OUTPUT_FOLDER)
     parent = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
     final = parent / job_id
@@ -579,6 +579,8 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
                     r'[0-9]{4}-(?:0[1-9]|1[0-2])-(?:Penjual|Pembeli)-(?:Faktur|Detail)\.csv', name)
                 for name in files):
             raise ValueError('Unexpected invoice output set')
+        if audit_only:
+            files = [FAKTUR_AUDIT_NAME]
         staging = Path(tempfile.mkdtemp(prefix='.spt-faktur-', dir=parent))
         identity = _identity(staging.lstat())
         states = {}
@@ -611,7 +613,7 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
                     _release_tree(final, guard, directories)
                     _move_no_replace(final, staging)
                 raise
-            return final
+            return final, audit_only
         finally:
             if not retain_staging:
                 _remove_owned(staging, identity, guard, directories)

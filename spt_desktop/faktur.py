@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from . import diagnostics
 from .auth import AuthBlocked, _has_challenge
@@ -20,6 +20,9 @@ _MODULE = '/portal/objekfakturct/'
 _SEARCH = APPPORTAL_ORIGIN + _MODULE + 'hasil_oracle.php'
 _ROLES = (('1', 'Penjual', 'Faktur Penjualan'), ('2', 'Pembeli', 'Faktur Pembelian'))
 _STEP_NAMES = {'search': 'Pencarian', 'summary': 'Unduhan Faktur', 'detail': 'Unduhan Detil Objek Faktur'}
+_SEARCH_PHASE_NAMES = {'filters': 'pemilihan filter', 'identifier': 'pengisian NPWP',
+                       'request': 'pengiriman Cari', 'response': 'pemeriksaan respons',
+                       'render': 'pemuatan tabel hasil'}
 _HEADERS = ['NPWP', 'Nama WP', 'Jalan', 'Telp', 'Kd KLU', 'Tgl PKP',
             'Download (yang menjadi acuan adalah nilai dpp di header)']
 
@@ -30,6 +33,16 @@ class FakturRefused(ValueError):
 
 class FakturIncomplete(RuntimeError):
     """The portal did not deliver a complete CSV for the current scope."""
+
+
+class FakturManualLogin(AuthBlocked):
+    """Appportal needs the operator to sign in in a visible browser."""
+
+
+class FakturSearchInterrupted(RuntimeError):
+    def __init__(self, phase):
+        super().__init__('Appportal search was interrupted')
+        self.phase = phase
 
 
 def _same_document(url, expected):
@@ -77,23 +90,42 @@ def _login_saved(page, check_cancel):
         check_cancel()
         if not _has_challenge(page) and owner.evaluate(verified, binding):
             submit.click(timeout=5000)
+            return True
     except (OSError, BrowserError):
         # Browser errors from fill can contain credentials. Leave sign-in visible.
         return
 
 
-def open_faktur(page, login_required, check_cancel):
+def _wait_home(page, timeout, check_cancel):
+    deadline = time.monotonic() + timeout
+    while not _same_document(page.url, _HOME) or page.locator('form#loginform').count():
+        check_cancel()
+        if time.monotonic() >= deadline or page.is_closed():
+            return False
+        page.wait_for_timeout(250)
     check_cancel()
-    page.goto(_LOGIN, wait_until='domcontentloaded', timeout=30000)
-    if not _same_document(page.url, _HOME):
+    return True
+
+
+def authenticate_faktur(page, login_required, check_cancel, *, headless=False, reuse_session=False, manual_only=False):
+    check_cancel()
+    page.goto(_HOME if reuse_session else _LOGIN, wait_until='domcontentloaded', timeout=30000)
+    if _same_document(page.url, _HOME) and page.locator('form#loginform').count() == 0:
+        return
+    if reuse_session:
+        raise AuthBlocked('Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.')
+    if not headless:
         login_required()
-        _login_saved(page, check_cancel)
-        deadline = time.monotonic() + 300
-        while not _same_document(page.url, _HOME):
-            check_cancel()
-            if time.monotonic() >= deadline or page.is_closed():
-                raise AuthBlocked('Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.')
-            page.wait_for_timeout(250)
+    if not manual_only and _login_saved(page, check_cancel) and _wait_home(page, 20, check_cancel):
+        return
+    if headless:
+        raise FakturManualLogin('Appportal memerlukan login di browser terlihat.')
+    if not _wait_home(page, 300, check_cancel):
+        raise AuthBlocked('Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.')
+
+
+def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_session=False):
+    authenticate_faktur(page, login_required, check_cancel, headless=headless, reuse_session=reuse_session)
     check_cancel()
     # The direct PHP page has broken relative dependencies when loaded alone.
     # This menu inserts that same module under the working portal document.
@@ -109,17 +141,21 @@ def _search(page, npwp, year, month, role, check_cancel):
         raise FakturRefused('Appportal document changed')
     filters = {'thpj': ('thpj', str(year)), 'masa': ('masa', month),
                'faktur': ('ddfaktur', role), 'pkpm': ('ddpkpm', '1'), 'status': ('ddsts', '2')}
-    for element, value in filters.values():
-        check_cancel()
-        control = page.locator('#' + element)
-        if control.locator('option[value="' + value + '"]').count() != 1:
-            raise FakturIncomplete('Selected period or filter unavailable in Appportal')
-        control.select_option(value, timeout=5000)
-    page.locator('#txtNPWP').fill(npwp, timeout=5000)
-    expected = {key: [value] for key, (_, value) in filters.items()}
-    expected['npwp'] = [npwp]
-    previous = page.locator('#output #example').element_handles()
+    phase = 'filters'
+    previous = []
     try:
+        for element, value in filters.values():
+            check_cancel()
+            control = page.locator('#' + element)
+            if control.locator('option[value="' + value + '"]').count() != 1:
+                raise FakturIncomplete('Selected period or filter unavailable in Appportal')
+            control.select_option(value, timeout=5000)
+        phase = 'identifier'
+        page.locator('#txtNPWP').fill(npwp, timeout=5000)
+        expected = {key: [value] for key, (_, value) in filters.items()}
+        expected['npwp'] = [npwp]
+        previous = page.locator('#output #example').element_handles()
+        phase = 'request'
         check_cancel()
         with page.expect_response(lambda response: response.url == _SEARCH
                                   and response.request.method == 'POST'
@@ -127,21 +163,32 @@ def _search(page, npwp, year, month, role, check_cancel):
             page.get_by_role('button', name='Cari', exact=True).and_(page.locator('#btnSrc')).click(timeout=5000)
         response = event.value
         check_cancel()
+        phase = 'response'
         try:
             posted = parse_qs(response.request.post_data or '', strict_parsing=True, max_num_fields=6)
         except ValueError:
             raise FakturRefused('Unexpected Appportal search fields') from None
         if posted != expected or response.request.redirected_from or not _same_document(page.url, _HOME):
             raise FakturRefused('Appportal search binding changed')
-        if response.status != 200 or (response.header_value('content-type') or '').split(';')[0].lower() != 'text/html':
+        if response.status != 200 or response.headers.get('content-type', '').split(';')[0].strip().lower() != 'text/html':
             raise FakturIncomplete('Appportal search did not return the reviewed HTML results')
-        page.locator('#loading').wait_for(state='hidden', timeout=10000)
+        phase = 'render'
+        # The portal shell and its embedded module may both have a loader.
+        # Observe whether any loader is still visible without selecting one ID owner.
+        page.locator('#loading:visible').first.wait_for(state='hidden', timeout=10000)
         check_cancel()
         # A prior empty table carries no role label. The reviewed search replaces
         # the table, even when buyer and seller have identical empty results.
         if any(handle.evaluate('(table) => table.isConnected') for handle in previous):
             raise FakturIncomplete('Appportal still shows the table from an earlier search')
+        try:
+            page.locator('#output #example:visible').wait_for(state='visible', timeout=5000)
+        except BrowserTimeout as error:
+            raise FakturIncomplete('Expected Appportal result table was unavailable') from error
+        check_cancel()
         return _result(page, npwp, year, month)
+    except BrowserError as error:
+        raise FakturSearchInterrupted(phase) from error
     finally:
         for handle in previous:
             handle.dispose()
@@ -280,6 +327,12 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
             check_cancel()
             diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)
             results[index] = ('PARTIAL', summary, detail, f'{_STEP_NAMES[step]} tidak tersedia')
+        except FakturSearchInterrupted as error:
+            check_cancel()
+            diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step,
+                               faktur_search_phase=error.phase, error=error.__cause__)
+            results[index] = ('PARTIAL', summary, detail, f'Pencarian terhenti saat {_SEARCH_PHASE_NAMES[error.phase]}')
+            break
         except (BrowserError, TimeoutError) as error:
             check_cancel()
             diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)
