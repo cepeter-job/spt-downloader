@@ -18,10 +18,14 @@
   <string id="action.stop">Hentikan Sedotan</string>
   <string id="action.open_result">Buka folder hasil</string>
   <string id="tools.title">Tools</string>
+  <string id="tools.scope">Unduhan memakai NPWP dan tahun pajak dari jendela utama.</string>
+  <string id="tools.close">Tutup</string>
   <string id="tools.mpn">Unduh MPN</string>
+  <string id="tools.mpn.help">Unduh riwayat pembayaran pajak dari Coretax.</string>
   <string id="tools.mpn.preparing">Menyiapkan unduhan MPN…</string>
   <string id="tools.mpn.progress">Mengambil pembayaran MPN</string>
   <string id="tools.faktur">Unduh detail faktur</string>
+  <string id="tools.faktur.help">Unduh CSV faktur penjualan, faktur pembelian, dan detail objek faktur dari Appportal.</string>
   <string id="tools.faktur.preparing">Menyiapkan unduhan faktur dari Appportal…</string>
   <string id="tools.faktur.progress">Mengunduh CSV faktur dari Appportal</string>
   <string id="action.open_partial">Buka hasil sementara</string>
@@ -171,8 +175,10 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.field.label.password.baru">Password baru</string>
   <string id="settings.appportal.username">Username Appportal</string>
   <string id="settings.appportal.password">Password Appportal</string>
-  <string id="settings.appportal.delete">Hapus login Appportal</string>
-  <string id="settings.appportal.confirm_delete">Hapus akun dan password Appportal dari Windows Credential Manager?</string>
+  <string id="settings.appportal.shared_password">Login otomatis Appportal memakai password akun Coretax/Satu yang tersimpan.</string>
+  <string id="settings.appportal.username_saved">Username Appportal sudah disimpan</string>
+  <string id="settings.appportal.delete">Hapus username Appportal</string>
+  <string id="settings.appportal.confirm_delete">Hapus username Appportal dari Windows Credential Manager?</string>
   <string id="settings.field.label.sumber.detail.spt">Sumber detail SPT</string>
   <string id="settings.message.login.sudah.dihapus">Login sudah dihapus</string>
   <string id="settings.message.login.sudah.dihapus.tetapi.pengaturan">Login sudah dihapus, tetapi pengaturan belum tersimpan. Coba Simpan lagi.</string>

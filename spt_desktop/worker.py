@@ -20,7 +20,7 @@ from .events import Progress
 from .faktur import capture_faktur, open_faktur
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .output import existing_outputs, publish_faktur, publish_workbooks
+from .output import FakturDestinationUnavailable, existing_outputs, publish_faktur, publish_workbooks
 from .paths import downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_pruning import seal_completed_job
@@ -220,12 +220,13 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled):
                 page = context.pages[0] if context.pages else context.new_page()
                 open_faktur(page, login_required, check_cancel)
                 progress.faktur(0, 24)
-                complete, digests = capture_faktur(page, source, npwp, year, progress.faktur, check_cancel)
+                complete, digests, taxpayer_name = capture_faktur(page, source, npwp, year, progress.faktur, check_cancel)
             finally:
                 context.close()
         check_cancel()
         progress.faktur_publishing()
-        final = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel)
+        scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
+        final = publish_faktur(source, downloads_folder(), job_id, digests, check_cancel, scope=scope)
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2
@@ -235,6 +236,10 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled):
     except AuthBlocked as error:
         progress.finished(False, None, status='BLOCKED', message=str(error))
         return 3
+    except FakturDestinationUnavailable as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='PARTIAL')
+        progress.finished(False, None, message='PARTIAL: Nama wajib pajak belum terverifikasi. Audit tersedia di folder kerja privat.')
+        return 2
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')

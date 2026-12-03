@@ -6,13 +6,13 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from support_isolated_browser import browser as browser, context as context
-from spt_desktop import faktur
-from spt_desktop.credentials import Login
+from spt_desktop import credentials, faktur
 from spt_desktop.faktur import FakturIncomplete, FakturRefused, _search, capture_faktur
 from spt_desktop.output import publish_faktur
 
 
 SITE = 'https://appportal.intranet.pajak.go.id'
+SATU = 'https://satu.intranet.pajak.go.id'
 HOME = SITE + '/portal/index.php'
 NPWP = '0000000000000001'
 LOGIN_FORM = '''<!doctype html><form id="loginform" method="post" action="/login/login/loging_simpel">
@@ -115,12 +115,16 @@ document.querySelector('form').onsubmit = async (event) => {
         else:
             route.abort()
 
-    def read(origin):
-        reads.append(origin)
-        return Login('SYNTHETIC_USER', 'SYNTHETIC_PASSWORD')
+    def read(target, *, read_blob=True):
+        reads.append((target, read_blob))
+        if target == 'SPTDownloader:login:' + SITE:
+            return 'SYNTHETIC_PORTAL_USER', 'SYNTHETIC_LEGACY_PASSWORD'.encode('utf-16-le') if read_blob else b''
+        if target == 'SPTDownloader:login:' + SATU:
+            return 'SYNTHETIC_SATU_USER', 'SYNTHETIC_SHARED_PASSWORD'.encode('utf-16-le')
+        return None
 
     context.route(SITE + '/**', handle)
-    monkeypatch.setattr(faktur, 'read_login', read)
+    monkeypatch.setattr(credentials, '_read_credential', read)
     page = context.new_page()
 
     def login_required():
@@ -130,29 +134,43 @@ document.querySelector('form').onsubmit = async (event) => {
 
     faktur.open_faktur(page, login_required, lambda: None)
     assert page.locator('#btnSrc').is_visible() and prompts == [True]
-    assert reads == ([SITE] if saved else [])
-    assert requests == ([{'username': ['SYNTHETIC_USER'], 'password': ['SYNTHETIC_PASSWORD']}] if saved else [])
+    assert reads == ([('SPTDownloader:login:' + SITE, False), ('SPTDownloader:login:' + SATU, True)] if saved else [])
+    assert requests == ([{'username': ['SYNTHETIC_PORTAL_USER'],
+                          'password': ['SYNTHETIC_SHARED_PASSWORD']}] if saved else [])
 
 
-@pytest.mark.parametrize('variant', ['different-action', 'challenge', 'extra-control', 'hidden-password', 'no-saved'])
+@pytest.mark.parametrize('variant', ['different-origin', 'different-action', 'challenge',
+                                    'extra-control', 'hidden-password', 'no-username', 'no-satu'])
 def test_login_form_fails_closed_without_credential_submission(context, monkeypatch, variant):
     change = {
-        'different-action': ('/login/login/loging_simpel', '/unreviewed'),
+        'different-action': ('/login/login/loging_simpel', SATU + '/login/'),
         'challenge': ('</form>', '</form><input name="captcha">'),
         'extra-control': ('</form>', '<input name="unreviewed"></form>'),
         'hidden-password': ('type="password"', 'type="password" hidden'),
-        'no-saved': ('</form>', '</form>'),
     }
-    reads = []
-    first, second = change[variant]
-    context.route(SITE + '/login/', lambda route: route.fulfill(
+    reads, unexpected_posts = [], []
+
+    def read(target, *, read_blob=True):
+        reads.append((target, read_blob))
+        if target == 'SPTDownloader:login:' + SITE and variant != 'no-username':
+            return 'SYNTHETIC_PORTAL_USER', b''
+        return None
+
+    first, second = change.get(variant, ('</form>', '</form>'))
+    page_url = (SATU if variant == 'different-origin' else SITE) + '/login/'
+    context.route(page_url, lambda route: route.fulfill(
         content_type='text/html', body=LOGIN_FORM.replace(first, second)))
-    monkeypatch.setattr(faktur, 'read_login', lambda origin: reads.append(origin))
+    monkeypatch.setattr(credentials, '_read_credential', read)
     page = context.new_page()
-    page.goto(SITE + '/login/')
+    page.on('request', lambda request: unexpected_posts.append(request.url) if request.method == 'POST' else None)
+    page.goto(page_url)
     faktur._login_saved(page, lambda: None)
-    assert reads == ([SITE] if variant == 'no-saved' else [])
+    expected_reads = {'no-username': [('SPTDownloader:login:' + SITE, False)],
+                      'no-satu': [('SPTDownloader:login:' + SITE, False), ('SPTDownloader:login:' + SATU, True)]}
+    assert reads == expected_reads.get(variant, [])
+    assert page.locator('input[name="username"]').input_value() == ''
     assert page.locator('#passwordField').input_value() == ''
+    assert not unexpected_posts
 
 
 def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(context, tmp_path):
@@ -160,8 +178,8 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     page = context.new_page()
     page.goto(HOME)
     counts = []
-    complete, digests = capture_faktur(page, tmp_path, NPWP, 2025, lambda *count: counts.append(count), lambda: None)
-    assert complete
+    complete, digests, taxpayer_name = capture_faktur(page, tmp_path, NPWP, 2025, lambda *count: counts.append(count), lambda: None)
+    assert complete and taxpayer_name == 'synthetic'
     assert [(q['masa'], q['faktur']) for q in queries] == [
         ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
     assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']
@@ -192,7 +210,7 @@ def test_search_does_not_use_empty_seller_result_for_buyer_of_same_month(context
     queries, _ = invoice_routes(context, portal=portal, populated_month='02')
     page = context.new_page()
     page.goto(HOME)
-    assert _search(page, NPWP, 2025, '01', '1', lambda: None) is None
+    assert _search(page, NPWP, 2025, '01', '1', lambda: None) == ('synthetic', None)
     with pytest.raises(FakturIncomplete, match='earlier search'):
         _search(page, NPWP, 2025, '01', '2', lambda: None)
     assert [query['faktur'] for query in queries] == [['1'], ['2']]
@@ -211,12 +229,14 @@ def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
                  csv_name: hashlib.sha256(first).hexdigest()}
     downloads = tmp_path / 'Downloads'
     job = 'a' * 32
+    scope = {'npwp': NPWP, 'year': 2025, 'year_basis': 'period', 'taxpayer_name': 'SYNTHETIC'}
+    final = downloads / f'{NPWP} - SYNTHETIC' / '2025' / 'Detail Faktur' / job
 
     with pytest.raises(ValueError, match='changed after capture'):
-        publish_faktur(source, downloads, job, checksums, lambda: None)
-    assert not (downloads / 'Detail Faktur' / job).exists()
+        publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)
+    assert not final.exists()
 
     invoice.write_bytes(first)
-    published = publish_faktur(source, downloads, job, checksums, lambda: None)
-    assert published == downloads / 'Detail Faktur' / job
+    published = publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)
+    assert published == final
     assert (published / csv_name).read_bytes() == first

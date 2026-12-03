@@ -7,8 +7,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error as BrowserError
 
+from . import diagnostics
 from .auth import AuthBlocked, _has_challenge
-from .credentials import APPPORTAL_ORIGIN, read_login
+from .credentials import APPPORTAL_ORIGIN, LOGIN_ORIGIN, read_appportal_username, read_login
 from .paths import FAKTUR_AUDIT_NAME
 
 
@@ -18,6 +19,7 @@ _HOME = APPPORTAL_ORIGIN + '/portal/index.php'
 _MODULE = '/portal/objekfakturct/'
 _SEARCH = APPPORTAL_ORIGIN + _MODULE + 'hasil_oracle.php'
 _ROLES = (('1', 'Penjual', 'Faktur Penjualan'), ('2', 'Pembeli', 'Faktur Pembelian'))
+_STEP_NAMES = {'search': 'Pencarian', 'summary': 'Unduhan Faktur', 'detail': 'Unduhan Detil Objek Faktur'}
 _HEADERS = ['NPWP', 'Nama WP', 'Jalan', 'Telp', 'Kd KLU', 'Tgl PKP',
             'Download (yang menjadi acuan adalah nilai dpp di header)']
 
@@ -60,10 +62,14 @@ def _login_saved(page, check_cancel):
         submit = owner.query_selector('#loginsub')
         if not all(control and control.is_visible() for control in (user, password, submit)):
             return
-        login = read_login(APPPORTAL_ORIGIN)
-        if login is None:
+        check_cancel()
+        username = read_appportal_username()
+        if username is None:
             return
-        for control, value in ((user, login.identifier), (password, login.password)):
+        login = read_login(LOGIN_ORIGIN)
+        if login is None or not login.password or '\0' in login.password:
+            return
+        for control, value in ((user, username), (password, login.password)):
             check_cancel()
             if _has_challenge(page) or not owner.evaluate(verified, binding):
                 return
@@ -147,7 +153,7 @@ def _result(page, npwp, year, month):
     heading = section.locator('.panel-heading:visible')
     if table.count() != 1 or heading.count() != 1:
         raise FakturIncomplete('Expected Appportal result table was unavailable')
-    if ' '.join(heading.inner_text().split()) != f'Hasil Pencarian : Tahun Pajak {year} Masa Pajak {month}':
+    if ' '.join(heading.inner_text(timeout=5000).split()) != f'Hasil Pencarian : Tahun Pajak {year} Masa Pajak {month}':
         raise FakturRefused('Appportal result period changed')
     if [text.strip() for text in table.locator('thead th').all_inner_texts()] != _HEADERS:
         raise FakturRefused('Appportal result headers changed')
@@ -156,13 +162,14 @@ def _result(page, npwp, year, month):
         raise FakturRefused('Appportal taxpayer result is ambiguous')
     cells = rows.locator('td')
     count = cells.count()
-    if count < 7 or cells.nth(0).inner_text().strip() != npwp:
+    if count < 7 or cells.nth(0).inner_text(timeout=5000).strip() != npwp:
         raise FakturRefused('Appportal result does not match the requested taxpayer')
-    if count == 7 and cells.nth(6).inner_text().strip() == 'tidak ada data':
-        return None
+    taxpayer_name = cells.nth(1).inner_text(timeout=5000).strip()
+    if count == 7 and cells.nth(6).inner_text(timeout=5000).strip() == 'tidak ada data':
+        return taxpayer_name, None
     if count != 8:
         raise FakturRefused('Appportal CSV actions are ambiguous')
-    return cells
+    return taxpayer_name, cells
 
 
 def _validate_csv(path):
@@ -181,9 +188,9 @@ def _validate_csv(path):
 
 def _download(page, control, caption, route, destination, check_cancel):
     check_cancel()
-    if (not control.is_visible() or control.inner_text().strip() != caption
-            or control.get_attribute('title') != 'klik untuk download detil'
-            or not control.get_attribute('enwp1')):
+    if (not control.is_visible() or control.inner_text(timeout=5000).strip() != caption
+            or control.get_attribute('title', timeout=5000) != 'klik untuk download detil'
+            or not control.get_attribute('enwp1', timeout=5000)):
         raise FakturRefused('The Appportal CSV control could not be verified')
     owner = control.element_handle(timeout=5000)
     expected = owner.evaluate('''(cell, route) => new URL(route + '?enwp1=' +
@@ -240,20 +247,26 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
     """Search both roles per month; only a bound empty result counts as empty."""
     work = [(f'{month:02d}', *role) for month in range(1, 13) for role in _ROLES]
     audit = [(year, month, label) for month, _, label, _ in work]
-    results = [('BELUM DIPROSES', '', '')] * len(work)
+    results = [('BELUM DIPROSES', '', '', '')] * len(work)
     digests = {}
+    taxpayer_name = ''
     for index, (month, role, label, caption) in enumerate(work):
         check_cancel()
         summary = detail = ''
+        step = 'search'
         try:
-            cells = _search(page, npwp, year, month, role, check_cancel)
+            observed_name, cells = _search(page, npwp, year, month, role, check_cancel)
+            if taxpayer_name and observed_name and observed_name != taxpayer_name:
+                raise FakturRefused('Appportal taxpayer name changed within the run')
+            taxpayer_name = taxpayer_name or observed_name
             if cells is None:
-                results[index] = ('KOSONG', '', '')
+                results[index] = ('KOSONG', '', '', '')
             else:
                 prefix = f'{year}-{month}-{label}'
                 for column, expected_class, action, route, name in (
                         (6, 'tomawas1', caption, 'download_oracle1.php', f'{prefix}-Faktur.csv'),
                         (7, 'tomawas2', 'Detil Objek Faktur', 'download_oracle_detil.php', f'{prefix}-Detail.csv')):
+                    step = 'summary' if column == 6 else 'detail'
                     control = cells.nth(column).and_(page.locator('td.' + expected_class))
                     if control.count() != 1:
                         raise FakturRefused('Appportal CSV control ownership changed')
@@ -262,22 +275,24 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
                         summary = name
                     else:
                         detail = name
-                results[index] = ('LENGKAP', summary, detail)
-        except FakturIncomplete:
+                results[index] = ('LENGKAP', summary, detail, '')
+        except FakturIncomplete as error:
             check_cancel()
-            results[index] = ('PARTIAL', summary, detail)
-        except (BrowserError, TimeoutError):
+            diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)
+            results[index] = ('PARTIAL', summary, detail, f'{_STEP_NAMES[step]} tidak tersedia')
+        except (BrowserError, TimeoutError) as error:
             check_cancel()
-            results[index] = ('PARTIAL', summary, detail)
+            diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)
+            results[index] = ('PARTIAL', summary, detail, f'{_STEP_NAMES[step]} terhenti')
             break
         progress(index + 1, len(work))
     check_cancel()
     report = source / FAKTUR_AUDIT_NAME
     with report.open('x', encoding='utf-8-sig', newline='') as stream:
         writer = csv.writer(stream)
-        writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status', 'Faktur', 'Detil Objek Faktur'))
+        writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status', 'Faktur', 'Detil Objek Faktur', 'Keterangan'))
         for scope, result in zip(audit, results, strict=True):
             writer.writerow((npwp, *scope, *result))
     with report.open('rb') as stream:
         digests[FAKTUR_AUDIT_NAME] = hashlib.file_digest(stream, 'sha256').hexdigest()
-    return all(status in ('LENGKAP', 'KOSONG') for status, _, _ in results), digests
+    return all(result[0] in ('LENGKAP', 'KOSONG') for result in results), digests, taxpayer_name

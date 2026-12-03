@@ -20,7 +20,13 @@ def vault(monkeypatch):
     values = {}
     monkeypatch.setattr(credentials, '_write_credential',
                         lambda target, username, blob: values.__setitem__(target, (username, blob)))
-    monkeypatch.setattr(credentials, '_read_credential', lambda target: values.get(target))
+    def read(target, *, read_blob=True):
+        saved = values.get(target)
+        if saved is None or read_blob:
+            return saved
+        return saved[0], b''
+
+    monkeypatch.setattr(credentials, '_read_credential', read)
     monkeypatch.setattr(credentials, '_delete_credential', lambda target: values.pop(target, None))
     return credentials
 
@@ -43,14 +49,20 @@ def test_removing_application_login_is_idempotent(vault):
     assert vault.read_login(ORIGIN) is None
 
 
-def test_appportal_login_is_isolated_from_coretax(vault):
-    portal = 'https://appportal.intranet.pajak.go.id'
+def test_appportal_username_reuses_the_legacy_slot_without_its_password(vault):
+    target = 'SPTDownloader:login:https://appportal.intranet.pajak.go.id'
     vault.save_login(ORIGIN, 'satu-user', 'satu-password')
-    vault.save_login(portal, 'portal-user', 'portal-password')
-    assert vault.read_login(portal).identifier == 'portal-user'
-    assert portal not in vault.ALLOWED_ORIGINS
-    vault.delete_login(portal)
-    assert vault.read_login(portal) is None
+    vault._write_credential(target, 'legacy-portal-user', b'\xff')
+    assert vault.read_appportal_username() == 'legacy-portal-user'
+    assert vault.APPPORTAL_ORIGIN not in vault.ALLOWED_ORIGINS
+
+    vault.save_appportal_username('portal-user')
+    assert vault.read_appportal_username() == 'portal-user'
+    username, blob = vault._read_credential(target)
+    assert username == 'portal-user'
+    assert blob == b''
+    vault.delete_appportal_username()
+    assert vault.read_appportal_username() is None
     assert vault.read_login(ORIGIN).password == 'satu-password'
 
 
@@ -59,6 +71,7 @@ def test_appportal_login_is_isolated_from_coretax(vault):
     'https://satu.intranet.pajak.go.id.evil.test',
     'https://satu.intranet.pajak.go.id/login',
     'https://user@satu.intranet.pajak.go.id',
+    'https://appportal.intranet.pajak.go.id',
     'https://example.test',
 ])
 def test_credential_binding_rejects_nonexact_origin(vault, origin):

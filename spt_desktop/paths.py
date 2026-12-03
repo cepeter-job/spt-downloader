@@ -10,6 +10,7 @@ DOWNLOADS = '374DE290-123F-4565-9164-39C4925E467B'
 LOCAL_APP_DATA = 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'
 FAKTUR_OUTPUT_FOLDER = 'Detail Faktur'
 FAKTUR_AUDIT_NAME = 'Audit_Faktur.csv'
+SPT_EXPORT_FOLDER = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]{1,12}')
 
 # Match the Win32 device namespace even with extensions (NUL.txt).
 # The superscript digits are explicitly reserved for COM/LPT on Windows.

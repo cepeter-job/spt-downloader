@@ -1309,16 +1309,22 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
-Appportal invoice jobs use a fresh visible worker-owned browser, the exact
-Appportal login form, and distinct exact-origin Windows Credential Manager
-credentials. They open Detil e-Faktur CTAS through its inspected portal menu.
+Appportal invoice jobs use a fresh visible worker-owned browser and the exact
+Appportal login form. Coretax and Appportal use separate saved usernames and
+the single Coretax/Satu password held in Windows Credential Manager. Legacy
+Appportal passwords are not used. The invoice flow opens Detil e-Faktur CTAS
+through its inspected portal menu.
 For each month and both roles, bind the observed read-only search POST to its
 exact fields, the rendered same-NPWP and period result, and the reviewed CSV
 controls. Preserve the original bytes of both downloads. Never guess opaque
 download arguments, probe alternate endpoints, or treat an unknown table as
 empty. A verified `tidak ada data` row is the only empty-result claim. Publish
-under a fresh Downloads `Detail Faktur` job folder with `Audit_Faktur.csv`.
-An incomplete CSV or interrupted search cannot make the year COMPLETE. The
+under `Detail Faktur/<job-id>` within the latest same-NPWP/year SPT result after
+checking the held `resume.xlsx`. When no result exists, use the regular SPT
+taxpayer/year folder from a positively bound Appportal name. When neither is
+available, keep the audit private with PARTIAL status. An incomplete CSV or
+interrupted search cannot make the year COMPLETE. Record only fixed failure
+stages and sanitized classes in diagnostics. The
 Coretax login, selection, workbook, and publication contracts remain separate.
 
 Owned Windows Playwright driver startup temporarily defaults

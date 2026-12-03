@@ -11,7 +11,7 @@ import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
 from . import diagnostics
 from .windows import ProcessJob
-from .paths import FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, downloads_folder
+from .paths import FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder
 from .interaction import read_message, select_records, write_reply
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
@@ -60,12 +60,27 @@ def parse_event(line,job_id,operation='export'):
     return event
 
 
+def _valid_faktur_output(output, downloads, job_id, scope):
+    if scope is None or not output.is_relative_to(downloads):
+        return False
+    npwp, year = scope
+    parts = output.relative_to(downloads).parts
+    if (len(parts) not in (4, 5) or not parts[0].startswith(f'{npwp} - ')
+            or parts[1] != str(year) or parts[-2:] != (FAKTUR_OUTPUT_FOLDER, job_id)):
+        return False
+    if len(parts) == 5 and (not SPT_EXPORT_FOLDER.fullmatch(parts[2])
+                            or not (output.parents[1] / 'resume.xlsx').is_file()):
+        return False
+    return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
+
+
 class JobController:
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event
         self.active=False
         self.operation='export'
+        self._faktur_scope=None
         self.job_id=None
         self.process=None
         self._job=None
@@ -107,7 +122,9 @@ class JobController:
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         npwp, year = validate_job_scope(npwp, year)
-        return self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, False, 'faktur')
+        job_id = self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, False, 'faktur')
+        self._faktur_scope = (npwp, year)
+        return job_id
 
     def _start_worker(self,arguments,browser,headless,operation):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -310,8 +327,7 @@ class JobController:
                 output=Path(event['output']).resolve()
                 downloads = downloads_folder().resolve()
                 if self.operation == 'faktur':
-                    valid = (output == downloads / FAKTUR_OUTPUT_FOLDER / self.job_id
-                             and output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file())
+                    valid = _valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())
@@ -324,6 +340,7 @@ class JobController:
         self._pending_request=None
         self._seen_requests.clear()
         self._readers=[]
+        self._faktur_scope=None
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.

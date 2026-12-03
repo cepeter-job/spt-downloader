@@ -19,11 +19,9 @@ from coretax_exporter import (NO_SECTIONS_REASON, validate_export_run, validate_
 from coretax_pdf import (attachment_declarations, verified_declarations, pdf_custody,
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
-from .paths import FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, safe_taxpayer_name, reject_windows_device_component
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
+                    safe_taxpayer_name, reject_windows_device_component)
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
-
-
-_EXPORT_FOLDER = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]{1,12}')
 
 
 def _cancel(check_cancel):
@@ -341,7 +339,7 @@ def _inspect(run, downloads, target):
     names, selected_identities = _selected(run)
     parent = _parent(run, downloads)
     target = _safe_path(target)
-    if target.parent != parent or not _EXPORT_FOLDER.fullmatch(target.name) or not target.is_dir():
+    if target.parent != parent or not SPT_EXPORT_FOLDER.fullmatch(target.name) or not target.is_dir():
         raise ValueError('Output destination changed or is outside the approved Downloads scope')
     directories = _directories(target)
     actual = coretax.workbook_files(target)
@@ -439,7 +437,7 @@ def existing_outputs(run, downloads):
         return None
     candidates = []
     for child in parent.iterdir():
-        if _EXPORT_FOLDER.fullmatch(child.name):
+        if SPT_EXPORT_FOLDER.fullmatch(child.name):
             _safe_path(child)
             if not child.is_dir():
                 raise ValueError('Unknown existing output destination')
@@ -525,19 +523,54 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-def publish_faktur(source, downloads, job_id, digests, check_cancel):
-    """Install one verified invoice CSV set at a new Downloads destination."""
+class FakturDestinationUnavailable(ValueError):
+    """No scope-bound taxpayer name was available for a first export."""
+
+
+def _faktur_scope_folder(run, downloads, check_cancel):
+    npwp, year = validate_scope(run['npwp'], run['year'])
+    candidates = []
+    if downloads.is_dir():
+        for taxpayer in downloads.iterdir():
+            check_cancel()
+            if not taxpayer.name.startswith(f'{npwp} - '):
+                continue
+            year_folder = _safe_path(taxpayer / str(year))
+            if year_folder.is_dir():
+                candidates.extend(_safe_path(child) for child in year_folder.iterdir()
+                                  if SPT_EXPORT_FOLDER.fullmatch(child.name))
+    if candidates:
+        newest = max(candidates, key=lambda path: path.name)
+        if sum(path.name.casefold() == newest.name.casefold() for path in candidates) != 1:
+            raise ValueError('The SPT output destination is ambiguous')
+        return newest, _safe_path(newest / 'resume.xlsx')
+    if not run.get('taxpayer_name'):
+        raise FakturDestinationUnavailable('Appportal did not establish a taxpayer name')
+    return _parent(run, downloads), None
+
+
+def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope):
+    """Install the invoice CSVs beneath the latest verified same-scope SPT result."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
     source, downloads = _safe_path(source), _safe_path(downloads)
-    _case_component(downloads, FAKTUR_OUTPUT_FOLDER)
-    parent = _safe_path(downloads / FAKTUR_OUTPUT_FOLDER)
+    home, resume = _faktur_scope_folder(scope, downloads, check_cancel)
+    _case_component(home, FAKTUR_OUTPUT_FOLDER)
+    parent = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
     final = parent / job_id
     directories = _directories(source)
     _include_directories(directories, parent)
-    with DirectoryGuard() as guard:
+    with DirectoryGuard() as guard, ExitStack() as opened:
         guard.include(directories)
+        if resume is not None:
+            workbook = coretax.load_workbook(opened.enter_context(locked_file(resume)), read_only=True)
+            try:
+                previous = coretax.summary_scope(workbook)
+                if any(previous[key] != scope[key] for key in ('npwp', 'year', 'year_basis')):
+                    raise ValueError('Existing SPT workbook scope differs from invoice scope')
+            finally:
+                workbook.close()
         _prepare_directory(parent, guard, directories)
         _case_component(parent, job_id)
         files = sorted(child.name for child in source.iterdir())

@@ -15,7 +15,9 @@ def settings(tmp_path, monkeypatch):
     gui.save_preferences(tmp_path, dict(gui.DEFAULTS, identifier='SYNTHETIC_ACCOUNT'))
     writes, errors, callbacks = [], [], []
     monkeypatch.setattr(gui, 'save_login', lambda *args: writes.append(args))
+    monkeypatch.setattr(gui, 'save_appportal_username', lambda *args: writes.append(args))
     monkeypatch.setattr(gui, 'delete_login', lambda *args: None)
+    monkeypatch.setattr(gui, 'delete_appportal_username', lambda: None)
     monkeypatch.setattr(gui.messagebox, 'showerror', lambda *args, **kwargs: errors.append(args))
     root = tk.Tk()
     root.report_callback_exception = lambda *args: callbacks.append(args)
@@ -87,47 +89,37 @@ def test_settings_shows_requested_cache_and_login_copy(settings):
     assert not writes and not errors
 
 
-def test_appportal_settings_write_only_to_the_separate_vault_target(settings):
+def test_appportal_settings_save_a_username_without_a_separate_password(settings):
     _, app, controller, dialog, path, writes, errors = settings
     named_widget(dialog, 'appportal_user').insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
-    secret = named_widget(dialog, 'appportal_password')
-    assert secret.cget('show') and not secret.get()
-    secret.insert(0, 'SYNTHETIC_PORTAL_PASSWORD')
+    masked = [w for w in widgets(dialog) if w.winfo_class() == 'TEntry' and w.cget('show')]
+    assert len(masked) == 1 and not masked[0].get()
     button(dialog, copy_text('settings.widget.simpan')).invoke()
-    assert writes == [(gui.APPPORTAL_ORIGIN, 'SYNTHETIC_PORTAL_ACCOUNT', 'SYNTHETIC_PORTAL_PASSWORD')]
-    assert not secret.get() and not errors
+    assert writes == [('SYNTHETIC_PORTAL_ACCOUNT',)]
+    assert not masked[0].get() and not errors
     assert app.preferences['identifier'] == 'SYNTHETIC_ACCOUNT'
     assert 'SYNTHETIC_PORTAL' not in (path / 'preferences.json').read_text(encoding='utf-8')
     assert not controller.active and not controller.exports
 
 
-def test_changed_appportal_username_requires_a_new_password(settings):
+def test_changed_appportal_username_leaves_the_saved_satu_password_alone(settings):
     root, app, _, dialog, path, writes, errors = settings
     account = named_widget(dialog, 'appportal_user')
-    secret = named_widget(dialog, 'appportal_password')
     save = button(dialog, copy_text('settings.widget.simpan'))
     account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
-    secret.insert(0, 'SYNTHETIC_PORTAL_PASSWORD')
     save.invoke()
-    assert not secret.get() and not errors and len(writes) == 1
+    assert not errors and len(writes) == 1
 
-    original = (path / 'preferences.json').read_bytes()
     account.delete(0, 'end')
     account.insert(0, 'SYNTHETIC_SECOND_PORTAL_ACCOUNT')
     prompt = decision(root, app, dialog)
     button(prompt, copy_text('settings.widget.kembali')).invoke()
     change_browser(dialog)
     save.invoke()
-    assert [error[0] for error in errors] == [copy_text('settings.dialog.title.pengaturan.belum.disimpan')]
-    assert len(writes) == 1 and (path / 'preferences.json').read_bytes() == original
-    assert app.preferences['browser'] == 'msedge'
     assert account.get() == 'SYNTHETIC_SECOND_PORTAL_ACCOUNT'
-
-    secret.insert(0, 'SYNTHETIC_SECOND_PORTAL_PASSWORD')
-    save.invoke()
-    assert writes[-1] == (gui.APPPORTAL_ORIGIN, 'SYNTHETIC_SECOND_PORTAL_ACCOUNT',
-                          'SYNTHETIC_SECOND_PORTAL_PASSWORD')
-    assert len(writes) == 2 and len(errors) == 1 and not secret.get()
+    assert writes == [('SYNTHETIC_PORTAL_ACCOUNT',), ('SYNTHETIC_SECOND_PORTAL_ACCOUNT',)]
+    assert not errors and not password_entry(dialog).get()
+    assert persisted(path)['identifier'] == 'SYNTHETIC_ACCOUNT'
     assert persisted(path)['browser'] == 'chrome'
 
 
@@ -135,22 +127,18 @@ def test_appportal_vault_save_error_retains_edits_and_sanitizes_the_dialog(setti
     _, app, _, dialog, path, writes, errors = settings
     original = (path / 'preferences.json').read_bytes()
     account = named_widget(dialog, 'appportal_user')
-    secret = named_widget(dialog, 'appportal_password')
     account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
-    secret.insert(0, 'SYNTHETIC_PORTAL_PASSWORD')
 
-    def fail(origin, identifier, password):
-        assert (origin, identifier, password) == (
-            gui.APPPORTAL_ORIGIN, 'SYNTHETIC_PORTAL_ACCOUNT', 'SYNTHETIC_PORTAL_PASSWORD')
+    def fail(identifier):
+        assert identifier == 'SYNTHETIC_PORTAL_ACCOUNT'
         raise OSError('SYNTHETIC_VAULT_ERROR')
 
-    monkeypatch.setattr(gui, 'save_login', fail)
+    monkeypatch.setattr(gui, 'save_appportal_username', fail)
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     message = copy_text('settings.message.pengaturan.belum.disimpan.windows.menolak')
     assert errors == [(copy_text('settings.dialog.title.pengaturan.belum.disimpan'), message)]
     assert app._credential_status.get() == message
     assert account.get() == 'SYNTHETIC_PORTAL_ACCOUNT'
-    assert secret.cget('show') and secret.get() == 'SYNTHETIC_PORTAL_PASSWORD'
     assert not writes and (path / 'preferences.json').read_bytes() == original
 
 
@@ -158,11 +146,10 @@ def test_appportal_vault_save_error_retains_edits_and_sanitizes_the_dialog(setti
 def test_appportal_delete_preserves_satu_settings(settings, monkeypatch, outcome):
     _, app, controller, dialog, path, writes, errors = settings
     account = named_widget(dialog, 'appportal_user')
-    secret = named_widget(dialog, 'appportal_password')
+    secret = password_entry(dialog)
     remove = button(dialog, copy_text('settings.appportal.delete'))
     assert remove.instate(['disabled'])
     account.insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
-    secret.insert(0, 'SYNTHETIC_PORTAL_PASSWORD')
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     assert remove.instate(['!disabled']) and len(writes) == 1 and not errors
     original = (path / 'preferences.json').read_bytes()
@@ -173,23 +160,25 @@ def test_appportal_delete_preserves_satu_settings(settings, monkeypatch, outcome
         confirmations.append((title, message, parent, default))
         return outcome != 'cancel'
 
-    def delete(origin):
-        deletes.append(origin)
+    def delete():
+        deletes.append('appportal')
         if outcome == 'error':
             raise OSError('SYNTHETIC_VAULT_ERROR')
 
     monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
-    monkeypatch.setattr(gui, 'delete_login', delete)
+    monkeypatch.setattr(gui, 'delete_appportal_username', delete)
+    monkeypatch.setattr(gui, 'delete_login', lambda origin: deletes.append(origin))
     remove.invoke()
     assert confirmations == [(copy_text('settings.appportal.delete'),
                               copy_text('settings.appportal.confirm_delete'), dialog, 'no')]
-    assert deletes == ([] if outcome == 'cancel' else [gui.APPPORTAL_ORIGIN])
+    assert deletes == ([] if outcome == 'cancel' else ['appportal'])
     if outcome == 'delete':
-        assert not account.get() and not secret.get()
+        assert not account.get()
         assert remove.instate(['disabled'])
     else:
         assert account.get() == 'SYNTHETIC_PORTAL_ACCOUNT'
-        assert secret.get() == 'SYNTHETIC_UNSAVED_PASSWORD' and remove.instate(['!disabled'])
+        assert remove.instate(['!disabled'])
+    assert secret.get() == 'SYNTHETIC_UNSAVED_PASSWORD'
     if outcome == 'error':
         assert errors == [(copy_text('settings.dialog.title.tidak.dapat.menghapus'),
                            copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'))]
@@ -279,9 +268,15 @@ def test_failed_save_keeps_settings_and_does_not_claim_success(settings, monkeyp
     assert len(writes) == (1 if failure == 'preferences' else 0)
 
 
-def test_partial_password_save_stays_pending_and_retry_does_not_repeat_vault_write(settings, monkeypatch):
+@pytest.mark.parametrize('kind', ['password', 'appportal'])
+def test_partial_credential_save_stays_pending_and_retry_does_not_repeat_vault_write(settings, monkeypatch, kind):
     root, app, ctl, dialog, path, writes, errors = settings
-    password_entry(dialog).insert(0, 'SYNTHETIC_NEW_PASSWORD_ONLY')
+    if kind == 'password':
+        password_entry(dialog).insert(0, 'SYNTHETIC_NEW_PASSWORD_ONLY')
+        saved_message = 'settings.message.password.sudah.disimpan'
+    else:
+        named_widget(dialog, 'appportal_user').insert(0, 'SYNTHETIC_PORTAL_ACCOUNT')
+        saved_message = 'settings.appportal.username_saved'
     real_save = gui.save_preferences
     def fail(*args):
         raise OSError('SYNTHETIC_PREFERENCES_FAILURE')
@@ -289,7 +284,7 @@ def test_partial_password_save_stays_pending_and_retry_does_not_repeat_vault_wri
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     root.update()
     assert len(writes) == 1 and password_entry(dialog).get() == ''
-    assert copy_text('settings.message.password.sudah.disimpan') in app._credential_status.get()
+    assert copy_text(saved_message) in app._credential_status.get()
     prompt = decision(root, app, dialog)
     monkeypatch.setattr(gui, 'save_preferences', real_save)
     button(prompt, copy_text('settings.widget.simpan')).invoke()

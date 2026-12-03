@@ -28,12 +28,14 @@ Penulisan checkpoint saat Stop menggunakan file sementara yang di-flush sebelum 
 
 ### Tools
 
-Isi NPWP dan tahun pajak di jendela utama, lalu buka **Tools** di sebelah **Buka folder hasil**.
+Isi NPWP dan tahun pajak di jendela utama, lalu klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di tengah layar.
 
 - **Unduh MPN** mengambil pembayaran Accounting untuk scope tersebut. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
 - **Unduh detail faktur** menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
 
-Isi **Username Appportal** dan **Password Appportal** pada **Pengaturan** untuk login tersimpan. Kredensial Appportal disimpan terpisah di Windows Credential Manager. Browser aplikasi terbuka untuk login manual atau menyelesaikan challenge. Hasil faktur tersedia melalui **Buka folder hasil** di `<Downloads aktual>\Detail Faktur\<job-id>\`.
+Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
+
+Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuka folder tahun pajak yang sama dengan struktur SPT setelah nama wajib pajak terverifikasi dari Appportal. Jika keduanya belum tersedia, audit disimpan di folder kerja privat. Kolom **Keterangan** pada audit menunjukkan tahap pencarian atau unduhan yang terhenti.
 
 ### Log diagnostik untuk bugfixing
 

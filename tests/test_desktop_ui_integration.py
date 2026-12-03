@@ -139,28 +139,85 @@ def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     assert app.stop_button.instate(['!disabled'])
 
 
+def tool_buttons(dialog):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    return {widget.cget('text'): widget for widget in descendants(dialog) if widget.winfo_class() == 'TButton'}
+
+
+@pytest.mark.parametrize('dismissal', ['button', 'escape', 'window'])
+def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
+    root, app, controller, _ = window
+    root.geometry('900x620+110+100')
+    root.update()
+    tool_button = app.view.tools_button
+    assert tool_button.cget('text') == copy_text('tools.title')
+    tool_button.invoke()
+    settle(root)
+    dialog = app._tools_dialog
+    assert dialog.winfo_viewable() and str(dialog.transient()) == str(root)
+    assert dialog.title() == copy_text('tools.title')
+    assert root.grab_current() is dialog
+    assert dialog.winfo_width() >= app.view.px(500)
+    assert dialog.winfo_height() >= app.view.px(340)
+    center_x = root.winfo_rootx() + root.winfo_width() / 2
+    center_y = root.winfo_rooty() + root.winfo_height() / 2
+    assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
+    assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
+    buttons = tool_buttons(dialog)
+    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')}
+    faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
+    assert all(button.winfo_viewable() and button.winfo_width() >= app.view.px(420) for button in (faktur, mpn))
+    assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()
+    close = buttons[copy_text('tools.close')]
+    assert root.focus_get() is close
+    app.show_tools()
+    assert app._tools_dialog is dialog
+
+    if dismissal == 'button':
+        close.invoke()
+    elif dismissal == 'escape':
+        close.event_generate('<Escape>')
+    else:
+        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
+    root.update()
+    assert app._tools_dialog is None and not dialog.winfo_exists()
+    assert root.grab_current() is None and root.focus_get() is tool_button
+    assert not controller.starts and not controller.faktur_starts
+
+
 @pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
-def test_tools_menu_dispatches_the_selected_job_for_the_main_scope(window, monkeypatch, tool):
+def test_tools_dialog_dispatches_the_selected_job_for_the_main_scope(window, monkeypatch, tool):
     root, app, controller, messages = window
     tool_button = app.view.tools_button
-    menu = app._tools_menu
-    popups = []
-    monkeypatch.setattr(menu, 'tk_popup', lambda x, y: popups.append((x, y)))
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
     app.year.set('2024')
 
-    assert tool_button.cget('text') == copy_text('tools.title')
     tool_button.invoke()
-    assert popups == [(tool_button.winfo_rootx(), tool_button.winfo_rooty() + tool_button.winfo_height())]
-    entries = {menu.entrycget(index, 'label'): index for index in range(menu.index('end') + 1)}
-    assert set(entries) == {copy_text('tools.mpn'), copy_text('tools.faktur')}
-    selected = entries[copy_text(tool)]
-    menu.invoke(selected)
+    first_dialog = app._tools_dialog
+    tool_buttons(first_dialog)[copy_text(tool)].invoke()
+    root.update()
     assert app.view.npwp_error.get() and not controller.active
+    assert root.focus_get() is app.npwp_entry
+    assert app._tools_dialog is None and not first_dialog.winfo_exists()
 
     app.npwp.set(NPWP)
-    menu.invoke(selected)
+    tool_button.invoke()
+    dialog = app._tools_dialog
+    start_method = 'start' if tool == 'tools.mpn' else 'start_faktur'
+    start = getattr(controller, start_method)
+
+    def verify_dialog_closed(*args, **kwargs):
+        assert app._tools_dialog is None and not dialog.winfo_exists()
+        assert root.grab_current() is None
+        return start(*args, **kwargs)
+
+    monkeypatch.setattr(controller, start_method, verify_dialog_closed)
+    tool_buttons(dialog)[copy_text(tool)].invoke()
     root.update()
     if tool == 'tools.mpn':
         assert controller.starts == [(NPWP, '2024', 'chrome', True, 'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
@@ -175,9 +232,14 @@ def test_tools_menu_dispatches_the_selected_job_for_the_main_scope(window, monke
     assert app._settings_dialog is None and not messages
 
     tool_button.invoke()
-    menu.invoke(selected)
-    assert len(popups) == 1
+    app.show_tools()
+    app.start_mpn()
+    app.download_faktur()
+    assert app._tools_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
+    app.stop_button.invoke()
+    app.show_tools()
+    assert controller.stops == 1 and app._tools_dialog is None
 
 
 def test_scope_snapshot_does_not_follow_later_stringvar_changes(window):

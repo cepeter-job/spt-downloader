@@ -4,8 +4,10 @@ import hashlib
 from urllib.parse import urlsplit
 
 import pytest
+from playwright.sync_api import Error as BrowserError
 
 from support_isolated_browser import browser as browser, context as context
+from spt_desktop import faktur
 from spt_desktop.faktur import FakturIncomplete, FakturRefused, _result, _search, _validate_csv, capture_faktur
 from test_faktur_browser import HEAD, HOME, NPWP, PORTAL, SITE, invoice_routes
 
@@ -13,6 +15,25 @@ from test_faktur_browser import HEAD, HOME, NPWP, PORTAL, SITE, invoice_routes
 RESULT_TITLE = 'Hasil Pencarian : Tahun Pajak 2025 Masa Pajak 01'
 TAXPAYER_CELLS = f'<td>{NPWP}</td>' + '<td>synthetic</td>' * 5
 EMPTY_ROW = f'<tr>{TAXPAYER_CELLS}<td>tidak ada data</td></tr>'
+
+
+def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tmp_path, monkeypatch):
+    calls = []
+
+    def interrupt(page, npwp, year, month, role, check_cancel):
+        calls.append((month, role))
+        raise BrowserError('SYNTHETIC_UNSAFE_BROWSER_EXCEPTION')
+
+    monkeypatch.setattr(faktur, '_search', interrupt)
+    complete, digests, taxpayer_name = capture_faktur(object(), tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    audit = tmp_path / 'Audit_Faktur.csv'
+    with audit.open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    assert not complete and taxpayer_name == '' and calls == [('01', '1')]
+    assert set(digests) == {audit.name}
+    assert (rows[0]['Status'], rows[0]['Keterangan']) == ('PARTIAL', 'Pencarian terhenti')
+    assert [row['Status'] for row in rows[1:]] == ['BELUM DIPROSES'] * 23
+    assert 'SYNTHETIC_UNSAFE_BROWSER_EXCEPTION' not in audit.read_text(encoding='utf-8-sig')
 
 
 @pytest.mark.parametrize(('original', 'replacement', 'error', 'message'), [
@@ -114,7 +135,7 @@ def test_missing_verified_detail_keeps_summary_and_marks_only_affected_role_part
     page = context.new_page()
     page.goto(HOME)
 
-    complete, digests = capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    complete, digests, taxpayer_name = capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
 
     assert not complete and rejected == [path] and len(queries) == 24
     assert downloads == ['summary1', 'summary2', 'detail2']
