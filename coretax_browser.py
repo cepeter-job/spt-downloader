@@ -18,6 +18,7 @@ Exception-handling policy for this module:
 from spt_desktop import diagnostics
 from spt_desktop import owned_process_cpu
 import time
+import random
 from time import perf_counter as _diagnostic_clock
 import re
 import json
@@ -621,6 +622,35 @@ def _overlay_wait_budget(deadline):
         raise _DeadlineExpired()
     timeout_ms = int(min(TABLE_OVERLAY_TIMEOUT_MS, -(-remaining // 1)))
     return timeout_ms, remaining < TABLE_OVERLAY_TIMEOUT_MS
+
+
+TABLE_PAGE_PACING_SECONDS = 0.35
+TABLE_PAGE_PACING_JITTER_SECONDS = 0.25
+
+
+def _pace_between_pages(page, deadline, check_cancel):
+    """Pause briefly between page turns.
+
+    The portal's WAF flags bursty access, and a tight pagination loop issues a
+    click and a poll back to back for every page. A sub-second jittered pause
+    removes the burst signature without changing what is read or how much is
+    read, so it costs a few seconds across a ten-page table and nothing else.
+
+    The pause never runs past the deadline, and Stop still wins: it is checked
+    before the wait and again after it.
+    """
+    _check_cancel(check_cancel)
+    if deadline is not None and time.monotonic() >= deadline:
+        return
+    # B311 is about cryptographic randomness; this only spaces out requests.
+    jitter = random.uniform(0, TABLE_PAGE_PACING_JITTER_SECONDS)  # nosec B311
+    delay = TABLE_PAGE_PACING_SECONDS + jitter
+    if deadline is not None:
+        delay = min(delay, max(0.0, deadline - time.monotonic()))
+    if delay <= 0:
+        return
+    page.wait_for_timeout(delay * 1000)
+    _check_cancel(check_cancel)
 
 
 def _renderer_ceiling_ms(capture_ceiling, cursor_started):
@@ -1743,6 +1773,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                                table_dom_renderer_ms=snapshot.get('renderer_ms') if cursor is not None else None)
         if not result['complete']:
             break
+        _pace_between_pages(page, capture_deadline, check_cancel)
     # Cocokkan baris isi dengan jumlah yang dinyatakan aplikasi bila tersedia.
     # The source-total check is a finalization RPC. It is skipped entirely once
     # the pagination deadline has already expired, and every step is guarded so

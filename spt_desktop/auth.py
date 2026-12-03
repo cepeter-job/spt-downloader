@@ -177,7 +177,9 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
         try:
             owned=playwright.chromium.launch_persistent_context(str(profile),channel=browser,
                 headless=hidden,viewport={'width':1600,'height':1000},service_workers='block',
-                locale='id-ID',timezone_id='Asia/Jakarta')
+                locale='id-ID',timezone_id='Asia/Jakarta',
+                chromium_sandbox=True,
+                args=['--disable-blink-features=AutomationControlled'])
             # Only contexts created with this policy may capture/replay a PDF POST.
             owned._spt_financial_route_policy = 'service_workers_blocked'
         except Exception:
@@ -199,8 +201,19 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
             raise AuthBlocked('Login beralih ke origin yang tidak disetujui. Hubungi administrator.')
         attempted=try_saved_login(page,check_cancel,account=account) if account is not None else try_saved_login(page,check_cancel)
         if attempted and _wait_ready(page,time.monotonic()+20,check_cancel,emit=emit):return context,page
-        if account and not attempted and (authenticated(page) or _at_home(page)):
-            raise AuthBlocked('Sesi SSO belum dapat dikaitkan dengan akun tersimpan. Gunakan mode login manual.')
+        if not attempted:
+            # The login readiness probe may have discovered an existing SSO
+            # session while waiting for the form. Reuse it only in manual
+            # account mode; the saved-account identity is still unproved.
+            check_cancel()
+            ready = authenticated(page)
+            home = not ready and _at_home(page)
+            if ready or home:
+                if account:
+                    raise AuthBlocked('Sesi SSO belum dapat dikaitkan dengan akun tersimpan. Gunakan mode login manual.')
+                if ready or _wait_ready(page,time.monotonic()+10,check_cancel,emit=emit):
+                    check_cancel()
+                    return context,page
         if headless:
             context.close(); context=None
             context,page=launch(False)

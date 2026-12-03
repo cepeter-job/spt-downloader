@@ -254,3 +254,65 @@ def test_relaunch_backoff_honours_cancellation(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         mod._backoff(5, check_cancel)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(('account', 'arrival', 'stop', 'expected'), [
+    (None, 'search', False, 'ready'),
+    ('', 'home', False, 'ready'),
+    ('SYNTHETIC_ACCOUNT', 'search', False, 'blocked'),
+    ('SYNTHETIC_ACCOUNT', 'home', False, 'blocked'),
+    (None, 'search', True, 'cancelled'),
+])
+def test_session_discovered_during_login_probe(
+        monkeypatch, tmp_path, account, arrival, stop, expected):
+    """Reuse only the verified owned session; never infer saved-account identity."""
+    from types import SimpleNamespace
+
+    mod = auth()
+    launches, closed, events, waits, armed = [], [], [], [], []
+    page = SimpleNamespace(url=mod.LOGIN_ORIGIN + '/login',
+                           goto=lambda *a, **k: None)
+    context = SimpleNamespace(pages=[page], close=lambda: closed.append(True))
+
+    def launch(profile, **kwargs):
+        launches.append(kwargs['headless'])
+        return context
+
+    def probe(candidate, *args, **kwargs):
+        candidate.url = (mod.SEARCH_URL if arrival == 'search'
+                         else mod.CORETAX_ORIGIN + mod.HOME_PATH)
+        if stop:
+            armed.append(True)
+        return False
+
+    def wait_ready(candidate, *args, **kwargs):
+        waits.append(True)
+        candidate.url = mod.SEARCH_URL
+        return True
+
+    def check_cancel():
+        if armed:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod, 'authenticated', lambda p: p.url == mod.SEARCH_URL)
+    monkeypatch.setattr(mod, 'try_saved_login', probe)
+    monkeypatch.setattr(mod, '_wait_ready', wait_ready)
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+
+    def run():
+        return mod.authenticate_owned(
+            pw, str(tmp_path), 'msedge', True,
+            lambda *args: events.append(args), check_cancel, account=account)
+
+    if expected == 'ready':
+        assert run() == (context, page)
+        assert closed == []
+    else:
+        error = mod.AuthBlocked if expected == 'blocked' else KeyboardInterrupt
+        with pytest.raises(error):
+            run()
+        assert closed == [True]
+
+    assert launches == [True]
+    assert events == []
+    assert len(waits) == int(expected == 'ready' and arrival == 'home')
