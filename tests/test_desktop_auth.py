@@ -254,3 +254,94 @@ def test_relaunch_backoff_honours_cancellation(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         mod._backoff(5, check_cancel)
     assert len(calls) == 2
+
+
+class _FakeStateContext:
+    """A context whose ``storage_state`` is canned and whose reads are counted."""
+
+    def __init__(self, state):
+        self._state = state
+        self.reads = 0
+
+    def storage_state(self):
+        self.reads += 1
+        return self._state
+
+
+_VALID_STATE = {'cookies': [{'name': 'session', 'value': 'SYNTHETIC'}],
+                'origins': [{'origin': 'https://coretax.intranet.pajak.go.id',
+                             'localStorage': []}]}
+
+
+def test_export_session_writes_protected_replayable_state(tmp_path):
+    import json
+    import stat
+    import sys
+    module = auth()
+    target = tmp_path / 'session.json'
+    context = _FakeStateContext(_VALID_STATE)
+    result = module.export_session(context, target)
+    assert result == target
+    assert json.loads(target.read_text(encoding='utf-8')) == _VALID_STATE
+    assert context.reads == 1
+    if sys.platform != 'win32':
+        # Owner-only: no group/other permission bits.
+        assert stat.S_IMODE(target.stat().st_mode) & 0o077 == 0
+
+
+def test_export_session_replaces_existing_file_atomically(tmp_path):
+    import json
+    module = auth()
+    target = tmp_path / 'session.json'
+    target.write_text('{"cookies": [], "origins": []}', encoding='utf-8')
+    module.export_session(_FakeStateContext(_VALID_STATE), target)
+    assert json.loads(target.read_text(encoding='utf-8')) == _VALID_STATE
+    # No leftover temp files from the atomic swap.
+    assert [p.name for p in tmp_path.iterdir()] == ['session.json']
+
+
+@pytest.mark.parametrize('bad', [None, [], {}, {'cookies': []},
+                                 {'cookies': [], 'origins': {}}])
+def test_export_session_fails_closed_on_malformed_state(tmp_path, bad):
+    module = auth()
+    target = tmp_path / 'session.json'
+    with pytest.raises(ValueError):
+        module.export_session(_FakeStateContext(bad), target)
+    assert not target.exists()
+
+
+def test_export_session_honours_stop_before_browser_read(tmp_path):
+    module = auth()
+    context = _FakeStateContext(_VALID_STATE)
+
+    def check_cancel():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        module.export_session(context, tmp_path / 'session.json', check_cancel=check_cancel)
+    assert context.reads == 0
+    assert not (tmp_path / 'session.json').exists()
+
+
+def test_export_session_stop_before_swap_keeps_previous_file(tmp_path):
+    module = auth()
+    target = tmp_path / 'session.json'
+    target.write_text('PREVIOUS', encoding='utf-8')
+    calls = []
+
+    def check_cancel():
+        calls.append(1)
+        if len(calls) == 2:  # second check is the pre-swap guard
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        module.export_session(_FakeStateContext(_VALID_STATE), target,
+                              check_cancel=check_cancel)
+    assert target.read_text(encoding='utf-8') == 'PREVIOUS'
+    assert [p.name for p in tmp_path.iterdir()] == ['session.json']
+
+
+def test_export_session_rejects_windows_device_target(tmp_path):
+    module = auth()
+    with pytest.raises(ValueError):
+        module.export_session(_FakeStateContext(_VALID_STATE), tmp_path / 'NUL.txt')

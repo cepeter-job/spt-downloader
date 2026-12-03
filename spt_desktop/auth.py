@@ -1,8 +1,14 @@
 """Use only an inspected origin-bound sign-in form; challenges stay manual."""
 from spt_desktop import diagnostics
+import contextlib
+import json
+import os
+import tempfile
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 from .credentials import ALLOWED_ORIGINS,LOGIN_ORIGIN,read_login
+from .paths import reject_windows_device_component
 
 SEARCH_URL = 'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/taxpayer-search'
 CORETAX_ORIGIN = 'https://coretax.intranet.pajak.go.id'
@@ -246,6 +252,52 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
         if context is not None:context.close()
         raise
 
+
+def export_session(context, target, *, check_cancel=None):
+    """Freeze an authenticated context to a protected ``storage_state`` file.
+
+    The file is a bearer credential (cookies + local/session storage) and must
+    be handled like a password: it is written atomically with owner-only
+    permissions, never logged, and never committed. Replay it with
+    ``launch_persistent_context(..., storage_state=target)`` to start a fresh
+    (even headless) context already signed in, so a legitimate low-volume
+    scraper stops re-authenticating in a loop.
+
+    ``check_cancel`` (Stop) is honoured before any browser read and before the
+    swap. The write is atomic: a crash leaves the previous file intact.
+    """
+    if check_cancel is not None:
+        check_cancel()
+    state = context.storage_state()
+    # Fail closed on an unexpected shape rather than freezing a partial session.
+    if (not isinstance(state, dict) or not isinstance(state.get('cookies'), list)
+            or not isinstance(state.get('origins'), list)):
+        raise ValueError('Browser storage state is unavailable or malformed')
+    if check_cancel is not None:
+        check_cancel()
+    destination = Path(target)
+    if destination.name in ('.', '..') or not destination.name:
+        raise ValueError('Session export target must be a file path')
+    reject_windows_device_component(destination.name)
+    data = json.dumps(state, ensure_ascii=False).encode('utf-8')
+    folder = destination.parent if destination.parent != Path('') else Path('.')
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=str(folder), prefix='.spt-session-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o600)
+        if check_cancel is not None:
+            check_cancel()
+        os.replace(temporary, destination)
+    except BaseException:
+        # Best-effort cleanup must not mask the original failure or a Stop.
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+    return destination
 
 
 def _wait_login_ready(page, expected_origin, check_cancel, timeout, observe):
