@@ -1,8 +1,11 @@
 """Use only an inspected origin-bound sign-in form; challenges stay manual."""
 from spt_desktop import diagnostics
 import contextlib
+import ctypes
+from ctypes import wintypes
 import json
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -253,42 +256,136 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
         raise
 
 
-def export_session(context, target, *, check_cancel=None):
-    """Freeze an authenticated context to a protected ``storage_state`` file.
+_SESSION_MAGIC = b'SPTSESSION1\n'
+# Optional entropy binds the blob to this application as well as the Windows
+# user, so a copy stolen by another local process is not directly decryptable.
+_SESSION_ENTROPY = b'spt-downloader:session:v1'
+_CRYPTPROTECT_UI_FORBIDDEN = 0x1
 
-    The file is a bearer credential (cookies + local/session storage) and must
-    be handled like a password: it is written atomically with owner-only
-    permissions, never logged, and never committed. Replay it with
-    ``launch_persistent_context(..., storage_state=target)`` to start a fresh
-    (even headless) context already signed in, so a legitimate low-volume
-    scraper stops re-authenticating in a loop.
 
-    ``check_cancel`` (Stop) is honoured before any browser read and before the
-    swap. The write is atomic: a crash leaves the previous file intact.
+class _DataBlob(ctypes.Structure):
+    _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def _dpapi_protect(data):
+    """Encrypt ``data`` to a Windows user-bound blob (DPAPI)."""
+    if sys.platform != 'win32':
+        raise OSError('Windows DPAPI user-bound encryption is required')
+    crypt = ctypes.WinDLL('crypt32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    crypt.CryptProtectData.argtypes = [ctypes.POINTER(_DataBlob), wintypes.LPCWSTR,
+        ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.POINTER(_DataBlob)]
+    crypt.CryptProtectData.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HANDLE]
+    kernel.LocalFree.restype = wintypes.HANDLE
+    source = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    entropy = (ctypes.c_ubyte * len(_SESSION_ENTROPY)).from_buffer_copy(_SESSION_ENTROPY)
+    blob_in = _DataBlob(len(data), source)
+    ent = _DataBlob(len(_SESSION_ENTROPY), entropy)
+    blob_out = _DataBlob()
+    try:
+        if not crypt.CryptProtectData(ctypes.byref(blob_in), 'SPTDownloader session',
+                ctypes.byref(ent), None, None, _CRYPTPROTECT_UI_FORBIDDEN,
+                ctypes.byref(blob_out)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel.LocalFree(blob_out.pbData)
+        ctypes.memset(source, 0, len(data))
+
+
+def _dpapi_unprotect(blob):
+    """Decrypt a Windows user-bound blob produced by :func:`_dpapi_protect`."""
+    if sys.platform != 'win32':
+        raise OSError('Windows DPAPI user-bound encryption is required')
+    crypt = ctypes.WinDLL('crypt32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    crypt.CryptUnprotectData.argtypes = [ctypes.POINTER(_DataBlob), ctypes.c_void_p,
+        ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.POINTER(_DataBlob)]
+    crypt.CryptUnprotectData.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HANDLE]
+    kernel.LocalFree.restype = wintypes.HANDLE
+    source = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
+    entropy = (ctypes.c_ubyte * len(_SESSION_ENTROPY)).from_buffer_copy(_SESSION_ENTROPY)
+    blob_in = _DataBlob(len(blob), source)
+    ent = _DataBlob(len(_SESSION_ENTROPY), entropy)
+    blob_out = _DataBlob()
+    try:
+        if not crypt.CryptUnprotectData(ctypes.byref(blob_in), None, ctypes.byref(ent),
+                None, None, _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel.LocalFree(blob_out.pbData)
+        ctypes.memset(source, 0, len(blob))
+
+
+def _validate_session_state(state):
+    """Validate the supported storage-state schema; never echo credential values."""
+    if not isinstance(state, dict) or not isinstance(state.get('cookies'), list):
+        raise ValueError('Browser storage state is unavailable or malformed')
+    if not state['cookies']:
+        raise ValueError('Browser storage state carries no session cookies')
+    for cookie in state['cookies']:
+        if not isinstance(cookie, dict):
+            raise ValueError('Browser storage state cookie is malformed')
+        if (not isinstance(cookie.get('name'), str) or not cookie['name']
+                or not isinstance(cookie.get('value'), str)
+                or not isinstance(cookie.get('domain'), str)
+                or not isinstance(cookie.get('path'), str)):
+            raise ValueError('Browser storage state cookie is malformed')
+    origins = state.get('origins', [])
+    if not isinstance(origins, list):
+        raise ValueError('Browser storage state origins are malformed')
+    for entry in origins:
+        if (not isinstance(entry, dict) or not isinstance(entry.get('origin'), str)
+                or entry['origin'] not in ALLOWED_ORIGINS
+                or not isinstance(entry.get('localStorage'), list)):
+            raise ValueError('Browser storage state carries an unapproved origin')
+    return state
+
+
+def export_session(page, target, *, check_cancel=None):
+    """Seal an authenticated, application-owned session to a user-bound file.
+
+    ``page`` must be the live authenticated page: this refuses an
+    unauthenticated page or one outside the approved Coretax origins, so the
+    helper cannot be turned into a general-purpose credential exporter.
+
+    The session is encrypted with Windows DPAPI (user + application bound) and
+    written atomically; the file is useless on another machine or user account.
+    It is a bearer credential: never log it, never commit it. Restore it with
+    :func:`import_session` into a persistent context; do not pass it to
+    ``launch_persistent_context`` (that argument does not exist).
+
+    ``check_cancel`` (Stop) is honoured before the browser read, after it, and
+    before the atomic swap. A crash or Stop leaves any previous file intact.
     """
     if check_cancel is not None:
         check_cancel()
-    state = context.storage_state()
-    # Fail closed on an unexpected shape rather than freezing a partial session.
-    if (not isinstance(state, dict) or not isinstance(state.get('cookies'), list)
-            or not isinstance(state.get('origins'), list)):
-        raise ValueError('Browser storage state is unavailable or malformed')
+    if not authenticated(page) or _origin(page.url) not in ALLOWED_ORIGINS:
+        raise ValueError('Session export requires a verified, approved sign-in')
+    state = _validate_session_state(page.context.storage_state())
     if check_cancel is not None:
         check_cancel()
     destination = Path(target)
     if destination.name in ('.', '..') or not destination.name:
         raise ValueError('Session export target must be a file path')
     reject_windows_device_component(destination.name)
-    data = json.dumps(state, ensure_ascii=False).encode('utf-8')
+    sealed = _SESSION_MAGIC + _dpapi_protect(
+        json.dumps(state, ensure_ascii=False).encode('utf-8'))
     folder = destination.parent if destination.parent != Path('') else Path('.')
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=str(folder), prefix='.spt-session-', suffix='.tmp')
     try:
         with os.fdopen(fd, 'wb') as handle:
-            handle.write(data)
+            handle.write(sealed)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
         if check_cancel is not None:
             check_cancel()
         os.replace(temporary, destination)
@@ -298,6 +395,25 @@ def export_session(context, target, *, check_cancel=None):
             os.unlink(temporary)
         raise
     return destination
+
+
+def import_session(context, target, *, check_cancel=None):
+    """Restore a sealed session into an application-owned persistent context.
+
+    Fails closed if the file is not a sealed session for this user and
+    application. The caller must still verify ``authenticated(page)`` afterwards;
+    this does not bypass the normal authentication boundary.
+    """
+    if check_cancel is not None:
+        check_cancel()
+    blob = Path(target).read_bytes()
+    if not blob.startswith(_SESSION_MAGIC):
+        raise ValueError('Session file is not a sealed SPT session')
+    state = _validate_session_state(json.loads(_dpapi_unprotect(blob[len(_SESSION_MAGIC):])))
+    if check_cancel is not None:
+        check_cancel()
+    context.add_cookies(state['cookies'])
+    return context
 
 
 def _wait_login_ready(page, expected_origin, check_cancel, timeout, observe):
