@@ -13,9 +13,24 @@ import os
 import shutil
 import tempfile
 
+import pytest
+
 _ISOLATED = tempfile.mkdtemp(prefix='spt-test-localappdata-')
 os.environ['LOCALAPPDATA'] = _ISOLATED
 atexit.register(shutil.rmtree, _ISOLATED, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_page_pacing(monkeypatch):
+    """Disable inter-page pacing so tests do not spend real time on it.
+
+    Pacing exists to avoid tripping the portal's burst detection; it has no
+    bearing on what a capture reads. Tests that assert its behaviour override
+    these constants themselves.
+    """
+    import coretax_browser
+    monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_SECONDS', 0.0)
+    monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
 def pin_override(monkeypatch, pins, *, raising=True):

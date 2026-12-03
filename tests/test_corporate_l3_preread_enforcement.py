@@ -889,3 +889,86 @@ def test_stop_during_page_size_overlay_timeout_raises_cancelled(
                              max_page_size=SIZE)
 
     assert armed, 'Stop was armed at the page-size overlay wait'
+
+
+class _FakePage:
+    """Minimal page stand-in that records wait durations."""
+
+    def __init__(self):
+        self.waits = []
+
+    def wait_for_timeout(self, ms):
+        self.waits.append(ms)
+
+
+def test_pacing_separates_page_turns(monkeypatch):
+    """A jittered sub-second pause keeps the access pattern from being bursty."""
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_SECONDS', 0.35)
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.25)
+    monkeypatch.setattr(driver.random, 'uniform', lambda a, b: b)  # max jitter
+    fake = _FakePage()
+
+    driver._pace_between_pages(fake, None, None)
+
+    assert fake.waits == [600.0]
+
+
+def test_pacing_is_skipped_once_the_deadline_has_passed(monkeypatch):
+    """Pacing must never extend a capture past its allowance."""
+    clock = frozen_clock(monkeypatch)
+    clock['now'] = 200.0
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_SECONDS', 0.35)
+    fake = _FakePage()
+
+    driver._pace_between_pages(fake, 180.0, None)
+
+    assert fake.waits == []
+
+
+def test_pacing_is_clamped_to_the_remaining_allowance(monkeypatch):
+    """A pause that would overrun the deadline is shortened, not skipped."""
+    clock = frozen_clock(monkeypatch)
+    clock['now'] = 179.9
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_SECONDS', 0.35)
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.25)
+    monkeypatch.setattr(driver.random, 'uniform', lambda a, b: b)
+    fake = _FakePage()
+
+    driver._pace_between_pages(fake, 180.0, None)
+
+    assert len(fake.waits) == 1
+    assert abs(fake.waits[0] - 100.0) < 0.001  # the 0.1 s that remained
+
+
+def test_stop_during_pacing_raises_cancelled(monkeypatch):
+    """Stop wins before and after the pause."""
+    monkeypatch.setattr(driver, 'TABLE_PAGE_PACING_SECONDS', 0.35)
+    fake = _FakePage()
+
+    def stop():
+        raise driver.CaptureCancelled('synthetic stop')
+
+    with pytest.raises(driver.CaptureCancelled):
+        driver._pace_between_pages(fake, None, stop)
+
+    assert fake.waits == [], 'Stop is checked before the wait'
+
+
+def test_capture_paces_between_verified_pages(page, monkeypatch, tmp_path):
+    """The pagination loop actually invokes pacing between pages."""
+    table = fixture(page, total=200, selected=100)  # two pages
+    calls = []
+    real = driver._pace_between_pages
+
+    def record(target, deadline, check_cancel):
+        calls.append(deadline)
+        return real(target, deadline, check_cancel)
+
+    monkeypatch.setattr(driver, '_pace_between_pages', record)
+
+    with d.session(tmp_path / 'log', 'worker') as log:
+        captured = driver.capture_table(page, table, 1, 1000, max_page_size=100)
+        assert log.flush()
+
+    assert captured['pages'] == 2
+    assert len(calls) == 1, 'pacing runs once between the two pages'
