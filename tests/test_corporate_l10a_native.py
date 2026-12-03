@@ -55,17 +55,21 @@ def marker(pins=None):
         'visibility_binding': 'current-induk-enabled-v1'}
 
 
-def packets(rows=None, value=None):
+def packets(rows=None, value=None, *, page_offsets=None):
     rows = [row(), row()] if rows is None else rows
+    if page_offsets is None:
+        page_offsets = range(0, max(1, len(rows)), 10)
+    first, *remaining = page_offsets
     raw = [owned(corpus.packet(envelope() if value is None else value)),
-           grid_packet(rows[:10], total=len(rows))]
+           grid_packet(rows[first:first + 10], sequence=2, total=len(rows), query=request(first))]
     for index, kind in enumerate(KINDS, 3):
         item = owned(corpus.packet({'IsSuccessful': True, 'Payload': catalog(kind)}, index,
                                   endpoint=URLS[kind]))
         item['context'].update(method='GET', request_json=None)
         raw.append(item)
-    for offset in range(10, len(rows), 10):
-        raw.append(grid_packet(rows[offset:offset + 10], len(raw) + 1,
+    next_sequence = raw[-1]['context']['sequence'] + 1
+    for sequence, offset in enumerate(remaining, start=next_sequence):
+        raw.append(grid_packet(rows[offset:offset + 10], sequence,
                                total=len(rows), query=request(offset)))
     provider = {'kind': 'corporate-reference-providers-v1', 'attempt': corpus.ATTEMPT,
         'record_id': corpus.RECORD_ID, 'source_url': corpus.LIST_URL, 'detail_url': FRAME,
@@ -80,6 +84,14 @@ def packets(rows=None, value=None):
 def adapt(raw=None, forms=None):
     return adapter.adapt_corporate_detail(packets() if raw is None else raw, selected(),
                                          corpus.SCOPE, observed(marker()) if forms is None else forms)
+
+
+def observed_grid_packets(raw):
+    forms = observed(marker())
+    grid_queries = [item['context']['request_json'] for item in raw if item['context']['url'] == GRID]
+    forms[-1]['grids'][0]['pages'] = [
+        {'request_json': deepcopy(query), 'offset': query['First']} for query in grid_queries]
+    return forms
 
 
 def test_positive_populated_original_adapter_uses_descriptions_not_codes_or_iterator_order():
@@ -149,28 +161,40 @@ def test_populated_row_rejects_mismatched_index_or_unknown_metadata():
         assert result['reason'] == 'unsupported_corporate_l10a_row'
 
 
-@pytest.mark.parametrize('profile', ['constant-zero', 'page-position', 'mixed'])
-def test_populated_index_profiles_cover_the_whole_grid(profile):
-    names = ['SYNTHETIC FIRST'] + ['SYNTHETIC DUPLICATE'] * 9 + ['SYNTHETIC LAST'] * 2
-    rows = [row(Name=name, Index=index % 10 if profile == 'page-position'
-                or profile == 'mixed' and index >= 10 else 0)
-            for index, name in enumerate(names)]
+@pytest.mark.parametrize(('indexes', 'eligible'), [
+    pytest.param((0,) * 12, True, id='constant-zero'),
+    pytest.param((*range(10), 0, 1), True, id='page-position'),
+    pytest.param((0,) * 11 + (1,), False, id='mixed'),
+    pytest.param((*range(10), None, None), True, id='page-position-with-absent'),
+    pytest.param((0,) * 10 + (None, None), False, id='constant-zero-with-absent'),
+])
+def test_populated_index_profiles_cover_the_whole_grid(indexes, eligible):
+    names = ['SYNTHETIC FIRST'] + ['SYNTHETIC DUPLICATE'] * (len(indexes) - 3) + ['SYNTHETIC LAST'] * 2
+    rows = [row(Name=name) for name in names]
+    for source_row, index in zip(rows, indexes, strict=True):
+        if index is not None:
+            source_row['Index'] = index
     raw = packets(rows)
     before = deepcopy(raw)
-    forms = observed(marker())
-    forms[-1]['grids'][0]['pages'].append({'request_json': request(10), 'offset': 10})
 
-    result = adapt(list(reversed(raw)), forms)
+    result = adapt(list(reversed(raw)), observed_grid_packets(raw))
     assert raw == before
-    if profile == 'mixed':
+    if not eligible:
         assert not result['eligible'] and result['sections'] == []
         assert result['reason'] == 'unsupported_corporate_l10a_row'
     else:
         assert result['eligible'] and result['coverage']['complete'], result['reason']
         section = next(s for s in result['sections'] if s['name'] == 'L10-A')
         table, = section['tables']
-        assert table['complete'] and table['body_row_count'] == table['source_total'] == 12
+        assert table['complete'] and table['body_row_count'] == table['source_total'] == len(names)
         assert [values[0] for values in table['rows']] == names
+
+
+def test_populated_grid_rejects_an_empty_trailing_page():
+    raw = packets([row(Index=index) for index in range(10)], page_offsets=(0, 10))
+    result = adapt(raw, observed_grid_packets(raw))
+    assert not result['eligible'] and result['sections'] == []
+    assert result['reason'] == 'unverified_corporate_l10a_complete_pages'
 
 
 @pytest.mark.parametrize('defect', ['catalog', 'provider', 'main-pin', 'locale', 'timezone', 'owner',

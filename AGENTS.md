@@ -191,8 +191,8 @@ Induk and capture-owned component lifetime. The declared decoded source root
 must be absent, null, an empty object or an empty array; preserve these distinct
 presence/type states. Retain original root/container/path/primary sequence and
 typed Data/count/Index with the earliest successful exact-query response
-sequence. Preserve earlier packet/count/snapshot refusals and select custody by
-the exact query and verified sequence.
+sequence. Preserve earlier packet/count/snapshot refusals. Never select
+custody by shared offset or packet iterator order.
 
 The existing `corporate-l10a-populated-v1` capability requires the reviewed
 loaded CIT/MAIN/VENDOR pins, owned submitted form and complete original page
