@@ -833,7 +833,6 @@ def test_stop_during_page_size_label_read_prevents_the_option_click(
         page, monkeypatch, tmp_path):
     """Stop must be honoured before the page-size option click."""
     table = fixture(page, total=PAGES * SIZE, selected=100)
-    clock = frozen_clock(monkeypatch, thread_time=True)
     monkeypatch.setattr(driver, 'TABLE_PRE_READ_BUDGET_SECONDS', 180)
     monkeypatch.setattr(driver, 'TABLE_CAPTURE_BUDGET_SECONDS', 30)
     monkeypatch.setattr(driver, 'TABLE_CAPTURE_MAX_SECONDS', 1800)
