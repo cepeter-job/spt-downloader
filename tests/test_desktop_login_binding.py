@@ -47,6 +47,7 @@ def test_owned_download_context_binds_native_display_environment(monkeypatch, tm
     assert options.get('timezone_id') == 'Asia/Jakarta'
     assert options['channel'] == browser and options['headless'] is headless
     assert options['service_workers'] == 'block'
+    assert '--disable-blink-features=AutomationControlled' in options['args']
 
 
 @pytest.mark.parametrize('browser', ['msedge', 'chrome'])
@@ -77,6 +78,8 @@ def test_cli_owned_download_binds_same_native_display_environment(monkeypatch, t
     assert options.get('locale') == 'id-ID'
     assert options.get('timezone_id') == 'Asia/Jakarta'
     assert options['channel'] == browser and options['service_workers'] == 'block'
+    assert options.get('args') == ['--no-first-run', '--no-default-browser-check',
+                                   '--disable-blink-features=AutomationControlled']
     assert closed == ['page', 'context']
 
 

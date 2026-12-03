@@ -740,7 +740,8 @@ def _main(argv=None):
                     headless=False, no_viewport=True, service_workers='block',
                     chromium_sandbox=True,
                     locale='id-ID', timezone_id='Asia/Jakarta',
-                    args=['--no-first-run', '--no-default-browser-check'])
+                    args=['--no-first-run', '--no-default-browser-check',
+                          '--disable-blink-features=AutomationControlled'])
                 register(owned_context.close)
                 owned_context._spt_financial_route_policy = 'service_workers_blocked'
                 context = owned_context
