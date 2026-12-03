@@ -666,6 +666,32 @@ def _overlay_wait_budget(deadline):
 TABLE_PAGE_PACING_SECONDS = 0.35
 TABLE_PAGE_PACING_JITTER_SECONDS = 0.25
 
+# The poll used to sleep 120 ms in Python and then issue a round trip, so a
+# 30 s page cost ~250 RPCs and that burst is what the portal's WAF reacted to.
+# The wait now runs in the renderer: one call covers a whole slice, and the
+# predicate is re-evaluated on a fixed interval rather than every frame
+# (STATE_JS serialises every row, so raf polling would peg the CPU on a
+# 500-row table).
+TABLE_POLL_SLICE_MS = 1000
+TABLE_POLL_INTERVAL_MS = 500
+
+
+def _wait_for_advance(page, cursor, container, state, timeout_ms):
+    """Block until the grid advances, for at most ``timeout_ms``.
+
+    Returns normally when the state changed and raises PlaywrightTimeoutError
+    when the slice elapsed first; the caller treats the latter as "not yet"
+    rather than as a failure. The predicate runs in the renderer, so waiting
+    costs one RPC per slice instead of one per 120 ms.
+    """
+    if cursor is not None:
+        page.wait_for_function(TABLE_CURSOR_POLL_JS, arg=cursor,
+                               timeout=timeout_ms, polling=TABLE_POLL_INTERVAL_MS)
+        return
+    expression = f'(container) => ({STATE_JS})(container) !== {json.dumps(state)}'
+    page.wait_for_function(expression, arg=container,
+                           timeout=timeout_ms, polling=TABLE_POLL_INTERVAL_MS)
+
 
 def _pace_between_pages(page, deadline, check_cancel):
     """Pause briefly between page turns.
@@ -1444,6 +1470,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
     seen = set()
     cursor = None
+    # Only read on the legacy path; the cursor path carries its own state.
+    state = None
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor_started = 0.0
     if max_page_size >= 250 and result['complete']:
@@ -1621,14 +1649,26 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                 if time.monotonic() >= deadline:
                     poll_expired()
                     break
+                # Wait in the renderer for the state to change. This replaces a
+                # blind 120 ms sleep plus a round trip, which cost ~250 RPCs on
+                # a 30 s page; the burst is what the portal's WAF reacted to.
+                slice_ms = max(1, min(TABLE_POLL_SLICE_MS,
+                                      int((capture_deadline - time.monotonic()) * 1000)))
                 try:
-                    if not _bounded_rpc(deadline, capture_deadline, check_cancel, unchanged):
+                    _wait_for_advance(page, cursor, container_handle, state, slice_ms)
+                except PlaywrightTimeoutError:
+                    # The slice elapsed without a change; re-check Stop and the
+                    # polling deadline before waiting again.
+                    continue
+                # Advancement is proven, so only the capture allowance may
+                # reject it: a slow but successful poll stays valid.
+                try:
+                    if not _bounded_rpc(capture_deadline, capture_deadline,
+                                        check_cancel, unchanged):
                         break
                 except _DeadlineExpired:
-                    # The poll RPC itself overran the polling deadline.
                     poll_expired()
                     break
-                page.wait_for_timeout(120)
         except PlaywrightTimeoutError as error:
             _check_cancel(check_cancel)
             result['complete'] = False
