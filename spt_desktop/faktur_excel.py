@@ -4,7 +4,6 @@ import csv
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -170,7 +169,7 @@ def _verify_workbook(path, expected, width, check_cancel):
                     raise FakturIncomplete('Invoice workbook rows differed after saving')
         finally:
             workbook.close()
-    except (BadZipFile, InvalidFileException, KeyError, ParseError, ValueError) as error:
+    except (BadZipFile, InvalidFileException, KeyError, SyntaxError, ValueError) as error:
         raise FakturIncomplete('Invoice workbook could not be read back') from error
 
 
