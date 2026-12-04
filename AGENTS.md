@@ -232,6 +232,15 @@ Keep `projection_complete=False` and `unprojected_l9_grid_rows` in the mapping
 report and visible Audit note. This candidate is not full native L9 or live
 acceptance. See [L9 recap boundary](docs/superpowers/reports/2026-11-17-corporate-l9-recap-partial.md).
 
+The loaded Coretax grid shares saved pagination across L9 groups with the
+same table family. After a successful multi-page forward traversal, use the
+exact enabled First control on the same owned L9 paginator, or its bounded
+Previous path when First is absent. Verify the original first marker and
+the first-page edge before declaring pagination complete. Keep Stop, the
+normal page limit, original request custody, and the count, duplicate
+snapshot and contiguous-coverage checks, including for repeated First
+responses. A previously saved out-of-range request still fails closed.
+
 The L11-B restricted candidate (`corporate-l11b-v1`) projects only four stable
 literal scalar controls and the unconditional Part III borrowing-cost table.
 Require the positively configured loaded CIT/MAIN pins, exact selected submitted
@@ -1243,6 +1252,16 @@ provenance. Failed/unbound secondary sources cannot be hidden behind a matching
 catalog. L11-A refusals expose only fixed corporate_l11a_reason categories. The
 catalog type must be requested by that exact endpoint; a wrong marker remains
 unsupported source shape rather than establishing a new catalog identity.
+
+The separate `corporate-l11a-entertainment-only-v1` proof is offered only when
+the owned observer sees no L11-A catalog request. Admission requires zero bound
+or captured L11-A catalog packets, explicit original `Facilities: null`, a
+nonempty verified Entertainment grid and verified zero totals and empty Data
+for the other three active grids. Keep the original provider, route, form
+lifetime, query, count and recap checks. Preserve Entertainment duplicates and
+order, retain whole-record fallback for incomplete or unsupported evidence,
+and leave IV.B unmapped under the existing template contract.
+
 The opt-in CLI `--diag-l11a-catalog-timing` adds one temporary listener in a
 fresh Corporate JSON-only run and only with diagnostics active. It counts
 exact reviewed, no-body L11-A GETs from top-level frames in the CLI-owned

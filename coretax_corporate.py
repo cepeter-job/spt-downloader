@@ -294,7 +294,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     return panel
 
 
-def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False):
+def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False, restore_first=False):
     from coretax_browser import (
         _check_cancel, wait_idle, NATIVE_PAGINATOR_INSPECT_JS,
         NATIVE_PAGINATOR_CLICK_JS, NATIVE_PAGINATOR_EDGE_JS,
@@ -304,6 +304,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
         return False
     previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
+    first_selector = '.p-paginator-first:not([disabled]):not(.p-disabled)'
     marker = table.locator('.p-paginator-current')
     owner = table.element_handle()
     if owner is None:
@@ -377,6 +378,18 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
         _check_cancel(check_cancel)
         return inspect(previous_selector, 'reset').get('status') == 'absent'
 
+    def return_to_first(initial, last):
+        _check_cancel(check_cancel)
+        first = inspect(first_selector, 'reset')
+        if first.get('marker') != last:
+            return False
+        if first.get('status') == 'absent':
+            if not reset_to_first():
+                return False
+        elif first.get('status') != 'ready' or not advance(last, first_selector, 'reset'):
+            return False
+        return edge_marker('next', 'prev') == initial
+
     try:
         if marker.count() != 1:
             return False
@@ -386,6 +399,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
 
         selector = next_selector if start_marker is None else previous_selector
         seen = set()
+        initial = None
         for ordinal in range(max_pages):
             _check_cancel(check_cancel)
             control = inspect(selector, 'advance')
@@ -395,9 +409,15 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
             state = control['marker']
             if state in seen or (ordinal == 0 and start_marker is not None and state != start_marker):
                 return False
+            if ordinal == 0:
+                initial = state
             seen.add(state)
             if control['status'] == 'absent':
-                return start_marker is None or edge_marker('next', 'prev') == state
+                if start_marker is not None:
+                    return edge_marker('next', 'prev') == state
+                if restore_first and ordinal > 0:
+                    return return_to_first(initial, state)
+                return True
             if ordinal + 1 >= max_pages or not advance(state, selector, 'advance'):
                 return False
         return False
@@ -1224,7 +1244,7 @@ def corporate_reference_bindings(capture, kinds, *, check_cancel=None):
 def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Five structural owners and four owned paginators; no DOM business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS)
+    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS, _L11A_ENTERTAINMENT_ONLY)
     from coretax_json import (CORPORATE_L11A_GRID_URLS, CORPORATE_L11A_REFERENCE_URLS,
                               CORPORATE_REFERENCE_REQUESTS)
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
@@ -1235,7 +1255,7 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
             reason_out['reason'] = reason
         return None
 
-    if digest != pins.get(cit_url):
+    if not digest or digest != pins.get(cit_url):
         return refuse('cit_digest')
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_start')
@@ -1251,9 +1271,9 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
     _check_cancel(check_cancel)
     vendor_digest = page.evaluate(_REFERENCE_ORDER_BUILD_HASH, vendor_url)
     _check_cancel(check_cancel)
-    if main_digest != pins.get(main_url):
+    if not main_digest or main_digest != pins.get(main_url):
         return refuse('main_digest')
-    if vendor_digest != pins.get(vendor_url):
+    if not vendor_digest or vendor_digest != pins.get(vendor_url):
         return refuse('vendor_digest')
     tables = []
     for phase in range(2):
@@ -1325,14 +1345,16 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
         if sequences:
             kinds_seen.update(kinds)
             references.append({'endpoint': url, 'method': 'GET', 'sequences': sequences})
-    if kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
+    if kinds_seen and kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
         return refuse('reference_request_missing')
+    # The projector decides from the original pages whether the catalog-free offer is eligible.
+    kind = 'corporate-l11a-v1' if references else _L11A_ENTERTAINMENT_ONLY
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_end')
     return {'responses': responses,
-        'projection': {'kind': 'corporate-l11a-v1', 'builds': {cit_url: digest,
+        'projection': {'kind': kind, 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
             **environment, 'tables': tables, 'references': references}}
 
@@ -2135,7 +2157,10 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     return unavailable()
                 for index, group in enumerate(groups):
                     table = grids.nth(index).locator('p-table')
-                    if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                    # L9 groups share the portal's saved page by grid family.
+                    # Leave that state at the first page after an owned traversal.
+                    if table.count() != 1 or not _turn_grid(
+                            page, table, max_pages, check_cancel, restore_first=name == 'L9'):
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
                     pages, seen = [], set()

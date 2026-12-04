@@ -3,7 +3,7 @@ import html
 import json
 
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET as ASSET
-from test_corporate_l11a_native import GRIDS, OWNERS, GROUPS, packets, request
+from test_corporate_l11a_native import GRIDS, OWNERS, GROUPS, entertainment_inputs, packets, request
 from test_corporate_l11a_projection import HEADERS, CAPTIONS
 import support_json_corpus as corpus
 from conftest import pin_override
@@ -16,7 +16,9 @@ class Fixture(BaseFixture):
             new_context = browser.new_context
             key, value = ('timezone_id', 'UTC') if defect == 'timezone' else ('locale', 'en-US')
             monkeypatch.setattr(browser, 'new_context', lambda **options: new_context(**{**options, key: value}))
-        raw = packets(model, transport)
+        self.multi_page_index = 1 if transport == 'none' else 0
+        form, pages = entertainment_inputs() if transport == 'none' else (None, None)
+        raw = packets(model, transport, form=form, pages=pages)
         self.grid_raw = {(p['context']['url'], p['context']['request_json']['First']): p['body']
                          for p in raw if p['context']['url'] in GRIDS.values()}
         self.reference_raw = {p['context']['url']: p['body'] for p in raw if p['context']['method'] == 'GET'}
@@ -61,10 +63,11 @@ class Fixture(BaseFixture):
             footer = '<tfoot><tr><td>SYNTHETIC FOOTER BAIT</td></tr></tfoot>' if self.defect == 'footer' and index == 4 else ''
             paginator = ''
             if index != 3:
+                multi_page = index == self.multi_page_index
                 paginator = ('<div class="p-paginator"><button class="p-paginator-prev" disabled '
                     'onclick="moveL11A(' + str(index) + ',0)">Previous</button>'
-                    '<span class="p-paginator-current">1 of ' + ('2' if index == 0 else '1') + '</span>'
-                    '<button class="p-paginator-next" ' + ('' if index == 0 else 'disabled ')
+                    '<span class="p-paginator-current">1 of ' + ('2' if multi_page else '1') + '</span>'
+                    '<button class="p-paginator-next" ' + ('' if multi_page else 'disabled ')
                     + 'onclick="moveL11A(' + str(index) + ',10)">Next</button></div>')
             table = '<p-table><table><thead>' + headers + '</thead><tbody>' + body * (10 if index == 0 else 2)
             table += '</tbody>' + footer + '</table>' + paginator + '</p-table>'
@@ -121,7 +124,7 @@ class Fixture(BaseFixture):
             'const urls=' + json.dumps(grids) + ',owners=' + json.dumps(OWNERS) + ';return fetch(urls[index],'
             '{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(req)})'
             '.then(r=>r.json()).then(()=>{window.l11aReplies++;const grid=document.querySelector(owners[index]);'
-            'if(!grid)return;const two=index===0;grid.querySelector(".p-paginator-current").textContent='
+            'if(!grid)return;const two=index===' + str(self.multi_page_index) + ';grid.querySelector(".p-paginator-current").textContent='
             'two?(first===0?"1 of 2":"2 of 2"):"1 of 1";'
             'grid.querySelector(".p-paginator-prev").disabled=first===0;'
             'grid.querySelector(".p-paginator-next").disabled=!two||first!==0;'

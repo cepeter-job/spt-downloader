@@ -55,6 +55,8 @@ def catalog(kind):
 
 
 def transports(transport='singletons'):
+    if transport == 'none':
+        return []
     if transport == 'singletons':
         return [(url, [kind]) for kind, url in REFERENCES.items()]
     if transport == 'pair-overlap':
@@ -97,6 +99,70 @@ def replace_payload(raw, index, payload, *, status=200):
     context = raw[index]['context']
     raw[index] = packet({'IsSuccessful': status == 200, 'Payload': payload}, context['sequence'],
         context['url'], context.get('request_json'), method=context['method'], status=status)
+
+
+def entertainment_inputs():
+    form, populated = inputs()
+    form['Facilities'] = None
+    rows = populated[ENDPOINTS[1]][0]['data']
+    rows[1]['Description'] = 'SYNTHETIC LAST'
+    pages = {endpoint: [{'offset': 0, 'rows': 10, 'total': 0, 'data': []}] for endpoint in ENDPOINTS}
+    pages[ENDPOINTS[1]] = [
+        {'offset': 0, 'rows': 10, 'total': 11, 'data': [deepcopy(rows[0]) for _ in range(10)]},
+        {'offset': 10, 'rows': 10, 'total': 11, 'data': [rows[1]]},
+    ]
+    return form, pages
+
+
+def test_l11a_entertainment_only_uses_original_pages_without_catalogs():
+    form, pages = entertainment_inputs()
+    raw = packets(transport='none', form=form, pages=pages)
+    observed = bindings('none', pages=pages)
+    observed[1]['projection']['kind'] = 'corporate-l11a-entertainment-only-v1'
+
+    result = adapt_corporate_detail(iter(reversed(raw)), selected(), corpus.SCOPE, observed)
+
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    section = next(s for s in result['sections'] if s['name'] == 'L11-A')
+    assert [t['body_row_count'] for t in section['tables']] == [0, 11, 0, 0, 0]
+    assert [r[-1] for r in section['tables'][1]['rows']] == ['SYNTHETIC DESCRIPTION'] * 10 + ['SYNTHETIC LAST']
+    assert len(section['fields']) == 12
+
+
+@pytest.mark.parametrize('defect', ['legacy', 'promotion', 'uncollectible-debt', 'non-performing-loan',
+    'facilities-populated', 'facilities-empty', 'facilities-missing', 'no-entertainment', 'incomplete-page',
+    'unbound-reference', 'failed-reference', 'declared-references'])
+def test_l11a_catalog_free_proof_refuses_unproved_profiles(defect):
+    form, pages = entertainment_inputs()
+    other_form, other_pages = inputs()
+    dependent_grids = dict(zip(('promotion', 'uncollectible-debt', 'non-performing-loan'),
+                               (ENDPOINTS[0], ENDPOINTS[2], ENDPOINTS[3])))
+    if defect in dependent_grids:
+        endpoint = dependent_grids[defect]
+        pages[endpoint] = other_pages[endpoint]
+    elif defect == 'facilities-populated':
+        form['Facilities'] = other_form['Facilities']
+    elif defect == 'facilities-empty':
+        form['Facilities'] = []
+    elif defect == 'facilities-missing':
+        del form['Facilities']
+    elif defect == 'no-entertainment':
+        pages[ENDPOINTS[1]] = [{'offset': 0, 'rows': 10, 'total': 0, 'data': []}]
+    elif defect == 'incomplete-page':
+        pages[ENDPOINTS[1]].pop()
+    transport = 'singletons' if defect == 'declared-references' else 'none'
+    raw = packets(transport=transport, form=form, pages=pages)
+    observed = bindings(transport, pages=pages)
+    if defect != 'legacy':
+        observed[1]['projection']['kind'] = 'corporate-l11a-entertainment-only-v1'
+    if defect in ('unbound-reference', 'failed-reference'):
+        raw.append(packet({'IsSuccessful': defect != 'failed-reference', 'Payload': [catalog(TYPES[0])]},
+                          len(raw) + 1, REFERENCES[TYPES[0]], None, method='GET',
+                          status=500 if defect == 'failed-reference' else 200))
+
+    result = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, observed)
+
+    assert not result['eligible'] and result['sections'] == []
 
 
 @pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])

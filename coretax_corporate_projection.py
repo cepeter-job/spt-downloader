@@ -4629,6 +4629,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
 
 # Active L11-A consumers in the pinned corporate build; no taxpayer defaults.
 _L11A_ROOT = 'L11AFormData'
+_L11A_ENTERTAINMENT_ONLY = 'corporate-l11a-entertainment-only-v1'
 _L11A_COSTS = ('ResidencyCost', 'HealthServiceCost', 'EducationCost', 'WorshipCost',
                'TransportationCost', 'SportsCost')
 _L11A_RECAP = ('LocationAddress', 'NumberOfDecreeOfSpecificAreasDetermination',
@@ -4690,11 +4691,12 @@ _L11A_GROUPS = [
 def _apply_l11a(binding, section, observed_forms, *, root, payload, record, event,
                  reference_packets, auxiliary_packets):
     proof = binding['projection']
+    approved = _corporate_pins(_current_urls())
     if (not isinstance(proof, dict)
             or set(proof) - {'visibility_binding'} != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
-            or proof['kind'] != 'corporate-l11a-v1'
-            or proof['builds'] != _corporate_pins(_current_urls())
+            or proof['kind'] not in ('corporate-l11a-v1', _L11A_ENTERTAINMENT_ONLY)
+            or len(approved) != 3 or not all(approved.values()) or proof['builds'] != approved
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[_L11A_ROOT]]
             or binding.get('grids', []) or binding.get('dependencies', [])
             or event.get('component_lifetime') is None):
@@ -4770,8 +4772,10 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
             index_provenance.extend(_unused_grid_index(source, packet['event'], 'L11-A'))
     if expected != {key for key in auxiliary_packets if key[0] in CORPORATE_L11A_GRID_URLS}:
         raise _UnsupportedMetadata('incomplete_corporate_l11a_auxiliary_packets')
+    entertainment_only = proof['kind'] == _L11A_ENTERTAINMENT_ONLY
     references = proof['references']
-    if not isinstance(references, list) or not 4 <= len(references) <= 6:
+    reference_counts = (0,) if entertainment_only else (4, 5, 6)
+    if not isinstance(references, list) or len(references) not in reference_counts:
         raise _UnsupportedMetadata('missing_corporate_l11a_reference_bindings')
     catalogs, sources = {}, {}
     contributors = []
@@ -4805,12 +4809,12 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
                          for kind in CORPORATE_REFERENCE_REQUESTS[packet['event']['url']])}
     if urls != actual_urls:
         raise _UnsupportedMetadata('unbound_corporate_l11a_catalog')
-    if set(catalogs) != set(CORPORATE_L11A_REFERENCE_URLS):
+    if not entertainment_only and set(catalogs) != set(CORPORATE_L11A_REFERENCE_URLS):
         raise _UnsupportedMetadata('missing_corporate_l11a_catalogs')
     result = project_l11a(root.get(_L11A_ROOT), previous=previous_form, pages=pages,
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'],
-        labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()})
+        labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()}, entertainment_only=entertainment_only)
     for index, table in enumerate(result['tables']):
         table['source_structure'] = deepcopy(tables[index]['source_structure'])
     section['tables'], section['fields'] = result['tables'], result['fields']
@@ -4845,12 +4849,13 @@ def _l11a_integer(value, *, nullish=False):
 
 
 def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, locale,
-                  timezone_name, labels):
+                  timezone_name, labels, entertainment_only=False):
     """Pure current-only consumer; no native observation or transport admission."""
+    label_kinds = set() if entertainment_only else set(_L11A_LABELS.values())
     if (previous is not None or tax_type != 'ICT_RCIT' or locale != 'id-ID'
             or timezone_name != 'Asia/Jakarta' or headers != _L11A_HEADERS
             or footer_spans != [[], [], [], [], []] or not isinstance(labels, dict)
-            or set(labels) != set(_L11A_LABELS.values())
+            or set(labels) != label_kinds
             or any(not isinstance(value, dict) for value in labels.values())):
         raise _UnsupportedMetadata('unverified_corporate_l11a_current_structure')
     if (not isinstance(form, dict) or set(form) != {'Facilities', 'Recapitulation'}
@@ -4859,6 +4864,8 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
                                                    set(_L11A_RECAP) - {'TotalAmountofCosts'})
             or not isinstance(pages, dict) or set(pages) != set(_L11A_ENDPOINTS.values())):
         raise _UnsupportedMetadata('unsupported_corporate_l11a_source_shape')
+    if entertainment_only and form['Facilities'] is not None:
+        raise _UnsupportedMetadata('unsupported_corporate_l11a_entertainment_only')
     absent_total = 'TotalAmountofCosts' not in form['Recapitulation']
     facilities = [] if form['Facilities'] is None else form['Facilities']
     if not isinstance(facilities, list) or len(facilities) > 10000:
@@ -4935,6 +4942,8 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
                 cursor += len(page['data'])
             if cursor != total:
                 raise _UnsupportedMetadata('incomplete_corporate_l11a_pages')
+        if entertainment_only and any(values for _, values in source_pages) != (table_index == 1):
+            raise _UnsupportedMetadata('unsupported_corporate_l11a_entertainment_only')
         for page_index, values in source_pages:
             for row_index, row in enumerate(values):
                 expected = set(keys) | ({'RecordId'} if endpoint is not None else set())

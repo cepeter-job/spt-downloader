@@ -363,7 +363,7 @@ def test_observer_emits_empty_only_capability_on_the_literal_selected_route(monk
 
     monkeypatch.setattr(observer, '_tabs', lambda page: (Element(), Tabs()))
     monkeypatch.setattr(observer, '_native_panel', lambda *args: Element())
-    monkeypatch.setattr(observer, '_turn_grid', lambda *args: True)
+    monkeypatch.setattr(observer, '_turn_grid', lambda *args, **kwargs: True)
     capture = SimpleNamespace(request_observations=lambda: [
         {'url': GRID, 'method': 'POST', 'sequence': 2, 'request_json': request()}])
     forms = observer.observe_forms(SimpleNamespace(url=route, evaluate=evaluate), selected(), corpus.SCOPE,
