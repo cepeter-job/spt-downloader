@@ -1225,6 +1225,15 @@ provenance. Failed/unbound secondary sources cannot be hidden behind a matching
 catalog. L11-A refusals expose only fixed corporate_l11a_reason categories. The
 catalog type must be requested by that exact endpoint; a wrong marker remains
 unsupported source shape rather than establishing a new catalog identity.
+The opt-in CLI `--diag-l11a-catalog-timing` adds one temporary listener in a
+fresh Corporate JSON-only run and only with diagnostics active. It counts
+exact reviewed, no-body L11-A GETs from top-level frames in the CLI-owned
+browser context. The observer attaches before authentication and changes
+stage immediately before dispatching the first inspected View. Each stage
+reports only a fixed category and a count capped at 10,000. No dispatched
+View omits the after-View stage. Unreliable observations report unavailable.
+Remove the listener on every exit. Diagnostic counts never bind a source,
+trigger a request, or authorize a view or completion.
 Count queries include endpoint and every field except First. Scope L3/L11-A
 auxiliary exact-set checks to each form's endpoints without admitting unrelated
 responses. Keep all twelve IV.B fields canonical and unresolved; template,

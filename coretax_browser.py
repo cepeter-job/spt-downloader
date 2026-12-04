@@ -3370,7 +3370,8 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     return result
 
 
-def open_return_readonly(page, row, taxpayer_id, record_id=None, *, json_capture=None, verify_source=None):
+def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
+                         json_capture=None, verify_source=None, on_view=None):
     """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
@@ -3391,6 +3392,8 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *, json_capture
             begin_view()
         if verify_source is not None:
             verify_source()
+        if on_view is not None:
+            on_view()
         inspected_view.click()
         deadline = time.monotonic() + 20
         while not opened and page.url == previous_url:
@@ -3821,7 +3824,8 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
 
 
 @diagnostics.traced('details')
-def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None, check_cancel=None, *, detail_source='dom'):
+def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
+                    check_cancel=None, *, detail_source='dom', on_view=None):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -3943,7 +3947,8 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
-                                                                            verify_source=observer._check_state)
+                                                                            verify_source=observer._check_state,
+                                                                            on_view=on_view)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'

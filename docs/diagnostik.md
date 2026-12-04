@@ -34,6 +34,25 @@ Remove-Item Env:SPT_LOG_LEVEL
 
 `SPT_LOG_LEVEL=OFF` menonaktifkan diagnostik baru, **bukan** verifikasi, audit workbook, checkpoint atau pemeriksaan keamanan. Nilai tidak dikenal kembali ke INFO. Untuk lokasi diagnostik alternatif, set `SPT_LOG_ROOT` ke direktori absolut khusus; file masuk ke subfolder `logs` di dalamnya. Jangan memilih folder yang berisi hasil pajak/profil. Root relatif atau symlink/junction/reparse ditolak. Default CLI Linux memakai `~/.local/state/spt-downloader/logs`.
 
+## Hitung GET katalog L11-A di CLI
+
+Jalankan `coretax.py` dengan `--detail-source json-only --spt-badan-only
+--diag-l11a-catalog-timing` dan folder output baru. CLI memakai browser
+miliknya sendiri. Profil CLI yang sudah dipakai boleh digunakan kembali
+melalui `--profile`.
+
+Cari event `corporate.l11a_catalog_timing` di log CLI. `before_view` menghitung
+GET yang teramati sejak listener dipasang sebelum autentikasi. `after_view`
+menghitung sejak panggilan View pertama dimulai sampai listener dilepas.
+Keduanya hanya menghitung endpoint L11-A yang sudah ditinjau pada frame
+tingkat atas, dengan batas 10.000 per tahap. Tanpa View, tahap `after_view`
+tidak muncul. `unavailable` berarti hitungan tidak dapat dipakai.
+
+Hitungan nol berarti listener tidak melihat GET yang memenuhi syarat pada
+tahap itu. Cocokkan kedua event dengan status akhir dari sesi yang sama.
+Diagnostik ini menyimpan tahap dan jumlah saja, serta tetap pasif terhadap
+request dan kelayakan capture.
+
 ## Isi yang dicatat
 
 Schema 1 memuat waktu UTC, level, role, ID session, referensi job, urutan, durasi, fase, status tetap, counter terbatas, dan exit/OS error code jika sah. Versi Python serta status frozen membantu membedakan lingkungan. Lokasi error berupa token file/fungsi aplikasi dan nomor baris, maksimal delapan frame.

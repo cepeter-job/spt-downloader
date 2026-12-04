@@ -43,10 +43,14 @@ def test_no_corporate_candidate_refuses_to_select(tmp_path):
     assert not (tmp_path / 'selection.json').exists()
 
 
-@pytest.mark.parametrize('mode', ['dom', 'json-only'])
-def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize('mode,diag_timing', [('dom', False), ('json-only', False), ('json-only', True)])
+def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mode, diag_timing):
     from types import SimpleNamespace
     import coretax
+    from coretax_json import CORPORATE_L11A_REFERENCE_URLS
+    from spt_desktop import diagnostics
+    from support_browser_protocol import SignalSource
+    from test_diagnostics import records
 
     inv = {
         'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
@@ -70,6 +74,9 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
     def make_details(page, run, folder, **kwargs):
         captured_modes.append(kwargs['detail_source'])
         selected_kinds.extend(r['meta']['Jenis Pajak'] for r in run['records'])
+        if kwargs['on_view'] is not None:
+            kwargs['on_view']()
+            context.emit('request', request)
         run['records'][0]['capture_complete'] = True
         run['complete'] = True
 
@@ -78,7 +85,16 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
 
     page = SimpleNamespace(set_viewport_size=lambda _: None,
                            is_closed=lambda: False, close=lambda: None)
-    context = SimpleNamespace(new_page=lambda: page, close=lambda: None)
+    context = SignalSource()
+    context.new_page = lambda: page
+    context.close = lambda: None
+    frame = SimpleNamespace(parent_frame=None)
+    frame.page = SimpleNamespace(main_frame=frame)
+    request = SimpleNamespace(url=CORPORATE_L11A_REFERENCE_URLS['DEDUCTION_METHOD'],
+                              method='GET', resource_type='xhr', post_data=None, frame=frame)
+
+    def authenticate(*args):
+        context.emit('request', request)
 
     class Driver:
         def __enter__(self):
@@ -90,7 +106,7 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
 
     monkeypatch.setattr(coretax, 'sync_playwright', lambda: Driver())
     monkeypatch.setattr(coretax, 'system_ca_manager', lambda mgr: mgr)
-    monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
+    monkeypatch.setattr(coretax, 'authenticate', authenticate)
     monkeypatch.setattr(coretax, 'collect_inventory', make_inventory)
     monkeypatch.setattr(coretax, 'collect_details', make_details)
     monkeypatch.setattr(coretax, 'require_mpn', fail_mpn)
@@ -100,10 +116,17 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
         return folder / 'resume.xlsx'
 
     monkeypatch.setattr(coretax, 'save_output', saved)
-    code = coretax._main(['--npwp', inv['npwp'], '--year', '2025',
-                          '--output', str(output), '--spt-badan-only',
-                          '--detail-source', mode, '--non-interactive'])
+    options = ['--diag-l11a-catalog-timing'] if diag_timing else []
+    with diagnostics.session(tmp_path, 'cli') as log:
+        code = coretax._main(['--npwp', inv['npwp'], '--year', '2025',
+                              '--output', str(output), '--spt-badan-only',
+                              '--detail-source', mode, '--non-interactive', *options])
+        assert log.flush()
     assert code == 0
+    assert not context.listeners.get('request')
+    counts = [(r['l11a_catalog_stage'], r['count']) for r in records(tmp_path)
+              if r['event'] == 'corporate.l11a_catalog_timing']
+    assert counts == ([('before_view', 1), ('after_view', 1)] if diag_timing else [])
     assert selected_kinds == ['PPh Badan']
     assert (output / 'selection.json').exists()
     # The saved DOM/Corporate subset must survive resume, without MPN.
@@ -139,3 +162,15 @@ def test_corporate_only_resume_without_selection_fails_closed(tmp_path):
     with pytest.raises(SystemExit, match='2'):
         coretax._main(['--resume', str(tmp_path), '--spt-badan-only',
                        '--non-interactive'])
+
+
+@pytest.mark.parametrize('extra', [
+    ['--detail-source', 'dom'],
+    ['--detail-source', 'json-only', '--resume', 'synthetic-resume'],
+    ['--detail-source', 'json-only', '--reuse-browser', 'http://127.0.0.1:9001'],
+])
+def test_l11a_catalog_timing_requires_a_fresh_owned_json_only_run(extra, capsys):
+    import coretax
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--spt-badan-only', '--diag-l11a-catalog-timing', *extra])
+    assert 'requires a fresh --detail-source json-only --spt-badan-only' in capsys.readouterr().err

@@ -287,10 +287,17 @@ def test_cli_l11a_catalog_timing_counts_only_exact_requests_at_view(tmp_path, mo
         emit(frame=SimpleNamespace(parent_frame=frame))
         return click(view, script)
 
+    def refuse_source():
+        raise RuntimeError('Synthetic View source refusal')
+
     monkeypatch.setattr(View, 'evaluate', send_on_view)
     with diagnostics.session(tmp_path, 'cli') as log:
         with coretax._l11a_catalog_timing(page.context) as mark_view:
             emit()
+            with pytest.raises(RuntimeError, match='Synthetic View source refusal'):
+                driver.open_return_readonly(page, Table(page), TAXPAYER,
+                                            verify_source=refuse_source, on_view=mark_view)
+            assert not page.popup.closed
             driver.open_return_readonly(page, Table(page), TAXPAYER, on_view=mark_view)
         assert not page.context.listeners.get('request')
         assert log.flush()
@@ -299,6 +306,22 @@ def test_cli_l11a_catalog_timing_counts_only_exact_requests_at_view(tmp_path, mo
         ('before_view', 1), ('after_view', 1)]
     assert all(set(row).isdisjoint({'url', 'payload', 'request_json', 'path'}) for row in events)
     assert 'syntheticPrivateMarker' not in json.dumps(events)
+
+
+def test_cli_l11a_catalog_timing_retires_on_stop_without_a_view(tmp_path):
+    import coretax
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    context = SignalSource()
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(driver.CaptureCancelled):
+            with coretax._l11a_catalog_timing(context):
+                raise driver.CaptureCancelled('Synthetic stop')
+        assert not context.listeners.get('request')
+        assert log.flush()
+    events = [row for row in records(tmp_path) if row['event'] == 'corporate.l11a_catalog_timing']
+    assert [(row['l11a_catalog_stage'], row['count']) for row in events] == [('before_view', 0)]
 
 
 @pytest.mark.parametrize('target', [

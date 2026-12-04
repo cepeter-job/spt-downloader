@@ -186,6 +186,10 @@ Lanjutkan hasil tersebut memakai `--resume $output --spt-badan-only`; mode
 `json-only` diambil dari `selection.json`. Selalu gunakan folder output baru
 untuk membandingkan JSON-only, JSON-first, dan DOM.
 
+Tambahkan `--diag-l11a-catalog-timing` pada run JSON-only Badan baru untuk
+menghitung GET katalog L11-A sebelum dan sesudah View pertama. Lihat
+[cara membaca hitungannya](docs/diagnostik.md#hitung-get-katalog-l11-a-di-cli).
+
 CLI tetap harus membaca **metadata seluruh daftar SPT Dilaporkan** untuk
 menentukan jenis dokumen yang benar. Hanya record PPh Badan yang dibuka,
 tanpa mengambil detail SPT Masa atau MPN. Pilihan record yang tepat
