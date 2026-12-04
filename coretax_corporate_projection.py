@@ -1258,11 +1258,20 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
             raise _UnsupportedMetadata('unsupported_corporate_l11b_month_body')
         rows = [] if source is None else source
         amount_keys = [*[f'{prefix}Month{month}' for month in range(1, 13)], 'Average']
+        expected_keys = {*text_keys, *amount_keys}
+        # The visible debt row can retain a null identity selector outside the reviewed columns.
+        null_selector_keys = expected_keys | {'IsTinOrNik'} if part_ii and index == 0 else None
         totals, body = [0] * 13, []
         table_name = 'L11-B/' + ('debt' if index == 0 else 'equity')
         for row_index, row in enumerate(rows):
-            if not isinstance(row, dict) or set(row) != {*text_keys, *amount_keys}:
+            if not isinstance(row, dict):
                 raise _UnsupportedMetadata('unsupported_corporate_l11b_month_row')
+            row_keys = set(row)
+            if row_keys != expected_keys:
+                if row_keys != null_selector_keys or row['IsTinOrNik'] is not None:
+                    raise _UnsupportedMetadata('unsupported_corporate_l11b_month_row')
+                evidence.append({**_evidence(row['IsTinOrNik'], [L11B_ROOT, key, row_index, 'IsTinOrNik']),
+                                 'rule': 'retained-null-identity-selector'})
             if any(type(row[name]) is not str for name in text_keys):
                 raise _UnsupportedMetadata('unsupported_corporate_l11b_text')
             rendered = [row[name] for name in text_keys]
