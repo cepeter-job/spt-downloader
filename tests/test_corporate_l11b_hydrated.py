@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import pytest
 
-from coretax_json import _CorporateNumber as Number, _UnsupportedMetadata
+from coretax_json import _CorporateNumber as Number, _UnsupportedMetadata, has_audit_dump_tables
 import support_json_corpus as corpus
 from test_corporate_l11b_projection import (module, form, primary, observed, adapt as legacy_adapt,
                                            route, selected)
@@ -211,6 +211,32 @@ def test_hydrated_adapter_retains_original_overwritten_controls_and_custody():
                and e['rule'] == 'unused-saved-control' for e in projected['values'])
 
 
+def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector():
+    value = populated()
+    value['DebtBalanceAverage'][0]['IsTinOrNik'] = None
+    forms, source = bindings(), packet(value)
+    before = deepcopy((forms, source))
+
+    result = adapt(forms=forms, packet=source)
+
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert (forms, source) == before
+    section = next(s for s in result['sections'] if s['name'] == 'L11-B')
+    assert ['/L11BFormData/DebtBalanceAverage/0/IsTinOrNik', 'null', None] in section['tables'][0]['rows']
+    assert not has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+    debt = next(t for t in section['tables'] if t['name'] == 'L11-B/debt')
+    assert debt['headers'] == DEBT_HEADERS
+    assert debt['rows'][:2] == [['0007', 'SYNTHETIC CREDITOR', 'Independent',
+        *map(str, range(1, 13)), '1.000']] * 2
+    assert section['projection_reason'] == 'unprojected_l11b_header_question'
+    projected = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-B')
+    entry, = [e for e in projected['values'] if e['path'][-1] == 'IsTinOrNik']
+    assert entry['path'] == ['L11BFormData', 'DebtBalanceAverage', 0, 'IsTinOrNik']
+    assert entry['type'] == 'null' and entry['value'] is None
+    assert entry['response_sequence'] == 1 and entry['container'] == ['Payload', 'CurrentFormData']
+    assert 'destination' not in entry
+
+
 @pytest.mark.parametrize('defect', ['lifetime', 'wrong-pin', 'missing-pin', 'header', 'footer', 'component',
                                    'part-ii', 'previous', 'induk-order'])
 def test_hydrated_binding_rejects_missing_or_contradictory_proof(defect):
@@ -231,11 +257,15 @@ def test_hydrated_binding_rejects_missing_or_contradictory_proof(defect):
     assert not result['eligible']
 
 
-def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path):
+@pytest.mark.parametrize('selector_present', [False, True])
+def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path, selector_present):
     from openpyxl import load_workbook
     import coretax_exporter as exporter
     from support_templates import source_run
-    result = adapt(forms=bindings(), packet=packet())
+    value = populated()
+    if selector_present:
+        value['DebtBalanceAverage'][0]['IsTinOrNik'] = None
+    result = adapt(forms=bindings(), packet=packet(value))
     assert result['eligible'], result['reason']
     section = next(s for s in result['sections'] if s['name'] == 'L11-B')
     run = source_run('PPh Badan', [section])
@@ -413,6 +443,34 @@ def test_exact_quarter_boundary_hides_part_ii():
 def test_monthly_container_and_closed_row_contract(key, value):
     with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_month_'):
         project(populated(**{key: value}))
+
+
+@pytest.mark.parametrize('group,selector,part_ii', [
+    ('DebtBalanceAverage', False, True),
+    ('DebtBalanceAverage', True, True),
+    ('DebtBalanceAverage', Number('0'), True),
+    ('DebtBalanceAverage', 'null', True),
+    ('EquityBalanceAverage', None, True),
+    ('DebtBalanceAverage', None, False),
+])
+def test_identity_selector_outside_visible_null_debt_profile_refuses(group, selector, part_ii):
+    value = populated(BorrowingCostExpense=Number('400000' if part_ii else '1'))
+    value[group][0]['IsTinOrNik'] = selector
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_month_row'):
+        project(value, part_ii=part_ii)
+
+
+@pytest.mark.parametrize('defect', ['missing-field', 'unreviewed-field'])
+def test_null_debt_identity_selector_preserves_the_closed_row_contract(defect):
+    value = populated()
+    row = value['DebtBalanceAverage'][0]
+    row['IsTinOrNik'] = None
+    if defect == 'missing-field':
+        del row['IdentityNumber']
+    else:
+        row['Unreviewed'] = None
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_month_row'):
+        project(value)
 
 
 def test_numeric_token_is_not_literal_identity_text():
