@@ -1224,7 +1224,7 @@ def corporate_reference_bindings(capture, kinds, *, check_cancel=None):
 def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Five structural owners and four owned paginators; no DOM business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS)
+    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS, _L11A_ENTERTAINMENT_ONLY)
     from coretax_json import (CORPORATE_L11A_GRID_URLS, CORPORATE_L11A_REFERENCE_URLS,
                               CORPORATE_REFERENCE_REQUESTS)
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
@@ -1235,7 +1235,7 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
             reason_out['reason'] = reason
         return None
 
-    if digest != pins.get(cit_url):
+    if not digest or digest != pins.get(cit_url):
         return refuse('cit_digest')
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_start')
@@ -1251,9 +1251,9 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
     _check_cancel(check_cancel)
     vendor_digest = page.evaluate(_REFERENCE_ORDER_BUILD_HASH, vendor_url)
     _check_cancel(check_cancel)
-    if main_digest != pins.get(main_url):
+    if not main_digest or main_digest != pins.get(main_url):
         return refuse('main_digest')
-    if vendor_digest != pins.get(vendor_url):
+    if not vendor_digest or vendor_digest != pins.get(vendor_url):
         return refuse('vendor_digest')
     tables = []
     for phase in range(2):
@@ -1325,14 +1325,16 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
         if sequences:
             kinds_seen.update(kinds)
             references.append({'endpoint': url, 'method': 'GET', 'sequences': sequences})
-    if kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
+    if kinds_seen and kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
         return refuse('reference_request_missing')
+    # The projector decides from the original pages whether the catalog-free offer is eligible.
+    kind = 'corporate-l11a-v1' if references else _L11A_ENTERTAINMENT_ONLY
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_end')
     return {'responses': responses,
-        'projection': {'kind': 'corporate-l11a-v1', 'builds': {cit_url: digest,
+        'projection': {'kind': kind, 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
             **environment, 'tables': tables, 'references': references}}
 

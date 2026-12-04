@@ -87,6 +87,31 @@ def test_owned_l11a_view_keeps_original_pages_catalogs_checkpoint_and_compact_sa
     finally: fixture.close()
 
 
+def test_owned_entertainment_only_l11a_replays_without_catalog_requests(browser, tmp_path, monkeypatch):
+    fixture = Fixture(browser, monkeypatch, transport='none')
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            manifest = capture.drain()
+            assert manifest['complete']
+            bodies = list(capture.iter_bodies())
+            assert len(bodies) == 6
+            result = adapt_corporate_detail(iter(bodies), fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            fixture.record['detail_url'] = DETAIL
+            replay = adapt_corporate_detail(checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
+                                           fixture.record, corpus.SCOPE, forms)
+            assert replay['sections'] == result['sections'] and replay['provenance'] == result['provenance']
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+        section = next(s for s in result['sections'] if s['name'] == 'L11-A')
+        assert [t['body_row_count'] for t in section['tables']] == [0, 11, 0, 0, 0]
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
 @pytest.mark.parametrize('defect', ['external-context', 'timezone', 'locale', 'vendor-pin',
     'owner', 'header', 'footer', 'wrong-group', 'missing-outer-group', 'misplaced-grid',
     'wrong-ui-owner', 'table-outside-p-table', 'duplicate-owner', 'hidden-owner',

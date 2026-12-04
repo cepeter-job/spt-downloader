@@ -1243,6 +1243,16 @@ provenance. Failed/unbound secondary sources cannot be hidden behind a matching
 catalog. L11-A refusals expose only fixed corporate_l11a_reason categories. The
 catalog type must be requested by that exact endpoint; a wrong marker remains
 unsupported source shape rather than establishing a new catalog identity.
+
+The separate `corporate-l11a-entertainment-only-v1` proof is offered only when
+the owned observer sees no L11-A catalog request. Admission requires zero bound
+or captured L11-A catalog packets, explicit original `Facilities: null`, a
+nonempty verified Entertainment grid and verified zero totals and empty Data
+for the other three active grids. Keep the original provider, route, form
+lifetime, query, count and recap checks. Preserve Entertainment duplicates and
+order, retain whole-record fallback for incomplete or unsupported evidence,
+and leave IV.B unmapped under the existing template contract.
+
 The opt-in CLI `--diag-l11a-catalog-timing` adds one temporary listener in a
 fresh Corporate JSON-only run and only with diagnostics active. It counts
 exact reviewed, no-body L11-A GETs from top-level frames in the CLI-owned

@@ -217,6 +217,13 @@ yang berubah lintas endpoint tetap fatal sebelum fallback,
 termasuk metadata, urutan
 duplicate, jenis JSON dan token angka. Identitas/snapshot/count grid diketahui
 juga fatal tanpa binding; count dibedakan per endpoint dan query selain First.
+Profil `corporate-l11a-entertainment-only-v1` dapat dipakai saat observer tidak
+melihat permintaan katalog L11-A dan tidak ada paket katalog L11-A dalam capture.
+Profil ini mensyaratkan `Facilities` eksplisit `null`, Entertainment berisi data,
+serta tiga grid server lain terbukti lengkap dengan total nol dan `Data` kosong.
+Aturan provider, kepemilikan form, cakupan halaman, provenance dan rekonsiliasi
+rekap yang sama tetap berlaku. Bukti katalog yang hanya sebagian tetap tidak
+memenuhi syarat.
 L3 dan L11-A memeriksa paket auxiliary masing-masing. Tidak mengubah template,
 dua belas field IV.B unresolved, batas capture/PDF atau syarat penerimaan live.
 
