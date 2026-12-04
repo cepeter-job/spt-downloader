@@ -10,7 +10,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           CORPORATE_L4_GRID_URL, CORPORATE_L4_FOOTER_URL,
                           CORPORATE_L11A_REFERENCE_URLS, CORPORATE_L11A_GRID_URLS,
                           CORPORATE_REFERENCE_REQUESTS, CORPORATE_L10_REFERENCE_URLS,
-                          CORPORATE_L4_REFERENCE_URLS, CORPORATE_L2_REFERENCE_URLS,
+                          CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_L2_REFERENCE_URLS,
                           CORPORATE_L9_REFERENCE_URLS, CORPORATE_INDUK_REFERENCE_URLS,
                           CORPORATE_L10A_GRID_URL,
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
@@ -1683,6 +1683,7 @@ def project_l4(form, *, footer, pages, tax_type, locale, labels=None):
 
 
 L4_CATALOG_KINDS = ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')
+L4_REACQUIRED_KIND = 'corporate-l4-reacquired-v1'
 L4_POPULATED_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 _L4_A_COLUMNS = ('TIN', 'Name', 'TaxObjectCode', 'TaxBase', 'TaxRate', 'IncomeTax')
 _L4_A_METADATA = frozenset(('TaxObject', 'TaxBaseUsd', 'IncomeTaxUsd', 'Index',
@@ -2134,7 +2135,8 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
 def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
               auxiliary_packets, reference_packets=None):
     proof = binding['projection']
-    strong = isinstance(proof, dict) and proof.get('kind') == 'corporate-l4-populated-v2'
+    reacquired = isinstance(proof, dict) and proof.get('kind') == L4_REACQUIRED_KIND
+    strong = reacquired or (isinstance(proof, dict) and proof.get('kind') == 'corporate-l4-populated-v2')
     builds = proof.get('builds') if isinstance(proof, dict) else None
     # Call-time allowlist for both profiles: the gate may have re-measured the
     # bundle mid-run, so import-time URLs would refuse a fresh proof.
@@ -2145,7 +2147,7 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
     keys = {'kind', 'builds', 'route', 'tables'} | ({'locale', 'timezone', 'references',
         'visibility_binding'} if strong else set())
     if (not isinstance(proof, dict) or set(proof) != keys
-            or proof['kind'] not in ('corporate-l4-v1', 'corporate-l4-populated-v2')
+            or proof['kind'] not in ('corporate-l4-v1', 'corporate-l4-populated-v2', L4_REACQUIRED_KIND)
             or not isinstance(builds, dict) or set(builds) != urls or set(approved) != urls
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
                    for mapping in (approved, builds) for value in mapping.values())
@@ -2168,6 +2170,9 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
         raise _UnsupportedMetadata('unverified_corporate_l4_submitted_lifecycle')
     catalogs, sources, labels = {}, {}, None
     if strong:
+        acquired = (event.get('corporate_reference_providers') or {}).get('l4_acquisition', {})
+        if bool(acquired) != reacquired:
+            raise _UnsupportedMetadata('unverified_corporate_l4_acquisition')
         route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
             str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
@@ -2181,6 +2186,11 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
             raise _UnsupportedMetadata('unverified_corporate_l4_populated_lifecycle')
         catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets or {},
             kinds=L4_CATALOG_KINDS, event=event, builds=builds)
+        for kind, catalog in catalogs.items():
+            sequence = acquired.get(CORPORATE_L4_REFERENCE_URLS[kind])
+            if sequence is not None and (catalog['sequences'] != [sequence]
+                                         or catalog['source']['bytes'] > L4_CATALOG_MAX_BYTES):
+                raise JsonSafetyError('Corporate L4 acquired response contradicts original custody')
         sources = {kind: catalog['source'] for kind, catalog in catalogs.items()}
         labels = {kind: catalog['lookups'] for kind, catalog in catalogs.items()}
     grids = binding.get('grids')

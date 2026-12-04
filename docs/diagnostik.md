@@ -62,6 +62,11 @@ tidak masuk hitungan. Cocokkan event dengan status akhir dari sesi yang sama.
 Diagnostik ini menyimpan tahap dan jumlah saja, serta tetap pasif terhadap
 request dan kelayakan capture.
 
+Event `corporate.l4_catalog_acquisition` menandai jumlah GET yang dijadwalkan
+oleh jalur pengambilan ulang L4. Jika event itu muncul, hitungan setelah View
+dapat mencakup GET downloader dan GET Coretax. Bukti keberhasilan tiap respons
+tetap berasal dari manifest privat dan verifikasi adapter.
+
 ## Isi yang dicatat
 
 Schema 1 memuat waktu UTC, level, role, ID session, referensi job, urutan, durasi, fase, status tetap, counter terbatas, dan exit/OS error code jika sah. Versi Python serta status frozen membantu membedakan lingkungan. Lokasi error berupa token file/fungsi aplikasi dan nomor baris, maksimal delapan frame.

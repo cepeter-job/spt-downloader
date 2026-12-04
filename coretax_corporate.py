@@ -1389,10 +1389,10 @@ def _l4_tables(form):
     return result
 
 
-def _l4_populated_projection(page, capture, digest, tables, check_cancel):
-    """Optional stronger consumer; shared passive registry alone owns admission."""
-    from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L4_CATALOG_KINDS
+def _l4_populated_projection(page, form, capture, digest, tables, record, scope, check_cancel):
+    """Offer a catalog-backed proof only for the verified L4 form."""
+    from coretax_browser import _check_cancel, _check_corporate_request_identities
+    from coretax_corporate_projection import L4_CATALOG_KINDS, L4_REACQUIRED_KIND
     from coretax_json import CORPORATE_L4_REFERENCE_URLS
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1402,21 +1402,47 @@ def _l4_populated_projection(page, capture, digest, tables, check_cancel):
     if not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
         return None
     observations = capture.request_observations()
-    if not all(any(item['url'] == url and item['method'] == 'GET'
-                   and 'request_json' in item and item['request_json'] is None for item in observations)
-               for url in CORPORATE_L4_REFERENCE_URLS.values()):
-        return None  # No optional provider RPC for a cache-only/legacy visit.
-    shared = corporate_reference_bindings(capture, L4_CATALOG_KINDS, check_cancel=check_cancel)
-    _check_cancel(check_cancel)
-    if shared is None or shared['builds'] != pins:
-        return None
+    seen = {item['url'] for item in observations if item['method'] == 'GET'
+            and 'request_json' in item and item['request_json'] is None}
+    missing = set(CORPORATE_L4_REFERENCE_URLS.values()) - seen
+    acquire = getattr(capture, 'acquire_l4_catalogs', None)
+    if missing:
+        if (not callable(acquire) or record.get('meta', {}).get('Model SPT') != 'Normal'
+                or record.get('source_status') != 'SPT Dilaporkan'):
+            return None
+        # Inspect only the flat row structure of the two already bound owners.
+        # The original source packets still prove row values and counts later.
+        populated = form.evaluate('''(form, tables) => form.isConnected && tables.some(({component, headers}) => {
+          const matches = form.querySelectorAll(component + ' table');
+          if (matches.length !== 1) return false;
+          return [...matches[0].tBodies].some(body => [...body.rows].some(row =>
+            !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
+            row.cells.length === headers.length &&
+            [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1)));
+        })''', tables)
+        _check_cancel(check_cancel)
+        if populated is not True:
+            return None
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
         return None
+    acquired = {}
+    if missing:
+        if capture.observe_corporate_reference_providers(check_cancel=check_cancel) != pins:
+            return None
+        _check_corporate_request_identities(capture.request_observations(), record, scope)
+        acquired = acquire(form, check_cancel=check_cancel)
+        if acquired is None:
+            return None
+    shared = corporate_reference_bindings(capture, L4_CATALOG_KINDS, check_cancel=check_cancel)
+    _check_cancel(check_cancel)
+    if shared is None or shared['builds'] != pins:
+        return None
     # The enabled Induk-owned form is the authoritative selector owner; an
     # absent outer flag is proven by that binding, never by an outer copy.
-    return {'kind': 'corporate-l4-populated-v2', 'builds': dict(shared['builds']), 'route': page.url,
+    return {'kind': L4_REACQUIRED_KIND if acquired else 'corporate-l4-populated-v2',
+            'builds': dict(shared['builds']), 'route': page.url,
             **environment, 'tables': tables, 'references': shared['references'],
             'visibility_binding': 'current-induk-enabled-v1'}
 
@@ -2211,13 +2237,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 _check_cancel(check_cancel)
                 if final_tables != binding['projection']['tables']:
                     return unavailable()
-                # No new transport/capability when shared catalogs are absent:
-                # legacy empty-only remains available, populated keeps fallback.
                 if 'Induk' in names:
                     enabled = _enabled_form_binding(form, tab, name)
                     _check_cancel(check_cancel)
                     if enabled:
-                        populated = _l4_populated_projection(page, capture, digest, final_tables, check_cancel)
+                        populated = _l4_populated_projection(
+                            page, form, capture, digest, final_tables, record, scope, check_cancel)
                         _check_cancel(check_cancel)
                         if populated is not None:
                             enabled_end = _enabled_form_binding(form, tab, name)

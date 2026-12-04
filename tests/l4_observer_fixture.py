@@ -49,6 +49,10 @@ class Fixture(BaseFixture):
         if req.url in self.reference_raw:
             self.requests.append((req.url, req.method))
             assert req.method == 'GET' and req.post_data is None
+            if self.defect == 'missing-reference' and req.url == list(REFS.values())[-1]:
+                return route.fulfill(status=503, content_type='application/json', body='{}')
+            if self.defect == 'redirect-reference' and req.url == list(REFS.values())[-1]:
+                return route.fulfill(status=302, headers={'Location': req.url + '?unreviewed=1'})
             return route.fulfill(content_type='application/json', body=self.reference_raw[req.url])
         return super().route(route)
 
@@ -64,6 +68,8 @@ class Fixture(BaseFixture):
             spans = list(item['footer_spans'][0])
             if self.defect == 'footer' and index == 1: spans[-1] = 2
             body = '<tr>' + '<td>SYNTHETIC BODY BAIT<input value="SYNTHETIC INPUT BAIT"></td>' * len(headers) + '</tr>'
+            if self.defect == 'empty-visible-blocks':
+                body = '<tr class="p-datatable-emptymessage"><td colspan="7">SYNTHETIC EMPTY</td></tr>'
             paginator = '' if index else ('<div class="p-paginator">'
                 '<button class="p-paginator-prev" disabled onclick="moveL4(0)">Previous</button>'
                 '<span class="p-paginator-current">1 of 2</span>'
@@ -93,13 +99,22 @@ class Fixture(BaseFixture):
         base = base.replace('!e.target.closest("a[role=tab]"))window.forbiddenClicks++;',
             '!e.target.closest("a[role=tab]")&&!e.target.closest(".p-paginator button"))window.forbiddenClicks++;')
         refs = list(REFS.values())
-        if self.defect == 'missing-reference': refs.pop()
+        if self.defect == 'cached': refs.clear()
+        elif self.defect in ('partly-cached', 'missing-reference', 'redirect-reference',
+                             'timeout-reference', 'empty-visible-blocks', 'oversized-catalog'):
+            refs.pop()
+        fetch_guard = ''
+        if self.defect == 'timeout-reference':
+            fetch_guard = ('window.l4CatalogAborted=false;const l4Fetch=window.fetch;window.fetch=(u,o)=>'
+                'u===' + json.dumps(list(REFS.values())[-1]) + '&&o?.signal?new Promise((resolve,reject)=>{'
+                'o.signal.addEventListener("abort",()=>{window.l4CatalogAborted=true;reject(Error("synthetic"));},'
+                '{once:true});}):l4Fetch(u,o);')
         changes = ''
         if self.defect == 'changed-header-after-page':
             changes = 'g.querySelector("thead th").textContent="SYNTHETIC CHANGED HEADER";'
         elif self.defect == 'changed-b-header-after-page':
             changes = 'document.querySelector("rsh-citr-l4-grid2 thead th").textContent="SYNTHETIC CHANGED B";'
-        return base.replace('</body>', '<script>window.l4Started=false;window.l4Replies=0;'
+        return base.replace('</body>', '<script>' + fetch_guard + 'window.l4Started=false;window.l4Replies=0;'
             'const baseShowL4=window.show;window.show=function(i){baseShowL4(i);if(i===1&&!window.l4Started){'
             'window.l4Started=true;moveL4(0);fetch(' + json.dumps(FOOTER) + ',{method:"POST",'
             'headers:{"Content-Type":"application/json"},body:JSON.stringify(' + json.dumps({

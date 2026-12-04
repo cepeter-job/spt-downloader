@@ -1275,7 +1275,25 @@ The opt-in `--diag-l4-catalog-timing` uses the same listener, owned-browser
 scope, View boundary and failure behavior. It counts the two reviewed L4
 singleton GETs independently by kind and stage. Both flags may share the
 single listener. Only the fixed stage, L4 kind and bounded count may be
-reported. Populated L4 retains the same original catalog admission contract.
+reported. When `corporate.l4_catalog_acquisition` appears, the timing counts
+can include downloader-issued GETs alongside portal-issued GETs.
+
+The separate `corporate-l4-reacquired-v1` capability permits one same-origin
+no-body GET per missing canonical id-ID singleton (`TAX_OBJECT_CODE` and
+`INCOME_EXCLUDED_FROM_TAX_FOR_CIT`) in one bounded eight-second transaction.
+Require the same owned, Service-Worker-blocked browser context and submitted
+Normal L4 form after Induk, the inspected populated row structure, loaded
+CIT/MAIN/VENDOR pins, id-ID/Asia/Jakarta, and continuous capture Document and
+route. The acquisition reads neither storage nor business DOM values. Never
+duplicate an observed request, follow redirects or retry a failed acquisition.
+Limit each original body to eight MiB. The manifest-owned provider fact names
+the exact acquired endpoint and sequence for live and held replay. Require
+the single original successful packet for each acquired endpoint and preserve
+all existing label, clock, count, identity, full snapshot and final-drain gates.
+Keep empty and passive-only proof contracts and whole-record fallback on
+unavailable acquisition. L10-A and other consumers retain their own admission
+contract. Controlled comparison is sample evidence, independent of live
+application acceptance of the implemented capability.
 Count queries include endpoint and every field except First. Scope L3/L11-A
 auxiliary exact-set checks to each form's endpoints without admitting unrelated
 responses. Keep all twelve IV.B fields canonical and unresolved; template,
