@@ -292,7 +292,7 @@ def test_cli_l11a_catalog_timing_counts_only_exact_requests_at_view(tmp_path, mo
 
     monkeypatch.setattr(View, 'evaluate', send_on_view)
     with diagnostics.session(tmp_path, 'cli') as log:
-        with coretax._l11a_catalog_timing(page.context) as mark_view:
+        with coretax._catalog_timing(page.context, l11a=True) as mark_view:
             emit()
             with pytest.raises(RuntimeError, match='Synthetic View source refusal'):
                 driver.open_return_readonly(page, Table(page), TAXPAYER,
@@ -308,7 +308,8 @@ def test_cli_l11a_catalog_timing_counts_only_exact_requests_at_view(tmp_path, mo
     assert 'syntheticPrivateMarker' not in json.dumps(events)
 
 
-def test_cli_l11a_catalog_timing_retires_on_stop_without_a_view(tmp_path):
+@pytest.mark.parametrize('form', ['l11a', 'l4'])
+def test_cli_catalog_timing_retires_on_stop_without_a_view(tmp_path, form):
     import coretax
     from spt_desktop import diagnostics
     from test_diagnostics import records
@@ -316,12 +317,49 @@ def test_cli_l11a_catalog_timing_retires_on_stop_without_a_view(tmp_path):
     context = SignalSource()
     with diagnostics.session(tmp_path, 'cli') as log:
         with pytest.raises(driver.CaptureCancelled):
-            with coretax._l11a_catalog_timing(context):
+            with coretax._catalog_timing(context, **{form: True}):
                 raise driver.CaptureCancelled('Synthetic stop')
         assert not context.listeners.get('request')
         assert log.flush()
-    events = [row for row in records(tmp_path) if row['event'] == 'corporate.l11a_catalog_timing']
-    assert [(row['l11a_catalog_stage'], row['count']) for row in events] == [('before_view', 0)]
+    events = [row for row in records(tmp_path) if row['event'] == f'corporate.{form}_catalog_timing']
+    assert [(row[f'{form}_catalog_stage'], row['count']) for row in events] == [
+        ('before_view', 0)] * (2 if form == 'l4' else 1)
+
+
+def test_cli_l4_catalog_timing_ignores_unreviewed_routes_and_refuses_unknown_frame(tmp_path):
+    import coretax
+    from coretax_json import CORPORATE_L4_REFERENCE_URLS
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    context = SignalSource()
+    exact = CORPORATE_L4_REFERENCE_URLS['TAX_OBJECT_CODE']
+
+    class UnavailableFrame:
+        method = 'GET'
+        resource_type = 'fetch'
+        post_data = None
+
+        def __init__(self, url):
+            self.url = url
+
+        @property
+        def frame(self):
+            raise RuntimeError('Synthetic private context')
+
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with coretax._catalog_timing(context, l4=True) as mark_view:
+            context.emit('request', UnavailableFrame(exact + ',INCOME_EXCLUDED_FROM_TAX_FOR_CIT'))
+            mark_view()
+        with coretax._catalog_timing(context, l4=True):
+            context.emit('request', UnavailableFrame(exact))
+        assert not context.listeners.get('request')
+        assert log.flush()
+    events = [r for r in records(tmp_path) if r['event'] == 'corporate.l4_catalog_timing']
+    assert [(r['l4_catalog_stage'], r.get('count')) for r in events] == [
+        ('before_view', 0), ('before_view', 0), ('after_view', 0), ('after_view', 0), ('unavailable', None)]
+    assert 'l4_catalog_kind' not in events[-1]
+    assert all(set(r).isdisjoint({'url', 'payload', 'request_json', 'path'}) for r in events)
 
 
 @pytest.mark.parametrize('target', [

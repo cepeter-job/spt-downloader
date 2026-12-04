@@ -567,6 +567,8 @@ def parser():
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
+    cli.add_argument('--diag-l4-catalog-timing', action='store_true',
+                     help='Log passive L4 catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')
@@ -633,33 +635,39 @@ def _close_cli_page(page):
 
 
 @contextmanager
-def _l11a_catalog_timing(context):
+def _catalog_timing(context, *, l4=False, l11a=False):
     """Count original catalog GETs in the CLI-owned context without capturing them."""
-    from coretax_json import CORPORATE_L11A_REFERENCE_URLS, CORPORATE_REFERENCE_REQUESTS
+    from coretax_json import (CORPORATE_L4_REFERENCE_URLS, CORPORATE_L11A_REFERENCE_URLS,
+                              CORPORATE_REFERENCE_REQUESTS)
 
-    endpoints = {url for url, kinds in CORPORATE_REFERENCE_REQUESTS.items()
-                 if all(kind in CORPORATE_L11A_REFERENCE_URLS for kind in kinds)}
-    counts = {'before_view': 0}
+    endpoints = {}
+    if l4:
+        endpoints.update((url, kind) for kind, url in CORPORATE_L4_REFERENCE_URLS.items())
+    if l11a:
+        endpoints.update((url, 'l11a') for url, kinds in CORPORATE_REFERENCE_REQUESTS.items()
+                         if all(kind in CORPORATE_L11A_REFERENCE_URLS for kind in kinds))
+    empty_counts = dict.fromkeys(endpoints.values(), 0)
+    counts = {'before_view': empty_counts.copy()}
     stage = 'before_view'
     available = True
 
     def mark_view():
         nonlocal stage
         stage = 'after_view'
-        counts.setdefault(stage, 0)
+        counts.setdefault(stage, empty_counts.copy())
 
     def observe(request):
         nonlocal available
         if not available:
             return
         try:
-            if (request.method != 'GET' or request.url not in endpoints
-                    or request.resource_type not in ('xhr', 'fetch')
+            kind = endpoints.get(request.url) if request.method == 'GET' else None
+            if (kind is None or request.resource_type not in ('xhr', 'fetch')
                     or request.post_data is not None):
                 return
             frame = request.frame
             if frame.parent_frame is None and frame is frame.page.main_frame:
-                counts[stage] = min(counts[stage] + 1, 10_000)
+                counts[stage][kind] = min(counts[stage][kind] + 1, 10_000)
         except Exception:
             # Driver metadata can be unavailable. Do not report an uncertain
             # count as zero or leak an exception from optional diagnostics.
@@ -679,10 +687,19 @@ def _l11a_catalog_timing(context):
         except Exception:
             report_counts = False
         if report_counts:
-            for observed_stage, count in counts.items():
-                diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage=observed_stage, count=count)
+            for observed_stage, catalog_counts in counts.items():
+                for kind, count in catalog_counts.items():
+                    if kind == 'l11a':
+                        diagnostics.record('corporate.l11a_catalog_timing',
+                                           l11a_catalog_stage=observed_stage, count=count)
+                    else:
+                        diagnostics.record('corporate.l4_catalog_timing', l4_catalog_stage=observed_stage,
+                                           l4_catalog_kind=kind, count=count)
         else:
-            diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage='unavailable')
+            if l4:
+                diagnostics.record('corporate.l4_catalog_timing', l4_catalog_stage='unavailable')
+            if l11a:
+                diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage='unavailable')
 
 
 def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
@@ -724,10 +741,12 @@ def _main(argv=None):
         cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
         cli.error('--detail-source json-only requires --spt-badan-only for live capture')
-    if args.diag_l11a_catalog_timing and (
+    catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
+    if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
             or args.reuse_browser or args.resume or args.reset_build_pins):
-        cli.error('--diag-l11a-catalog-timing requires a fresh --detail-source json-only --spt-badan-only run with an owned browser')
+        flag = next(form for form, enabled in catalog_timing.items() if enabled)
+        cli.error(f'--diag-{flag}-catalog-timing requires a fresh --detail-source json-only --spt-badan-only run with an owned browser')
     if args.reset_build_pins:
         # An explicit operator reset, never an implicit one: the overlay is the
         # only record of an auto-admitted build, so dropping it must be visible.
@@ -809,8 +828,8 @@ def _main(argv=None):
                 register(owned_context.close)
                 owned_context._spt_financial_route_policy = 'service_workers_blocked'
                 context = owned_context
-            on_view = (diagnostic_observers.enter_context(_l11a_catalog_timing(context))
-                       if args.diag_l11a_catalog_timing and diagnostics.active() else None)
+            on_view = (diagnostic_observers.enter_context(_catalog_timing(context, **catalog_timing))
+                       if any(catalog_timing.values()) and diagnostics.active() else None)
             work_page = context.new_page()
             register(_close_cli_page, work_page)
             work_page.set_viewport_size({'width': 1600, 'height': 1000})

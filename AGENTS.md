@@ -1271,6 +1271,11 @@ reports only a fixed category and a count capped at 10,000. No dispatched
 View omits the after-View stage. Unreliable observations report unavailable.
 Remove the listener on every exit. Diagnostic counts never bind a source,
 trigger a request, or authorize a view or completion.
+The opt-in `--diag-l4-catalog-timing` uses the same listener, owned-browser
+scope, View boundary and failure behavior. It counts the two reviewed L4
+singleton GETs independently by kind and stage. Both flags may share the
+single listener. Only the fixed stage, L4 kind and bounded count may be
+reported. Populated L4 retains the same original catalog admission contract.
 Count queries include endpoint and every field except First. Scope L3/L11-A
 auxiliary exact-set checks to each form's endpoints without admitting unrelated
 responses. Keep all twelve IV.B fields canonical and unresolved; template,
