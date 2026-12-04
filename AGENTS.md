@@ -258,6 +258,13 @@ recorded, with its approval basis, its named maintainer approval and its
 explicit exclusions, in the [L11-B fractional-mean approval](docs/superpowers/specs/2026-11-18-corporate-l11b-fractional-mean-approval.md);
 it grants no header/question slot and no live-acceptance claim.
 
+For hydrated L11-B with verified visible Part II, a debt row may carry
+`IsTinOrNik` as an explicit JSON null alongside its full reviewed row shape.
+Retain the null with its original typed path as non-rendered metadata.
+The legacy shape with no selector remains supported. Non-null selectors,
+selectors on equity or hidden debt rows, missing required fields and other
+extra keys remain unsupported.
+
 Still unprojected pending proof: the header/question controls, and the derived
 DER ratio whenever it is not exactly binary. Keep `projection_complete=False`
 with `unprojected_l11b_header_question` (hydrated) or
