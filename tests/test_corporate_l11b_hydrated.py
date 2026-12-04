@@ -211,9 +211,12 @@ def test_hydrated_adapter_retains_original_overwritten_controls_and_custody():
                and e['rule'] == 'unused-saved-control' for e in projected['values'])
 
 
-def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector():
+@pytest.mark.parametrize('selector_rows', [(0,), (1,), (0, 1)],
+                         ids=['first-row', 'second-row', 'multiple-rows'])
+def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector(selector_rows):
     value = populated()
-    value['DebtBalanceAverage'][0]['IsTinOrNik'] = None
+    for row_index in selector_rows:
+        value['DebtBalanceAverage'][row_index]['IsTinOrNik'] = None
     forms, source = bindings(), packet(value)
     before = deepcopy((forms, source))
 
@@ -222,7 +225,9 @@ def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector():
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert (forms, source) == before
     section = next(s for s in result['sections'] if s['name'] == 'L11-B')
-    assert ['/L11BFormData/DebtBalanceAverage/0/IsTinOrNik', 'null', None] in section['tables'][0]['rows']
+    selector_paths = [f'/L11BFormData/DebtBalanceAverage/{i}/IsTinOrNik' for i in selector_rows]
+    assert [row for row in section['tables'][0]['rows'] if row[0].endswith('/IsTinOrNik')] == [
+        [path, 'null', None] for path in selector_paths]
     assert not has_audit_dump_tables(result['sections'], provenance=result['provenance'])
     debt = next(t for t in section['tables'] if t['name'] == 'L11-B/debt')
     assert debt['headers'] == DEBT_HEADERS
@@ -230,11 +235,14 @@ def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector():
         *map(str, range(1, 13)), '1.000']] * 2
     assert section['projection_reason'] == 'unprojected_l11b_header_question'
     projected = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-B')
-    entry, = [e for e in projected['values'] if e['path'][-1] == 'IsTinOrNik']
-    assert entry['path'] == ['L11BFormData', 'DebtBalanceAverage', 0, 'IsTinOrNik']
-    assert entry['type'] == 'null' and entry['value'] is None
-    assert entry['response_sequence'] == 1 and entry['container'] == ['Payload', 'CurrentFormData']
-    assert 'destination' not in entry
+    entries = [e for e in projected['values'] if e['path'][-1] == 'IsTinOrNik']
+    assert [entry['path'] for entry in entries] == [
+        ['L11BFormData', 'DebtBalanceAverage', i, 'IsTinOrNik'] for i in selector_rows]
+    for entry in entries:
+        assert entry['type'] == 'null' and entry['value'] is None
+        assert entry['rule'] == 'retained-null-identity-selector'
+        assert entry['response_sequence'] == 1 and entry['container'] == ['Payload', 'CurrentFormData']
+        assert 'destination' not in entry
 
 
 @pytest.mark.parametrize('defect', ['lifetime', 'wrong-pin', 'missing-pin', 'header', 'footer', 'component',
@@ -257,14 +265,15 @@ def test_hydrated_binding_rejects_missing_or_contradictory_proof(defect):
     assert not result['eligible']
 
 
-@pytest.mark.parametrize('selector_present', [False, True])
-def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path, selector_present):
+@pytest.mark.parametrize('selector_rows', [(), (0,), (1,), (0, 1)],
+                         ids=['absent', 'first-row', 'second-row', 'multiple-rows'])
+def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path, selector_rows):
     from openpyxl import load_workbook
     import coretax_exporter as exporter
     from support_templates import source_run
     value = populated()
-    if selector_present:
-        value['DebtBalanceAverage'][0]['IsTinOrNik'] = None
+    for row_index in selector_rows:
+        value['DebtBalanceAverage'][row_index]['IsTinOrNik'] = None
     result = adapt(forms=bindings(), packet=packet(value))
     assert result['eligible'], result['reason']
     section = next(s for s in result['sections'] if s['name'] == 'L11-B')
