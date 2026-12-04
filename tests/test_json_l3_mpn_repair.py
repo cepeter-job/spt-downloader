@@ -131,8 +131,8 @@ def test_unproved_standalone_l3_keeps_whole_record_fallback(browser, tmp_path, m
 def test_standalone_l3_change_between_passes_cannot_grant_native(browser, tmp_path, monkeypatch):
     original = corporate._turn_grid
     owned = StandaloneFixture(browser, monkeypatch)
-    def turn(page, *args):
-        result = original(page, *args)
+    def turn(page, *args, **kwargs):
+        result = original(page, *args, **kwargs)
         page.locator('p-inputnumber[formcontrolname=RefundDeductionCreditOverseas]').evaluate(
             "e=>e.setAttribute('formcontrolname','Changed')")
         return result
