@@ -294,10 +294,10 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     return panel
 
 
-def _turn_grid(page, table, max_pages, check_cancel):
+def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False):
     from coretax_browser import (
         _check_cancel, wait_idle, NATIVE_PAGINATOR_INSPECT_JS,
-        NATIVE_PAGINATOR_CLICK_JS,
+        NATIVE_PAGINATOR_CLICK_JS, NATIVE_PAGINATOR_EDGE_JS,
     )
     from spt_desktop import diagnostics
     if type(max_pages) is not int or max_pages <= 0:
@@ -332,6 +332,11 @@ def _turn_grid(page, table, max_pages, check_cancel):
         return timed(direction + '_probe',
                      lambda: owner.evaluate(NATIVE_PAGINATOR_INSPECT_JS, selector))
 
+    def edge_marker(enabled, disabled):
+        _check_cancel(check_cancel)
+        return timed('advance_probe', lambda: owner.evaluate(
+            NATIVE_PAGINATOR_EDGE_JS, {'enabled': enabled, 'disabled': disabled}))
+
     def advance(state, selector, direction):
         _check_cancel(check_cancel)
         clicked = timed(direction + '_click',
@@ -354,9 +359,7 @@ def _turn_grid(page, table, max_pages, check_cancel):
         timed(direction + '_overlay_wait', lambda: wait_idle(page))
         return True
 
-    try:
-        if marker.count() != 1:
-            return False
+    def reset_to_first():
         resets = set()
         for _ in range(max_pages):
             _check_cancel(check_cancel)
@@ -372,24 +375,30 @@ def _turn_grid(page, table, max_pages, check_cancel):
         # The reset must demonstrably reach the first page; no bounded
         # fallback can treat a remaining Previous control as complete.
         _check_cancel(check_cancel)
-        previous = inspect(previous_selector, 'reset')
-        if previous.get('status') != 'absent':
+        return inspect(previous_selector, 'reset').get('status') == 'absent'
+
+    try:
+        if marker.count() != 1:
+            return False
+        start_marker = edge_marker('prev', 'next') if reverse_from_last else None
+        if start_marker is None and not reset_to_first():
             return False
 
+        selector = next_selector if start_marker is None else previous_selector
         seen = set()
         for ordinal in range(max_pages):
             _check_cancel(check_cancel)
-            next_page = inspect(next_selector, 'advance')
-            if (next_page.get('status') not in ('ready', 'absent')
-                    or type(next_page.get('marker')) is not str):
+            control = inspect(selector, 'advance')
+            if (control.get('status') not in ('ready', 'absent')
+                    or type(control.get('marker')) is not str):
                 return False
-            state = next_page['marker']
-            if state in seen:
+            state = control['marker']
+            if state in seen or (ordinal == 0 and start_marker is not None and state != start_marker):
                 return False
             seen.add(state)
-            if next_page['status'] == 'absent':
-                return True
-            if ordinal + 1 >= max_pages or not advance(state, next_selector, 'advance'):
+            if control['status'] == 'absent':
+                return start_marker is None or edge_marker('next', 'prev') == state
+            if ordinal + 1 >= max_pages or not advance(state, selector, 'advance'):
                 return False
         return False
     finally:
@@ -1132,7 +1141,8 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
             _check_cancel(check_cancel)
             observed_tables.append({'component': selector, 'source_structure': structure,
                            'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-            if phase == 0 and index == 1 and not _turn_grid(page, grid.locator('p-table'), max_pages, check_cancel):
+            if phase == 0 and index == 1 and not _turn_grid(
+                    page, grid.locator('p-table'), max_pages, check_cancel, reverse_from_last=True):
                 return refuse('paginator')
         if phase == 0:
             tables = observed_tables

@@ -111,6 +111,34 @@ def test_native_grid_disabled_next_is_a_legitimate_end(page):
     assert page.evaluate('moves') == 0
 
 
+@pytest.mark.parametrize('unproved_next', ['hidden', 'duplicate'])
+def test_native_reverse_requires_positive_last_page_proof(page, unproved_next):
+    fixture(page, 1)
+    page.evaluate("""defect => {
+        const previous = document.querySelector('.p-paginator-prev');
+        const next = document.querySelector('.p-paginator-next');
+        if (defect === 'hidden') {
+            next.hidden = true;
+            previous.addEventListener('click', () => {next.hidden = false;}, {once: true});
+        } else {
+            const duplicate = next.cloneNode();
+            next.after(duplicate);
+            previous.addEventListener('click', () => duplicate.remove(), {once: true});
+        }
+    }""", unproved_next)
+    assert native._turn_grid(page, page.locator('p-table'), 2, None, reverse_from_last=True) is True
+    assert page.evaluate('[moves, at]') == [2, 1]
+
+
+def test_native_reverse_requires_positive_first_page_proof(page):
+    fixture(page, 1)
+    page.locator('.p-paginator-prev').evaluate("""previous => {
+        previous.addEventListener('click', () => previous.remove(), {once: true});
+    }""")
+    assert native._turn_grid(page, page.locator('p-table'), 2, None, reverse_from_last=True) is False
+    assert page.evaluate('[moves, at]') == [1, 0]
+
+
 def test_native_grid_stalled_reset_does_not_click_repeatedly(page, monkeypatch):
     fixture(page, 1)
     page.locator('#header').evaluate('(e) => e.remove()')
@@ -121,15 +149,18 @@ def test_native_grid_stalled_reset_does_not_click_repeatedly(page, monkeypatch):
     assert page.evaluate('moves') == 1
 
 
-def test_native_grid_budget_does_not_open_an_extra_page(page):
-    fixture(page)
+@pytest.mark.parametrize('reverse_from_last', [False, True])
+def test_native_grid_budget_does_not_open_an_extra_page(page, reverse_from_last):
+    fixture(page, int(reverse_from_last))
     page.locator('#header').evaluate('(e) => e.remove()')
-    assert native._turn_grid(page, page.locator('p-table'), 1, None) is False
+    assert native._turn_grid(
+        page, page.locator('p-table'), 1, None, reverse_from_last=reverse_from_last) is False
     assert page.evaluate('moves') == 0
 
 
-def test_native_grid_stop_prevents_next_request(page):
-    fixture(page)
+@pytest.mark.parametrize('reverse_from_last', [False, True])
+def test_native_grid_stop_prevents_next_request(page, reverse_from_last):
+    fixture(page, int(reverse_from_last))
     page.locator('#header').evaluate('(e) => e.remove()')
 
     def stop():
@@ -137,7 +168,8 @@ def test_native_grid_stop_prevents_next_request(page):
             raise driver.CaptureCancelled('SYNTHETIC STOP AFTER NATIVE PAGE CLICK')
 
     with pytest.raises(driver.CaptureCancelled):
-        native._turn_grid(page, page.locator('p-table'), 3, stop)
+        native._turn_grid(page, page.locator('p-table'), 3, stop,
+                          reverse_from_last=reverse_from_last)
     assert page.evaluate('moves') == 1
 
 
