@@ -1298,13 +1298,14 @@ application acceptance of the implemented capability.
 The separate `corporate-l10a-reacquired-v1` capability permits one same-origin
 no-body GET per missing `TRANSACTION_TYPE` or `PRICING_METHOD` id-ID singleton
 in one browser-side eight-second transaction. The capture must already retain
-a successful original passive `COUNTRY_CODE` response. Require a verified loaded CIT/MAIN/VENDOR
+a successful original `COUNTRY_CODE` response from the portal or an earlier
+independently admitted form. L10-A cannot dispatch `COUNTRY_CODE`. Require a verified loaded CIT/MAIN/VENDOR
 provider set, submitted Normal route, preceding Induk, the enabled populated
 L10-A owner and its original flat grid structure, id-ID/Asia/Jakarta and the
 capture-owned Service-Worker-blocked Document. Never follow redirects, repeat
 observed requests, retry a refusal or read browser storage or business DOM
 values. Cap each original body at eight MiB. Seal the exact acquired endpoint
-and successful sequence in `l10a_acquisition` under the manifest-owned provider
+and successful sequence with the earlier country sequence in `l10a_acquisition` under the manifest-owned provider
 fact. Final drain drops an unsupported tentative receipt. Other forms must
 skip retrying an endpoint L10-A attempted. Live projection and held replay
 require each claimed endpoint's unique original packet. Keep the passive and

@@ -2465,8 +2465,8 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
-    acquired = (event.get('corporate_reference_providers') or {}).get('l10a_acquisition', {})
-    if bool(acquired) != (proof['kind'] == L10A_REACQUIRED_KIND) or acquired and literal != 'Normal':
+    receipt = (event.get('corporate_reference_providers') or {}).get('l10a_acquisition')
+    if bool(receipt) != (proof['kind'] == L10A_REACQUIRED_KIND) or receipt and literal != 'Normal':
         raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
              if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
@@ -2502,7 +2502,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         pages.append((_l10a_page_source(grid_packets, query), query))
     if (len(grids[0]['pages']) == 1 and
             _corporate_integer(pages[0][0]['payload']['TotalRecords']) == 0):
-        if acquired:
+        if receipt:
             raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
         # A valid stronger offer cannot disable the independently valid legacy
         # empty path. No catalog label or populated-only flag is consumed here.
@@ -2541,8 +2541,12 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_header_sources')
     catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets,
         kinds=tuple(L10A_LABELS.values()), event=event, builds=proof['builds'])
-    if acquired and catalogs['COUNTRY_CODE']['sequences'][0] >= min(acquired.values()):
-        raise JsonSafetyError('Corporate L10-A acquired response predates passive country evidence')
+    acquired = receipt['responses'] if receipt else {}
+    if receipt:
+        country = receipt['country_sequence']
+        if (country not in catalogs['COUNTRY_CODE']['sequences']
+                or reference_packets[country]['event']['status'] != 200):
+            raise JsonSafetyError('Corporate L10-A country response contradicts acquisition custody')
     for kind, catalog in catalogs.items():
         sequence = acquired.get(CORPORATE_L10_REFERENCE_URLS[kind])
         if sequence is not None and (catalog['sequences'] != [sequence]

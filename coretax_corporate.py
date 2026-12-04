@@ -1510,15 +1510,18 @@ def _observe_l10a_populated(page, form, tab, capture, before, record, scope, che
             return None
         handles = []
         try:
+            grid = form.locator('rshshr-citr-l10a-form-grid1')
             handles.append(form.element_handle(timeout=1000))
             handles.append(tab.element_handle(timeout=1000))
+            handles.append(grid.element_handle(timeout=1000))
+            handles.append(grid.locator('table').element_handle(timeout=1000))
             _check_cancel(check_cancel)
             if (not all(handles)
                     or capture.observe_corporate_reference_providers(check_cancel=check_cancel) != _current_pins()[1]):
                 return None
             _check_corporate_request_identities(capture.request_observations(), record, scope)
             acquired = capture.acquire_l10a_catalogs(form, original_form=handles[0], tab=handles[1],
-                columns=len(before['headers']), check_cancel=check_cancel)
+                grid=handles[2], table=handles[3], columns=len(before['headers']), check_cancel=check_cancel)
         finally:
             for handle in handles:
                 if handle is not None:

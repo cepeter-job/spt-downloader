@@ -448,8 +448,12 @@ def test_owned_l10a_catalog_acquisition_and_replay(browser, tmp_path, monkeypatc
             if defect == 'oversize-pricing':
                 assert all(item['url'] != URLS['PRICING_METHOD'] for item in saved['responses'])
             providers = saved['corporate_reference_providers']
-            receipt = providers.get('l10a_acquisition', {})
+            claim = providers.get('l10a_acquisition', {})
+            receipt = claim.get('responses', {})
             assert set(receipt) == {URLS[kind] for kind in acquired}
+            if receipt:
+                country, = [x for x in saved['responses'] if x['url'] == URLS['COUNTRY_CODE']]
+                assert country['sequence'] == claim['country_sequence'] < min(receipt.values())
             for url, sequence in receipt.items():
                 descriptor, = [item for item in saved['responses'] if item['url'] == url]
                 assert descriptor['sequence'] == sequence and descriptor['status'] == 200
@@ -467,9 +471,11 @@ def test_owned_l10a_catalog_acquisition_and_replay(browser, tmp_path, monkeypatc
                 downgraded = adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, passive)
                 assert not downgraded['eligible']
                 rebound = deepcopy(held)
-                other_seq = next(x['context']['sequence'] for x in rebound if x['context']['url'] == GRID)
+                other_seq = max(x['context']['sequence'] for x in rebound if x['context']['url'] == GRID)
+                assert other_seq > claim['country_sequence']
                 for packet in rebound:
-                    packet['context']['corporate_reference_providers']['l10a_acquisition'][URLS[acquired[-1]]] = other_seq
+                    packet['context']['corporate_reference_providers']['l10a_acquisition']['responses'][
+                        URLS[acquired[-1]]] = other_seq
                 with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
                     adapter.adapt_corporate_detail(rebound, fixture.record, corpus.SCOPE, forms)
             assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
@@ -480,12 +486,20 @@ def test_owned_l10a_catalog_acquisition_and_replay(browser, tmp_path, monkeypatc
         if acquired:
             path = tmp_path / saved['manifest']
             changed = json.loads(path.read_bytes())
-            changed['corporate_reference_providers']['l10a_acquisition'][URLS[acquired[-1]]] = other_seq
+            changed['corporate_reference_providers']['l10a_acquisition']['responses'][URLS[acquired[-1]]] = other_seq
             altered = json.dumps(changed).encode('utf8')
             path.write_bytes(altered)
             rebound_capture = {**changed, 'manifest': saved['manifest'], 'manifest_sha256': sha256(altered).hexdigest()}
             with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
                 checkpoint_bodies(tmp_path, rebound_capture, fixture.record, corpus.SCOPE)
+            duplicate = {**saved, 'responses': deepcopy(saved['responses'])}
+            next(item for item in duplicate['responses'] if item['url'] == GRID)['sequence'] = claim['country_sequence']
+            altered = json.dumps({k: v for k, v in duplicate.items()
+                                 if k not in ('manifest', 'manifest_sha256')}).encode('utf8')
+            path.write_bytes(altered)
+            duplicate['manifest_sha256'] = sha256(altered).hexdigest()
+            with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
+                checkpoint_bodies(tmp_path, duplicate, fixture.record, corpus.SCOPE)
     finally:
         fixture.close()
 

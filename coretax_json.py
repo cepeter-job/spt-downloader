@@ -280,15 +280,28 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
     for name, urls in acquisitions.items():
         if name not in value:
             continue
-        acquired = value[name]
+        receipt = value[name]
+        country = None
+        if name == 'l10a_acquisition':
+            if (not isinstance(receipt, dict) or set(receipt) != {'country_sequence', 'responses'}
+                    or type(receipt['country_sequence']) is not int or receipt['country_sequence'] <= 0):
+                raise JsonSafetyError('Captured L10-A country sequence is invalid')
+            country = receipt['country_sequence']
+            acquired = receipt['responses']
+        else:
+            acquired = receipt
         if (not isinstance(acquired, dict) or not acquired
                 or not acquired.keys() <= set(urls)
                 or any(type(sequence) is not int or sequence <= 0 for sequence in acquired.values())
                 or len(set(acquired.values())) != len(acquired)
-                or claimed_sequences.intersection(acquired.values())):
+                or claimed_sequences.intersection(acquired.values())
+                or country is not None and (country in claimed_sequences or country >= min(acquired.values()))):
             raise JsonSafetyError('Captured corporate acquisition sequences are invalid')
         claimed_sequences.update(acquired.values())
-        result[name] = dict(acquired)
+        if country is None:
+            result[name] = dict(acquired)
+        else:
+            result[name] = {'country_sequence': country, 'responses': dict(acquired)}
     return result
 
 

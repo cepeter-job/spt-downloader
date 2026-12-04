@@ -593,15 +593,18 @@ def _ordinary_directory(path):
 
 def _valid_l10a_receipt(receipt, descriptors, successful, route):
     def verified(item):
-        return (type(item.get('sequence')) is int and item['sequence'] in successful
+        return (type(item.get('sequence')) is int and (item.get('url'), item['sequence']) in successful
                 and item.get('method') == 'GET' and 'request_json' in item and item['request_json'] is None
                 and type(item.get('status')) is int and item['status'] == 200
                 and item.get('frame_url') == route)
 
-    if not any(item.get('url') == CORPORATE_COUNTRY_REFERENCE_URL and verified(item)
-               and item['sequence'] < min(receipt.values()) for item in descriptors):
+    country = receipt['country_sequence']
+    acquired = receipt['responses']
+    matches = [item for item in descriptors if item.get('sequence') == country]
+    if (len(matches) != 1 or matches[0].get('url') != CORPORATE_COUNTRY_REFERENCE_URL
+            or not verified(matches[0]) or country >= min(acquired.values())):
         return False
-    for url, sequence in receipt.items():
+    for url, sequence in acquired.items():
         matching = [item for item in descriptors if item.get('url') == url or item.get('sequence') == sequence]
         if (len(matching) != 1 or matching[0].get('url') != url or matching[0].get('sequence') != sequence
                 or not verified(matching[0]) or matching[0]['bytes'] > L10A_CATALOG_MAX_BYTES):
@@ -1311,12 +1314,13 @@ class DetailJsonCapture:
             maximum=L4_CATALOG_MAX_BYTES, timeout_ms=L4_CATALOG_TIMEOUT_MS,
             receipt='l4_acquisition', event='corporate.l4_catalog_acquisition', check_cancel=check_cancel)
 
-    def acquire_l10a_catalogs(self, form, *, original_form, tab, columns, check_cancel=None):
+    def acquire_l10a_catalogs(self, form, *, original_form, tab, grid, table, columns, check_cancel=None):
         return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l10a-form',
             urls=CORPORATE_L10A_ACQUISITION_URLS, passive_url=CORPORATE_COUNTRY_REFERENCE_URL,
             maximum=L10A_CATALOG_MAX_BYTES, timeout_ms=L10A_CATALOG_TIMEOUT_MS, receipt='l10a_acquisition',
             event='corporate.l10a_catalog_acquisition', check_cancel=check_cancel,
-            owned={'original': original_form, 'tab': tab, 'columns': columns})
+            owned={'original': original_form, 'tab': tab, 'originalGrid': grid,
+                   'originalTable': table, 'columns': columns})
 
     def l10a_catalog_attempts(self):
         return frozenset(self._l10a_dispatch_boundaries)
@@ -1340,6 +1344,7 @@ class DetailJsonCapture:
             return None
         if not missing:
             return {}
+        country_sequence = None
         if passive_url is not None:
             # A response event only proves the headers. Retain the finished passive
             # packet using the normal reader before it can authorize a GET.
@@ -1353,7 +1358,8 @@ class DetailJsonCapture:
                 self._process(entry, time.monotonic() + self._limits['drain_seconds'], check_cancel)
             finally:
                 self._requests.pop(request, None)
-            if entry['sequence'] not in self._l10a_successful_envelopes or self._reasons:
+            country_sequence = entry['sequence']
+            if (passive_url, country_sequence) not in self._l10a_successful_envelopes or self._reasons:
                 return None
             # Reading the passive body can pump a naturally issued catalog GET.
             observations = self.request_observations()
@@ -1377,23 +1383,26 @@ class DetailJsonCapture:
                   form.ownerDocument !== document || !form.getClientRects().length ||
                   getComputedStyle(form).visibility !== 'visible' ||
                   location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
-                return false;
+                return 'not-dispatched';
               if (owned !== null) {
-                const {original, tab, columns} = owned;
+                const {original, tab, originalGrid, originalTable, columns} = owned;
                 const view = form.closest('.p-tabview'), panel = form.closest('.p-tabview-panel');
                 const li = tab.closest('li'), id = tab.getAttribute('aria-controls');
+                const href = tab.getAttribute('href');
                 const grid = form.querySelectorAll('rshshr-citr-l10a-form-grid1');
                 const tables = form.querySelectorAll('table');
                 if (form !== original || !tab.isConnected || !view || !panel || !id || panel.id !== id ||
                     tab.closest('.p-tabview') !== view || !li || li.classList.contains('p-disabled') ||
                     tab.getAttribute('aria-disabled') === 'true' || tab.textContent.trim() !== 'L10-A' ||
                     [...view.querySelectorAll('[id]')].filter(node => node.id === id).length !== 1 ||
-                    grid.length !== 1 || tables.length !== 1 ||
+                    ![null, '', '#', '#' + id].includes(href) ||
+                    grid.length !== 1 || grid[0] !== originalGrid ||
+                    tables.length !== 1 || tables[0] !== originalTable ||
                     !grid[0].querySelector('ui-grid p-table')?.contains(tables[0]) ||
                     ![...tables[0].tBodies].some(body => [...body.rows].some(row =>
                       !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
                       row.cells.length === columns && [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1))))
-                  return false;
+                  return 'not-dispatched';
               }
               const controller = new AbortController();
               const timer = setTimeout(() => controller.abort(), timeout);
@@ -1422,6 +1431,9 @@ class DetailJsonCapture:
             completed = False
         self._cancel(check_cancel)
         self._verify_binding()
+        if completed == 'not-dispatched' and owned is not None:
+            for url in missing:
+                self._l10a_dispatch_boundaries.pop(url, None)
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
             return None
         observations = self.request_observations()
@@ -1433,7 +1445,9 @@ class DetailJsonCapture:
                     or matching[0].get('request_json') is not None):
                 return None
             acquired[url] = matching[0]['sequence']
-        self._reference_providers = {**self._reference_providers, receipt: dict(acquired)}
+        fact = (dict(acquired) if country_sequence is None else
+                {'country_sequence': country_sequence, 'responses': dict(acquired)})
+        self._reference_providers = {**self._reference_providers, receipt: fact}
         return acquired
 
     def _final_lifetimes(self, lifetime, l8_lifetime, l7_lifetime, l10b_lifetime,
@@ -1670,7 +1684,7 @@ class DetailJsonCapture:
             return
         if (entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and isinstance(payload, dict)
                 and payload.get('IsSuccessful') is True):
-            self._l10a_successful_envelopes.add(entry['sequence'])
+            self._l10a_successful_envelopes.add((entry['url'], entry['sequence']))
         del payload
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1784,7 +1798,8 @@ class DetailJsonCapture:
             receipt = providers.get('l10a_acquisition')
             if receipt and (not _valid_l10a_receipt(receipt, self._responses,
                     self._l10a_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1 for url in receipt)):
+                    or any(sum(item['url'] == url for item in self._observations) != 1
+                           for url in receipt['responses'])):
                 providers.pop('l10a_acquisition')
             result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
@@ -2126,7 +2141,7 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                 packets.append({'body': body, 'payload': payload, 'context': context})
             receipt = (providers or {}).get('l10a_acquisition')
             if receipt:
-                successful = {item['context']['sequence'] for item in packets
+                successful = {(item['context']['url'], item['context']['sequence']) for item in packets
                     if item['context'].get('url') in _L10A_CATALOG_EVIDENCE_URLS
                     and type(item['context'].get('sequence')) is int
                     and isinstance(item['payload'], dict) and item['payload'].get('IsSuccessful') is True}
