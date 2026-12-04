@@ -180,6 +180,17 @@ scope, pagination, Stop and all detail/export/publication gates.
 
 Native observers read navigation and inspected structure, never business input values, checked state or table body/footer values. Follow the current owned tab binding through one bounded panel wait; keep paginator ownership, page limits and Stop checks. A safely unsupported native attempt falls back as a whole record. Privacy, authorization, known identity contradictions and changed snapshots remain fatal; Stop remains cancellation.
 
+Native Corporate L3-B may traverse backward once when the original owned
+paginator has a visible marker and unique visible Previous and Next controls,
+with Previous enabled and Next explicitly disabled. Require the complementary
+first-page proof on the same owner at the end. Without initial last-page proof,
+use the original reset and forward traversal. A failed reverse traversal keeps
+the native refusal and applicable whole-record fallback. Retain original
+request sequences and response bytes, order projection by verified offsets,
+and preserve complete coverage, contradictory snapshots, the response and
+page limits, and Stop. GitHub-hosted synthetic evidence and live acceptance
+remain independent.
+
 Native listing period binding accepts the exact literal source code or its already reviewed exact caption, after source custody, month bounds and scope-year checks. Preserve inventory/checkpoint metadata without normalization. Corporate annual codes must still be January-to-December. Monthly ranges remain unsupported. Primary-source period codes must also equal a selected literal code even when listing evidence is unavailable; a different code/year is a contradiction, never a caption repair or a successful DOM fallback.
 
 The separately versioned `corporate-l10a-empty-v1` capability admits one

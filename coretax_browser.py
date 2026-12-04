@@ -348,6 +348,28 @@ NATIVE_PAGINATOR_INSPECT_JS = r'''(owner, selector) => {
  return {status:controls.length===1?'ready':'absent', marker:markers[0].innerText};
 }'''
 
+# A reverse traversal requires explicit edge controls on the same owned grid.
+# An absent, hidden or ambiguous button cannot prove either edge.
+NATIVE_PAGINATOR_EDGE_JS = r'''(owner, {enabled, disabled}) => {
+ if (!owner.isConnected || owner.ownerDocument!==document) return null;
+ const one = selector => {
+   const matches=owner.querySelectorAll(selector);
+   if (matches.length!==1 || matches[0].closest('p-table')!==owner) return null;
+   const element=matches[0];
+   return element.getClientRects().length &&
+     !element.closest('[hidden],[aria-hidden="true"]') &&
+     getComputedStyle(element).visibility==='visible' ? element : null;
+ };
+ const marker=one('.p-paginator-current');
+ const active=one('.p-paginator-'+enabled);
+ const inactive=one('.p-paginator-'+disabled);
+ const disabledSelector=':disabled,[disabled],.p-disabled';
+ if (!marker || !active || !inactive || !inactive.matches(disabledSelector) ||
+     active.matches(disabledSelector) || active.closest('[aria-disabled="true"]')) return null;
+ const text=marker.innerText;
+ return text.trim() ? text : null;
+}'''
+
 # Recheck the exact inspected marker and the same unique owned control at
 # click time, then delegate to the existing inspected actionability contract.
 # No synthesized request, page-size selection, DOM body read or shortcut.
