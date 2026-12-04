@@ -41,7 +41,7 @@ EVENTS = frozenset({
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l10c_detail_gate', 'corporate.l11a_catalog_timing',
-    'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition',
+    'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift',
     'build.refresh_refused', 'corporate.informational_failure', 'masa.observer_gate',

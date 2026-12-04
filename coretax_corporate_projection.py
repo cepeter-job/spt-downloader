@@ -11,6 +11,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           CORPORATE_L11A_REFERENCE_URLS, CORPORATE_L11A_GRID_URLS,
                           CORPORATE_REFERENCE_REQUESTS, CORPORATE_L10_REFERENCE_URLS,
                           CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_L2_REFERENCE_URLS,
+                          L10A_CATALOG_MAX_BYTES,
                           CORPORATE_L9_REFERENCE_URLS, CORPORATE_INDUK_REFERENCE_URLS,
                           CORPORATE_L10A_GRID_URL,
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
@@ -82,6 +83,7 @@ INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
 L10A_ROOT = 'DeclarationTransactionRelatedParties'
 L10A_GRID_ENDPOINT = CORPORATE_L10A_GRID_URL
 L10A_GRID_NAME = 'L10-A/l10a-grid'
+L10A_REACQUIRED_KIND = 'corporate-l10a-reacquired-v1'
 # The pinned L10-A panel owns no scalar body control: it remembers the declared
 # root but only re-reads PeriodYear/CollectorTin from outer baseFormData.
 # All worksheet body data belongs to the independent l10a-grid response.
@@ -2449,7 +2451,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
     if (not isinstance(proof, dict)
             or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables',
                               'references', 'visibility_binding'}
-            or proof['kind'] != 'corporate-l10a-populated-v1'
+            or proof['kind'] not in ('corporate-l10a-populated-v1', L10A_REACQUIRED_KIND)
             or proof['visibility_binding'] != 'current-induk-enabled-v1'
             or set(pins) != {cit_url, main_url, vendor_url}
             or any(type(digest) is not str or not re.fullmatch(r'[0-9a-f]{64}', digest)
@@ -2463,6 +2465,9 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
+    acquired = (event.get('corporate_reference_providers') or {}).get('l10a_acquisition', {})
+    if bool(acquired) != (proof['kind'] == L10A_REACQUIRED_KIND) or acquired and literal != 'Normal':
+        raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
              if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
     main = root.get('MainFormData')
@@ -2497,6 +2502,8 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         pages.append((_l10a_page_source(grid_packets, query), query))
     if (len(grids[0]['pages']) == 1 and
             _corporate_integer(pages[0][0]['payload']['TotalRecords']) == 0):
+        if acquired:
+            raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
         # A valid stronger offer cannot disable the independently valid legacy
         # empty path. No catalog label or populated-only flag is consumed here.
         empty = {**binding, 'projection': {'kind': 'corporate-l10a-empty-v1',
@@ -2534,6 +2541,11 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_header_sources')
     catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets,
         kinds=tuple(L10A_LABELS.values()), event=event, builds=proof['builds'])
+    for kind, catalog in catalogs.items():
+        sequence = acquired.get(CORPORATE_L10_REFERENCE_URLS[kind])
+        if sequence is not None and (catalog['sequences'] != [sequence]
+                                     or catalog['source']['bytes'] > L10A_CATALOG_MAX_BYTES):
+            raise JsonSafetyError('Corporate L10-A acquired response contradicts original custody')
     # The live grid can send a literal zero in every row's Index metadata.
     # Verify that profile across all selected packets before projecting any page.
     page_rows = (source['payload']['Data'] for source, _ in pages)
@@ -2616,9 +2628,11 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
 def _apply_l10a(binding, section, observed_forms, *, root, payload, record, event, grid_packets,
                  reference_packets=None):
     proof = binding['projection']
-    if isinstance(proof, dict) and proof.get('kind') == 'corporate-l10a-populated-v1':
+    if isinstance(proof, dict) and proof.get('kind') in ('corporate-l10a-populated-v1', L10A_REACQUIRED_KIND):
         return _apply_l10a_populated(binding, section, observed_forms, root=root, payload=payload,
             record=record, event=event, grid_packets=grid_packets, reference_packets=reference_packets or {})
+    if (event.get('corporate_reference_providers') or {}).get('l10a_acquisition'):
+        raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
     cit_url, main_url, vendor_url = _current_urls()
     approved = _corporate_pins((cit_url,)).get(cit_url)
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}

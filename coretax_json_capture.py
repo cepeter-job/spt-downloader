@@ -21,7 +21,9 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
 from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
-                          CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_REFERENCE_REQUESTS,
+                          CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
+                          CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
+                          CORPORATE_REFERENCE_REQUESTS,
                           CORPORATE_REFERENCE_SOURCES, ORIGIN,
                           _capture_clock_interval, _capture_component_lifetime, _capture_l8_lifetime,
                           _capture_l7_lifetime, _capture_corporate_reference_providers,
@@ -45,6 +47,7 @@ _L7_JS_REASONS = frozenset({'budget', 'chain', 'enabled', 'roles', 'shape', 'doc
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 DRAIN_SECONDS = 20
 L4_CATALOG_TIMEOUT_MS = 8000
+L10A_CATALOG_TIMEOUT_MS = 8000
 MAX_REQUEST_METADATA_BYTES = 65536
 _SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
                           'setcookie', 'token', 'accesstoken', 'refreshtoken',
@@ -647,7 +650,7 @@ class DetailJsonCapture:
         self._clock_start = None
         self._reference_providers = None
         self._reference_providers_attempted = False
-        self._l4_acquisition_attempted = False
+        self._catalog_acquisition_attempts = set()
         self._corporate = corporate
         self._view_called = False
         self._component_document = None
@@ -1282,31 +1285,46 @@ class DetailJsonCapture:
         return dict(observed)
 
     def acquire_l4_catalogs(self, form, *, check_cancel=None):
+        return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l4-form',
+            urls=tuple(CORPORATE_L4_REFERENCE_URLS.values()), passive_url=None,
+            maximum=L4_CATALOG_MAX_BYTES, timeout_ms=L4_CATALOG_TIMEOUT_MS,
+            receipt='l4_acquisition', event='corporate.l4_catalog_acquisition', check_cancel=check_cancel)
+
+    def acquire_l10a_catalogs(self, form, *, check_cancel=None):
+        return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l10a-form',
+            urls=CORPORATE_L10A_ACQUISITION_URLS, passive_url=CORPORATE_COUNTRY_REFERENCE_URL,
+            maximum=L10A_CATALOG_MAX_BYTES, timeout_ms=L10A_CATALOG_TIMEOUT_MS, receipt='l10a_acquisition',
+            event='corporate.l10a_catalog_acquisition', check_cancel=check_cancel)
+
+    def _acquire_corporate_catalogs(self, form, *, owner, urls, passive_url, maximum,
+                                    timeout_ms, receipt, event, check_cancel):
         """Return acquired sequences, an empty passive set, or None on refusal."""
         self._cancel(check_cancel)
         self._verify_binding()
-        if (self._result is not None or self._l4_acquisition_attempted or self._reasons
+        if (self._result is not None or receipt in self._catalog_acquisition_attempts or self._reasons
                 or self._reference_providers is None
                 or form.page is not self._bound
                 or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                 or self.observe_component_lifetime(check_cancel=check_cancel) is None):
             return None
-        urls = CORPORATE_L4_REFERENCE_URLS.values()
-        observed = [item for item in self.request_observations() if item['url'] in urls]
+        observations = self.request_observations()
+        observed = [item for item in observations if item['url'] in urls]
         missing = [url for url in urls if not any(item['url'] == url for item in observed)]
         if (self._seen + len(missing) > self._limits['responses']
-                or any(item['status'] not in (None, 200) for item in observed)):
+                or any(item['status'] not in (None, 200) for item in observed)
+                or passive_url is not None and not any(item['url'] == passive_url and item['method'] == 'GET'
+                    and item.get('request_json') is None and item['status'] == 200 for item in observations)):
             return None
         if not missing:
             return {}
         self._cancel(check_cancel)
         self._verify_binding()
-        self._l4_acquisition_attempted = True
+        self._catalog_acquisition_attempts.add(receipt)
         before = self._seen
-        diagnostics.record('corporate.l4_catalog_acquisition', count=len(missing))
+        diagnostics.record(event, count=len(missing))
         try:
-            completed = form.evaluate('''async (form, {urls, route, timeout, maximum}) => {
-              if (form.localName !== 'rshshr-citr-l4-form' || !form.isConnected ||
+            completed = form.evaluate('''async (form, {owner, urls, route, timeout, maximum}) => {
+              if (form.localName !== owner || !form.isConnected ||
                   form.ownerDocument !== document || !form.getClientRects().length ||
                   getComputedStyle(form).visibility !== 'visible' ||
                   location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
@@ -1329,11 +1347,11 @@ class DetailJsonCapture:
                     if (bytes > maximum) { controller.abort(); return false; }
                   }
                 }));
-                return done.every(Boolean);
+                return done.every(Boolean) && form.isConnected && form.ownerDocument === document && location.href === route;
               } catch { return false; }
               finally { controller.abort(); clearTimeout(timer); }
-            }''', {'urls': missing, 'route': self._bound_url, 'timeout': L4_CATALOG_TIMEOUT_MS,
-                   'maximum': L4_CATALOG_MAX_BYTES}, timeout=1000)
+            }''', {'owner': owner, 'urls': missing, 'route': self._bound_url,
+                   'timeout': timeout_ms, 'maximum': maximum}, timeout=1000)
         except Exception:
             completed = False
         self._cancel(check_cancel)
@@ -1345,10 +1363,11 @@ class DetailJsonCapture:
         for url in missing:
             matching = [item for item in observations if item['url'] == url]
             if (len(matching) != 1 or matching[0]['sequence'] <= before
-                    or matching[0]['status'] != 200):
+                    or matching[0]['status'] != 200 or matching[0]['method'] != 'GET'
+                    or matching[0].get('request_json') is not None):
                 return None
             acquired[url] = matching[0]['sequence']
-        self._reference_providers = {**self._reference_providers, 'l4_acquisition': dict(acquired)}
+        self._reference_providers = {**self._reference_providers, receipt: dict(acquired)}
         return acquired
 
     def _final_lifetimes(self, lifetime, l8_lifetime, l7_lifetime, l10b_lifetime,
@@ -2026,6 +2045,20 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                 if l10d_lifetime is not None:
                     context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
                 packets.append({'body': body, 'payload': payload, 'context': context})
+            for url, sequence in (providers or {}).get('l10a_acquisition', {}).items():
+                matching = [packet for packet in packets if packet['context'].get('url') == url]
+                if len(matching) != 1:
+                    raise JsonSafetyError('Corporate L10-A acquired response is missing or duplicated')
+                original = matching[0]['context']
+                payload = matching[0]['payload']
+                if (type(original.get('sequence')) is not int or original['sequence'] != sequence
+                        or original.get('method') != 'GET' or 'request_json' not in original
+                        or original['request_json'] is not None
+                        or type(original.get('status')) is not int or original['status'] != 200
+                        or original.get('frame_url') != record.get('detail_url')
+                        or original['bytes'] > L10A_CATALOG_MAX_BYTES
+                        or not isinstance(payload, dict) or payload.get('IsSuccessful') is not True):
+                    raise JsonSafetyError('Corporate L10-A acquired response contradicts original custody')
             return packets
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         raise JsonSafetyError('Private checkpoint custody cannot be safely verified') from None
