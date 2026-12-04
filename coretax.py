@@ -565,6 +565,8 @@ def parser():
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+    cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
+                     help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')
@@ -630,6 +632,59 @@ def _close_cli_page(page):
         page.close()
 
 
+@contextmanager
+def _l11a_catalog_timing(context):
+    """Count original catalog GETs in the CLI-owned context without capturing them."""
+    from coretax_json import CORPORATE_L11A_REFERENCE_URLS, CORPORATE_REFERENCE_REQUESTS
+
+    endpoints = {url for url, kinds in CORPORATE_REFERENCE_REQUESTS.items()
+                 if all(kind in CORPORATE_L11A_REFERENCE_URLS for kind in kinds)}
+    counts = {'before_view': 0}
+    stage = 'before_view'
+    available = True
+
+    def mark_view():
+        nonlocal stage
+        stage = 'after_view'
+        counts.setdefault(stage, 0)
+
+    def observe(request):
+        nonlocal available
+        if not available:
+            return
+        try:
+            if (request.method != 'GET' or request.url not in endpoints
+                    or request.resource_type not in ('xhr', 'fetch')
+                    or request.post_data is not None):
+                return
+            frame = request.frame
+            if frame.parent_frame is None and frame is frame.page.main_frame:
+                counts[stage] = min(counts[stage] + 1, 10_000)
+        except Exception:
+            # Driver metadata can be unavailable. Do not report an uncertain
+            # count as zero or leak an exception from optional diagnostics.
+            available = False
+
+    try:
+        context.on('request', observe)
+    except Exception:
+        available = False
+    try:
+        yield mark_view if available else None
+    finally:
+        report_counts = available
+        available = False
+        try:
+            context.remove_listener('request', observe)
+        except Exception:
+            report_counts = False
+        if report_counts:
+            for observed_stage, count in counts.items():
+                diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage=observed_stage, count=count)
+        else:
+            diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage='unavailable')
+
+
 def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
     if run is not None:
@@ -669,6 +724,10 @@ def _main(argv=None):
         cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
         cli.error('--detail-source json-only requires --spt-badan-only for live capture')
+    if args.diag_l11a_catalog_timing and (
+            args.detail_source != 'json-only' or not args.spt_badan_only
+            or args.reuse_browser or args.resume or args.reset_build_pins):
+        cli.error('--diag-l11a-catalog-timing requires a fresh --detail-source json-only --spt-badan-only run with an owned browser')
     if args.reset_build_pins:
         # An explicit operator reset, never an implicit one: the overlay is the
         # only record of an auto-admitted build, so dropping it must be visible.
@@ -731,7 +790,7 @@ def _main(argv=None):
     work_page = None
     output_path = None
     try:
-        with _cli_cleanup() as register:
+        with _cli_cleanup() as register, ExitStack() as diagnostic_observers:
             manager = system_ca_manager(sync_playwright())
             # Initialization may acquire the transport before raising or Stop.
             # The contained callback also tolerates an uninitialized manager.
@@ -750,6 +809,8 @@ def _main(argv=None):
                 register(owned_context.close)
                 owned_context._spt_financial_route_policy = 'service_workers_blocked'
                 context = owned_context
+            on_view = (diagnostic_observers.enter_context(_l11a_catalog_timing(context))
+                       if args.diag_l11a_catalog_timing and diagnostics.active() else None)
             work_page = context.new_page()
             register(_close_cli_page, work_page)
             work_page.set_viewport_size({'width': 1600, 'height': 1000})
@@ -773,7 +834,7 @@ def _main(argv=None):
                         current_run['complete'] = False
                         save_output(current_run, folder)
                 collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
-                                on_progress=progress, detail_source=args.detail_source)
+                                on_progress=progress, detail_source=args.detail_source, on_view=on_view)
                 if not args.spt_badan_only:
                     collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                 detail_source=args.detail_source)
