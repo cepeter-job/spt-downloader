@@ -232,6 +232,15 @@ Keep `projection_complete=False` and `unprojected_l9_grid_rows` in the mapping
 report and visible Audit note. This candidate is not full native L9 or live
 acceptance. See [L9 recap boundary](docs/superpowers/reports/2026-11-17-corporate-l9-recap-partial.md).
 
+The loaded Coretax grid shares saved pagination across L9 groups with the
+same table family. After a successful multi-page forward traversal, use the
+exact enabled First control on the same owned L9 paginator, or its bounded
+Previous path when First is absent. Verify the original first marker and
+the first-page edge before declaring pagination complete. Keep Stop, the
+normal page limit, original request custody, and the count, duplicate
+snapshot and contiguous-coverage checks, including for repeated First
+responses. A previously saved out-of-range request still fails closed.
+
 The L11-B restricted candidate (`corporate-l11b-v1`) projects only four stable
 literal scalar controls and the unconditional Part III borrowing-cost table.
 Require the positively configured loaded CIT/MAIN pins, exact selected submitted

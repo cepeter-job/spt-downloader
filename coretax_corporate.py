@@ -294,7 +294,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     return panel
 
 
-def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False):
+def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False, restore_first=False):
     from coretax_browser import (
         _check_cancel, wait_idle, NATIVE_PAGINATOR_INSPECT_JS,
         NATIVE_PAGINATOR_CLICK_JS, NATIVE_PAGINATOR_EDGE_JS,
@@ -304,6 +304,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
         return False
     previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
+    first_selector = '.p-paginator-first:not([disabled]):not(.p-disabled)'
     marker = table.locator('.p-paginator-current')
     owner = table.element_handle()
     if owner is None:
@@ -377,6 +378,18 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
         _check_cancel(check_cancel)
         return inspect(previous_selector, 'reset').get('status') == 'absent'
 
+    def return_to_first(initial, last):
+        _check_cancel(check_cancel)
+        first = inspect(first_selector, 'reset')
+        if first.get('marker') != last:
+            return False
+        if first.get('status') == 'absent':
+            if not reset_to_first():
+                return False
+        elif first.get('status') != 'ready' or not advance(last, first_selector, 'reset'):
+            return False
+        return edge_marker('next', 'prev') == initial
+
     try:
         if marker.count() != 1:
             return False
@@ -386,6 +399,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
 
         selector = next_selector if start_marker is None else previous_selector
         seen = set()
+        initial = None
         for ordinal in range(max_pages):
             _check_cancel(check_cancel)
             control = inspect(selector, 'advance')
@@ -395,9 +409,15 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False)
             state = control['marker']
             if state in seen or (ordinal == 0 and start_marker is not None and state != start_marker):
                 return False
+            if ordinal == 0:
+                initial = state
             seen.add(state)
             if control['status'] == 'absent':
-                return start_marker is None or edge_marker('next', 'prev') == state
+                if start_marker is not None:
+                    return edge_marker('next', 'prev') == state
+                if restore_first and ordinal > 0:
+                    return return_to_first(initial, state)
+                return True
             if ordinal + 1 >= max_pages or not advance(state, selector, 'advance'):
                 return False
         return False
@@ -2137,7 +2157,10 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     return unavailable()
                 for index, group in enumerate(groups):
                     table = grids.nth(index).locator('p-table')
-                    if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                    # L9 groups share the portal's saved page by grid family.
+                    # Leave that state at the first page after an owned traversal.
+                    if table.count() != 1 or not _turn_grid(
+                            page, table, max_pages, check_cancel, restore_first=name == 'L9'):
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
                     pages, seen = [], set()

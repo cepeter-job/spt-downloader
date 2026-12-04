@@ -111,6 +111,25 @@ def test_native_grid_disabled_next_is_a_legitimate_end(page):
     assert page.evaluate('moves') == 0
 
 
+@pytest.mark.parametrize('first_control', ['absent', 'wrong_marker'])
+def test_native_grid_restore_requires_the_original_first_page_marker(page, first_control):
+    fixture(page)
+    page.locator('#header').evaluate('(e) => e.remove()')
+    if first_control == 'wrong_marker':
+        page.evaluate("""() => {
+            const first = document.createElement('button');
+            first.className = 'p-paginator-first';
+            first.addEventListener('click', () => {
+                document.querySelector('.p-paginator-prev').click();
+                document.querySelector('.p-paginator-current').textContent = 'Unexpected first page';
+            });
+            document.querySelector('.p-paginator-prev').before(first);
+        }""")
+    assert native._turn_grid(page, page.locator('p-table'), 2, None,
+                             restore_first=True) is (first_control == 'absent')
+    assert page.evaluate('[moves, at]') == [2, 0]
+
+
 @pytest.mark.parametrize('unproved_next', ['hidden', 'duplicate'])
 def test_native_reverse_requires_positive_last_page_proof(page, unproved_next):
     fixture(page, 1)
