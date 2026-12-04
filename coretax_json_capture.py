@@ -49,6 +49,7 @@ DRAIN_SECONDS = 20
 L4_CATALOG_TIMEOUT_MS = 8000
 L10A_CATALOG_TIMEOUT_MS = 8000
 MAX_REQUEST_METADATA_BYTES = 65536
+_L10A_CATALOG_EVIDENCE_URLS = {*CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_COUNTRY_REFERENCE_URL}
 _SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
                           'setcookie', 'token', 'accesstoken', 'refreshtoken',
                           'idtoken', 'apikey', 'clientsecret', 'secret', 'sessionid'})
@@ -590,6 +591,24 @@ def _ordinary_directory(path):
     return info.st_dev, info.st_ino
 
 
+def _valid_l10a_receipt(receipt, descriptors, successful, route):
+    def verified(item):
+        return (type(item.get('sequence')) is int and item['sequence'] in successful
+                and item.get('method') == 'GET' and 'request_json' in item and item['request_json'] is None
+                and type(item.get('status')) is int and item['status'] == 200
+                and item.get('frame_url') == route)
+
+    if not any(item.get('url') == CORPORATE_COUNTRY_REFERENCE_URL and verified(item)
+               and item['sequence'] < min(receipt.values()) for item in descriptors):
+        return False
+    for url, sequence in receipt.items():
+        matching = [item for item in descriptors if item.get('url') == url or item.get('sequence') == sequence]
+        if (len(matching) != 1 or matching[0].get('url') != url or matching[0].get('sequence') != sequence
+                or not verified(matching[0]) or matching[0]['bytes'] > L10A_CATALOG_MAX_BYTES):
+            return False
+    return True
+
+
 class DetailJsonCapture:
     """Enter before inspected View; bind only its verified page, then drain."""
 
@@ -651,6 +670,8 @@ class DetailJsonCapture:
         self._reference_providers = None
         self._reference_providers_attempted = False
         self._catalog_acquisition_attempts = set()
+        self._l10a_dispatch_boundaries = {}
+        self._l10a_successful_envelopes = set()
         self._corporate = corporate
         self._view_called = False
         self._component_document = None
@@ -1290,14 +1311,18 @@ class DetailJsonCapture:
             maximum=L4_CATALOG_MAX_BYTES, timeout_ms=L4_CATALOG_TIMEOUT_MS,
             receipt='l4_acquisition', event='corporate.l4_catalog_acquisition', check_cancel=check_cancel)
 
-    def acquire_l10a_catalogs(self, form, *, check_cancel=None):
+    def acquire_l10a_catalogs(self, form, *, original_form, tab, columns, check_cancel=None):
         return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l10a-form',
             urls=CORPORATE_L10A_ACQUISITION_URLS, passive_url=CORPORATE_COUNTRY_REFERENCE_URL,
             maximum=L10A_CATALOG_MAX_BYTES, timeout_ms=L10A_CATALOG_TIMEOUT_MS, receipt='l10a_acquisition',
-            event='corporate.l10a_catalog_acquisition', check_cancel=check_cancel)
+            event='corporate.l10a_catalog_acquisition', check_cancel=check_cancel,
+            owned={'original': original_form, 'tab': tab, 'columns': columns})
+
+    def l10a_catalog_attempts(self):
+        return frozenset(self._l10a_dispatch_boundaries)
 
     def _acquire_corporate_catalogs(self, form, *, owner, urls, passive_url, maximum,
-                                    timeout_ms, receipt, event, check_cancel):
+                                    timeout_ms, receipt, event, check_cancel, owned=None):
         """Return acquired sequences, an empty passive set, or None on refusal."""
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1311,24 +1336,65 @@ class DetailJsonCapture:
         observed = [item for item in observations if item['url'] in urls]
         missing = [url for url in urls if not any(item['url'] == url for item in observed)]
         if (self._seen + len(missing) > self._limits['responses']
-                or any(item['status'] not in (None, 200) for item in observed)
-                or passive_url is not None and not any(item['url'] == passive_url and item['method'] == 'GET'
-                    and item.get('request_json') is None and item['status'] == 200 for item in observations)):
+                or any(item['status'] not in (None, 200) for item in observed)):
             return None
         if not missing:
             return {}
+        if passive_url is not None:
+            # A response event only proves the headers. Retain the finished passive
+            # packet using the normal reader before it can authorize a GET.
+            passive = next(((request, entry) for request, entry in self._requests.items()
+                if entry['url'] == passive_url and entry['method'] == 'GET' and entry['request_json'] is None
+                and entry.get('status') == 200 and entry['state'] == 'finished'), None)
+            if passive is None:
+                return None
+            request, entry = passive
+            try:
+                self._process(entry, time.monotonic() + self._limits['drain_seconds'], check_cancel)
+            finally:
+                self._requests.pop(request, None)
+            if entry['sequence'] not in self._l10a_successful_envelopes or self._reasons:
+                return None
+            # Reading the passive body can pump a naturally issued catalog GET.
+            observations = self.request_observations()
+            observed = [item for item in observations if item['url'] in urls]
+            missing = [url for url in missing if not any(item['url'] == url for item in observed)]
+            if (self._seen + len(missing) > self._limits['responses']
+                    or any(item['status'] not in (None, 200) for item in observed)):
+                return None
+            if not missing:
+                return {}
         self._cancel(check_cancel)
         self._verify_binding()
         self._catalog_acquisition_attempts.add(receipt)
         before = self._seen
+        if owned is not None:
+            self._l10a_dispatch_boundaries.update(dict.fromkeys(missing, before))
         diagnostics.record(event, count=len(missing))
         try:
-            completed = form.evaluate('''async (form, {owner, urls, route, timeout, maximum}) => {
+            completed = form.evaluate('''async (form, {owner, owned, urls, route, timeout, maximum}) => {
               if (form.localName !== owner || !form.isConnected ||
                   form.ownerDocument !== document || !form.getClientRects().length ||
                   getComputedStyle(form).visibility !== 'visible' ||
                   location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
                 return false;
+              if (owned !== null) {
+                const {original, tab, columns} = owned;
+                const view = form.closest('.p-tabview'), panel = form.closest('.p-tabview-panel');
+                const li = tab.closest('li'), id = tab.getAttribute('aria-controls');
+                const grid = form.querySelectorAll('rshshr-citr-l10a-form-grid1');
+                const tables = form.querySelectorAll('table');
+                if (form !== original || !tab.isConnected || !view || !panel || !id || panel.id !== id ||
+                    tab.closest('.p-tabview') !== view || !li || li.classList.contains('p-disabled') ||
+                    tab.getAttribute('aria-disabled') === 'true' || tab.textContent.trim() !== 'L10-A' ||
+                    [...view.querySelectorAll('[id]')].filter(node => node.id === id).length !== 1 ||
+                    grid.length !== 1 || tables.length !== 1 ||
+                    !grid[0].querySelector('ui-grid p-table')?.contains(tables[0]) ||
+                    ![...tables[0].tBodies].some(body => [...body.rows].some(row =>
+                      !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
+                      row.cells.length === columns && [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1))))
+                  return false;
+              }
               const controller = new AbortController();
               const timer = setTimeout(() => controller.abort(), timeout);
               try {
@@ -1350,7 +1416,7 @@ class DetailJsonCapture:
                 return done.every(Boolean) && form.isConnected && form.ownerDocument === document && location.href === route;
               } catch { return false; }
               finally { controller.abort(); clearTimeout(timer); }
-            }''', {'owner': owner, 'urls': missing, 'route': self._bound_url,
+            }''', {'owner': owner, 'owned': owned, 'urls': missing, 'route': self._bound_url,
                    'timeout': timeout_ms, 'maximum': maximum}, timeout=1000)
         except Exception:
             completed = False
@@ -1563,8 +1629,12 @@ class DetailJsonCapture:
             self._reason('response-metadata-unavailable')
             return
         declared = entry.get('content_length')
+        maximum = self._limits['body_bytes']
+        dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
+        if dispatch is not None and entry['sequence'] > dispatch:
+            maximum = min(maximum, L10A_CATALOG_MAX_BYTES)
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
-                                     or int(declared) > self._limits['body_bytes']):
+                                     or int(declared) > maximum):
             self._reason('body-size-limit')
             return
         if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
@@ -1582,7 +1652,7 @@ class DetailJsonCapture:
         if time.monotonic() >= deadline:
             self._reason('drain-deadline')
             return
-        if not isinstance(raw, bytes) or len(raw) > self._limits['body_bytes']:
+        if not isinstance(raw, bytes) or len(raw) > maximum:
             self._reason('body-size-limit')
             return
         self._read_bytes += len(raw)
@@ -1598,6 +1668,9 @@ class DetailJsonCapture:
         if secret:
             self._reason('secret-body')
             return
+        if (entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and isinstance(payload, dict)
+                and payload.get('IsSuccessful') is True):
+            self._l10a_successful_envelopes.add(entry['sequence'])
         del payload
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1707,7 +1780,13 @@ class DetailJsonCapture:
                 pass  # An unavailable/reversed sample cannot authorize dated selection.
         if (self._reference_providers is not None and lifetime is not None
                 and 'clock_interval' in result):
-            result['corporate_reference_providers'] = deepcopy(self._reference_providers)
+            providers = deepcopy(self._reference_providers)
+            receipt = providers.get('l10a_acquisition')
+            if receipt and (not _valid_l10a_receipt(receipt, self._responses,
+                    self._l10a_successful_envelopes, self._bound_url)
+                    or any(sum(item['url'] == url for item in self._observations) != 1 for url in receipt)):
+                providers.pop('l10a_acquisition')
+            result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
         self._cancel(check_cancel)
@@ -2045,19 +2124,13 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                 if l10d_lifetime is not None:
                     context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
                 packets.append({'body': body, 'payload': payload, 'context': context})
-            for url, sequence in (providers or {}).get('l10a_acquisition', {}).items():
-                matching = [packet for packet in packets if packet['context'].get('url') == url]
-                if len(matching) != 1:
-                    raise JsonSafetyError('Corporate L10-A acquired response is missing or duplicated')
-                original = matching[0]['context']
-                payload = matching[0]['payload']
-                if (type(original.get('sequence')) is not int or original['sequence'] != sequence
-                        or original.get('method') != 'GET' or 'request_json' not in original
-                        or original['request_json'] is not None
-                        or type(original.get('status')) is not int or original['status'] != 200
-                        or original.get('frame_url') != record.get('detail_url')
-                        or original['bytes'] > L10A_CATALOG_MAX_BYTES
-                        or not isinstance(payload, dict) or payload.get('IsSuccessful') is not True):
+            receipt = (providers or {}).get('l10a_acquisition')
+            if receipt:
+                successful = {item['context']['sequence'] for item in packets
+                    if item['context'].get('url') in _L10A_CATALOG_EVIDENCE_URLS
+                    and type(item['context'].get('sequence')) is int
+                    and isinstance(item['payload'], dict) and item['payload'].get('IsSuccessful') is True}
+                if not _valid_l10a_receipt(receipt, descriptors, successful, record.get('detail_url')):
                     raise JsonSafetyError('Corporate L10-A acquired response contradicts original custody')
             return packets
     except (OSError, ValueError, TypeError, KeyError, IndexError):

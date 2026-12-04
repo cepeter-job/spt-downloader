@@ -1058,7 +1058,9 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
                    and item.get('request_json') is None and item.get('status') in (None, 200)
                    for item in items)
     observations = capture.request_observations()
-    missing = [url for url in dict.fromkeys(urls) if not _observed(observations, url)]
+    l10a_attempts = getattr(capture, 'l10a_catalog_attempts', lambda: ())()
+    missing = [url for url in dict.fromkeys(urls)
+               if url not in l10a_attempts and not _observed(observations, url)]
     if not missing:
         return observations
     _check_cancel(check_cancel)
@@ -1506,18 +1508,24 @@ def _observe_l10a_populated(page, form, tab, capture, before, record, scope, che
     if missing:
         if _l10a_table(form, tab) != before:
             return None
-        populated = form.evaluate('''(form, columns) => {
-          const table = form.querySelector('rshshr-citr-l10a-form-grid1 table');
-          return table !== null && [...table.tBodies].some(body => [...body.rows].some(row =>
-            !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
-            row.cells.length === columns && [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1)));
-        }''', len(before['headers']))
-        _check_cancel(check_cancel)
-        if (populated is not True
-                or capture.observe_corporate_reference_providers(check_cancel=check_cancel) != _current_pins()[1]):
-            return None
-        _check_corporate_request_identities(capture.request_observations(), record, scope)
-        acquired = capture.acquire_l10a_catalogs(form, check_cancel=check_cancel)
+        handles = []
+        try:
+            handles.append(form.element_handle(timeout=1000))
+            handles.append(tab.element_handle(timeout=1000))
+            _check_cancel(check_cancel)
+            if (not all(handles)
+                    or capture.observe_corporate_reference_providers(check_cancel=check_cancel) != _current_pins()[1]):
+                return None
+            _check_corporate_request_identities(capture.request_observations(), record, scope)
+            acquired = capture.acquire_l10a_catalogs(form, original_form=handles[0], tab=handles[1],
+                columns=len(before['headers']), check_cancel=check_cancel)
+        finally:
+            for handle in handles:
+                if handle is not None:
+                    try:
+                        handle.dispose()
+                    except Exception:  # nosec B110 - Disposal must not mask Stop or capture refusal.
+                        pass
         if acquired is None:
             return None
     references = corporate_reference_bindings(capture, kinds, check_cancel=check_cancel)

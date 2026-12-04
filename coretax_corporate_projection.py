@@ -2541,9 +2541,12 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_header_sources')
     catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets,
         kinds=tuple(L10A_LABELS.values()), event=event, builds=proof['builds'])
+    if acquired and catalogs['COUNTRY_CODE']['sequences'][0] >= min(acquired.values()):
+        raise JsonSafetyError('Corporate L10-A acquired response predates passive country evidence')
     for kind, catalog in catalogs.items():
         sequence = acquired.get(CORPORATE_L10_REFERENCE_URLS[kind])
         if sequence is not None and (catalog['sequences'] != [sequence]
+                                     or catalog['source']['status'] != 200
                                      or catalog['source']['bytes'] > L10A_CATALOG_MAX_BYTES):
             raise JsonSafetyError('Corporate L10-A acquired response contradicts original custody')
     # The live grid can send a literal zero in every row's Index metadata.
