@@ -1409,19 +1409,42 @@ mendapat kategori alasan agregat. Tidak ada ID job, path, atau pesan bebas
 yang dicatat.
 
 `jobs.prune_attempt` dicatat oleh auto-clean setiap kali ia dipanggil, termasuk
-ketika tidak ada job yang dihapus. Field `removed` dan `eligible` adalah counter;
-`reason` dibatasi pada `removed`, `no_candidates`, `no_eligible_candidates`,
-`verification_failed`, dan `disabled`. `verification_failed` dipakai untuk
+ketika tidak ada job yang dihapus. Field `removed`, `eligible`, `output_gone`,
+dan `no_seal` adalah counter; `reason` dibatasi pada `removed`,
+`no_candidates`, `no_eligible_candidates`, `verification_failed`, dan
+`disabled`. `verification_failed` dipakai untuk
 setiap kegagalan yang sungguhan: pemeriksaan terputus (batas waktu atau galat OS
 saat penghapusan), kandidat yang buktinya ada tetapi tidak lolos verifikasi
 (pohon sumber berubah, workbook berubah, seal diganti, fingerprint bergeser),
 dan kandidat manual yang disetujui tetapi hilang setelah pratinjau. Alasan ini
 selalu menang atas keberhasilan sebagian, sehingga satu penghapusan yang berhasil
-tidak menyembunyikan satu penolakan. Job lama yang tidak punya seal, atau yang
-folder outputnya sudah dihapus manual, dilewati sebagai housekeeping biasa dan
-tidak dilaporkan sebagai kegagalan — tetapi hanya setelah seal-nya dibaca dengan
-reader terbatas yang sama dan skema, identitas job, digest pohon sumber serta
-keamanan path output-nya terbukti. Seal yang rusak, kebesaran, dialihkan, atau
-path output yang keluar dari Downloads tetap dilaporkan sebagai kegagalan.
+tidak menyembunyikan satu penolakan. Job lama yang tidak punya seal dilewati
+sebagai housekeeping biasa, tidak dilaporkan sebagai kegagalan, dan dihitung
+pada counter `no_seal`; job itu tidak pernah dihapus oleh jalur ini. Job
+bersegel yang output publikasinya sudah dihapus manual operator tetap dapat
+dihapus setelah skema seal, identitas job, hash `run.json`, digest pohon sumber
+dan fingerprint seal/run dibaca ulang lewat reader terbatas yang sama dan
+terbukti; penghapusan itu dihitung pada counter `output_gone` (bagian dari
+`eligible`, dihitung saat verifikasi lolos — bukan saat penghapusan berhasil,
+sehingga penghapusan yang gagal tetap menghitungnya dan dilaporkan sebagai
+`verification_failed`). Ancestry output yang masih ada dipin di bawah guard
+direktori pemanggil dan ketiadaan output diperiksa ulang setelah hashing
+pohon sumber dan fingerprint, lalu sekali lagi di dalam penghapusan terverifikasi
+tepat sebelum mutasi pertama (setelah perbandingan inventaris final
+`_remove_tree`, dengan revalidasi ancestry yang baru ada); output yang muncul
+kembali atau ancestry redirect yang baru pada titik mana pun ditolak
+(fail closed) dan pohon privat tetap utuh. Folder output di Downloads tidak
+pernah disentuh. Seal yang
+rusak, kebesaran, dialihkan, atau path output yang keluar dari Downloads tetap
+dilaporkan sebagai kegagalan.
 Event ini tidak membuktikan bahwa
 semua job lama sudah bersih; ia hanya merekam hasil pemeriksaan yang berjalan.
+
+`jobs.seal_failed` dicatat pada level `WARNING` ketika pembuatan seal
+penyelesaian job ditolak atau gagal di tengah jalan. Field `reason` memakai
+kategori tetap tanpa ID job, path, atau pesan bebas: `ineligible`,
+`run_not_object`, `run_mismatch`, `recovery_present`, `downloads_mismatch`,
+`no_published_files`, `target_escape`, `missing_resume`, dan `error`. Untuk
+`error`, hanya ringkasan tipe error diagnostics yang ikut dicatat. Kegagalan
+seal tidak mengubah hasil ekspor yang sudah terverifikasi; job tanpa seal
+tidak pernah memenuhi syarat auto-clean.

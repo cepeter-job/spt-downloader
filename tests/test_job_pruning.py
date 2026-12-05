@@ -711,6 +711,7 @@ def test_unverifiable_candidates_are_not_reported_as_a_verification_failure(tmp_
     assert len(rows) == 1
     assert rows[0]['removed'] == 1
     assert rows[0]['reason'] == 'removed'
+    assert rows[0]['no_seal'] == 1 and rows[0]['output_gone'] == 0
 
 
 def test_a_run_with_nothing_verifiable_reports_no_eligible_candidates(tmp_path, monkeypatch):
@@ -736,6 +737,7 @@ def test_a_run_with_nothing_verifiable_reports_no_eligible_candidates(tmp_path, 
     assert rows[0]['removed'] == 0
     assert rows[0]['eligible'] == 0
     assert rows[0]['reason'] == 'no_eligible_candidates'
+    assert rows[0]['no_seal'] == 2 and rows[0]['output_gone'] == 0
 
 
 def test_a_real_interruption_still_reports_verification_failed(tmp_path, monkeypatch):
@@ -764,8 +766,13 @@ def test_a_real_interruption_still_reports_verification_failed(tmp_path, monkeyp
     assert rows[0]['reason'] == 'verification_failed'
 
 
-def test_sealed_job_with_missing_output_is_absent_not_a_failure(tmp_path, monkeypatch):
-    """Output already gone is housekeeping: skip it, delete nothing, stay quiet."""
+def test_sealed_job_with_missing_output_is_pruned_after_verification(tmp_path, monkeypatch):
+    """A verified seal whose published output was removed by hand still prunes.
+
+    The seal contract, run fingerprint, source-tree digest and output-path
+    safety are all revalidated first; only then is the private job (the
+    output itself is already gone) eligible for automatic deletion.
+    """
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
@@ -783,11 +790,14 @@ def test_sealed_job_with_missing_output_is_absent_not_a_failure(tmp_path, monkey
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
 
-    assert result == {'removed': 0, 'incomplete': False}
+    assert result == {'removed': 1, 'incomplete': False}
     rows = [row for row in records(tmp_path)
             if row['event'] == 'jobs.prune_attempt']
-    assert rows[0]['reason'] == 'no_eligible_candidates'
-    assert orphan.is_dir(), 'absent evidence must never authorize a deletion'
+    assert rows[0]['reason'] == 'removed'
+    assert rows[0]['removed'] == 1 and rows[0]['eligible'] == 1
+    assert rows[0]['output_gone'] == 1 and rows[0]['no_seal'] == 0
+    assert not orphan.exists()
+    assert newest.is_dir()
 
 
 def test_modified_published_workbook_reports_verification_failure(tmp_path, monkeypatch):
@@ -1010,7 +1020,7 @@ def test_damaged_source_tree_with_missing_output_is_a_failure(tmp_path, monkeypa
 
 
 def test_preview_and_execution_agree_on_a_missing_output(tmp_path, monkeypatch):
-    """Preview must not call a missing output a partial scan."""
+    """Preview counts a verified missing output as eligible, never as partial."""
     from spt_desktop import diagnostics
 
     root, downloads, published = _root(tmp_path, monkeypatch)
@@ -1027,9 +1037,12 @@ def test_preview_and_execution_agree_on_a_missing_output(tmp_path, monkeypatch):
         preview = prune.preview_published_jobs(root, downloads, keep=1)
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
 
-    assert preview['scan_complete'] is True, 'absent output is not a partial scan'
-    assert preview['eligible_jobs'] == 0
-    assert result == {'removed': 0, 'incomplete': False}
+    assert preview['scan_complete'] is True, 'verified missing output is not a partial scan'
+    assert preview['eligible_jobs'] == 1
+    assert preview['candidate_ids'] == (orphan.name,)
+    assert preview['estimated_bytes'] > 0
+    assert result == {'removed': 1, 'incomplete': False}
+    assert not orphan.exists()
 
 
 def test_vanished_approved_candidate_reports_verification_failed(tmp_path, monkeypatch):
@@ -1393,8 +1406,8 @@ def test_disappearing_seal_blocks_preview(tmp_path, monkeypatch):
     assert preview['candidate_ids'] == (good.name,)
 
 
-def test_entirely_missing_output_subtree_is_housekeeping(tmp_path, monkeypatch):
-    """A wholly-removed output subtree is housekeeping, not a failure."""
+def test_entirely_missing_output_subtree_is_pruned_after_verification(tmp_path, monkeypatch):
+    """A wholly-removed output subtree prunes after full seal verification."""
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
@@ -1412,11 +1425,12 @@ def test_entirely_missing_output_subtree_is_housekeeping(tmp_path, monkeypatch):
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
 
-    assert result == {'removed': 0, 'incomplete': False}
+    assert result == {'removed': 1, 'incomplete': False}
     rows = [row for row in records(tmp_path)
             if row['event'] == 'jobs.prune_attempt']
-    assert rows[0]['reason'] == 'no_eligible_candidates'
-    assert orphan.is_dir()
+    assert rows[0]['reason'] == 'removed'
+    assert rows[0]['output_gone'] == 1 and rows[0]['no_seal'] == 0
+    assert not orphan.exists()
 
 
 def test_eligible_refuses_redirected_downloads_root(tmp_path, monkeypatch):
@@ -1446,3 +1460,419 @@ def test_eligible_refuses_redirected_downloads_root(tmp_path, monkeypatch):
                                   deadline=time.monotonic() + 60,
                                   outputs=outputs, guard=prune.DirectoryGuard())
     assert outcome == prune._REFUSED
+
+
+@pytest.mark.parametrize('defect,reason', [
+    ('ineligible', 'ineligible'),
+    ('run-not-object', 'run_not_object'),
+    ('run-mismatch', 'run_mismatch'),
+    ('recovery-present', 'recovery_present'),
+    ('downloads-mismatch', 'downloads_mismatch'),
+    ('no-published', 'no_published_files'),
+    ('target-escape', 'target_escape'),
+    ('missing-resume', 'missing_resume'),
+])
+def test_seal_refusal_records_fixed_reason(tmp_path, monkeypatch, defect, reason):
+    """A refused seal is diagnosed once, with a fixed reason and no paths or IDs."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True)
+    run = json.loads((folder / 'run.json').read_text(encoding='utf-8'))
+    run_arg, final_arg, downloads_arg = run, published, downloads
+    if defect == 'ineligible':
+        run_arg = {**run, 'complete': False}
+    elif defect == 'run-not-object':
+        (folder / 'run.json').write_text('[1, 2]', encoding='utf-8')
+    elif defect == 'run-mismatch':
+        run_arg = {**run, 'npwp': 'OTHER-SYNTHETIC'}
+    elif defect == 'recovery-present':
+        (folder / 'publication-recovery-test.json').write_text('{}', encoding='utf-8')
+    elif defect == 'downloads-mismatch':
+        downloads_arg = tmp_path / 'elsewhere'
+    elif defect == 'no-published':
+        monkeypatch.setattr('spt_desktop.output._selected', lambda value: ([], {}))
+    elif defect == 'target-escape':
+        # coretax.output_path itself raises on an escaping name, so the
+        # defensive relative-to refusal is unreachable with the real
+        # resolver; stub it to return a target outside the final folder.
+        monkeypatch.setattr('spt_desktop.output._selected',
+                            lambda value: (['resume.xlsx'], {}))
+        monkeypatch.setattr('coretax.output_path',
+                            lambda final, name: final.parent / 'escape.xlsx')
+    elif defect == 'missing-resume':
+        final_arg = downloads / 'no-resume'
+        final_arg.mkdir()
+        (final_arg / 'other.xlsx').write_bytes(b'SYNTHETIC OTHER WORKBOOK')
+        monkeypatch.setattr('spt_desktop.output._selected',
+                            lambda value: (['other.xlsx'], {}))
+
+    with diagnostics.session(tmp_path, 'gui'):
+        assert not prune.seal_completed_job(
+            root, folder.name, run_arg, final_arg, downloads_arg)
+
+    rows = [row for row in records(tmp_path) if row['event'] == 'jobs.seal_failed']
+    assert len(rows) == 1
+    assert rows[0]['reason'] == reason
+    assert rows[0]['level'] == 'WARNING'
+    assert 'SYNTHETIC' not in json.dumps(rows[0])
+    assert str(tmp_path) not in json.dumps(rows[0])
+    assert not (folder / prune.SEAL).exists()
+
+
+def test_seal_internal_error_records_error_type_and_returns_false(tmp_path, monkeypatch):
+    """An unexpected seal failure is diagnosed, never propagated to the export."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True)
+    run = json.loads((folder / 'run.json').read_text(encoding='utf-8'))
+    (folder / 'run.json').unlink()
+
+    with diagnostics.session(tmp_path, 'gui'):
+        assert not prune.seal_completed_job(root, folder.name, run, published, downloads)
+
+    rows = [row for row in records(tmp_path) if row['event'] == 'jobs.seal_failed']
+    assert len(rows) == 1
+    assert rows[0]['reason'] == 'error'
+    assert rows[0]['error']['type'] == 'FileNotFoundError'
+    assert not (folder / prune.SEAL).exists()
+
+
+def test_successful_seal_records_no_failure(tmp_path, monkeypatch):
+    """A sealed job emits no seal-failure diagnostic."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True)
+    run = json.loads((folder / 'run.json').read_text(encoding='utf-8'))
+    monkeypatch.setattr('spt_desktop.output._selected', lambda value: (['resume.xlsx'], {}))
+
+    with diagnostics.session(tmp_path, 'gui'):
+        assert prune.seal_completed_job(root, folder.name, run, published, downloads)
+
+    assert (folder / prune.SEAL).is_file()
+    assert [row for row in records(tmp_path)
+            if row['event'] == 'jobs.seal_failed'] == []
+
+
+def test_output_recreated_during_hashing_is_refused(tmp_path, monkeypatch):
+    """An output recreated mid-verification must fail closed, never delete."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_tree_digest = prune._tree_digest
+
+    def recreate_during_hashing(*args, **kwargs):
+        result = real_tree_digest(*args, **kwargs)
+        published.mkdir(parents=True)
+        (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return result
+
+    monkeypatch.setattr(prune, '_tree_digest', recreate_during_hashing)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 0 and rows[0]['eligible'] == 0
+    assert orphan.is_dir()
+    assert (published / 'resume.xlsx').is_file()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 native directory identity lease')
+def test_output_ancestry_cannot_be_replaced_during_hashing(tmp_path, monkeypatch):
+    """Existing output ancestors are pinned, so they cannot be swapped mid-check."""
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    category = downloads / 'category'
+    category.mkdir()
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(category / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    moved = downloads / 'category-moved'
+    real_tree_digest = prune._tree_digest
+    replacement = []
+
+    def try_replace_ancestor(*args, **kwargs):
+        result = real_tree_digest(*args, **kwargs)
+        try:
+            os.replace(category, moved)
+        except OSError:
+            replacement.append(False)
+        else:
+            replacement.append(True)
+        return result
+
+    monkeypatch.setattr(prune, '_tree_digest', try_replace_ancestor)
+    assert prune.prune_published_jobs(root, downloads, keep=1) == 1
+    assert replacement == [False], 'pinned ancestry must block replacement on Windows'
+    assert not orphan.exists() and newest.is_dir() and category.is_dir()
+
+
+def test_manual_confirmation_deletes_only_preview_approved_output_gone_job(
+        tmp_path, monkeypatch):
+    """allowed_ids from preview bounds execution; newly eligible stays untouched."""
+    root, downloads, _published = _root(tmp_path, monkeypatch)
+    approved_final = downloads / 'run-approved'
+    approved_final.mkdir()
+    (approved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC APPROVED WORKBOOK')
+    unapproved_final = downloads / 'run-unapproved'
+    unapproved_final.mkdir()
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC UNAPPROVED WORKBOOK')
+    approved = _job(root, 1, complete=True, sealed=True, final=approved_final)
+    unapproved = _job(root, 2, complete=True, sealed=True, final=unapproved_final)
+    newest = _job(root, 3, complete=False)
+    for index, folder in enumerate((approved, unapproved, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    # Approved job: output removed by hand. Unapproved job: present but
+    # tampered, so the preview cannot approve it yet.
+    (approved_final / 'resume.xlsx').unlink()
+    approved_final.rmdir()
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC TAMPERED WORKBOOK')
+
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] is True
+    assert preview['candidate_ids'] == (approved.name,)
+
+    # The unapproved job becomes eligible only after the preview.
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC UNAPPROVED WORKBOOK')
+    result = prune.prune_published_jobs(
+        root, downloads, keep=1, allowed_ids=preview['candidate_ids'], report=True)
+
+    assert result == {'removed': 1, 'incomplete': False}
+    assert not approved.exists()
+    assert unapproved.is_dir()
+
+
+def test_output_gone_counter_counts_verification_not_removal(tmp_path, monkeypatch):
+    """output_gone is incremented at verification; a failed removal still counts."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    from spt_desktop import profile_lifecycle
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    def failing_remove(*args, **kwargs):
+        raise OSError('synthetic removal failure')
+
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', failing_remove)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['removed'] == 0
+    assert rows[0]['eligible'] == 1 and rows[0]['output_gone'] == 1
+    assert orphan.is_dir()
+
+
+def test_output_restored_during_verified_removal_hashing_is_refused(tmp_path, monkeypatch):
+    """Restoration during _remove_tree's second hash pass refuses before mutation."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_hash = prune._hash_file
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'restored': False}
+
+    def hash_with_restoration(path, *, deadline=None):
+        if state['removing'] and not state['restored']:
+            state['restored'] = True
+            published.mkdir(parents=True)
+            (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return real_hash(path, deadline=deadline)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_hash_file', hash_with_restoration)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['restored']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 1 and rows[0]['removed'] == 0
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()
+
+
+def test_redirected_ancestor_introduced_during_verified_removal_is_refused(
+        tmp_path, monkeypatch):
+    """A junction created mid-removal where an ancestor was missing refuses."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    category = downloads / 'category'
+    real_dir = downloads / 'real-category'
+    real_dir.mkdir()
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(category / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    probe = downloads / 'probe-link'
+    try:
+        os.symlink(real_dir, probe, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('Directory symlink/junction privileges unavailable')
+    probe.unlink()
+    real_hash = prune._hash_file
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'introduced': False}
+
+    def hash_with_junction(path, *, deadline=None):
+        if state['removing'] and not state['introduced']:
+            state['introduced'] = True
+            os.symlink(real_dir, category, target_is_directory=True)
+        return real_hash(path, deadline=deadline)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_hash_file', hash_with_junction)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['introduced']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()
+
+
+def test_revalidate_missing_output_refuses_changed_or_outside_declaration(tmp_path, monkeypatch):
+    """The boundary check is bound to the captured seal fingerprint and output.
+
+    Driven directly: through the full prune path an outside declaration is
+    already refused by _eligible, and a changed declaration is refused by
+    the verified-inventory comparison, so both sub-conditions are only
+    reachable at this seam after those earlier checks.
+    """
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True, sealed=True, final=published)
+    _data, fingerprint = prune._read_json_fingerprinted(
+        folder / prune.SEAL, deadline=float('inf'))
+    claim = json.loads((folder / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(tmp_path / 'outside' / 'run')
+    (folder / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with prune.DirectoryGuard() as guard:
+        with pytest.raises(ValueError):
+            prune._revalidate_missing_output(
+                folder, downloads, guard=guard,
+                expected_output=published, expected_seal=fingerprint)
+
+    # A captured path outside Downloads refuses even with the genuine seal.
+    other = _job(root, 2, complete=True, sealed=True, final=published)
+    _other_data, other_fingerprint = prune._read_json_fingerprinted(
+        other / prune.SEAL, deadline=float('inf'))
+    with prune.DirectoryGuard() as guard:
+        with pytest.raises(ValueError):
+            prune._revalidate_missing_output(
+                other, downloads, guard=guard,
+                expected_output=tmp_path / 'outside' / 'run',
+                expected_seal=other_fingerprint)
+
+
+def test_seal_replaced_at_deletion_boundary_refuses_before_mutation(tmp_path, monkeypatch):
+    """A seal swapped after the inventory comparison cannot redirect the check."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_fingerprinted = prune._read_json_fingerprinted
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'replaced': False}
+
+    def fingerprinted_with_replacement(path, *args, **kwargs):
+        # First fingerprinted seal read after removal starts is the boundary
+        # check itself, i.e. after _remove_tree's inventory comparison.
+        if state['removing'] and not state['replaced'] and path.name == prune.SEAL:
+            state['replaced'] = True
+            claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+            claim['output'] = str(downloads / 'replacement-run')
+            (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+            published.mkdir(parents=True)
+            (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return real_fingerprinted(path, *args, **kwargs)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', fingerprinted_with_replacement)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['replaced']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 1 and rows[0]['removed'] == 0
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()
