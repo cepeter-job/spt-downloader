@@ -1280,7 +1280,11 @@ can include downloader-issued GETs alongside portal-issued GETs.
 
 The separate `corporate-l4-reacquired-v1` capability permits one same-origin
 no-body GET per missing canonical id-ID singleton (`TAX_OBJECT_CODE` and
-`INCOME_EXCLUDED_FROM_TAX_FOR_CIT`) in one bounded eight-second transaction.
+`INCOME_EXCLUDED_FROM_TAX_FOR_CIT`) in one eight-second transaction budget.
+Poll a private renderer task with Stop and a host monotonic deadline; attempt
+abort and disposal on every exit. The browser timer independently aborts
+pending fetches. Individual stalled driver RPCs are not a hard host wall-clock
+or instantaneous Stop guarantee.
 Require the same owned, Service-Worker-blocked browser context and submitted
 Normal L4 form after Induk, the inspected populated row structure, loaded
 CIT/MAIN/VENDOR pins, id-ID/Asia/Jakarta, and continuous capture Document and

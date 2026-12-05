@@ -49,7 +49,7 @@ class Fixture(BaseFixture):
         if req.url in self.reference_raw:
             self.requests.append((req.url, req.method))
             assert req.method == 'GET' and req.post_data is None
-            if self.defect == 'missing-reference' and req.url == list(REFS.values())[-1]:
+            if self.defect in ('missing-reference', 'partial-acquisition-failure') and req.url == list(REFS.values())[-1]:
                 return route.fulfill(status=503, content_type='application/json', body='{}')
             if self.defect == 'redirect-reference' and req.url == list(REFS.values())[-1]:
                 return route.fulfill(status=302, headers={'Location': req.url + '?unreviewed=1'})
@@ -99,16 +99,36 @@ class Fixture(BaseFixture):
         base = base.replace('!e.target.closest("a[role=tab]"))window.forbiddenClicks++;',
             '!e.target.closest("a[role=tab]")&&!e.target.closest(".p-paginator button"))window.forbiddenClicks++;')
         refs = list(REFS.values())
-        if self.defect == 'cached': refs.clear()
+        if self.defect in ('cached', 'partial-acquisition-failure', 'catalog-stop'): refs.clear()
         elif self.defect in ('partly-cached', 'missing-reference', 'redirect-reference',
-                             'timeout-reference', 'empty-visible-blocks', 'oversized-catalog'):
+                             'timeout-reference', 'stalled-reference', 'empty-visible-blocks', 'oversized-catalog'):
             refs.pop()
         fetch_guard = ''
-        if self.defect == 'timeout-reference':
-            fetch_guard = ('window.l4CatalogAborted=false;const l4Fetch=window.fetch;window.fetch=(u,o)=>'
+        if self.defect in ('timeout-reference', 'stalled-reference', 'catalog-stop'):
+            reject = ('window.l4AbortBeforeRelease=!window.l4StallReleased;' if self.defect == 'stalled-reference'
+                      else 'reject(Error("synthetic"));')
+            # A finite escape hatch makes the regression safe even against the
+            # old blocking implementation, which cannot cancel the stalled task.
+            release = ('l4Timer(()=>{window.l4StallReleased=true;reject(Error("synthetic"));},6000);'
+                       if self.defect == 'stalled-reference' else '')
+            fetch_guard = ('window.l4CatalogAborted=false;window.l4CatalogPending=false;'
+                'window.l4StallReleased=false;window.l4AbortBeforeRelease=false;'
+                'window.l4CatalogDeadlineFired=false;const l4Timer=window.setTimeout;'
+                'const l4Fetch=window.fetch;window.fetch=(u,o)=>'
                 'u===' + json.dumps(list(REFS.values())[-1]) + '&&o?.signal?new Promise((resolve,reject)=>{'
-                'o.signal.addEventListener("abort",()=>{window.l4CatalogAborted=true;reject(Error("synthetic"));},'
+                'window.l4CatalogPending=true;' + release +
+                'o.signal.addEventListener("abort",()=>{window.l4CatalogAborted=true;' + reject + '},'
                 '{once:true});}):l4Fetch(u,o);')
+            if self.defect == 'stalled-reference':
+                # Disable only the dedicated synthetic browser deadline. The
+                # independent host budget must retire the stalled promise.
+                fetch_guard += ('window.l4TimerSuppressed=false;'
+                    'window.setTimeout=(fn,ms,...args)=>{if(ms===1500){window.l4TimerSuppressed=true;'
+                    'return l4Timer(()=>{},ms);}return l4Timer(fn,ms,...args);};')
+            elif self.defect == 'catalog-stop':
+                fetch_guard += ('window.setTimeout=(fn,ms,...args)=>ms===8000?l4Timer(()=>{'
+                    'if(window.l4CatalogPending)window.l4CatalogDeadlineFired=true;fn();},ms,...args):'
+                    'l4Timer(fn,ms,...args);')
         changes = ''
         if self.defect == 'changed-header-after-page':
             changes = 'g.querySelector("thead th").textContent="SYNTHETIC CHANGED HEADER";'

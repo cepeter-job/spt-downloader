@@ -1304,38 +1304,72 @@ class DetailJsonCapture:
         self._l4_acquisition_attempted = True
         before = self._seen
         diagnostics.record('corporate.l4_catalog_acquisition', count=len(missing))
+        # The renderer task is private to a JSHandle, not a page global. Do
+        # not await its network promise in a synchronous Playwright RPC: Stop
+        # and the host deadline must be checked while the requests are pending.
+        deadline = time.monotonic() + L4_CATALOG_TIMEOUT_MS / 1000
+        task, completed = None, False
         try:
-            completed = form.evaluate('''async (form, {urls, route, timeout, maximum}) => {
-              if (form.localName !== 'rshshr-citr-l4-form' || !form.isConnected ||
-                  form.ownerDocument !== document || !form.getClientRects().length ||
-                  getComputedStyle(form).visibility !== 'visible' ||
-                  location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
-                return false;
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), timeout);
-              try {
-                const done = await Promise.all(urls.map(async url => {
-                  const response = await fetch(url, {method:'GET', credentials:'same-origin',
-                    redirect:'error', cache:'no-store', signal:controller.signal});
-                  const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-                  if (response.status !== 200 || response.url !== url || !response.body ||
-                      !(mime === 'application/json' || mime.endsWith('+json'))) return false;
-                  const reader = response.body.getReader();
-                  let bytes = 0;
-                  while (true) {
-                    const {value, done} = await reader.read();
-                    if (done) return true;
-                    bytes += value.byteLength;
-                    if (bytes > maximum) { controller.abort(); return false; }
-                  }
-                }));
-                return done.every(Boolean);
-              } catch { return false; }
-              finally { controller.abort(); clearTimeout(timer); }
-            }''', {'urls': missing, 'route': self._bound_url, 'timeout': L4_CATALOG_TIMEOUT_MS,
-                   'maximum': L4_CATALOG_MAX_BYTES}, timeout=1000)
-        except Exception:
-            completed = False
+            try:
+                task = form.evaluate_handle('''(form, {urls, route, timeout, maximum}) => {
+                  if (form.localName !== 'rshshr-citr-l4-form' || !form.isConnected ||
+                      form.ownerDocument !== document || !form.getClientRects().length ||
+                      getComputedStyle(form).visibility !== 'visible' ||
+                      location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
+                    return {result:false, stop:()=>{}};
+                  const controller = new AbortController();
+                  const state = {result:null, stop:()=>finish(false)};
+                  const finish = result => {
+                    if (state.result !== null) return;
+                    state.result = result;
+                    clearTimeout(timer);
+                    controller.abort();
+                  };
+                  const timer = setTimeout(()=>finish(false), timeout);
+                  Promise.all(urls.map(async url => {
+                    const response = await fetch(url, {method:'GET', credentials:'same-origin',
+                      redirect:'error', cache:'no-store', signal:controller.signal});
+                    const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+                    if (response.status !== 200 || response.url !== url || !response.body ||
+                        !(mime === 'application/json' || mime.endsWith('+json'))) return false;
+                    const reader = response.body.getReader();
+                    let bytes = 0;
+                    while (true) {
+                      const {value, done} = await reader.read();
+                      if (done) return true;
+                      bytes += value.byteLength;
+                      if (bytes > maximum) { controller.abort(); return false; }
+                    }
+                  })).then(done=>finish(done.every(Boolean)), ()=>finish(false));
+                  return state;
+                }''', {'urls': missing, 'route': self._bound_url, 'timeout': L4_CATALOG_TIMEOUT_MS,
+                       'maximum': L4_CATALOG_MAX_BYTES}, timeout=1000)
+            except Exception:
+                task = None
+            if task is not None:
+                while time.monotonic() < deadline:
+                    self._cancel(check_cancel)
+                    try:
+                        result = task.evaluate('state => state.result')
+                        if result is not None:
+                            completed = result is True and time.monotonic() < deadline
+                            break
+                        remaining = (deadline - time.monotonic()) * 1000
+                        if remaining > 0:
+                            self._bound.wait_for_timeout(min(50, remaining))
+                    except Exception:
+                        break
+        finally:
+            if task is not None:
+                try:
+                    task.evaluate('state => state.stop()')
+                except Exception:
+                    pass  # Lost renderer/transport: its timer is the other abort path.
+                finally:
+                    try:
+                        task.dispose()
+                    except Exception:
+                        pass
         self._cancel(check_cancel)
         self._verify_binding()
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
