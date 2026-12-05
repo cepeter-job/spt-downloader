@@ -1364,12 +1364,14 @@ class DetailJsonCapture:
                 try:
                     task.evaluate('state => state.stop()')
                 except Exception:
-                    pass  # Lost renderer/transport: its timer is the other abort path.
+                    # The browser timer is the remaining abort path. Do not
+                    # grant acquisition evidence when cleanup cannot be proved.
+                    completed = False
                 finally:
                     try:
                         task.dispose()
                     except Exception:
-                        pass
+                        completed = False
         self._cancel(check_cancel)
         self._verify_binding()
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
