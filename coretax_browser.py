@@ -2080,7 +2080,12 @@ def _record_informational_failures(decoded):
     so a COMPLETE record reached the operator with no hint the portal had
     refused a lookup. Fixed enums only -- never the URL, status text or body.
     """
-    events = (decoded.get('provenance') or {}).get('events') or []
+    provenance = decoded.get('provenance')
+    if not isinstance(provenance, dict):
+        return
+    events = provenance.get('events', [])
+    if not isinstance(events, list):
+        return
     for event in events:
         if not isinstance(event, dict) or event.get('informational_failure') is not True:
             continue
@@ -2142,6 +2147,62 @@ def _corporate_contract_complete(*, forms, decoded):
         return False
     return any(isinstance(f, dict) and f.get('value') not in (None, '')
                for f in (induk.get('fields') or []))
+
+
+def _corporate_projection_containers_valid(decoded):
+    """Reject malformed projection DTO containers before either old gate reads them.
+
+    Missing optional ledgers remain valid for legacy evidence paths; enabled
+    L6 independently requires its reviewed report. No source or coverage
+    decision is granted by this shape check.
+    """
+    if not isinstance(decoded, dict) or not isinstance(decoded.get('sections'), list):
+        return False
+    provenance = decoded.get('provenance')
+    if not isinstance(provenance, dict):
+        return False
+    reports = provenance.get('projections', [])
+    events = provenance.get('events', [])
+    if (not isinstance(reports, list) or not isinstance(events, list)
+            or any(not isinstance(report, dict) or not isinstance(report.get('form'), str)
+                   for report in reports)):
+        return False
+    for section in decoded['sections']:
+        if not isinstance(section, dict) or not isinstance(section.get('name'), str):
+            return False
+        fields, tables = section.get('fields', []), section.get('tables', [])
+        if (not isinstance(fields, list) or not isinstance(tables, list)
+                or any(not isinstance(field, dict) for field in fields)
+                or any(not isinstance(table, dict) or not isinstance(table.get('headers', []), list)
+                       for table in tables)):
+            return False
+    return True
+
+
+def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
+    """Incremental field-level checks; L6 is the first reviewed contract.
+
+    Other forms retain the existing source, coverage, dump and section gates
+    until their independent required-field/table contracts are reviewed.
+    """
+    enabled_l6 = [form for form in forms or ()
+                  if isinstance(form, dict) and form.get('name') == 'L6'
+                  and not form.get('disabled')]
+    if not enabled_l6:
+        return True
+    if not _corporate_projection_containers_valid(decoded):
+        return False
+    provenance = decoded['provenance']
+    if 'projections' not in provenance:
+        return False
+    from coretax_corporate_projection import l6_projection_complete
+    sections = [section for section in decoded['sections']
+                if isinstance(section, dict) and section.get('name') == 'L6']
+    reports = [report for report in provenance['projections']
+               if isinstance(report, dict) and report.get('form') == 'L6']
+    return (len(enabled_l6) == len(sections) == len(reports) == 1
+            and l6_projection_complete(sections[0], reports[0],
+                                       primary_sequence=provenance.get('primary_sequence')))
 
 
 def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded, projection_complete):
@@ -3589,8 +3650,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # carries the generic payload dump was never projected into the
         # worksheet, so the complete DOM capture must keep the output.
         from coretax_json import has_audit_dump_tables
-        projection_complete = not has_audit_dump_tables(
-            (decoded or {}).get('sections') or (), provenance=(decoded or {}).get('provenance'))
+        projection_complete = (_corporate_projection_containers_valid(decoded)
+            and not has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance']))
         if not projection_complete:
             eligible = False
         # D: the contract must hold, not merely the structure. A build nobody
@@ -3598,6 +3659,9 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # sections than the observed forms declare; that is a fail-open, so it
         # falls back to DOM instead of being admitted.
         if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
+            eligible = False
+        if eligible and not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded):
+            projection_complete = False
             eligible = False
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,
                                           forms=forms, manifest=manifest, decoded=decoded,

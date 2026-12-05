@@ -1771,6 +1771,9 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
         from coretax_corporate_projection import apply_projections
         try:
             root, payload, event = primary_source
+            # Bind downstream completeness checks to the actual verified
+            # primary selected by this adapter, independently of the ledger.
+            provenance['primary_sequence'] = event['sequence']
             projected = apply_projections(sections, observed_forms, root=root, payload=payload,
                 record=record, event=event, country_packets=country_packets,
                 reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
