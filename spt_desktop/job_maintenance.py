@@ -109,7 +109,7 @@ def _classification(job, deadline, *, evidence=None):
         return 'COMPLETE'
     if run is not None and run.get('complete') is False:
         return 'FAILED' if terminal in _FAILURES else 'PARTIAL'
-    if terminal in _FAILURES:
+    if run is None and terminal in _FAILURES:
         return 'FAILED'
     return 'PROTECTED'
 

@@ -361,3 +361,13 @@ def test_null_run_with_failure_marker_is_protected(tmp_path, monkeypatch):
     assert not preview['scan_complete']
     assert preview['removable'] == ()
     assert job.is_dir()
+
+
+def test_run_without_completion_flag_is_not_failed_job_authority(tmp_path, monkeypatch):
+    root, _ = _setup(tmp_path, monkeypatch)
+    job = _job(root, 1, complete=False, status='ERROR')
+    (job / 'run.json').write_text('{"records":[]}', encoding='utf-8')
+    preview = maintenance.inspect_job_storage(root)
+    assert preview['failed'] == 0
+    assert preview['removable'] == ()
+    assert job.is_dir()

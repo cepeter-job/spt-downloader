@@ -1872,11 +1872,15 @@ characters, 16384 keys per object and 2 MiB conservative active-key charge.
 These are conservative refusal limits, not an exact process RSS promise.
 Classification binds the parsed run/terminal fingerprints (including absence)
 to the tree snapshot before manual authorization; no summary grants deletion.
-The benchmark can test a process-local 256 MiB cap, not production. Verify
+The parser discards split ignored string fragments instead of joining a long
+token. A present run with no completion flag is unknown, not a FAILED
+deletion candidate. The parser is included in the explicit worker resource
+manifest. The benchmark can test a process-local 256 MiB cap, not production. Verify
 hosted streaming timing/RSS and strict regression evidence before merge.
 The separate `run-metadata-benchmark.yml` hosted workflow measures exact-head
 synthetic 2/16/32/80/128/256 MiB files in isolated processes (three untraced
-samples per operation and separate traced read/resident-seal samples). It
+samples per operation and separate traced read/resident-seal samples through
+32 MiB; larger stress cases use native RSS without tracing overhead). It
 uses an experimental process-local cap only, measures native RSS, and retains
 commit/run/attempt-bound JSON and summaries. Linux exercises portable custody,
 Windows native custody. Tiny synthetic publication declarations do not prove

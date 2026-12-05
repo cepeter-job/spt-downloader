@@ -18,6 +18,8 @@ MAX_ACTIVE_KEY_COST = 2 * 1024 * 1024
 _FIELDS = frozenset({'complete', 'npwp', 'year', 'year_basis'})
 _SPACE = re.compile(r'[ \t\r\n]*')
 _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"')
+_STRING_SPECIAL = re.compile(r'["\\\x00-\x1f]')
+_HEX_ESCAPE = re.compile(r'\\u[0-9a-fA-F]{4}')
 _NUMBER_CHARS = re.compile(r'[0-9eE+.\-]+')
 _NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
 
@@ -71,27 +73,63 @@ class _Parser:
         self.pos += 1
 
     def _string(self, *, keep, limit):
-        # Possessive matching prevents pathological backtracking. Geometric
-        # lookahead bounds split-token work; ordinary tokens need one match.
-        while True:
-            match = _STRING.match(self.buffer, self.pos)
-            if match is not None:
-                length = match.end() - self.pos - 2
-                if length > limit:
-                    raise RunMetadataBudget('JSON string budget exceeded')
-                if keep:
-                    token = match.group()
-                    value = json.loads(token) if '\\' in token else token[1:-1]
-                else:
-                    value = None
-                self.pos = match.end()
-                return value
-            available = len(self.buffer) - self.pos
-            if self.eof:
-                raise InvalidRunMetadata('Invalid or truncated JSON string')
-            if available >= limit + 2:
+        # Fast path for ordinary strings in the bounded current chunk.
+        match = _STRING.match(self.buffer, self.pos)
+        if match is not None:
+            length = match.end() - self.pos - 2
+            if length > limit:
                 raise RunMetadataBudget('JSON string budget exceeded')
-            self._fill(min(limit + 2, max(available * 2, available + 1)))
+            if keep:
+                token = match.group()
+                value = json.loads(token) if '\\' in token else token[1:-1]
+            else:
+                value = None
+            self.pos = match.end()
+            return value
+
+        # Split tokens are scanned incrementally. Ignored strings need no
+        # assembled token; only small retained strings/keys collect fragments.
+        self.pos += 1
+        length = 0
+        fragments = [] if keep else None
+
+        def consume(end):
+            nonlocal length
+            length += end - self.pos
+            if length > limit:
+                raise RunMetadataBudget('JSON string budget exceeded')
+            if keep:
+                fragments.append(self.buffer[self.pos:end])
+            self.pos = end
+
+        while True:
+            self._fill()
+            if self.pos == len(self.buffer):
+                raise InvalidRunMetadata('Truncated JSON string')
+            special = _STRING_SPECIAL.search(self.buffer, self.pos)
+            if special is None:
+                consume(len(self.buffer))
+                continue
+            consume(special.start())
+            char = self.buffer[self.pos]
+            if char == '"':
+                self.pos += 1
+                return json.loads('"' + ''.join(fragments) + '"') if keep else None
+            if char != '\\':
+                raise InvalidRunMetadata('Invalid JSON string control character')
+            self._fill(2)
+            if len(self.buffer) - self.pos < 2:
+                raise InvalidRunMetadata('Truncated JSON escape')
+            escape = self.buffer[self.pos + 1]
+            if escape == 'u':
+                self._fill(6)
+                if _HEX_ESCAPE.match(self.buffer, self.pos) is None:
+                    raise InvalidRunMetadata('Invalid JSON Unicode escape')
+                consume(self.pos + 6)
+            elif escape in '"\\/bfnrt':
+                consume(self.pos + 2)
+            else:
+                raise InvalidRunMetadata('Invalid JSON escape')
 
     def _number(self, keep):
         while True:

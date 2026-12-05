@@ -93,3 +93,28 @@ def test_stream_deadline_interrupts_mid_document(monkeypatch):
     with pytest.raises(TimeoutError):
         metadata.parse_run_metadata(stream.read, check)
     assert stream.tell() < len(stream.getvalue())
+
+
+def test_long_ignored_string_validates_without_accumulating_token(monkeypatch):
+    monkeypatch.setattr(metadata, 'CHUNK_BYTES', 17)
+    monkeypatch.setattr(metadata, 'MAX_STRING_CHARS', 128 * 1024)
+    text = 'é😀\n\\' * 4096
+    raw = json.dumps({'complete': True, 'records': [text]}, ensure_ascii=True).encode('utf-8')
+    stream = io.BytesIO(raw)
+    parser = metadata._Parser(stream.read, lambda: None)
+    assert parser.parse() == {'complete': True}
+    assert len(parser.buffer) <= 2 * metadata.CHUNK_BYTES
+
+
+def test_malformed_long_string_refuses_before_consuming_remaining_document(monkeypatch):
+    monkeypatch.setattr(metadata, 'CHUNK_BYTES', 16)
+    raw = b'{"x":"\\x' + b'a' * 10000 + b'"}'
+    stream = io.BytesIO(raw)
+    with pytest.raises(metadata.InvalidRunMetadata):
+        metadata.parse_run_metadata(stream.read, lambda: None)
+    assert stream.tell() <= 32
+
+
+def test_split_string_at_exact_limit(monkeypatch):
+    monkeypatch.setattr(metadata, 'MAX_STRING_CHARS', 4)
+    assert _parse(b'{"x":"1234","complete":true}', monkeypatch, 1) == {'complete': True}
