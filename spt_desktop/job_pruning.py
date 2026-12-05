@@ -24,6 +24,9 @@ SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
+# Issue #413: keep the production bound until hosted large-run measurements
+# justify a replacement. Seal/terminal bounds are independent.
+_MAX_RUN_BYTES = 16 * 1024 * 1024
 # Four-state result of the single authoritative verification path.  Absence is a
 # classification *within* that path, never a parallel one, so it can never
 # diverge from the deletion contract.  ``_OUTPUT_GONE`` is eligible: every
@@ -37,6 +40,10 @@ _REFUSED = 'refused'
 # holds a per-workspace InstanceLock; independent CLI/external filesystem
 # writers do not share this mutex and must be stopped before maintenance.
 _PRUNE_LOCK = threading.Lock()
+
+
+class _MetadataTooLarge(ValueError):
+    """Bounded metadata read exceeded its byte budget."""
 
 
 def validate_keep_jobs(value):
@@ -64,12 +71,6 @@ def _checked_ancestors(path):
         info = _plain(parent, directory=True)
         wanted[parent] = _identity(info)
     return wanted
-
-
-def _read_json(path, *, max_bytes=_MAX_SEAL_BYTES):
-    if _plain(path).st_size > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
-    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def _check_deadline(deadline):
@@ -103,7 +104,8 @@ def _hash_file(path, *, deadline=None):
     return initial.st_size, digest.hexdigest()
 
 
-def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
+def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None,
+                             utf8_only=False):
     """Parse exactly the bytes bound to the deletion inventory.
 
     Use one checked reader for content and fingerprint. A directory lease only
@@ -114,13 +116,14 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
     _check_deadline(deadline)
     initial = _plain(path)
     if initial.st_size > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
     with locked_file(path) as stream:
         opened = os.fstat(stream.fileno())
         if ((opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns)
                 != (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)):
             raise ValueError('Job metadata changed while opening')
-        chunks = []
+        raw = bytearray()
+        digest = hashlib.sha256()
         received = 0
         while True:
             _check_deadline(deadline)
@@ -130,9 +133,9 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
                 break
             received += len(part)
             if received > max_bytes:
-                raise ValueError('Job pruning metadata exceeds its bound')
-            chunks.append(part)
-        raw = b''.join(chunks)
+                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+            raw.extend(part)
+            digest.update(part)
         after = os.fstat(stream.fileno())
         if (len(raw) != initial.st_size or
                 (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
@@ -144,11 +147,36 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
         raise ValueError('Job metadata changed during reading')
     _check_deadline(deadline)
     if len(raw) > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
     fingerprint = ('F', initial.st_dev, initial.st_ino,
                    initial.st_size, initial.st_mtime_ns,
-                   hashlib.sha256(raw).hexdigest())
-    return json.loads(raw), fingerprint
+                   digest.hexdigest())
+    parsed = json.loads(raw.decode('utf-8') if utf8_only else raw)
+    _check_deadline(deadline)
+    return parsed, fingerprint
+
+
+def _read_run_metadata(path, *, deadline):
+    """Read the same bounded, fingerprinted run evidence in every caller.
+
+    A refusal is not absence. Keep this stdlib-only for frozen desktop
+    maintenance and never log paths, original values or exception text.
+    """
+    try:
+        return _read_json_fingerprinted(
+            path, max_bytes=_MAX_RUN_BYTES, deadline=deadline, utf8_only=True)
+    except _MetadataTooLarge:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_too_large', level='WARNING')
+        raise
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_malformed', level='WARNING')
+        raise
+    except TimeoutError:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='deadline', level='WARNING')
+        raise
 
 
 def _matches_fingerprint(path, fingerprint, *, deadline):
@@ -252,6 +280,12 @@ def seal_completed_job(root, job_id, run, final, downloads):
     """
     try:
         return _seal_completed_job(root, job_id, run, final, downloads)
+    except _MetadataTooLarge:
+        return _seal_refused('run_metadata_too_large')
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return _seal_refused('run_metadata_malformed')
+    except TimeoutError:
+        return _seal_refused('deadline')
     except Exception as error:  # nosec B110 - Optional seal failure is diagnosed here; it must not mask the verified export.
         diagnostics.record('jobs.seal_failed', reason='error', error=error, level='WARNING')
         return False
@@ -264,12 +298,14 @@ def _seal_completed_job(root, job_id, run, final, downloads):
     root = Path(root).absolute()
     job = root / 'jobs' / job_id
     _checked_ancestors(job)
-    saved = _read_json(job / 'run.json', max_bytes=16 * 1024 * 1024)
+    deadline = time.monotonic() + 60
+    saved, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline)
     if not isinstance(saved, dict):
         return _seal_refused('run_not_object')
     if (saved.get('complete') is not True or any(saved.get(k) != run.get(k)
             for k in ('npwp', 'year', 'year_basis'))):
         return _seal_refused('run_mismatch')
+    del saved
     if any(entry.name.startswith('publication-recovery-') for entry in job.iterdir()):
         return _seal_refused('recovery_present')
     # Reuse the exact, already-validated publication declarations rather than
@@ -289,12 +325,16 @@ def _seal_completed_job(root, job_id, run, final, downloads):
         if not target.is_relative_to(final):
             return _seal_refused('target_escape')
         _checked_ancestors(target.parent)
-        files[name] = _hash_file(target)
+        files[name] = _hash_file(target, deadline=deadline)
     if not (final / 'resume.xlsx').is_file():
         return _seal_refused('missing_resume')
-    count, tree = _tree_digest(job, deadline=time.monotonic() + 60)
+    inventory = {}
+    count, tree = _tree_digest(job, deadline=deadline, inventory=inventory)
+    if (inventory.get('run.json') != verified_run
+            or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
+        return _seal_refused('changed')
     receipt = {'schema': 1, 'job_id': job_id,
-               'run_sha256': _hash_file(job / 'run.json')[1],
+               'run_sha256': verified_run[-1],
                'tree_entries': count, 'tree_sha256': tree,
                'output': str(final), 'files': files}
     # No secret-bearing path is logged; receipt stays in private job storage.
@@ -375,12 +415,12 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
             or not isinstance(data['files'], dict) or not data['files']
             or len(data['files']) > _LIMIT):
         return _REFUSED
-    run, verified_run = _read_json_fingerprinted(
-        job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
+    run, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline)
     if not isinstance(run, dict):
         return _REFUSED
     if run.get('complete') is not True or verified_run[-1] != data['run_sha256']:
         return _REFUSED
+    del run
     if any(p.name.startswith('publication-recovery-') for p in job.iterdir()):
         return _REFUSED
     output = data['output']

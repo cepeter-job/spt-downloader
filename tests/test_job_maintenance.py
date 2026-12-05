@@ -239,7 +239,7 @@ def test_oversized_metadata_is_isolated_from_verified_partial_cleanup(
     safe = _job(root, 1, complete=False)
     oversized = _job(root, 2, complete=False)
     with (oversized / 'run.json').open('wb') as stream:
-        stream.truncate(16 * 1024 * 1024 + 1)
+        stream.truncate(pruning._MAX_RUN_BYTES + 1)
 
     preview = maintenance.inspect_job_storage(root)
     assert not preview['scan_complete']

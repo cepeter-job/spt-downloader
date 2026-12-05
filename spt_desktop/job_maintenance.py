@@ -90,8 +90,7 @@ def _classification(job, deadline):
     """Unknown evidence is protected, not assumed to be a failed job."""
     terminal = _terminal_status(job, deadline)
     try:
-        run, _ = pruning._read_json_fingerprinted(
-            job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
+        run, _ = pruning._read_run_metadata(job / 'run.json', deadline=deadline)
     except FileNotFoundError:
         run = None
     if run is not None and not isinstance(run, dict):

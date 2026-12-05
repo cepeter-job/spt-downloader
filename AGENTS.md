@@ -1858,8 +1858,16 @@ and output path); an output recreated or a redirected ancestor
 introduced at any point is refused fail-closed and leaves the private tree
 intact. Seal refusals and internal seal errors are diagnosed as
 `jobs.seal_failed` with fixed reasons and never change the verified export
-outcome. Published
-Downloads outputs are not deleted. This does not supply independent
+outcome. Issue #413 shares one fingerprinted run.json reader for sealing,
+eligibility and classification. The production run-metadata cap stays at
+16 MiB pending hosted large-run memory/time evidence; the independent seal and
+terminal-marker limits stay unchanged. Hash the original bytes while reading,
+check the deadline after parsing, bind the new seal to the parsed run
+fingerprint and record only fixed metadata refusal reasons. The temporary
+128 MiB candidate is exercised only in synthetic tests, not production.
+The standard-library parser still materializes the entire document and its
+decoded object graph; a byte cap alone does not bound peak memory tightly.
+Published Downloads outputs are not deleted. This does not supply independent
 backup or authorize deleting historical, unsealed captures.
 Tests must exercise partial, failure, tampering, new files, symlinks,
 recovery notices, disabled/invalid limits and GUI persistence.
