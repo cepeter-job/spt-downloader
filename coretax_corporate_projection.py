@@ -2749,7 +2749,7 @@ def project_l6(form, *, tax_type, locale):
     return {'fields': fields, 'provenance': provenance}
 
 
-def l6_projection_complete(section, report):
+def l6_projection_complete(section, report, *, primary_sequence):
     """Check the published L6 fields against the reviewed typed projection ledger.
 
     This consumes only an already source-verified adapter result; it grants no
@@ -2759,22 +2759,19 @@ def l6_projection_complete(section, report):
     """
     if (not isinstance(section, dict) or section.get('name') != 'L6'
             or section.get('tables') != [] or not isinstance(report, dict)
-            or report.get('form') != 'L6' or report.get('kind') != 'corporate-l6-v1'):
+            or report.get('form') != 'L6' or report.get('kind') != 'corporate-l6-v1'
+            or type(primary_sequence) is not int or primary_sequence <= 0):
         return False
     keys = [name for name, _ in L6_FIELDS] + list(L6_EDIT_FLAGS)
     values = report.get('values')
     if not isinstance(values, list) or len(values) != len(keys):
         return False
-    source, sequence = {}, None
+    source = {}
     for name, entry in zip(keys, values, strict=True):
         if (not isinstance(entry, dict) or entry.get('path') != [L6_ROOT, name]
                 or entry.get('container') != ['Payload', 'CurrentFormData']
                 or type(entry.get('response_sequence')) is not int
-                or entry['response_sequence'] <= 0 or 'value' not in entry):
-            return False
-        if sequence is None:
-            sequence = entry['response_sequence']
-        elif entry['response_sequence'] != sequence:
+                or entry['response_sequence'] != primary_sequence or 'value' not in entry):
             return False
         value, kind = entry['value'], entry.get('type')
         if name in L6_EDIT_FLAGS:
@@ -2794,7 +2791,7 @@ def l6_projection_complete(section, report):
     except (_UnsupportedMetadata, DecimalException):
         # Unsupported or malformed ledger evidence is incomplete, not authority.
         return False
-    expected_values = [{**entry, 'response_sequence': sequence,
+    expected_values = [{**entry, 'response_sequence': primary_sequence,
                         'container': ['Payload', 'CurrentFormData']}
                        for entry in expected['provenance']]
     return section.get('fields') == expected['fields'] and values == expected_values

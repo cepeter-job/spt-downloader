@@ -257,7 +257,7 @@ def test_projected_l6_binds_every_template_amount_cell(tmp_path):
 @pytest.mark.parametrize('defect', [
     'missing-field', 'duplicate-field', 'empty-value', 'changed-value',
     'missing-evidence', 'duplicate-evidence', 'missing-edit-flag', 'wrong-source-path',
-    'wrong-destination', 'wrong-sequence', 'wrong-type', 'unknown-kind',
+    'wrong-destination', 'wrong-sequence', 'all-wrong-sequences', 'wrong-type', 'unknown-kind',
     'missing-report', 'duplicate-report', 'duplicate-section', 'unexpected-table',
 ])
 def test_l6_field_contract_refuses_incomplete_projection_even_with_section_ledger(defect):
@@ -289,6 +289,9 @@ def test_l6_field_contract_refuses_incomplete_projection_even_with_section_ledge
         values[0]['destination'] = {'form': 'L6', 'field': 'Synthetic'}
     elif defect == 'wrong-sequence':
         values[-1]['response_sequence'] += 1
+    elif defect == 'all-wrong-sequences':
+        for entry in values:
+            entry['response_sequence'] += 1
     elif defect == 'wrong-type':
         values[0]['type'] = 'string'
     elif defect == 'unknown-kind':
@@ -301,6 +304,42 @@ def test_l6_field_contract_refuses_incomplete_projection_even_with_section_ledge
         result['sections'].append(section.copy())
     elif defect == 'unexpected-table':
         section['tables'].append({'rows': []})
+    assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+
+
+def test_l6_field_contract_uses_selected_primary_not_first_sequence_or_ledger():
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    # Identical primary snapshots can repeat. Preserve the actual adapter
+    # selection even when the iterator order is not sequence order.
+    root = corpus.current_form()
+    root['FiscalYearIncomeTax'] = payload_form()
+    later = corpus.primary(root, sequence=7)
+    earlier = corpus.primary(root, sequence=3)
+    lookup = corpus.packet({'IsSuccessful': False, 'ErrorCode': 0, 'Payload': None},
+                           1, endpoint=corpus.ORIGIN + '/returnsheet/api/prefillreturnsheet/getinfotin',
+                           request={'synthetic_lookup': True}, status=400)
+    result = adapt_corporate_detail(iter([lookup, later, earlier]), corpus.selected_record(),
+                                    corpus.SCOPE, observed())
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert result['provenance']['primary_sequence'] == 7
+    assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L6')
+    assert all(e['response_sequence'] == 7 for e in report['values'])
+    for wrong_sequence in (1, 3):
+        for entry in report['values']:
+            entry['response_sequence'] = wrong_sequence
+        assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+
+
+@pytest.mark.parametrize('sequence', [None, 0, -1, True, '1', 2])
+def test_l6_field_contract_requires_verified_primary_sequence(sequence):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    result = adapt()
+    assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+    if sequence is None:
+        result['provenance'].pop('primary_sequence')
+    else:
+        result['provenance']['primary_sequence'] = sequence
     assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
 
 
@@ -354,15 +393,57 @@ def test_l6_field_contract_refuses_malformed_decoded_containers(defect):
 
 
 @pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
-def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkeypatch, mode, used):
+@pytest.mark.parametrize('defect', [
+    'missing-field', 'all-wrong-sequences', 'null-sections', 'malformed-sections',
+    'null-provenance', 'malformed-provenance', 'null-projections', 'malformed-projections',
+    'malformed-events', 'malformed-section-entry', 'malformed-table-container',
+    'malformed-field-container', 'malformed-ledger-entry',
+])
+def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkeypatch, mode, used, defect):
     browser = importlib.import_module('coretax_browser')
     coretax_json = importlib.import_module('coretax_json')
 
     decoded = adapt()
     assert decoded['eligible'] and decoded['coverage']['complete']
     section = next(s for s in decoded['sections'] if s['name'] == 'L6')
-    section['fields'].pop()
-    assert browser._corporate_contract_complete(forms=observed(), decoded=decoded)
+    if defect == 'missing-field':
+        section['fields'].pop()
+        assert browser._corporate_contract_complete(forms=observed(), decoded=decoded)
+    elif defect == 'all-wrong-sequences':
+        report = next(p for p in decoded['provenance']['projections'] if p['form'] == 'L6')
+        for entry in report['values']:
+            entry['response_sequence'] += 1
+        assert browser._corporate_contract_complete(forms=observed(), decoded=decoded)
+    elif defect == 'null-sections':
+        decoded['sections'] = None
+    elif defect == 'malformed-sections':
+        decoded['sections'] = 1
+    elif defect == 'null-provenance':
+        decoded['provenance'] = None
+    elif defect == 'malformed-provenance':
+        decoded['provenance'] = 1
+    elif defect == 'null-projections':
+        decoded['provenance']['projections'] = None
+    elif defect == 'malformed-projections':
+        decoded['provenance']['projections'] = 1
+    elif defect == 'malformed-events':
+        decoded['provenance']['events'] = 1
+    elif defect == 'malformed-section-entry':
+        decoded['sections'].append(1)
+    elif defect == 'malformed-table-container':
+        section['tables'] = 1
+    elif defect == 'malformed-field-container':
+        section['fields'] = 1
+    elif defect == 'malformed-ledger-entry':
+        decoded['provenance']['projections'].append(1)
+    if defect not in ('missing-field', 'all-wrong-sequences'):
+        # Shape refusals must precede both old projection consumers, even if
+        # a malformed item would have been ignored rather than raised on.
+        def unexpected_gate(*args, **kwargs):
+            pytest.fail('Malformed projection reached an earlier gate')
+
+        monkeypatch.setattr(coretax_json, 'has_audit_dump_tables', unexpected_gate)
+        monkeypatch.setattr(browser, '_corporate_contract_complete', unexpected_gate)
 
     class Capture:
         def request_observations(self):
@@ -389,11 +470,15 @@ def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkey
     monkeypatch.setattr(coretax_json, 'adapt_corporate_detail', lambda *args, **kwargs: decoded)
     monkeypatch.setattr(browser, 'capture_detail', dom)
     monkeypatch.setattr(browser, 'capture_financial_detail', unexpected_financial)
+    events = []
+    monkeypatch.setattr(browser.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
     result = browser._hybrid_detail(None, corpus.selected_record(), corpus.SCOPE,
                                     None, Capture(), 1, None, detail_source=mode)
     audit = result['detail_source']
     assert audit['used'] == used
     assert audit['coverage']['complete'] is True and audit['projection']['complete'] is False
+    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
+               for event, data in events)
     assert dom_calls == ([True] if mode == 'json-first' else [])
     assert result['sections'] == ([sentinel] if mode == 'json-first' else [])
     assert result['capture_complete'] is (mode == 'json-first')

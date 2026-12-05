@@ -164,8 +164,10 @@ Issue #382 is incremental: the existing source, coverage, audit-dump and
 section gates remain necessary. For an enabled Corporate L6, native
 publication additionally requires exactly one reviewed L6 section and
 projection report, all seven amount slots, all three typed retained edit
-flags, matching source paths/sequence/destinations and replay-equivalent
-field output. Preserve only the existing reviewed FiscalLossCompensation
+flags, matching source paths/destinations and the actual adapter-selected
+verified primary response sequence (recorded independently of the ledger),
+and replay-equivalent field output. Reject malformed projection containers
+before the audit-dump and section gates consume them. Preserve only the existing reviewed FiscalLossCompensation
 null/absent-to-zero policy. This check consumes the already verified ledger;
 it grants no source, pin or replay authority. Refusal keeps whole-record DOM
 fallback in json-first and PARTIAL with no DOM values in json-only.

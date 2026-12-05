@@ -16,8 +16,10 @@ previous successful live exports as known incomplete.
 L6 is a reviewed scalar-only profile with seven amounts and three retained
 boolean edit flags. Reuse the exact existing `L6_FIELDS`, `L6_EDIT_FLAGS`,
 source root, kind and projector. Validate one enabled section/report, all
-typed original-ledger entries in their existing order, common primary
-sequence and container, exact destinations and exact rendered fields.
+typed original-ledger entries in their existing order, actual verified
+primary sequence selected independently by the adapter, container, exact
+destinations and exact rendered fields. Reject malformed projection containers
+before either existing projection gate consumes them.
 A missing required output or proof refuses native admission. The existing
 approved null/absent compensation value renders zero; missing output still
 refuses. No new source read or change to pin, capture or worksheet mapping.
