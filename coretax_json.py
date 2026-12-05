@@ -32,9 +32,12 @@ CORPORATE_L11A_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentrefer
                  'NON_PERFORMING_LOAN_CATEGORY', 'DEDUCTION_METHOD', 'TYPE_OF_FULFILLMENT')}
 CORPORATE_L10_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATIONSHIP_TYPE', 'TRANSACTION_TYPE', 'PRICING_METHOD')}
+CORPORATE_L10A_ACQUISITION_URLS = tuple(CORPORATE_L10_REFERENCE_URLS[kind]
+    for kind in ('TRANSACTION_TYPE', 'PRICING_METHOD'))
 CORPORATE_L4_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')}
 L4_CATALOG_MAX_BYTES = 8 * 1024 * 1024
+L10A_CATALOG_MAX_BYTES = 8 * 1024 * 1024
 CORPORATE_L2_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATED_PERSON_TYPE')}
 CORPORATE_L9_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
@@ -260,7 +263,9 @@ def _corporate_reference_builds(value):
 def _capture_corporate_reference_providers(value, *, attempt, record_id, source_url, detail_url):
     """Optional manifest-owned provider fact bound to the original owned Document."""
     keys = {'kind', 'attempt', 'record_id', 'source_url', 'detail_url', 'builds'}
-    if (not isinstance(value, dict) or set(value) - {'l4_acquisition'} != keys
+    acquisitions = {'l4_acquisition': CORPORATE_L4_REFERENCE_URLS.values(),
+                    'l10a_acquisition': CORPORATE_L10A_ACQUISITION_URLS}
+    if (not isinstance(value, dict) or set(value) - acquisitions.keys() != keys
             or value.get('kind') != 'corporate-reference-providers-v1'
             or value.get('attempt') != attempt or value.get('record_id') != record_id
             or value.get('source_url') != source_url or value.get('detail_url') != detail_url
@@ -271,14 +276,34 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
         'transition_count': 1, 'same_document': True, 'source_owner': True, 'detail_owner': True},
         attempt=attempt, record_id=record_id, source_url=source_url, detail_url=detail_url)
     result = {**value, 'builds': dict(value['builds'])}
-    if 'l4_acquisition' in value:
-        acquired = value['l4_acquisition']
+    claimed_sequences = set()
+    for name, urls in acquisitions.items():
+        if name not in value:
+            continue
+        receipt = value[name]
+        country = None
+        # L4 has a flat endpoint-to-sequence map; L10-A additionally proves
+        # the earlier country packet. Keep the two persisted shapes distinct.
+        if name == 'l10a_acquisition':
+            if (not isinstance(receipt, dict) or set(receipt) != {'country_sequence', 'responses'}
+                    or type(receipt['country_sequence']) is not int or receipt['country_sequence'] <= 0):
+                raise JsonSafetyError('Captured L10-A country sequence is invalid')
+            country = receipt['country_sequence']
+            acquired = receipt['responses']
+        else:
+            acquired = receipt
         if (not isinstance(acquired, dict) or not acquired
-                or not acquired.keys() <= set(CORPORATE_L4_REFERENCE_URLS.values())
+                or not acquired.keys() <= set(urls)
                 or any(type(sequence) is not int or sequence <= 0 for sequence in acquired.values())
-                or len(set(acquired.values())) != len(acquired)):
-            raise JsonSafetyError('Captured L4 acquisition sequences are invalid')
-        result['l4_acquisition'] = dict(acquired)
+                or len(set(acquired.values())) != len(acquired)
+                or claimed_sequences.intersection(acquired.values())
+                or country is not None and (country in claimed_sequences or country >= min(acquired.values()))):
+            raise JsonSafetyError('Captured corporate acquisition sequences are invalid')
+        claimed_sequences.update(acquired.values())
+        if country is None:
+            result[name] = dict(acquired)
+        else:
+            result[name] = {'country_sequence': country, 'responses': dict(acquired)}
     return result
 
 

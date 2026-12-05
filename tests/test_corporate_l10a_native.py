@@ -1,5 +1,6 @@
 """L10-A populated original packets -> adapter -> held replay -> workbook."""
 from copy import deepcopy
+from hashlib import sha256
 import html
 import json
 
@@ -275,6 +276,16 @@ class Fixture(BaseFixture):
         if req.url in self.reference_raw:
             self.requests.append((req.url, req.method))
             assert req.method == 'GET' and req.post_data is None
+            if self.defect == 'failed-pricing' and req.url == URLS['PRICING_METHOD']:
+                return route.fulfill(status=500, content_type='application/json', body='{}')
+            if self.defect == 'failed-envelope' and req.url == URLS['PRICING_METHOD']:
+                return route.fulfill(content_type='application/json', body='{"IsSuccessful":false,"Payload":null}')
+            if self.defect == 'country-html' and req.url == URLS['COUNTRY_CODE']:
+                return route.fulfill(content_type='text/html', body='<p>Synthetic non-catalog response</p>')
+            if self.defect == 'failed-transaction' and req.url == URLS['TRANSACTION_TYPE']:
+                return route.fulfill(status=500, content_type='application/json', body='{}')
+            if self.defect == 'oversize-pricing' and req.url == URLS['PRICING_METHOD']:
+                return route.fulfill(content_type='application/json', body=json.dumps({'padding': 'x' * 2000}))
             return route.fulfill(content_type='application/json', body=self.reference_raw[req.url])
         if req.url == GRID:
             self.requests.append((req.url, req.method))
@@ -314,7 +325,18 @@ class Fixture(BaseFixture):
             + ',ui-grid{display:block}</style></head>')
         base = base.replace('!e.target.closest("a[role=tab]"))window.forbiddenClicks++;',
             '!e.target.closest("a[role=tab]")&&!e.target.closest(".p-paginator button"))window.forbiddenClicks++;')
-        refs = list(self.reference_raw) if self.defect != 'catalog' else list(self.reference_raw)[:-1]
+        omitted = {'cached-pricing': ('PRICING_METHOD',),
+                   'cached-two': ('TRANSACTION_TYPE', 'PRICING_METHOD'),
+                   'failed-pricing': ('TRANSACTION_TYPE', 'PRICING_METHOD'),
+                   'failed-envelope': ('PRICING_METHOD',),
+                   'country-html': ('PRICING_METHOD',),
+                   'failed-transaction': ('TRANSACTION_TYPE',),
+                   'owner-replaced': ('PRICING_METHOD',),
+                   'oversize-pricing': ('PRICING_METHOD',),
+                   'late-duplicate': ('PRICING_METHOD',),
+                   'catalog-stop': ('PRICING_METHOD',),
+                   'catalog': ('COUNTRY_CODE',)}.get(self.defect, ())
+        refs = [url for url in self.reference_raw if url not in {URLS[kind] for kind in omitted}]
         script = ('<script>let startedA=false;const oldShowA=window.show;window.show=function(i){oldShowA(i);'
             'if(i===1&&!startedA){startedA=true;moveA(0);' + json.dumps(refs)
             + '.forEach(url=>fetch(url).then(r=>r.json()));}};function moveA(first){const q='
@@ -323,6 +345,13 @@ class Fixture(BaseFixture):
             '.then(r=>r.json()).then(()=>{const g=document.querySelector("' + OWNER + '");'
             'g.querySelector(".p-paginator-current").textContent=first===0?"1 of 2":"2 of 2";'
             'g.querySelector(".p-paginator-prev").disabled=first===0;g.querySelector(".p-paginator-next").disabled=first!==0;});}</script>')
+        if self.defect == 'catalog-stop':
+            script += ('<script>window.l10aCatalogPending=false;window.l10aCatalogAborted=false;'
+                'const l10aFetch=window.fetch;window.fetch=(url,options)=>url==='
+                + json.dumps(URLS['PRICING_METHOD']) + '&&options?.signal?new Promise((resolve,reject)=>{'
+                'window.l10aCatalogPending=true;options.signal.addEventListener("abort",()=>{'
+                'window.l10aCatalogAborted=true;reject(Error("synthetic"));},{once:true});'
+                '}):l10aFetch(url,options);</script>')
         return base.replace('</body>', script + '</body>')
 
 
@@ -389,6 +418,100 @@ def test_real_populated_observer_capture_held_replay_and_reopened_workbook(brows
         fixture.close()
 
 
+@pytest.mark.parametrize(('defect', 'acquired'), [
+    ('cached-pricing', ('PRICING_METHOD',)),
+    ('cached-two', ('TRANSACTION_TYPE', 'PRICING_METHOD')),
+    ('failed-pricing', ()),
+    ('failed-envelope', ()),
+    ('country-html', ()),
+    ('failed-transaction', ()),
+    ('owner-replaced', ()),
+    ('oversize-pricing', ()),
+    ('late-duplicate', ()),
+])
+def test_owned_l10a_catalog_acquisition_and_replay(browser, tmp_path, monkeypatch, defect, acquired):
+    if defect == 'owner-replaced':
+        acquire = DetailJsonCapture.acquire_l10a_catalogs
+
+        def replace_owner(capture, form, **kwargs):
+            form.evaluate('form => form.replaceWith(form.cloneNode(true))')
+            return acquire(capture, form, **kwargs)
+
+        monkeypatch.setattr(DetailJsonCapture, 'acquire_l10a_catalogs', replace_owner)
+    if defect == 'oversize-pricing':
+        monkeypatch.setattr('coretax_json_capture.L10A_CATALOG_MAX_BYTES', 1000)
+    fixture = Fixture(browser, monkeypatch, defect=defect)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            binding = next(f for f in forms if f['name'] == 'L10-A')
+            if defect == 'late-duplicate':
+                page.evaluate('url => fetch(url).then(response => response.json())', URLS['PRICING_METHOD'])
+            if defect == 'failed-transaction':
+                # L10-C calls this helper for the same singleton later in the attempt.
+                observer._reacquire_reference_observations(page, capture, [URLS['TRANSACTION_TYPE']], None)
+            saved = capture.drain()
+            if defect == 'oversize-pricing':
+                assert all(item['url'] != URLS['PRICING_METHOD'] for item in saved['responses'])
+            providers = saved['corporate_reference_providers']
+            claim = providers.get('l10a_acquisition', {})
+            receipt = claim.get('responses', {})
+            assert set(receipt) == {URLS[kind] for kind in acquired}
+            if receipt:
+                country, = [x for x in saved['responses'] if x['url'] == URLS['COUNTRY_CODE']]
+                assert country['sequence'] == claim['country_sequence'] < min(receipt.values())
+            for url, sequence in receipt.items():
+                descriptor, = [item for item in saved['responses'] if item['url'] == url]
+                assert descriptor['sequence'] == sequence and descriptor['status'] == 200
+            held = checkpoint_bodies(tmp_path, saved, fixture.record, corpus.SCOPE)
+            result = adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] == bool(acquired), result['reason']
+            if acquired:
+                assert binding['projection']['kind'] == 'corporate-l10a-reacquired-v1'
+                proof = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-A')
+                assert proof['kind'] == 'corporate-l10a-reacquired-v1'
+                assert {x['response_sequence'] for x in proof['values']} >= set(receipt.values())
+                assert result == adapter.adapt_corporate_detail(capture.iter_bodies(), fixture.record, corpus.SCOPE, forms)
+                passive = deepcopy(forms)
+                next(f for f in passive if f['name'] == 'L10-A')['projection']['kind'] = 'corporate-l10a-populated-v1'
+                downgraded = adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, passive)
+                assert not downgraded['eligible']
+                rebound = deepcopy(held)
+                other_seq = max(x['context']['sequence'] for x in rebound if x['context']['url'] == GRID)
+                assert other_seq > claim['country_sequence']
+                for packet in rebound:
+                    packet['context']['corporate_reference_providers']['l10a_acquisition']['responses'][
+                        URLS[acquired[-1]]] = other_seq
+                with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
+                    adapter.adapt_corporate_detail(rebound, fixture.record, corpus.SCOPE, forms)
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+        assert fixture.unexpected == []
+        expected_pricing = {'country-html': 0, 'owner-replaced': 0, 'late-duplicate': 2}.get(defect, 1)
+        assert fixture.requests.count((URLS['PRICING_METHOD'], 'GET')) == expected_pricing
+        assert all(fixture.requests.count((URLS[kind], 'GET')) == 1 for kind in ('COUNTRY_CODE', 'TRANSACTION_TYPE'))
+        if acquired:
+            path = tmp_path / saved['manifest']
+            changed = json.loads(path.read_bytes())
+            changed['corporate_reference_providers']['l10a_acquisition']['responses'][URLS[acquired[-1]]] = other_seq
+            altered = json.dumps(changed).encode('utf8')
+            path.write_bytes(altered)
+            rebound_capture = {**changed, 'manifest': saved['manifest'], 'manifest_sha256': sha256(altered).hexdigest()}
+            with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
+                checkpoint_bodies(tmp_path, rebound_capture, fixture.record, corpus.SCOPE)
+            duplicate = {**saved, 'responses': deepcopy(saved['responses'])}
+            next(item for item in duplicate['responses'] if item['url'] == GRID)['sequence'] = claim['country_sequence']
+            altered = json.dumps({k: v for k, v in duplicate.items()
+                                 if k not in ('manifest', 'manifest_sha256')}).encode('utf8')
+            path.write_bytes(altered)
+            duplicate['manifest_sha256'] = sha256(altered).hexdigest()
+            with pytest.raises(adapter.JsonSafetyError, match='L10-A acquired response'):
+                checkpoint_bodies(tmp_path, duplicate, fixture.record, corpus.SCOPE)
+    finally:
+        fixture.close()
+
+
 @pytest.mark.parametrize('defect', ['catalog', 'header', 'header-control', 'owner', 'vendor-pin'])
 def test_real_missing_dependency_never_offers_populated_permission(browser, tmp_path, monkeypatch, defect):
     fixture = Fixture(browser, monkeypatch, defect=defect)
@@ -404,6 +527,8 @@ def test_real_missing_dependency_never_offers_populated_permission(browser, tmp_
                 assert not result['eligible']
             assert saved['complete']
             assert fixture.unexpected == []
+            if defect == 'catalog':
+                assert (URLS['COUNTRY_CODE'], 'GET') not in fixture.requests
     finally:
         fixture.close()
 
@@ -458,5 +583,25 @@ def test_one_shot_stop_from_populated_provider_is_not_demoted(browser, tmp_path,
             monkeypatch.setattr(capture, 'observe_corporate_reference_providers', stop)
             with pytest.raises(CaptureCancelled):
                 observer.observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+    finally:
+        fixture.close()
+
+
+def test_l10a_stop_aborts_pending_catalog_without_sealing(browser, tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+    fixture = Fixture(browser, monkeypatch, defect='catalog-stop')
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+
+            def stop():
+                if page.evaluate('window.l10aCatalogPending && !window.l10aCatalogAborted'):
+                    raise CaptureCancelled()
+
+            with pytest.raises(CaptureCancelled):
+                observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                       approved_digest=fixture.pins[ASSET], check_cancel=stop)
+            assert page.evaluate('window.l10aCatalogAborted') is True
+            assert not list(tmp_path.rglob('manifest.json'))
     finally:
         fixture.close()

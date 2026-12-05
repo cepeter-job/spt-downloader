@@ -1299,6 +1299,26 @@ Keep empty and passive-only proof contracts and whole-record fallback on
 unavailable acquisition. L10-A and other consumers retain their own admission
 contract. Controlled comparison is sample evidence, independent of live
 application acceptance of the implemented capability.
+
+The separate `corporate-l10a-reacquired-v1` capability permits one same-origin
+no-body GET per missing `TRANSACTION_TYPE` or `PRICING_METHOD` id-ID singleton
+in one eight-second transaction budget with the same host polling, Stop, and
+renderer abort/disposal rules as L4. The capture must already retain
+a successful original `COUNTRY_CODE` response from the portal or an earlier
+independently admitted form. L10-A cannot dispatch `COUNTRY_CODE`. Require a verified loaded CIT/MAIN/VENDOR
+provider set, submitted Normal route, preceding Induk, the enabled populated
+L10-A owner and its original flat grid structure, id-ID/Asia/Jakarta and the
+capture-owned Service-Worker-blocked Document. Never follow redirects, repeat
+observed requests, retry a refusal or read browser storage or business DOM
+values. Cap each original body at eight MiB. Seal the exact acquired endpoint
+and successful sequence with the earlier country sequence in `l10a_acquisition` under the manifest-owned provider
+fact. Final drain drops an unsupported tentative receipt. Other forms must
+skip retrying an endpoint L10-A attempted. Live projection and held replay
+require each claimed endpoint's unique original packet. Keep the passive and
+empty capabilities, grid index and
+pagination rules, exact source values, and the two unresolved template header
+slots. Unsupported acquisition retains whole-record fallback or strict PARTIAL.
+
 Count queries include endpoint and every field except First. Scope L3/L11-A
 auxiliary exact-set checks to each form's endpoints without admitting unrelated
 responses. Keep all twelve IV.B fields canonical and unresolved; template,

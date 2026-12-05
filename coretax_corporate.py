@@ -1058,7 +1058,10 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
                    and item.get('request_json') is None and item.get('status') in (None, 200)
                    for item in items)
     observations = capture.request_observations()
-    missing = [url for url in dict.fromkeys(urls) if not _observed(observations, url)]
+    # Failed L10-A dispatches remain attempt-owned: later forms must not retry them.
+    l10a_attempts = getattr(capture, 'l10a_catalog_attempts', lambda: ())()
+    missing = [url for url in dict.fromkeys(urls)
+               if url not in l10a_attempts and not _observed(observations, url)]
     if not missing:
         return observations
     _check_cancel(check_cancel)
@@ -1406,6 +1409,8 @@ def _l4_populated_projection(page, form, capture, digest, tables, record, scope,
             and 'request_json' in item and item['request_json'] is None}
     missing = set(CORPORATE_L4_REFERENCE_URLS.values()) - seen
     acquire = getattr(capture, 'acquire_l4_catalogs', None)
+    # The extra populated-owner gate is for active acquisition. The passive
+    # path retains its independent original-packet projection contract.
     if missing:
         if (not callable(acquire) or record.get('meta', {}).get('Model SPT') != 'Normal'
                 or record.get('source_status') != 'SPT Dilaporkan'):
@@ -1480,24 +1485,64 @@ def _l10a_table(form, tab):
             'header_controls': ['PeriodYear', 'CollectorTin']}}
 
 
-def _observe_l10a_populated(page, form, tab, capture, before, check_cancel):
-    from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10A_LABELS
+def _observe_l10a_populated(page, form, tab, capture, before, record, scope, check_cancel):
+    from coretax_browser import _check_cancel, _check_corporate_request_identities
+    from coretax_corporate_projection import L10A_LABELS, L10A_REACQUIRED_KIND
+    from coretax_json import CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_L10_REFERENCE_URLS
     _check_cancel(check_cancel)
     if before is None or not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
         return None
-    references = corporate_reference_bindings(capture, tuple(L10A_LABELS.values()), check_cancel=check_cancel)
-    # Call-time allowlist: the shared producer resolves pins per call.
-    if references is None or references['builds'] != _current_pins()[1]:
+    kinds = tuple(L10A_LABELS.values())
+    observations = capture.request_observations()
+    seen = {item['url'] for item in observations if item['method'] == 'GET'
+            and 'request_json' in item and item['request_json'] is None}
+    missing = {CORPORATE_L10_REFERENCE_URLS[kind] for kind in kinds} - seen
+    if missing and (not missing <= set(CORPORATE_L10A_ACQUISITION_URLS)
+            or not callable(getattr(capture, 'acquire_l10a_catalogs', None))
+            or record.get('meta', {}).get('Model SPT') != 'Normal'
+            or record.get('source_status') != 'SPT Dilaporkan'
+            or record.get('source_fields', {}).get('ReturnSheetStatusCode') != 'SUBMITTED'):
         return None
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
+    if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
+        return None
+    acquired = {}
+    if missing:
+        if _l10a_table(form, tab) != before:
+            return None
+        handles = []
+        try:
+            grid = form.locator('rshshr-citr-l10a-form-grid1')
+            handles.append(form.element_handle(timeout=1000))
+            handles.append(tab.element_handle(timeout=1000))
+            handles.append(grid.element_handle(timeout=1000))
+            handles.append(grid.locator('table').element_handle(timeout=1000))
+            _check_cancel(check_cancel)
+            if (not all(handles)
+                    or capture.observe_corporate_reference_providers(check_cancel=check_cancel) != _current_pins()[1]):
+                return None
+            _check_corporate_request_identities(capture.request_observations(), record, scope)
+            acquired = capture.acquire_l10a_catalogs(form, original_form=handles[0], tab=handles[1],
+                grid=handles[2], table=handles[3], columns=len(before['headers']), check_cancel=check_cancel)
+        finally:
+            for handle in handles:
+                if handle is not None:
+                    try:
+                        handle.dispose()
+                    except Exception:  # nosec B110 - Disposal must not mask Stop or capture refusal.
+                        pass
+        if acquired is None:
+            return None
+    references = corporate_reference_bindings(capture, kinds, check_cancel=check_cancel)
+    # Call-time allowlist: the shared producer resolves pins per call.
+    if references is None or references['builds'] != _current_pins()[1]:
+        return None
     after = _l10a_table(form, tab)
     _check_cancel(check_cancel)
-    if (before != after or environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}
-            or capture.observe_component_lifetime(check_cancel=check_cancel) is None):
+    if before != after or capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return None
-    return {'kind': 'corporate-l10a-populated-v1', **references, 'route': page.url,
+    return {'kind': L10A_REACQUIRED_KIND if acquired else 'corporate-l10a-populated-v1', **references, 'route': page.url,
             **environment, 'tables': [after],
             'visibility_binding': 'current-induk-enabled-v1'}
 
@@ -2255,7 +2300,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                             binding['projection'] = populated
 
             if name == 'L10-A' and l10a_before is not None:
-                strong = _observe_l10a_populated(page, form, tab, capture, l10a_before, check_cancel)
+                strong = _observe_l10a_populated(page, form, tab, capture, l10a_before, record, scope, check_cancel)
                 _check_cancel(check_cancel)
                 _check_corporate_route(page.url, selected)
                 if strong is not None:
