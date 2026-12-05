@@ -282,6 +282,8 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
             continue
         receipt = value[name]
         country = None
+        # L4 has a flat endpoint-to-sequence map; L10-A additionally proves
+        # the earlier country packet. Keep the two persisted shapes distinct.
         if name == 'l10a_acquisition':
             if (not isinstance(receipt, dict) or set(receipt) != {'country_sequence', 'responses'}
                     or type(receipt['country_sequence']) is not int or receipt['country_sequence'] <= 0):

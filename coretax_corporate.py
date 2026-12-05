@@ -1058,6 +1058,7 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
                    and item.get('request_json') is None and item.get('status') in (None, 200)
                    for item in items)
     observations = capture.request_observations()
+    # Failed L10-A dispatches remain attempt-owned: later forms must not retry them.
     l10a_attempts = getattr(capture, 'l10a_catalog_attempts', lambda: ())()
     missing = [url for url in dict.fromkeys(urls)
                if url not in l10a_attempts and not _observed(observations, url)]
@@ -1408,6 +1409,8 @@ def _l4_populated_projection(page, form, capture, digest, tables, record, scope,
             and 'request_json' in item and item['request_json'] is None}
     missing = set(CORPORATE_L4_REFERENCE_URLS.values()) - seen
     acquire = getattr(capture, 'acquire_l4_catalogs', None)
+    # The extra populated-owner gate is for active acquisition. The passive
+    # path retains its independent original-packet projection contract.
     if missing:
         if (not callable(acquire) or record.get('meta', {}).get('Model SPT') != 'Normal'
                 or record.get('source_status') != 'SPT Dilaporkan'):

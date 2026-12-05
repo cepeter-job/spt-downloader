@@ -1329,7 +1329,12 @@ class DetailJsonCapture:
 
     def _acquire_corporate_catalogs(self, form, *, owner, urls, passive_url, maximum,
                                     timeout_ms, receipt, event, check_cancel, owned=None):
-        """Return acquired sequences, an empty passive set, or None on refusal."""
+        """Return acquired sequences, an empty passive set, or None on refusal.
+
+        The host polls Stop and a monotonic budget independently of the renderer
+        timer. A stalled driver RPC can exceed that budget; it is not a hard
+        wall-clock deadline or an instantaneous Stop guarantee.
+        """
         self._cancel(check_cancel)
         self._verify_binding()
         if (self._result is not None or receipt in self._catalog_acquisition_attempts or self._reasons
@@ -1465,6 +1470,7 @@ class DetailJsonCapture:
                     try:
                         task.dispose()
                     except Exception:
+                        # Unproved disposal must not authorize acquisition.
                         completed = False
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1482,6 +1488,8 @@ class DetailJsonCapture:
                     or matching[0].get('request_json') is not None):
                 return None
             acquired[url] = matching[0]['sequence']
+        # L4 binds endpoint sequences directly; L10-A also binds its earlier
+        # successful country prerequisite without changing the L4 receipt shape.
         fact = (dict(acquired) if country_sequence is None else
                 {'country_sequence': country_sequence, 'responses': dict(acquired)})
         self._reference_providers = {**self._reference_providers, receipt: fact}
