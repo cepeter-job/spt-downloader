@@ -2155,10 +2155,15 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                   and not form.get('disabled')]
     if not enabled_l6:
         return True
+    if not isinstance(decoded, dict) or not isinstance(decoded.get('sections'), list):
+        return False
+    provenance = decoded.get('provenance')
+    if not isinstance(provenance, dict) or not isinstance(provenance.get('projections'), list):
+        return False
     from coretax_corporate_projection import l6_projection_complete
-    sections = [section for section in decoded.get('sections', ())
+    sections = [section for section in decoded['sections']
                 if isinstance(section, dict) and section.get('name') == 'L6']
-    reports = [report for report in (decoded.get('provenance') or {}).get('projections', ())
+    reports = [report for report in provenance['projections']
                if isinstance(report, dict) and report.get('form') == 'L6']
     return (len(enabled_l6) == len(sections) == len(reports) == 1
             and l6_projection_complete(sections[0], reports[0]))

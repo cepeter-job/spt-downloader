@@ -328,10 +328,35 @@ def test_l6_field_contract_does_not_require_disabled_or_unobserved_form():
         assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded={})
 
 
+@pytest.mark.parametrize('defect', [
+    'null-decoded', 'null-sections', 'malformed-sections', 'null-provenance',
+    'malformed-provenance', 'null-projections', 'malformed-projections',
+])
+def test_l6_field_contract_refuses_malformed_decoded_containers(defect):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    decoded = adapt()
+    assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=decoded)
+    if defect == 'null-decoded':
+        decoded = None
+    elif defect == 'null-sections':
+        decoded['sections'] = None
+    elif defect == 'malformed-sections':
+        decoded['sections'] = 1
+    elif defect == 'null-provenance':
+        decoded['provenance'] = None
+    elif defect == 'malformed-provenance':
+        decoded['provenance'] = []
+    elif defect == 'null-projections':
+        decoded['provenance']['projections'] = None
+    elif defect == 'malformed-projections':
+        decoded['provenance']['projections'] = 1
+    assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=decoded)
+
+
 @pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
 def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkeypatch, mode, used):
-    import coretax_browser as browser
-    import coretax_json
+    browser = importlib.import_module('coretax_browser')
+    coretax_json = importlib.import_module('coretax_json')
 
     decoded = adapt()
     assert decoded['eligible'] and decoded['coverage']['complete']
