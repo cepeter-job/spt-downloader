@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import ctypes
+import ctypes.wintypes
 import json
 import os
 from pathlib import Path
@@ -31,20 +32,18 @@ def _require(condition, description):
 def _memory():
     """Return current RSS and lifetime peak RSS in bytes (native OS counters)."""
     if sys.platform == 'win32':
-        from ctypes import wintypes
-
         class Counters(ctypes.Structure):
-            _fields_ = [('cb', wintypes.DWORD), ('faults', wintypes.DWORD),
+            _fields_ = [('cb', ctypes.wintypes.DWORD), ('faults', ctypes.wintypes.DWORD),
                         *[(name, ctypes.c_size_t) for name in (
                             'peak', 'current', 'peak_paged', 'paged',
                             'peak_nonpaged', 'nonpaged', 'pagefile', 'peak_pagefile')]]
 
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
         psapi = ctypes.WinDLL('psapi', use_last_error=True)
         query = psapi.GetProcessMemoryInfo
-        query.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
-        query.restype = wintypes.BOOL
+        query.argtypes = (ctypes.wintypes.HANDLE, ctypes.POINTER(Counters), ctypes.wintypes.DWORD)
+        query.restype = ctypes.wintypes.BOOL
         counters = Counters()
         counters.cb = ctypes.sizeof(counters)
         if not query(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):

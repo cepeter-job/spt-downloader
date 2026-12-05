@@ -105,8 +105,7 @@ def _hash_file(path, *, deadline=None):
     return initial.st_size, digest.hexdigest()
 
 
-def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None,
-                             utf8_only=False):
+def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
     """Parse exactly the bytes bound to the deletion inventory.
 
     Use one checked reader for content and fingerprint. A directory lease only
@@ -152,13 +151,7 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None,
     fingerprint = ('F', initial.st_dev, initial.st_ino,
                    initial.st_size, initial.st_mtime_ns,
                    digest.hexdigest())
-    if utf8_only:
-        decoded = raw.decode('utf-8')
-        del raw
-        _check_deadline(deadline)
-        parsed = json.loads(decoded)
-    else:
-        parsed = json.loads(raw)
+    parsed = json.loads(raw)
     _check_deadline(deadline)
     return parsed, fingerprint
 

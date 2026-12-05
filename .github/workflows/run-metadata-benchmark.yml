@@ -19,32 +19,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  benchmark:
+  benchmark-linux:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    name: Benchmark (${{ matrix.os }}, ${{ matrix.sizes }} MiB)
-    runs-on: ${{ matrix.os }}
+    name: Benchmark (ubuntu-24.04, ${{ matrix.sizes }} MiB)
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 3
       matrix:
-        os: [ubuntu-24.04, windows-2022]
         sizes: ['2,16,32', '80,128', '256']
-        include:
-          - os: ubuntu-24.04
-            python_key: linux-x86_64-gnu
-            uv_checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
-            python_path: .venv/bin/python
-          - os: windows-2022
-            python_key: windows-x86_64-none
-            uv_checksum: 297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683
-            python_path: .venv/Scripts/python.exe
     env:
       BENCHMARK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PYTHONUTF8: '1'
       PYTHON_VERSION: '3.14.8'
-      PYTHON_KEY: ${{ matrix.python_key }}
-      BENCHMARK_PYTHON: ${{ matrix.python_path }}
+      PYTHON_KEY: linux-x86_64-gnu
+      BENCHMARK_PYTHON: .venv/bin/python
       BENCHMARK_SIZES: ${{ matrix.sizes }}
     defaults:
       run:
@@ -57,7 +47,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: '0.13.10'
-          checksum: ${{ matrix.uv_checksum }}
+          checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
           python-version: '3.14.8'
           enable-cache: false
       - name: Install the reviewed hash-locked Python environment
@@ -78,7 +68,61 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: metadata-benchmark-${{ matrix.os }}-${{ strategy.job-index }}-${{ env.BENCHMARK_SHA }}-attempt${{ github.run_attempt }}
+          name: metadata-benchmark-ubuntu-24.04-${{ strategy.job-index }}-${{ env.BENCHMARK_SHA }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/metadata-benchmark.json
+          if-no-files-found: error
+          retention-days: 14
+
+  benchmark-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Benchmark (windows-2022, ${{ matrix.sizes }} MiB)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sizes: ['2,16,32', '80,128', '256']
+    env:
+      BENCHMARK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PYTHONUTF8: '1'
+      PYTHON_VERSION: '3.14.8'
+      PYTHON_KEY: windows-x86_64-none
+      BENCHMARK_PYTHON: .venv/Scripts/python.exe
+      BENCHMARK_SIZES: ${{ matrix.sizes }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BENCHMARK_SHA }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          checksum: 297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683
+          python-version: '3.14.8'
+          enable-cache: false
+      - name: Install the reviewed hash-locked Python environment
+        run: |
+          uv python install "cpython-${env:PYTHON_VERSION}-${env:PYTHON_KEY}" --no-bin --no-registry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv venv --managed-python --python "$env:PYTHON_VERSION+gil" .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip sync --python $env:BENCHMARK_PYTHON --require-hashes --only-binary :all: locks/test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip check --python $env:BENCHMARK_PYTHON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Benchmark synthetic run metadata in isolated processes
+        run: |
+          & $env:BENCHMARK_PYTHON -m scripts.benchmark_run_metadata --sizes $env:BENCHMARK_SIZES --output "$env:RUNNER_TEMP/metadata-benchmark.json"
+          exit $LASTEXITCODE
+      - name: Retain synthetic measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metadata-benchmark-windows-2022-${{ strategy.job-index }}-${{ env.BENCHMARK_SHA }}-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/metadata-benchmark.json
           if-no-files-found: error
           retention-days: 14
