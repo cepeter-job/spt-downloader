@@ -51,6 +51,8 @@ class Fixture(BaseFixture):
             assert req.method == 'GET' and req.post_data is None
             if self.defect in ('missing-reference', 'partial-acquisition-failure') and req.url == list(REFS.values())[-1]:
                 return route.fulfill(status=503, content_type='application/json', body='{}')
+            if self.defect == 'failed-acquisition-envelope' and req.url == list(REFS.values())[-1]:
+                return route.fulfill(content_type='application/json', body='{"IsSuccessful":false,"Payload":null}')
             if self.defect == 'redirect-reference' and req.url == list(REFS.values())[-1]:
                 return route.fulfill(status=302, headers={'Location': req.url + '?unreviewed=1'})
             return route.fulfill(content_type='application/json', body=self.reference_raw[req.url])
@@ -99,7 +101,8 @@ class Fixture(BaseFixture):
         base = base.replace('!e.target.closest("a[role=tab]"))window.forbiddenClicks++;',
             '!e.target.closest("a[role=tab]")&&!e.target.closest(".p-paginator button"))window.forbiddenClicks++;')
         refs = list(REFS.values())
-        if self.defect in ('cached', 'partial-acquisition-failure', 'catalog-stop'): refs.clear()
+        if self.defect in ('cached', 'partial-acquisition-failure', 'failed-acquisition-envelope', 'catalog-stop'):
+            refs.clear()
         elif self.defect in ('partly-cached', 'missing-reference', 'redirect-reference',
                              'timeout-reference', 'stalled-reference', 'empty-visible-blocks', 'oversized-catalog'):
             refs.pop()

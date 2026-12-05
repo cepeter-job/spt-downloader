@@ -1290,8 +1290,9 @@ Normal L4 form after Induk, the inspected populated row structure, loaded
 CIT/MAIN/VENDOR pins, id-ID/Asia/Jakarta, and continuous capture Document and
 route. The acquisition reads neither storage nor business DOM values. Never
 duplicate an observed request, follow redirects or retry a failed acquisition.
-Limit each original body to eight MiB. The manifest-owned provider fact names
-the exact acquired endpoint and sequence for live and held replay. Require
+Limit each active original body to eight MiB at both the renderer and collector.
+Seal the manifest-owned endpoint and sequence only after retaining the unique
+original packet with a successful envelope. Live and held replay require
 the single original successful packet for each acquired endpoint and preserve
 all existing label, clock, count, identity, full snapshot and final-drain gates.
 Keep empty and passive-only proof contracts and whole-record fallback on

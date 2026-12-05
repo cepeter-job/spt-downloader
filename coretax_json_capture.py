@@ -648,6 +648,8 @@ class DetailJsonCapture:
         self._reference_providers = None
         self._reference_providers_attempted = False
         self._l4_acquisition_attempted = False
+        self._l4_dispatch_boundaries = {}
+        self._l4_successful_envelopes = set()
         self._corporate = corporate
         self._view_called = False
         self._component_document = None
@@ -1303,6 +1305,7 @@ class DetailJsonCapture:
         self._verify_binding()
         self._l4_acquisition_attempted = True
         before = self._seen
+        self._l4_dispatch_boundaries.update(dict.fromkeys(missing, before))
         diagnostics.record('corporate.l4_catalog_acquisition', count=len(missing))
         # The renderer task is private to a JSHandle, not a page global. Do
         # not await its network promise in a synchronous Playwright RPC: Stop
@@ -1580,8 +1583,12 @@ class DetailJsonCapture:
             self._reason('response-metadata-unavailable')
             return
         declared = entry.get('content_length')
+        maximum = self._limits['body_bytes']
+        dispatch = self._l4_dispatch_boundaries.get(entry['url'])
+        if dispatch is not None and entry['sequence'] > dispatch:
+            maximum = min(maximum, L4_CATALOG_MAX_BYTES)
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
-                                     or int(declared) > self._limits['body_bytes']):
+                                     or int(declared) > maximum):
             self._reason('body-size-limit')
             return
         if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
@@ -1599,7 +1606,7 @@ class DetailJsonCapture:
         if time.monotonic() >= deadline:
             self._reason('drain-deadline')
             return
-        if not isinstance(raw, bytes) or len(raw) > self._limits['body_bytes']:
+        if not isinstance(raw, bytes) or len(raw) > maximum:
             self._reason('body-size-limit')
             return
         self._read_bytes += len(raw)
@@ -1615,6 +1622,8 @@ class DetailJsonCapture:
         if secret:
             self._reason('secret-body')
             return
+        successful_l4 = (dispatch is not None and entry['sequence'] > dispatch and isinstance(payload, dict)
+                         and payload.get('IsSuccessful') is True)
         del payload
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1627,6 +1636,8 @@ class DetailJsonCapture:
                                 'scope': list(self.scope), 'request_json': entry['request_json'],
                                 'identity_validated': False})
         self._counts['accepted'] += 1
+        if successful_l4:
+            self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
 
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
@@ -1724,7 +1735,13 @@ class DetailJsonCapture:
                 pass  # An unavailable/reversed sample cannot authorize dated selection.
         if (self._reference_providers is not None and lifetime is not None
                 and 'clock_interval' in result):
-            result['corporate_reference_providers'] = deepcopy(self._reference_providers)
+            providers = deepcopy(self._reference_providers)
+            receipt = providers.get('l4_acquisition')
+            if receipt and any((url, sequence) not in self._l4_successful_envelopes
+                    or sum(item['url'] == url for item in self._observations) != 1
+                    for url, sequence in receipt.items()):
+                providers.pop('l4_acquisition')
+            result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
         self._cancel(check_cancel)

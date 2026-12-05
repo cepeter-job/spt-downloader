@@ -328,6 +328,31 @@ def test_l4_partial_acquisition_does_not_grant_a_receipt_or_retry(browser, tmp_p
     finally: fixture.close()
 
 
+@pytest.mark.parametrize('defect', ['failed-acquisition-envelope', 'cached'])
+def test_l4_refused_active_catalog_has_no_receipt_or_oversized_held_body(browser, tmp_path, monkeypatch, defect):
+    from l4_observer_fixture import Fixture, ASSET
+    fixture = Fixture(browser, monkeypatch, defect=defect)
+    small_limit = 64 if defect == 'cached' else None
+    if small_limit is not None:
+        monkeypatch.setattr('coretax_json_capture.L4_CATALOG_MAX_BYTES', small_limit)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+                corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
+            page.wait_for_function('window.primaryDone===true')
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+            saved = capture.drain()
+            assert 'l4_acquisition' not in saved['corporate_reference_providers']
+            if small_limit is not None:
+                assert all(item['bytes'] <= small_limit for item in saved['responses'] if item['url'] in REFS.values())
+            held = checkpoint_bodies(tmp_path, saved, fixture.record, corpus.SCOPE)
+            result = adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms)
+            assert not result['eligible']
+            assert all(fixture.requests.count((url, 'GET')) == 1 for url in REFS.values())
+    finally:
+        fixture.close()
+
+
 @pytest.mark.parametrize('phase', ['entry', 'after-next', 'catalog'])
 def test_populated_l4_stop_is_cancellation_not_fallback_or_publication(browser, tmp_path, monkeypatch, phase):
     from l4_observer_fixture import Fixture, ASSET
