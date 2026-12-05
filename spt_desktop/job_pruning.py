@@ -323,7 +323,8 @@ def _published_target(final, name):
     return target
 
 
-def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
+def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None,
+            boundary_capture=None):
     """Single authoritative verification path.
 
     Returns ``_ELIGIBLE`` when every seal, source-tree and published-output
@@ -484,6 +485,11 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         if preview_bytes is not None:
             # Only verified bytes contribute to the read-only estimate.
             preview_bytes.append(tree[2] + verified_seal[3])
+        if boundary_capture is not None:
+            # The deletion-boundary recheck must be bound to this exact
+            # verified declaration, never to a later fresh seal read.
+            boundary_capture['output'] = final
+            boundary_capture['seal'] = verified_seal
         return _OUTPUT_GONE
     final = _inside_downloads(data['output'], downloads)
     # These exact output names were checked against the worker's validated
@@ -520,22 +526,29 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     return _ELIGIBLE
 
 
-def _revalidate_missing_output(job, downloads, *, guard):
+def _revalidate_missing_output(job, downloads, *, guard, expected_output,
+                               expected_seal, deadline=None):
     """Refuse the verified deletion if the missing output (or its path) changed.
 
     Runs inside ``_remove_tree`` after its final inventory comparison and
     before the first source mutation, under the caller's held source/output
-    guards: every currently existing output ancestor is revalidated and
+    guards.  Bound to the output Path and seal fingerprint captured by
+    ``_eligible`` from the parsed seal that authorized deletion: a seal
+    changed after verification (even to another missing path) is refused by
+    fingerprint mismatch, never trusted as a fresh declaration.  Every
+    currently existing ancestor of the captured path is revalidated and
     pinned (a newly created redirected ancestor is refused), and the output
     itself must still be missing.  Creation of the leaf after this check
     remains the documented residual race; nonexistent paths cannot be pinned.
     """
-    data = _read_json(job / SEAL, max_bytes=_MAX_SEAL_BYTES)
-    output = data.get('output') if isinstance(data, dict) else None
-    final = Path(output).absolute() if isinstance(output, str) and output else None
     root = Path(downloads).absolute()
-    if (final is None or final == root or not final.is_relative_to(root)
-            or any(part == '..' for part in Path(output).parts)):
+    final = (Path(expected_output).absolute()
+             if isinstance(expected_output, (str, Path)) else None)
+    if (final is None or expected_seal is None or final == root
+            or not final.is_relative_to(root)):
+        raise ValueError('Published output verification is unavailable before deletion')
+    _data, current_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
+    if current_seal != expected_seal:
         raise ValueError('Published output declaration changed before deletion')
     guard.include(_checked_ancestors(root))
     for parent in (final, *final.parents):
@@ -680,9 +693,11 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                         expected = _checked_ancestors(job)
                         source_guard.include(expected)
                         with DirectoryGuard() as output_guard, ExitStack() as outputs:
+                            boundary_capture = {}
                             outcome = _eligible(job, Path(downloads), deadline=deadline,
                                                 outputs=outputs, guard=output_guard,
-                                                source_inventory=verified)
+                                                source_inventory=verified,
+                                                boundary_capture=boundary_capture)
                             if outcome == _ABSENT:
                                 # A pre-seal job has no deletion permit: normal
                                 # housekeeping, not a failure, and never deleted.
@@ -705,9 +720,14 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
 
                                 def before_first_delete(verified_job=job,
                                                         downloads_root=downloads,
-                                                        guard=output_guard):
+                                                        guard=output_guard,
+                                                        boundary=boundary_capture,
+                                                        boundary_deadline=deadline):
                                     _revalidate_missing_output(
-                                        verified_job, downloads_root, guard=guard)
+                                        verified_job, downloads_root, guard=guard,
+                                        expected_output=boundary.get('output'),
+                                        expected_seal=boundary.get('seal'),
+                                        deadline=boundary_deadline)
 
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree

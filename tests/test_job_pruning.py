@@ -1794,18 +1794,85 @@ def test_redirected_ancestor_introduced_during_verified_removal_is_refused(
     assert (orphan / prune.SEAL).is_file()
 
 
-def test_revalidate_missing_output_refuses_outside_declaration(tmp_path, monkeypatch):
-    """The pre-delete revalidation refuses a seal declaration outside Downloads.
+def test_revalidate_missing_output_refuses_changed_or_outside_declaration(tmp_path, monkeypatch):
+    """The boundary check is bound to the captured seal fingerprint and output.
 
-    Driven directly: through the full prune path the declaration is already
-    refused by _eligible, so this sub-condition is only reachable here.
+    Driven directly: through the full prune path an outside declaration is
+    already refused by _eligible, and a changed declaration is refused by
+    the verified-inventory comparison, so both sub-conditions are only
+    reachable at this seam after those earlier checks.
     """
     root, downloads, published = _root(tmp_path, monkeypatch)
     folder = _job(root, 1, complete=True, sealed=True, final=published)
+    _data, fingerprint = prune._read_json_fingerprinted(
+        folder / prune.SEAL, deadline=float('inf'))
     claim = json.loads((folder / prune.SEAL).read_text(encoding='utf-8'))
     claim['output'] = str(tmp_path / 'outside' / 'run')
     (folder / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
 
     with prune.DirectoryGuard() as guard:
         with pytest.raises(ValueError):
-            prune._revalidate_missing_output(folder, downloads, guard=guard)
+            prune._revalidate_missing_output(
+                folder, downloads, guard=guard,
+                expected_output=published, expected_seal=fingerprint)
+
+    # A captured path outside Downloads refuses even with the genuine seal.
+    other = _job(root, 2, complete=True, sealed=True, final=published)
+    _other_data, other_fingerprint = prune._read_json_fingerprinted(
+        other / prune.SEAL, deadline=float('inf'))
+    with prune.DirectoryGuard() as guard:
+        with pytest.raises(ValueError):
+            prune._revalidate_missing_output(
+                other, downloads, guard=guard,
+                expected_output=tmp_path / 'outside' / 'run',
+                expected_seal=other_fingerprint)
+
+
+def test_seal_replaced_at_deletion_boundary_refuses_before_mutation(tmp_path, monkeypatch):
+    """A seal swapped after the inventory comparison cannot redirect the check."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_fingerprinted = prune._read_json_fingerprinted
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'replaced': False}
+
+    def fingerprinted_with_replacement(path, *args, **kwargs):
+        # First fingerprinted seal read after removal starts is the boundary
+        # check itself, i.e. after _remove_tree's inventory comparison.
+        if state['removing'] and not state['replaced'] and path.name == prune.SEAL:
+            state['replaced'] = True
+            claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+            claim['output'] = str(downloads / 'replacement-run')
+            (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+            published.mkdir(parents=True)
+            (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return real_fingerprinted(path, *args, **kwargs)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_read_json_fingerprinted', fingerprinted_with_replacement)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['replaced']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 1 and rows[0]['removed'] == 0
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()

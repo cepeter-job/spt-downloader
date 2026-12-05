@@ -54,6 +54,11 @@ sehingga penyebabnya tidak terlihat di log mana pun.
    di dalam `_remove_tree` sama sekali tidak boleh membuka jendela baru;
    output yang dibuat ulang atau ancestry redirect yang baru muncul pada
    titik itu menolak penghapusan dan pohon privat dibiarkan utuh.
+   Pemeriksaan batas tersebut terikat pada fingerprint seal dan Path output
+   yang ditangkap `_eligible` dari seal yang memverifikasi penghapusan;
+   pembacaan declaration segar yang tidak terikat tidak pernah dipercaya,
+   dan seal yang diganti setelah perbandingan inventaris final (termasuk ke
+   path hilang lain) ditolak sebelum mutasi apa pun.
 2. Job pra-seal tetap `_ABSENT`, tidak pernah dihapus, bukan kegagalan, dan
    kini dihitung pada counter baru `no_seal`. Bukti yang ada tetapi tidak
    lolos verifikasi (seal rusak/diganti, pohon sumber berubah, ancestry

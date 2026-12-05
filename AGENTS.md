@@ -1839,7 +1839,8 @@ completes, so a failed removal still counts and reports
 caller's directory guard and absence is rechecked after source hashing and
 fingerprint verification, then again inside verified deletion after its final
 inventory comparison and immediately before the first mutation (revalidating
-any newly existing ancestors); an output recreated or a redirected ancestor
+any newly existing ancestors, bound to the eligibility-time seal fingerprint
+and output path); an output recreated or a redirected ancestor
 introduced at any point is refused fail-closed and leaves the private tree
 intact. Seal refusals and internal seal errors are diagnosed as
 `jobs.seal_failed` with fixed reasons and never change the verified export
