@@ -40,7 +40,14 @@ sehingga penyebabnya tidak terlihat di log mana pun.
    tidak ada. Job privat kemudian eligible untuk dihapus oleh jalur
    otomatis maupun manual (pratinjau dan eksekusi setuju), dan dihitung
    pada counter baru `output_gone` di `jobs.prune_attempt`. Folder output di
-   Downloads tidak pernah disentuh oleh pruning.
+   Downloads tidak pernah disentuh oleh pruning. Ancestry output yang masih
+   ada dipin di bawah `DirectoryGuard` pemanggil (ditahan sampai penghapusan
+   selesai) dan ketiadaan output diperiksa ulang setelah digest pohon sumber
+   dan fingerprint seal/`run.json`; output yang dibuat ulang selama
+   pemeriksaan ditolak fail-closed. Batasan sisa yang disengaja: path yang
+   tidak ada tidak dapat dipin, sehingga pembuatan leaf setelah pemeriksaan
+   ulang terakhir tidak dapat disingkirkan sepenuhnya dari penulis eksternal;
+   ancestry yang ada tidak dapat ditukar ke direktori lain tanpa ditolak.
 2. Job pra-seal tetap `_ABSENT`, tidak pernah dihapus, bukan kegagalan, dan
    kini dihitung pada counter baru `no_seal`. Bukti yang ada tetapi tidak
    lolos verifikasi (seal rusak/diganti, pohon sumber berubah, ancestry
@@ -49,6 +56,10 @@ sehingga penyebabnya tidak terlihat di log mana pun.
 3. `jobs.prune_attempt` mencatat `output_gone` dan `no_seal` pada semua
    jalur keluar (termasuk `disabled`, `no_candidates`, dan kegagalan luar),
    sehingga alasan nol penghapusan dapat dibaca langsung dari log.
+   `output_gone` menghitung kandidat yang lolos verifikasi lewat jalur
+   output-hilang (subset `eligible`) pada saat verifikasi, bukan penghapusan
+   yang berhasil; penghapusan yang gagal setelah verifikasi tetap
+   menghitungnya dan alasan agregat menjadi `verification_failed`.
 4. Kegagalan pembuatan seal kini tercatat sebagai `jobs.seal_failed` pada
    level `WARNING` dengan enum `reason` tetap: `ineligible`,
    `run_not_object`, `run_mismatch`, `recovery_present`,
@@ -72,7 +83,12 @@ sehingga penyebabnya tidak terlihat di log mana pun.
 
 Tes offline yang diperbarui/ditambahkan pada PR ini: job bersegel dengan
 output hilang kini terhapus (termasuk seluruh subtree output yang hilang),
-pratinjau dan eksekusi setuju untuk output hilang, counter
+pratinjau dan eksekusi setuju untuk output hilang, output yang dibuat ulang
+selama hashing ditolak fail-closed, ancestry output yang dipin tidak dapat
+diganti selama pemeriksaan (Win32), kontrak konfirmasi manual
+`allowed_ids=preview['candidate_ids']` dengan kandidat yang baru eligible
+setelah pratinjau tetap tidak tersentuh, counter `output_gone` tetap
+dihitung saat penghapusan gagal, counter
 `output_gone`/`no_seal` pada `jobs.prune_attempt`, dan setiap alasan
 `jobs.seal_failed` termasuk jalur galat internal serta jalur sukses tanpa
 event. Keluarga tes penolakan output-hilang yang sudah ada (seal rusak,

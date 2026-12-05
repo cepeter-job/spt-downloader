@@ -1557,3 +1557,140 @@ def test_successful_seal_records_no_failure(tmp_path, monkeypatch):
     assert (folder / prune.SEAL).is_file()
     assert [row for row in records(tmp_path)
             if row['event'] == 'jobs.seal_failed'] == []
+
+
+def test_output_recreated_during_hashing_is_refused(tmp_path, monkeypatch):
+    """An output recreated mid-verification must fail closed, never delete."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_tree_digest = prune._tree_digest
+
+    def recreate_during_hashing(*args, **kwargs):
+        result = real_tree_digest(*args, **kwargs)
+        published.mkdir(parents=True)
+        (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return result
+
+    monkeypatch.setattr(prune, '_tree_digest', recreate_during_hashing)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 0 and rows[0]['eligible'] == 0
+    assert orphan.is_dir()
+    assert (published / 'resume.xlsx').is_file()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 native directory identity lease')
+def test_output_ancestry_cannot_be_replaced_during_hashing(tmp_path, monkeypatch):
+    """Existing output ancestors are pinned, so they cannot be swapped mid-check."""
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    category = downloads / 'category'
+    category.mkdir()
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(category / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    moved = downloads / 'category-moved'
+    real_tree_digest = prune._tree_digest
+    replacement = []
+
+    def try_replace_ancestor(*args, **kwargs):
+        result = real_tree_digest(*args, **kwargs)
+        try:
+            os.replace(category, moved)
+        except OSError:
+            replacement.append(False)
+        else:
+            replacement.append(True)
+        return result
+
+    monkeypatch.setattr(prune, '_tree_digest', try_replace_ancestor)
+    assert prune.prune_published_jobs(root, downloads, keep=1) == 1
+    assert replacement == [False], 'pinned ancestry must block replacement on Windows'
+    assert not orphan.exists() and newest.is_dir() and category.is_dir()
+
+
+def test_manual_confirmation_deletes_only_preview_approved_output_gone_job(
+        tmp_path, monkeypatch):
+    """allowed_ids from preview bounds execution; newly eligible stays untouched."""
+    root, downloads, _published = _root(tmp_path, monkeypatch)
+    approved_final = downloads / 'run-approved'
+    approved_final.mkdir()
+    (approved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC APPROVED WORKBOOK')
+    unapproved_final = downloads / 'run-unapproved'
+    unapproved_final.mkdir()
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC UNAPPROVED WORKBOOK')
+    approved = _job(root, 1, complete=True, sealed=True, final=approved_final)
+    unapproved = _job(root, 2, complete=True, sealed=True, final=unapproved_final)
+    newest = _job(root, 3, complete=False)
+    for index, folder in enumerate((approved, unapproved, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    # Approved job: output removed by hand. Unapproved job: present but
+    # tampered, so the preview cannot approve it yet.
+    (approved_final / 'resume.xlsx').unlink()
+    approved_final.rmdir()
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC TAMPERED WORKBOOK')
+
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] is True
+    assert preview['candidate_ids'] == (approved.name,)
+
+    # The unapproved job becomes eligible only after the preview.
+    (unapproved_final / 'resume.xlsx').write_bytes(b'SYNTHETIC UNAPPROVED WORKBOOK')
+    result = prune.prune_published_jobs(
+        root, downloads, keep=1, allowed_ids=preview['candidate_ids'], report=True)
+
+    assert result == {'removed': 1, 'incomplete': False}
+    assert not approved.exists()
+    assert unapproved.is_dir()
+
+
+def test_output_gone_counter_counts_verification_not_removal(tmp_path, monkeypatch):
+    """output_gone is incremented at verification; a failed removal still counts."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    from spt_desktop import profile_lifecycle
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+    def failing_remove(*args, **kwargs):
+        raise OSError('synthetic removal failure')
+
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', failing_remove)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['removed'] == 0
+    assert rows[0]['eligible'] == 1 and rows[0]['output_gone'] == 1
+    assert orphan.is_dir()

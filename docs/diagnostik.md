@@ -1425,7 +1425,12 @@ bersegel yang output publikasinya sudah dihapus manual operator tetap dapat
 dihapus setelah skema seal, identitas job, hash `run.json`, digest pohon sumber
 dan fingerprint seal/run dibaca ulang lewat reader terbatas yang sama dan
 terbukti; penghapusan itu dihitung pada counter `output_gone` (bagian dari
-`eligible`) dan folder output di Downloads tidak pernah disentuh. Seal yang
+`eligible`, dihitung saat verifikasi lolos — bukan saat penghapusan berhasil,
+sehingga penghapusan yang gagal tetap menghitungnya dan dilaporkan sebagai
+`verification_failed`). Ancestry output yang masih ada dipin di bawah guard
+direktori pemanggil dan ketiadaan output diperiksa ulang setelah hashing
+pohon sumber dan fingerprint; output yang muncul kembali selama pemeriksaan
+ditolak (fail closed). Folder output di Downloads tidak pernah disentuh. Seal yang
 rusak, kebesaran, dialihkan, atau path output yang keluar dari Downloads tetap
 dilaporkan sebagai kegagalan.
 Event ini tidak membuktikan bahwa

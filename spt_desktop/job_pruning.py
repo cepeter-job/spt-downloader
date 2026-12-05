@@ -429,10 +429,13 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # *existing* ancestor between it and the output must still be a real
         # directory: a redirected or non-directory component is a refusal.
         # Missing components are skipped (their descendants cannot be reparse
-        # points); existing ones are checked.  ValueError (redirected/non-dir)
-        # -> refusal; OSError (e.g. permission) propagates to the caller.
+        # points); existing ones are checked and pinned under the caller's
+        # guard (held through deletion) so they cannot be swapped for another
+        # directory during hashing.  ValueError (redirected/non-dir, or a
+        # pinned identity that changed) -> refusal; OSError (e.g. permission)
+        # propagates to the caller.
         try:
-            _checked_ancestors(root)
+            guard.include(_checked_ancestors(root))
             for parent in (final, *final.parents):
                 if parent == root:
                     break
@@ -440,6 +443,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
                     _plain(parent, directory=True)
                 except FileNotFoundError:
                     continue
+                guard.include(_checked_ancestors(parent))
         except ValueError:
             return _REFUSED
     tree = _tree_digest(job, deadline=deadline, include_bytes=preview_bytes is not None,
@@ -456,6 +460,20 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # is no published evidence left to protect and no hash left to check.
         if (not _matches_fingerprint(job / SEAL, verified_seal, deadline=deadline)
                 or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
+            return _REFUSED
+        # Recheck absence *after* hashing and fingerprint verification, as
+        # close to the deletion that follows this return as practical: an
+        # output recreated during inspection is refused (fail closed), never
+        # silently deleted unverified.  Residual limitation: a path that did
+        # not exist cannot be pinned, so creation of that leaf after this
+        # recheck but before deletion under the held guards is not excluded;
+        # the pinned existing ancestors do prevent redirecting the path to a
+        # different directory in the meantime.  Other OSError propagates.
+        try:
+            final.lstat()
+        except FileNotFoundError:
+            pass  # nosec B110 - Absence re-confirmed; continue to inventory/preview accounting below.
+        else:
             return _REFUSED
         if source_inventory is not None:
             if source_inventory.get('run.json') != verified_run:
@@ -646,6 +664,9 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                                 refused = True
                                 continue
                             if outcome == _OUTPUT_GONE:
+                                # Counted at verification, before removal: a
+                                # failed removal still counts it (and reports
+                                # verification_failed), never as a removal.
                                 output_gone_count += 1
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree

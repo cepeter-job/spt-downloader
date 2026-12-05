@@ -1832,8 +1832,13 @@ output was already removed by the operator, the seal contract, run hash,
 source-tree digest and seal/run fingerprints are checked again instead, and
 the fully verified private job remains eligible; present-but-unverifiable
 evidence is still always retained. Pre-seal jobs are retained and counted
-separately (`no_seal`); verified output-gone deletions are counted separately
-(`output_gone`). Seal refusals and internal seal errors are diagnosed as
+separately (`no_seal`); verified output-gone eligible candidates are counted
+separately (`output_gone`, incremented at verification before removal
+completes, so a failed removal still counts and reports
+`verification_failed`). Existing output ancestors are pinned under the
+caller's directory guard and absence is rechecked after source hashing and
+fingerprint verification; an output recreated during inspection is refused
+fail-closed. Seal refusals and internal seal errors are diagnosed as
 `jobs.seal_failed` with fixed reasons and never change the verified export
 outcome. Published
 Downloads outputs are not deleted. This does not supply independent
