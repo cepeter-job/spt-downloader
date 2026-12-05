@@ -252,3 +252,123 @@ def test_projected_l6_binds_every_template_amount_cell(tmp_path):
         assert reports[0]['unmapped_fields'] == reports[0]['unmapped_tables'] == 0
     finally:
         book.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'missing-field', 'duplicate-field', 'empty-value', 'changed-value',
+    'missing-evidence', 'duplicate-evidence', 'missing-edit-flag', 'wrong-source-path',
+    'wrong-destination', 'wrong-sequence', 'wrong-type', 'unknown-kind',
+    'missing-report', 'duplicate-report', 'duplicate-section', 'unexpected-table',
+])
+def test_l6_field_contract_refuses_incomplete_projection_even_with_section_ledger(defect):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    result = adapt()
+    assert result['eligible'] and result['coverage']['complete']
+    assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L6')
+    ledger = result['provenance']['projections']
+    report = next(p for p in ledger if p['form'] == 'L6')
+    fields, values = section['fields'], report['values']
+    if defect == 'missing-field':
+        fields.pop()
+    elif defect == 'duplicate-field':
+        fields[-1] = fields[0].copy()
+    elif defect == 'empty-value':
+        fields[-1]['value'] = ''
+    elif defect == 'changed-value':
+        fields[-1]['value'] = '0'
+    elif defect == 'missing-evidence':
+        values.pop(0)
+    elif defect == 'duplicate-evidence':
+        values[-1] = values[0].copy()
+    elif defect == 'missing-edit-flag':
+        values.pop()
+    elif defect == 'wrong-source-path':
+        values[0]['path'] = ['FiscalYearIncomeTax', 'Synthetic']
+    elif defect == 'wrong-destination':
+        values[0]['destination'] = {'form': 'L6', 'field': 'Synthetic'}
+    elif defect == 'wrong-sequence':
+        values[-1]['response_sequence'] += 1
+    elif defect == 'wrong-type':
+        values[0]['type'] = 'string'
+    elif defect == 'unknown-kind':
+        report['kind'] = 'corporate-l6-unknown'
+    elif defect == 'missing-report':
+        ledger.remove(report)
+    elif defect == 'duplicate-report':
+        ledger.append(report.copy())
+    elif defect == 'duplicate-section':
+        result['sections'].append(section.copy())
+    elif defect == 'unexpected-table':
+        section['tables'].append({'rows': []})
+    assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+
+
+@pytest.mark.parametrize('absent', [False, True])
+def test_l6_field_contract_preserves_reviewed_null_or_absent_compensation(absent):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    value = payload_form()
+    value['TaxableIncome'] = corpus.Number('100000000')
+    if absent:
+        value.pop('FiscalLossCompensation')
+    else:
+        value['FiscalLossCompensation'] = None
+    root = corpus.current_form()
+    root['FiscalYearIncomeTax'] = value
+    result = adapt(payload=corpus.primary(root))
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L6')
+    assert section['fields'][1]['value'] == '0'
+
+
+def test_l6_field_contract_does_not_require_disabled_or_unobserved_form():
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    for forms in ([], [{'name': 'Induk'}], [{'name': 'L6', 'disabled': True}]):
+        assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded={})
+
+
+@pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
+def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkeypatch, mode, used):
+    import coretax_browser as browser
+    import coretax_json
+
+    decoded = adapt()
+    assert decoded['eligible'] and decoded['coverage']['complete']
+    section = next(s for s in decoded['sections'] if s['name'] == 'L6')
+    section['fields'].pop()
+    assert browser._corporate_contract_complete(forms=observed(), decoded=decoded)
+
+    class Capture:
+        def request_observations(self):
+            return []
+
+        def drain(self, **kwargs):
+            return {'complete': True, 'reasons': []}
+
+        def iter_bodies(self, **kwargs):
+            return iter(())
+
+    dom_calls = []
+    sentinel = {'name': 'DOM SENTINEL'}
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+
+    def unexpected_financial(*args, **kwargs):
+        pytest.fail('Incomplete native projection reached native publication')
+
+    monkeypatch.setattr(browser, 'observe_corporate_forms', lambda *args, **kwargs: observed())
+    monkeypatch.setattr(coretax_json, 'adapt_corporate_detail', lambda *args, **kwargs: decoded)
+    monkeypatch.setattr(browser, 'capture_detail', dom)
+    monkeypatch.setattr(browser, 'capture_financial_detail', unexpected_financial)
+    result = browser._hybrid_detail(None, corpus.selected_record(), corpus.SCOPE,
+                                    None, Capture(), 1, None, detail_source=mode)
+    audit = result['detail_source']
+    assert audit['used'] == used
+    assert audit['coverage']['complete'] is True and audit['projection']['complete'] is False
+    assert dom_calls == ([True] if mode == 'json-first' else [])
+    assert result['sections'] == ([sentinel] if mode == 'json-first' else [])
+    assert result['capture_complete'] is (mode == 'json-first')

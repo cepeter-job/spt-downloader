@@ -2749,6 +2749,57 @@ def project_l6(form, *, tax_type, locale):
     return {'fields': fields, 'provenance': provenance}
 
 
+def l6_projection_complete(section, report):
+    """Check the published L6 fields against the reviewed typed projection ledger.
+
+    This consumes only an already source-verified adapter result; it grants no
+    source admission or new pin authority. The existing L6 projector owns
+    numeric formatting, reconciliations and its one reviewed null/absent
+    compensation policy. A ledger name alone cannot satisfy this contract.
+    """
+    if (not isinstance(section, dict) or section.get('name') != 'L6'
+            or section.get('tables') != [] or not isinstance(report, dict)
+            or report.get('form') != 'L6' or report.get('kind') != 'corporate-l6-v1'):
+        return False
+    keys = [name for name, _ in L6_FIELDS] + list(L6_EDIT_FLAGS)
+    values = report.get('values')
+    if not isinstance(values, list) or len(values) != len(keys):
+        return False
+    source, sequence = {}, None
+    for name, entry in zip(keys, values, strict=True):
+        if (not isinstance(entry, dict) or entry.get('path') != [L6_ROOT, name]
+                or entry.get('container') != ['Payload', 'CurrentFormData']
+                or type(entry.get('response_sequence')) is not int
+                or entry['response_sequence'] <= 0 or 'value' not in entry):
+            return False
+        if sequence is None:
+            sequence = entry['response_sequence']
+        elif entry['response_sequence'] != sequence:
+            return False
+        value, kind = entry['value'], entry.get('type')
+        if name in L6_EDIT_FLAGS:
+            if kind != 'boolean' or type(value) is not bool:
+                return False
+        elif name == 'FiscalLossCompensation' and kind == 'null' and value is None:
+            # Preserve only the already reviewed L6 zero-default policy.
+            pass
+        elif (kind == 'number' and type(value) is str and len(value) <= 128
+                and re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?', value)):
+            value = _CorporateNumber(value)
+        else:
+            return False
+        source[name] = value
+    try:
+        expected = project_l6(source, tax_type='ICT_RCIT', locale='id-ID')
+    except (_UnsupportedMetadata, DecimalException):
+        # Unsupported or malformed ledger evidence is incomplete, not authority.
+        return False
+    expected_values = [{**entry, 'response_sequence': sequence,
+                        'container': ['Payload', 'CurrentFormData']}
+                       for entry in expected['provenance']]
+    return section.get('fields') == expected['fields'] and values == expected_values
+
+
 def _apply_l6(binding, section, observed_forms, *, root, payload, record, event):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None

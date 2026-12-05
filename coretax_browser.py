@@ -2144,6 +2144,26 @@ def _corporate_contract_complete(*, forms, decoded):
                for f in (induk.get('fields') or []))
 
 
+def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
+    """Incremental field-level checks; L6 is the first reviewed contract.
+
+    Other forms retain the existing source, coverage, dump and section gates
+    until their independent required-field/table contracts are reviewed.
+    """
+    enabled_l6 = [form for form in forms or ()
+                  if isinstance(form, dict) and form.get('name') == 'L6'
+                  and not form.get('disabled')]
+    if not enabled_l6:
+        return True
+    from coretax_corporate_projection import l6_projection_complete
+    sections = [section for section in decoded.get('sections', ())
+                if isinstance(section, dict) and section.get('name') == 'L6']
+    reports = [report for report in (decoded.get('provenance') or {}).get('projections', ())
+               if isinstance(report, dict) and report.get('form') == 'L6']
+    return (len(enabled_l6) == len(sections) == len(reports) == 1
+            and l6_projection_complete(sections[0], reports[0]))
+
+
 def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded, projection_complete):
     """Classify why the native JSON source was or was not used.
 
@@ -3598,6 +3618,9 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # sections than the observed forms declare; that is a fail-open, so it
         # falls back to DOM instead of being admitted.
         if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
+            eligible = False
+        if eligible and not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded):
+            projection_complete = False
             eligible = False
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,
                                           forms=forms, manifest=manifest, decoded=decoded,

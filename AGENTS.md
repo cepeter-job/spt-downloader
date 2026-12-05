@@ -160,6 +160,18 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 
 ## Native JSON boundaries
 
+Issue #382 is incremental: the existing source, coverage, audit-dump and
+section gates remain necessary. For an enabled Corporate L6, native
+publication additionally requires exactly one reviewed L6 section and
+projection report, all seven amount slots, all three typed retained edit
+flags, matching source paths/sequence/destinations and replay-equivalent
+field output. Preserve only the existing reviewed FiscalLossCompensation
+null/absent-to-zero policy. This check consumes the already verified ledger;
+it grants no source, pin or replay authority. Refusal keeps whole-record DOM
+fallback in json-first and PARTIAL with no DOM values in json-only.
+Other forms still require separately reviewed field/table contracts; this
+pilot is not global per-field completeness or Excel mapping acceptance.
+
 Submitted-list JSON metadata supports the reviewed `ICT_RCIT/ICT_RCITR`,
 `VAT_VAT/VAT_VATR`, `ICT_WIT/ICT_WITR` and `ICT_WT/ICT_WTR` pairs, including mixed
 pages. Bind the six current reference/model captions without reading control
