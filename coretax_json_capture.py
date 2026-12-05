@@ -673,6 +673,8 @@ class DetailJsonCapture:
         self._reference_providers = None
         self._reference_providers_attempted = False
         self._catalog_acquisition_attempts = set()
+        self._l4_dispatch_boundaries = {}
+        self._l4_successful_envelopes = set()
         self._l10a_dispatch_boundaries = {}
         self._l10a_successful_envelopes = set()
         self._corporate = corporate
@@ -1374,16 +1376,21 @@ class DetailJsonCapture:
         self._verify_binding()
         self._catalog_acquisition_attempts.add(receipt)
         before = self._seen
-        if owned is not None:
-            self._l10a_dispatch_boundaries.update(dict.fromkeys(missing, before))
+        boundaries = self._l4_dispatch_boundaries if owned is None else self._l10a_dispatch_boundaries
+        boundaries.update(dict.fromkeys(missing, before))
         diagnostics.record(event, count=len(missing))
+        # Keep the network promise in an owned renderer task so Stop and the
+        # host budget can be checked without waiting for the entire fetch.
+        deadline = time.monotonic() + timeout_ms / 1000
+        task, completed, not_dispatched = None, False, False
         try:
-            completed = form.evaluate('''async (form, {owner, owned, urls, route, timeout, maximum}) => {
+            try:
+                task = form.evaluate_handle('''(form, {owner, owned, urls, route, timeout, maximum}) => {
               if (form.localName !== owner || !form.isConnected ||
                   form.ownerDocument !== document || !form.getClientRects().length ||
                   getComputedStyle(form).visibility !== 'visible' ||
                   location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
-                return 'not-dispatched';
+                return {result:'not-dispatched', stop:()=>{}};
               if (owned !== null) {
                 const {original, tab, originalGrid, originalTable, columns} = owned;
                 const view = form.closest('.p-tabview'), panel = form.closest('.p-tabview-panel');
@@ -1402,12 +1409,18 @@ class DetailJsonCapture:
                     ![...tables[0].tBodies].some(body => [...body.rows].some(row =>
                       !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
                       row.cells.length === columns && [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1))))
-                  return 'not-dispatched';
+                  return {result:'not-dispatched', stop:()=>{}};
               }
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), timeout);
-              try {
-                const done = await Promise.all(urls.map(async url => {
+              const state = {result:null, stop:()=>finish(false)};
+              const finish = result => {
+                if (state.result !== null) return;
+                state.result = result;
+                clearTimeout(timer);
+                controller.abort();
+              };
+              const timer = setTimeout(()=>finish(false), timeout);
+              Promise.all(urls.map(async url => {
                   const response = await fetch(url, {method:'GET', credentials:'same-origin',
                     redirect:'error', cache:'no-store', signal:controller.signal});
                   const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -1421,19 +1434,43 @@ class DetailJsonCapture:
                     bytes += value.byteLength;
                     if (bytes > maximum) { controller.abort(); return false; }
                   }
-                }));
-                return done.every(Boolean) && form.isConnected && form.ownerDocument === document && location.href === route;
-              } catch { return false; }
-              finally { controller.abort(); clearTimeout(timer); }
+              })).then(done=>finish(done.every(Boolean) && form.isConnected &&
+                form.ownerDocument === document && location.href === route), ()=>finish(false));
+              return state;
             }''', {'owner': owner, 'owned': owned, 'urls': missing, 'route': self._bound_url,
-                   'timeout': timeout_ms, 'maximum': maximum}, timeout=1000)
-        except Exception:
-            completed = False
+                       'timeout': timeout_ms, 'maximum': maximum}, timeout=1000)
+            except Exception:
+                task = None
+            if task is not None:
+                while time.monotonic() < deadline:
+                    self._cancel(check_cancel)
+                    try:
+                        result = task.evaluate('state => state.result')
+                        if result is not None:
+                            not_dispatched = result == 'not-dispatched'
+                            completed = result is True and time.monotonic() < deadline
+                            break
+                        remaining = (deadline - time.monotonic()) * 1000
+                        if remaining > 0:
+                            self._bound.wait_for_timeout(min(50, remaining))
+                    except Exception:
+                        break
+        finally:
+            if task is not None:
+                try:
+                    task.evaluate('state => state.stop()')
+                except Exception:
+                    completed = False
+                finally:
+                    try:
+                        task.dispose()
+                    except Exception:
+                        completed = False
         self._cancel(check_cancel)
         self._verify_binding()
-        if completed == 'not-dispatched' and owned is not None:
+        if not_dispatched:
             for url in missing:
-                self._l10a_dispatch_boundaries.pop(url, None)
+                boundaries.pop(url, None)
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
             return None
         observations = self.request_observations()
@@ -1644,8 +1681,12 @@ class DetailJsonCapture:
             return
         declared = entry.get('content_length')
         maximum = self._limits['body_bytes']
-        dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
-        if dispatch is not None and entry['sequence'] > dispatch:
+        l4_dispatch = self._l4_dispatch_boundaries.get(entry['url'])
+        l10a_dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
+        active_l4 = l4_dispatch is not None and entry['sequence'] > l4_dispatch
+        if active_l4:
+            maximum = min(maximum, L4_CATALOG_MAX_BYTES)
+        if l10a_dispatch is not None and entry['sequence'] > l10a_dispatch:
             maximum = min(maximum, L10A_CATALOG_MAX_BYTES)
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
                                      or int(declared) > maximum):
@@ -1682,8 +1723,8 @@ class DetailJsonCapture:
         if secret:
             self._reason('secret-body')
             return
-        if (entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and isinstance(payload, dict)
-                and payload.get('IsSuccessful') is True):
+        successful = isinstance(payload, dict) and payload.get('IsSuccessful') is True
+        if entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and successful:
             self._l10a_successful_envelopes.add((entry['url'], entry['sequence']))
         del payload
         self._cancel(check_cancel)
@@ -1697,6 +1738,8 @@ class DetailJsonCapture:
                                 'scope': list(self.scope), 'request_json': entry['request_json'],
                                 'identity_validated': False})
         self._counts['accepted'] += 1
+        if active_l4 and successful:
+            self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
 
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
@@ -1795,6 +1838,11 @@ class DetailJsonCapture:
         if (self._reference_providers is not None and lifetime is not None
                 and 'clock_interval' in result):
             providers = deepcopy(self._reference_providers)
+            l4_receipt = providers.get('l4_acquisition')
+            if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
+                    or sum(item['url'] == url for item in self._observations) != 1
+                    for url, sequence in l4_receipt.items()):
+                providers.pop('l4_acquisition')
             receipt = providers.get('l10a_acquisition')
             if receipt and (not _valid_l10a_receipt(receipt, self._responses,
                     self._l10a_successful_envelopes, self._bound_url)

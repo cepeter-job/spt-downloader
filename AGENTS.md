@@ -1280,14 +1280,19 @@ can include downloader-issued GETs alongside portal-issued GETs.
 
 The separate `corporate-l4-reacquired-v1` capability permits one same-origin
 no-body GET per missing canonical id-ID singleton (`TAX_OBJECT_CODE` and
-`INCOME_EXCLUDED_FROM_TAX_FOR_CIT`) in one bounded eight-second transaction.
+`INCOME_EXCLUDED_FROM_TAX_FOR_CIT`) in one eight-second transaction budget.
+Poll a private renderer task with Stop and a host monotonic deadline; attempt
+abort and disposal on every exit. The browser timer independently aborts
+pending fetches. Individual stalled driver RPCs are not a hard host wall-clock
+or instantaneous Stop guarantee.
 Require the same owned, Service-Worker-blocked browser context and submitted
 Normal L4 form after Induk, the inspected populated row structure, loaded
 CIT/MAIN/VENDOR pins, id-ID/Asia/Jakarta, and continuous capture Document and
 route. The acquisition reads neither storage nor business DOM values. Never
 duplicate an observed request, follow redirects or retry a failed acquisition.
-Limit each original body to eight MiB. The manifest-owned provider fact names
-the exact acquired endpoint and sequence for live and held replay. Require
+Limit each active original body to eight MiB at both the renderer and collector.
+Seal the manifest-owned endpoint and sequence only after retaining the unique
+original packet with a successful envelope. Live and held replay require
 the single original successful packet for each acquired endpoint and preserve
 all existing label, clock, count, identity, full snapshot and final-drain gates.
 Keep empty and passive-only proof contracts and whole-record fallback on
@@ -1297,7 +1302,8 @@ application acceptance of the implemented capability.
 
 The separate `corporate-l10a-reacquired-v1` capability permits one same-origin
 no-body GET per missing `TRANSACTION_TYPE` or `PRICING_METHOD` id-ID singleton
-in one browser-side eight-second transaction. The capture must already retain
+in one eight-second transaction budget with the same host polling, Stop, and
+renderer abort/disposal rules as L4. The capture must already retain
 a successful original `COUNTRY_CODE` response from the portal or an earlier
 independently admitted form. L10-A cannot dispatch `COUNTRY_CODE`. Require a verified loaded CIT/MAIN/VENDOR
 provider set, submitted Normal route, preceding Induk, the enabled populated

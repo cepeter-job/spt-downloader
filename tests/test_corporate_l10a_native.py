@@ -334,6 +334,7 @@ class Fixture(BaseFixture):
                    'owner-replaced': ('PRICING_METHOD',),
                    'oversize-pricing': ('PRICING_METHOD',),
                    'late-duplicate': ('PRICING_METHOD',),
+                   'catalog-stop': ('PRICING_METHOD',),
                    'catalog': ('COUNTRY_CODE',)}.get(self.defect, ())
         refs = [url for url in self.reference_raw if url not in {URLS[kind] for kind in omitted}]
         script = ('<script>let startedA=false;const oldShowA=window.show;window.show=function(i){oldShowA(i);'
@@ -344,6 +345,13 @@ class Fixture(BaseFixture):
             '.then(r=>r.json()).then(()=>{const g=document.querySelector("' + OWNER + '");'
             'g.querySelector(".p-paginator-current").textContent=first===0?"1 of 2":"2 of 2";'
             'g.querySelector(".p-paginator-prev").disabled=first===0;g.querySelector(".p-paginator-next").disabled=first!==0;});}</script>')
+        if self.defect == 'catalog-stop':
+            script += ('<script>window.l10aCatalogPending=false;window.l10aCatalogAborted=false;'
+                'const l10aFetch=window.fetch;window.fetch=(url,options)=>url==='
+                + json.dumps(URLS['PRICING_METHOD']) + '&&options?.signal?new Promise((resolve,reject)=>{'
+                'window.l10aCatalogPending=true;options.signal.addEventListener("abort",()=>{'
+                'window.l10aCatalogAborted=true;reject(Error("synthetic"));},{once:true});'
+                '}):l10aFetch(url,options);</script>')
         return base.replace('</body>', script + '</body>')
 
 
@@ -575,5 +583,25 @@ def test_one_shot_stop_from_populated_provider_is_not_demoted(browser, tmp_path,
             monkeypatch.setattr(capture, 'observe_corporate_reference_providers', stop)
             with pytest.raises(CaptureCancelled):
                 observer.observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+    finally:
+        fixture.close()
+
+
+def test_l10a_stop_aborts_pending_catalog_without_sealing(browser, tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+    fixture = Fixture(browser, monkeypatch, defect='catalog-stop')
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+
+            def stop():
+                if page.evaluate('window.l10aCatalogPending && !window.l10aCatalogAborted'):
+                    raise CaptureCancelled()
+
+            with pytest.raises(CaptureCancelled):
+                observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                       approved_digest=fixture.pins[ASSET], check_cancel=stop)
+            assert page.evaluate('window.l10aCatalogAborted') is True
+            assert not list(tmp_path.rglob('manifest.json'))
     finally:
         fixture.close()

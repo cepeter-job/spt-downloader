@@ -266,7 +266,7 @@ def test_owned_populated_l4_capture_adapter_held_replay_and_reopened_workbook(
 
 @pytest.mark.parametrize('defect', ['external-context', 'locale', 'timezone', 'vendor-pin',
     'corporate-fetch-only', 'main-fetch-only', 'vendor-fetch-only', 'missing-reference',
-    'redirect-reference', 'timeout-reference', 'empty-visible-blocks', 'oversized-catalog',
+    'redirect-reference', 'timeout-reference', 'stalled-reference', 'empty-visible-blocks', 'oversized-catalog',
     'owner', 'wrong-ui-owner', 'header', 'footer', 'table-outside-p-table', 'duplicate-owner',
     'changed-header-after-page', 'changed-b-header-after-page'])
 def test_unproved_populated_l4_observer_cannot_drop_b_or_grant_native_coverage(
@@ -274,7 +274,9 @@ def test_unproved_populated_l4_observer_cannot_drop_b_or_grant_native_coverage(
     from l4_observer_fixture import Fixture, ASSET
     fixture = Fixture(browser, monkeypatch, defect=defect)
     if defect == 'timeout-reference':
-        monkeypatch.setattr('coretax_json_capture.L4_CATALOG_TIMEOUT_MS', 75)
+        monkeypatch.setattr('coretax_json_capture.L4_CATALOG_TIMEOUT_MS', 250)
+    if defect == 'stalled-reference':
+        monkeypatch.setattr('coretax_json_capture.L4_CATALOG_TIMEOUT_MS', 1500)
     if defect == 'oversized-catalog':
         monkeypatch.setattr('coretax_json_capture.L4_CATALOG_MAX_BYTES', 64)
     try:
@@ -285,8 +287,10 @@ def test_unproved_populated_l4_observer_cannot_drop_b_or_grant_native_coverage(
             forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
             manifest = capture.drain()
             assert 'l4_acquisition' not in manifest.get('corporate_reference_providers', {})
-            if defect == 'timeout-reference':
+            if defect in ('timeout-reference', 'stalled-reference'):
                 assert page.evaluate('window.l4CatalogAborted') is True
+            if defect == 'stalled-reference':
+                assert page.evaluate('window.l4TimerSuppressed && window.l4AbortBeforeRelease') is True
             if defect == 'empty-visible-blocks':
                 assert fixture.requests.count((REFS[KINDS[1]], 'GET')) == 0
             if forms is not None:
@@ -297,10 +301,62 @@ def test_unproved_populated_l4_observer_cannot_drop_b_or_grant_native_coverage(
     finally: fixture.close()
 
 
+def test_l4_partial_acquisition_does_not_grant_a_receipt_or_retry(browser, tmp_path, monkeypatch):
+    from l4_observer_fixture import Fixture, ASSET
+    fixture = Fixture(browser, monkeypatch, defect='partial-acquisition-failure')
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+                corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
+            page.wait_for_function('window.primaryDone===true')
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                  approved_digest=fixture.pins[ASSET])
+            observations = [item for item in capture.request_observations() if item['url'] in REFS.values()]
+            assert len(observations) == 2
+            assert {item['url']: item['status'] for item in observations} == {
+                REFS[KINDS[0]]: 200, REFS[KINDS[1]]: 503}
+            assert capture.acquire_l4_catalogs(page.locator('rshshr-citr-l4-form')) is None
+            assert all(fixture.requests.count((url, 'GET')) == 1 for url in REFS.values())
+            manifest = capture.drain()
+            assert 'l4_acquisition' not in manifest.get('corporate_reference_providers', {})
+            assert forms is not None
+            assert forms[1]['projection']['kind'] == 'corporate-l4-v1'
+            result = adapt_corporate_detail(capture.iter_bodies(), fixture.record, corpus.SCOPE, forms)
+            assert not result['eligible'] and result['sections'] == []
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            assert fixture.unexpected == []
+    finally: fixture.close()
+
+
+@pytest.mark.parametrize('defect', ['failed-acquisition-envelope', 'cached'])
+def test_l4_refused_active_catalog_has_no_receipt_or_oversized_held_body(browser, tmp_path, monkeypatch, defect):
+    from l4_observer_fixture import Fixture, ASSET
+    fixture = Fixture(browser, monkeypatch, defect=defect)
+    small_limit = 64 if defect == 'cached' else None
+    if small_limit is not None:
+        monkeypatch.setattr('coretax_json_capture.L4_CATALOG_MAX_BYTES', small_limit)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+                corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
+            page.wait_for_function('window.primaryDone===true')
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
+            saved = capture.drain()
+            assert 'l4_acquisition' not in saved['corporate_reference_providers']
+            if small_limit is not None:
+                assert all(item['bytes'] <= small_limit for item in saved['responses'] if item['url'] in REFS.values())
+            held = checkpoint_bodies(tmp_path, saved, fixture.record, corpus.SCOPE)
+            result = adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms)
+            assert not result['eligible']
+            assert all(fixture.requests.count((url, 'GET')) == 1 for url in REFS.values())
+    finally:
+        fixture.close()
+
+
 @pytest.mark.parametrize('phase', ['entry', 'after-next', 'catalog'])
 def test_populated_l4_stop_is_cancellation_not_fallback_or_publication(browser, tmp_path, monkeypatch, phase):
     from l4_observer_fixture import Fixture, ASSET
-    fixture = Fixture(browser, monkeypatch, defect='cached' if phase == 'catalog' else None)
+    fixture = Fixture(browser, monkeypatch, defect='catalog-stop' if phase == 'catalog' else None)
     stopped = []
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
@@ -316,6 +372,8 @@ def test_populated_l4_stop_is_cancellation_not_fallback_or_publication(browser, 
                 observe_forms(page, fixture.record, corpus.SCOPE, capture,
                               approved_digest=fixture.pins[ASSET], check_cancel=stop)
             assert stopped == [True] and not list(tmp_path.rglob('manifest.json'))
+            if phase == 'catalog':
+                assert page.evaluate('window.l4CatalogPending && window.l4CatalogAborted && !window.l4CatalogDeadlineFired') is True
             assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
         assert capture._component_document is None
     finally: fixture.close()
