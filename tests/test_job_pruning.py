@@ -1466,6 +1466,9 @@ def test_eligible_refuses_redirected_downloads_root(tmp_path, monkeypatch):
     ('ineligible', 'ineligible'),
     ('run-not-object', 'run_not_object'),
     ('run-mismatch', 'run_mismatch'),
+    ('run-too-large', 'run_metadata_too_large'),
+    ('run-malformed', 'run_metadata_malformed'),
+    ('run-structural-budget', 'run_metadata_budget'),
     ('recovery-present', 'recovery_present'),
     ('downloads-mismatch', 'downloads_mismatch'),
     ('no-published', 'no_published_files'),
@@ -1487,6 +1490,13 @@ def test_seal_refusal_records_fixed_reason(tmp_path, monkeypatch, defect, reason
         (folder / 'run.json').write_text('[1, 2]', encoding='utf-8')
     elif defect == 'run-mismatch':
         run_arg = {**run, 'npwp': 'OTHER-SYNTHETIC'}
+    elif defect == 'run-too-large':
+        with (folder / 'run.json').open('wb') as stream:
+            stream.truncate(prune._MAX_RUN_BYTES + 1)
+    elif defect == 'run-malformed':
+        (folder / 'run.json').write_text('{"private":"SYNTHETIC",', encoding='utf-8')
+    elif defect == 'run-structural-budget':
+        (folder / 'run.json').write_text('[' * 130 + '0' + ']' * 130, encoding='utf-8')
     elif defect == 'recovery-present':
         (folder / 'publication-recovery-test.json').write_text('{}', encoding='utf-8')
     elif defect == 'downloads-mismatch':
@@ -1876,3 +1886,85 @@ def test_seal_replaced_at_deletion_boundary_refuses_before_mutation(tmp_path, mo
     assert orphan.is_dir()
     assert (orphan / 'source.txt').is_file()
     assert (orphan / prune.SEAL).is_file()
+
+
+def test_sealing_refuses_run_replacement_after_read(tmp_path, monkeypatch):
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True)
+    run_path = folder / 'run.json'
+    run = json.loads(run_path.read_text(encoding='utf-8'))
+    monkeypatch.setattr('spt_desktop.output._selected', lambda value: (['resume.xlsx'], {}))
+    original = prune._tree_digest
+
+    def replace_before_hash(*args, **kwargs):
+        replacement = folder / 'replacement.json'
+        replacement.write_bytes(run_path.read_bytes())
+        replacement.replace(run_path)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_tree_digest', replace_before_hash)
+    assert not prune.seal_completed_job(root, folder.name, run, published, downloads)
+    assert not (folder / prune.SEAL).exists()
+
+
+def test_run_reader_rechecks_deadline_after_json_parse(tmp_path, monkeypatch):
+    run_path = tmp_path / 'run.json'
+    run_path.write_text('{"complete": true}', encoding='utf-8')
+    clock = [0]
+    monkeypatch.setattr(prune.time, 'monotonic', lambda: clock[0])
+    original = prune.parse_run_metadata
+
+    def slow_parse(*args, **kwargs):
+        result = original(*args, **kwargs)
+        clock[0] = 2
+        return result
+
+    monkeypatch.setattr(prune, 'parse_run_metadata', slow_parse)
+    with pytest.raises(TimeoutError):
+        prune._read_run_metadata(run_path, deadline=1)
+
+
+def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch):
+    """Realistic-size synthetic regression; detailed RSS is in dedicated CI."""
+    import time
+
+    from spt_desktop import job_maintenance as maintenance
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True)
+    run_path = folder / 'run.json'
+    run = json.loads(run_path.read_text(encoding='utf-8'))
+    entry = json.dumps({
+        'source_path': 'synthetic.detail.fields.amount',
+        'destination': 'SYNTHETIC',
+        'primary_sequence': 123,
+        'value': 123456,
+        'retained': {'type': 'number', 'evidence': 'x' * 320},
+    }).encode('ascii')
+    with run_path.open('wb') as stream:
+        stream.write(json.dumps(run).encode('ascii')[:-1])
+        stream.write(b', "projection_ledger": [')
+        count = (80 * 1024 * 1024) // (len(entry) + 1)
+        for index in range(count):
+            if index:
+                stream.write(b',')
+            stream.write(entry)
+        stream.write(b']}')
+    assert 79 * 1024 * 1024 <= run_path.stat().st_size <= 81 * 1024 * 1024
+    parsed, fingerprint = prune._read_run_metadata(
+        run_path, deadline=time.monotonic() + 60)
+    assert parsed == {key: run[key] for key in ('complete', 'npwp', 'year', 'year_basis')}
+    assert fingerprint[-1] == prune._hash_file(run_path)[1]
+    monkeypatch.setattr('spt_desktop.output._selected', lambda value: (['resume.xlsx'], {}))
+    assert prune.seal_completed_job(root, folder.name, run, published, downloads)
+    assert maintenance._classification(folder, time.monotonic() + 60) == 'COMPLETE'
+    newest = _job(root, 2, complete=False)
+    os.utime(folder, (1_700_000_001, 1_700_000_001))
+    os.utime(newest, (1_700_000_002, 1_700_000_002))
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] and preview['candidate_ids'] == (folder.name,)
+    (published / 'resume.xlsx').unlink()
+    published.rmdir()
+    preview = prune.preview_published_jobs(root, downloads, keep=1)
+    assert preview['scan_complete'] and preview['candidate_ids'] == (folder.name,)
+    assert folder.is_dir() and newest.is_dir()

@@ -239,7 +239,7 @@ def test_oversized_metadata_is_isolated_from_verified_partial_cleanup(
     safe = _job(root, 1, complete=False)
     oversized = _job(root, 2, complete=False)
     with (oversized / 'run.json').open('wb') as stream:
-        stream.truncate(16 * 1024 * 1024 + 1)
+        stream.truncate(pruning._MAX_RUN_BYTES + 1)
 
     preview = maintenance.inspect_job_storage(root)
     assert not preview['scan_complete']
@@ -334,4 +334,40 @@ def test_recovery_started_after_selection_reports_reason(tmp_path, monkeypatch):
     result = maintenance.delete_incomplete_jobs(
         root, ((job.name, '0' * 64),), report_reasons=True)
     assert result['rejected'] == ('recovery',)
+    assert job.is_dir()
+
+
+def test_classification_replacement_before_inventory_refuses_manual_authority(tmp_path, monkeypatch):
+    root, _ = _setup(tmp_path, monkeypatch)
+    job = _job(root, 1, complete=False)
+    original = pruning._tree_digest
+
+    def changed(*args, **kwargs):
+        (job / 'run.json').write_text('{"complete":true}', encoding='utf-8')
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pruning, '_tree_digest', changed)
+    preview = maintenance.inspect_job_storage(root)
+    assert not preview['scan_complete']
+    assert preview['removable'] == ()
+    assert job.is_dir()
+
+
+def test_null_run_with_failure_marker_is_protected(tmp_path, monkeypatch):
+    root, _ = _setup(tmp_path, monkeypatch)
+    job = _job(root, 1, complete=False, status='ERROR')
+    (job / 'run.json').write_text('null', encoding='utf-8')
+    preview = maintenance.inspect_job_storage(root)
+    assert not preview['scan_complete']
+    assert preview['removable'] == ()
+    assert job.is_dir()
+
+
+def test_run_without_completion_flag_is_not_failed_job_authority(tmp_path, monkeypatch):
+    root, _ = _setup(tmp_path, monkeypatch)
+    job = _job(root, 1, complete=False, status='ERROR')
+    (job / 'run.json').write_text('{"records":[]}', encoding='utf-8')
+    preview = maintenance.inspect_job_storage(root)
+    assert preview['failed'] == 0
+    assert preview['removable'] == ()
     assert job.is_dir()
