@@ -10,6 +10,7 @@ Exception-handling policy for this module:
 - Never forward exception text into captured JSON or diagnostics.
 """
 from contextlib import contextmanager, ExitStack
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +21,8 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
 from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
-                          CORPORATE_REFERENCE_REQUESTS, CORPORATE_REFERENCE_SOURCES, ORIGIN,
+                          CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_REFERENCE_REQUESTS,
+                          CORPORATE_REFERENCE_SOURCES, ORIGIN,
                           _capture_clock_interval, _capture_component_lifetime, _capture_l8_lifetime,
                           _capture_l7_lifetime, _capture_corporate_reference_providers,
                           _corporate_reference_builds, _capture_l10b_lifetime, _capture_l10c_lifetime,
@@ -42,6 +44,7 @@ _L7_JS_REASONS = frozenset({'budget', 'chain', 'enabled', 'roles', 'shape', 'doc
     for index in range(1, 5)})
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 DRAIN_SECONDS = 20
+L4_CATALOG_TIMEOUT_MS = 8000
 MAX_REQUEST_METADATA_BYTES = 65536
 _SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
                           'setcookie', 'token', 'accesstoken', 'refreshtoken',
@@ -644,6 +647,9 @@ class DetailJsonCapture:
         self._clock_start = None
         self._reference_providers = None
         self._reference_providers_attempted = False
+        self._l4_acquisition_attempted = False
+        self._l4_dispatch_boundaries = {}
+        self._l4_successful_envelopes = set()
         self._corporate = corporate
         self._view_called = False
         self._component_document = None
@@ -1276,6 +1282,114 @@ class DetailJsonCapture:
             'detail_url': self._bound_url, 'builds': observed}, attempt=self.attempt,
             record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
         return dict(observed)
+
+    def acquire_l4_catalogs(self, form, *, check_cancel=None):
+        """Return acquired sequences, an empty passive set, or None on refusal."""
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if (self._result is not None or self._l4_acquisition_attempted or self._reasons
+                or self._reference_providers is None
+                or form.page is not self._bound
+                or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
+                or self.observe_component_lifetime(check_cancel=check_cancel) is None):
+            return None
+        urls = CORPORATE_L4_REFERENCE_URLS.values()
+        observed = [item for item in self.request_observations() if item['url'] in urls]
+        missing = [url for url in urls if not any(item['url'] == url for item in observed)]
+        if (self._seen + len(missing) > self._limits['responses']
+                or any(item['status'] not in (None, 200) for item in observed)):
+            return None
+        if not missing:
+            return {}
+        self._cancel(check_cancel)
+        self._verify_binding()
+        self._l4_acquisition_attempted = True
+        before = self._seen
+        self._l4_dispatch_boundaries.update(dict.fromkeys(missing, before))
+        diagnostics.record('corporate.l4_catalog_acquisition', count=len(missing))
+        # The renderer task is private to a JSHandle, not a page global. Do
+        # not await its network promise in a synchronous Playwright RPC: Stop
+        # and the host deadline must be checked while the requests are pending.
+        deadline = time.monotonic() + L4_CATALOG_TIMEOUT_MS / 1000
+        task, completed = None, False
+        try:
+            try:
+                task = form.evaluate_handle('''(form, {urls, route, timeout, maximum}) => {
+                  if (form.localName !== 'rshshr-citr-l4-form' || !form.isConnected ||
+                      form.ownerDocument !== document || !form.getClientRects().length ||
+                      getComputedStyle(form).visibility !== 'visible' ||
+                      location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
+                    return {result:false, stop:()=>{}};
+                  const controller = new AbortController();
+                  const state = {result:null, stop:()=>finish(false)};
+                  const finish = result => {
+                    if (state.result !== null) return;
+                    state.result = result;
+                    clearTimeout(timer);
+                    controller.abort();
+                  };
+                  const timer = setTimeout(()=>finish(false), timeout);
+                  Promise.all(urls.map(async url => {
+                    const response = await fetch(url, {method:'GET', credentials:'same-origin',
+                      redirect:'error', cache:'no-store', signal:controller.signal});
+                    const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+                    if (response.status !== 200 || response.url !== url || !response.body ||
+                        !(mime === 'application/json' || mime.endsWith('+json'))) return false;
+                    const reader = response.body.getReader();
+                    let bytes = 0;
+                    while (true) {
+                      const {value, done} = await reader.read();
+                      if (done) return true;
+                      bytes += value.byteLength;
+                      if (bytes > maximum) { controller.abort(); return false; }
+                    }
+                  })).then(done=>finish(done.every(Boolean)), ()=>finish(false));
+                  return state;
+                }''', {'urls': missing, 'route': self._bound_url, 'timeout': L4_CATALOG_TIMEOUT_MS,
+                       'maximum': L4_CATALOG_MAX_BYTES}, timeout=1000)
+            except Exception:
+                task = None
+            if task is not None:
+                while time.monotonic() < deadline:
+                    self._cancel(check_cancel)
+                    try:
+                        result = task.evaluate('state => state.result')
+                        if result is not None:
+                            completed = result is True and time.monotonic() < deadline
+                            break
+                        remaining = (deadline - time.monotonic()) * 1000
+                        if remaining > 0:
+                            self._bound.wait_for_timeout(min(50, remaining))
+                    except Exception:
+                        break
+        finally:
+            if task is not None:
+                try:
+                    task.evaluate('state => state.stop()')
+                except Exception:
+                    # The browser timer is the remaining abort path. Do not
+                    # grant acquisition evidence when cleanup cannot be proved.
+                    completed = False
+                finally:
+                    try:
+                        task.dispose()
+                    except Exception:
+                        completed = False
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
+            return None
+        observations = self.request_observations()
+        acquired = {}
+        for url in missing:
+            matching = [item for item in observations if item['url'] == url]
+            if (len(matching) != 1 or matching[0]['sequence'] <= before
+                    or matching[0]['status'] != 200):
+                return None
+            acquired[url] = matching[0]['sequence']
+        self._reference_providers = {**self._reference_providers, 'l4_acquisition': dict(acquired)}
+        return acquired
+
     def _final_lifetimes(self, lifetime, l8_lifetime, l7_lifetime, l10b_lifetime,
                          l10c_lifetime=None, *, check_cancel=None):
         """Only narrow candidates, with every requested history in one last RPC.
@@ -1469,8 +1583,12 @@ class DetailJsonCapture:
             self._reason('response-metadata-unavailable')
             return
         declared = entry.get('content_length')
+        maximum = self._limits['body_bytes']
+        dispatch = self._l4_dispatch_boundaries.get(entry['url'])
+        if dispatch is not None and entry['sequence'] > dispatch:
+            maximum = min(maximum, L4_CATALOG_MAX_BYTES)
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
-                                     or int(declared) > self._limits['body_bytes']):
+                                     or int(declared) > maximum):
             self._reason('body-size-limit')
             return
         if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
@@ -1488,7 +1606,7 @@ class DetailJsonCapture:
         if time.monotonic() >= deadline:
             self._reason('drain-deadline')
             return
-        if not isinstance(raw, bytes) or len(raw) > self._limits['body_bytes']:
+        if not isinstance(raw, bytes) or len(raw) > maximum:
             self._reason('body-size-limit')
             return
         self._read_bytes += len(raw)
@@ -1504,6 +1622,8 @@ class DetailJsonCapture:
         if secret:
             self._reason('secret-body')
             return
+        successful_l4 = (dispatch is not None and entry['sequence'] > dispatch and isinstance(payload, dict)
+                         and payload.get('IsSuccessful') is True)
         del payload
         self._cancel(check_cancel)
         self._verify_binding()
@@ -1516,6 +1636,8 @@ class DetailJsonCapture:
                                 'scope': list(self.scope), 'request_json': entry['request_json'],
                                 'identity_validated': False})
         self._counts['accepted'] += 1
+        if successful_l4:
+            self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
 
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
@@ -1613,8 +1735,13 @@ class DetailJsonCapture:
                 pass  # An unavailable/reversed sample cannot authorize dated selection.
         if (self._reference_providers is not None and lifetime is not None
                 and 'clock_interval' in result):
-            result['corporate_reference_providers'] = {
-                **self._reference_providers, 'builds': dict(self._reference_providers['builds'])}
+            providers = deepcopy(self._reference_providers)
+            receipt = providers.get('l4_acquisition')
+            if receipt and any((url, sequence) not in self._l4_successful_envelopes
+                    or sum(item['url'] == url for item in self._observations) != 1
+                    for url, sequence in receipt.items()):
+                providers.pop('l4_acquisition')
+            result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
         self._cancel(check_cancel)
@@ -1703,7 +1830,7 @@ class DetailJsonCapture:
                 if lifetime is not None:
                     context['component_lifetime'] = dict(lifetime)
                 if providers is not None:
-                    context['corporate_reference_providers'] = {**providers, 'builds': dict(providers['builds'])}
+                    context['corporate_reference_providers'] = deepcopy(providers)
                 if l8_lifetime is not None:
                     context['corporate_l8_lifetime'] = dict(l8_lifetime)
                 if l7_lifetime is not None:
@@ -1940,7 +2067,7 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                 if lifetime is not None:
                     context['component_lifetime'] = dict(lifetime)
                 if providers is not None:
-                    context['corporate_reference_providers'] = {**providers, 'builds': dict(providers['builds'])}
+                    context['corporate_reference_providers'] = deepcopy(providers)
                 if l8_lifetime is not None:
                     context['corporate_l8_lifetime'] = dict(l8_lifetime)
                 if l7_lifetime is not None:

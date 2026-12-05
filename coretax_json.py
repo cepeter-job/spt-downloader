@@ -34,6 +34,7 @@ CORPORATE_L10_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentrefere
     for kind in ('COUNTRY_CODE', 'RELATIONSHIP_TYPE', 'TRANSACTION_TYPE', 'PRICING_METHOD')}
 CORPORATE_L4_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')}
+L4_CATALOG_MAX_BYTES = 8 * 1024 * 1024
 CORPORATE_L2_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATED_PERSON_TYPE')}
 CORPORATE_L9_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
@@ -259,7 +260,7 @@ def _corporate_reference_builds(value):
 def _capture_corporate_reference_providers(value, *, attempt, record_id, source_url, detail_url):
     """Optional manifest-owned provider fact bound to the original owned Document."""
     keys = {'kind', 'attempt', 'record_id', 'source_url', 'detail_url', 'builds'}
-    if (not isinstance(value, dict) or set(value) != keys
+    if (not isinstance(value, dict) or set(value) - {'l4_acquisition'} != keys
             or value.get('kind') != 'corporate-reference-providers-v1'
             or value.get('attempt') != attempt or value.get('record_id') != record_id
             or value.get('source_url') != source_url or value.get('detail_url') != detail_url
@@ -269,7 +270,16 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
         'record_id': record_id, 'source_url': source_url, 'detail_url': detail_url,
         'transition_count': 1, 'same_document': True, 'source_owner': True, 'detail_owner': True},
         attempt=attempt, record_id=record_id, source_url=source_url, detail_url=detail_url)
-    return {**value, 'builds': dict(value['builds'])}
+    result = {**value, 'builds': dict(value['builds'])}
+    if 'l4_acquisition' in value:
+        acquired = value['l4_acquisition']
+        if (not isinstance(acquired, dict) or not acquired
+                or not acquired.keys() <= set(CORPORATE_L4_REFERENCE_URLS.values())
+                or any(type(sequence) is not int or sequence <= 0 for sequence in acquired.values())
+                or len(set(acquired.values())) != len(acquired)):
+            raise JsonSafetyError('Captured L4 acquisition sequences are invalid')
+        result['l4_acquisition'] = dict(acquired)
+    return result
 
 
 def _reference_consumer_order(details, kind):
