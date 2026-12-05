@@ -520,6 +520,39 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     return _ELIGIBLE
 
 
+def _revalidate_missing_output(job, downloads, *, guard):
+    """Refuse the verified deletion if the missing output (or its path) changed.
+
+    Runs inside ``_remove_tree`` after its final inventory comparison and
+    before the first source mutation, under the caller's held source/output
+    guards: every currently existing output ancestor is revalidated and
+    pinned (a newly created redirected ancestor is refused), and the output
+    itself must still be missing.  Creation of the leaf after this check
+    remains the documented residual race; nonexistent paths cannot be pinned.
+    """
+    data = _read_json(job / SEAL, max_bytes=_MAX_SEAL_BYTES)
+    output = data.get('output') if isinstance(data, dict) else None
+    final = Path(output).absolute() if isinstance(output, str) and output else None
+    root = Path(downloads).absolute()
+    if (final is None or final == root or not final.is_relative_to(root)
+            or any(part == '..' for part in Path(output).parts)):
+        raise ValueError('Published output declaration changed before deletion')
+    guard.include(_checked_ancestors(root))
+    for parent in (final, *final.parents):
+        if parent == root:
+            break
+        try:
+            _plain(parent, directory=True)
+        except FileNotFoundError:
+            continue
+        guard.include(_checked_ancestors(parent))
+    try:
+        final.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError('Published output reappeared before deletion')
+
+
 def _candidates(root, keep, exclude):
     """Only IDs older than the protected newest N runs; do not authorize deletion."""
     root = Path(root).absolute()
@@ -663,11 +696,19 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                                 incomplete = True
                                 refused = True
                                 continue
+                            before_first_delete = None
                             if outcome == _OUTPUT_GONE:
                                 # Counted at verification, before removal: a
                                 # failed removal still counts it (and reports
                                 # verification_failed), never as a removal.
                                 output_gone_count += 1
+
+                                def before_first_delete(verified_job=job,
+                                                        downloads_root=downloads,
+                                                        guard=output_guard):
+                                    _revalidate_missing_output(
+                                        verified_job, downloads_root, guard=guard)
+
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree
                             # _remove_tree must refuse any entries not in the
@@ -675,7 +716,8 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                             # Files added after its own scan cannot be removed:
                             # only the approved snapshot drives unlink.
                             _remove_tree(job, expected[job], source_guard,
-                                         expected, deadline, verified_inventory=verified)
+                                         expected, deadline, verified_inventory=verified,
+                                         before_first_delete=before_first_delete)
                             removed += 1
                 except (OSError, ValueError, TypeError, KeyError, RecursionError,
                         TimeoutError, UnicodeError):

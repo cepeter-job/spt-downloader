@@ -1837,8 +1837,11 @@ separately (`output_gone`, incremented at verification before removal
 completes, so a failed removal still counts and reports
 `verification_failed`). Existing output ancestors are pinned under the
 caller's directory guard and absence is rechecked after source hashing and
-fingerprint verification; an output recreated during inspection is refused
-fail-closed. Seal refusals and internal seal errors are diagnosed as
+fingerprint verification, then again inside verified deletion after its final
+inventory comparison and immediately before the first mutation (revalidating
+any newly existing ancestors); an output recreated or a redirected ancestor
+introduced at any point is refused fail-closed and leaves the private tree
+intact. Seal refusals and internal seal errors are diagnosed as
 `jobs.seal_failed` with fixed reasons and never change the verified export
 outcome. Published
 Downloads outputs are not deleted. This does not supply independent

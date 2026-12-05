@@ -48,6 +48,12 @@ sehingga penyebabnya tidak terlihat di log mana pun.
    tidak ada tidak dapat dipin, sehingga pembuatan leaf setelah pemeriksaan
    ulang terakhir tidak dapat disingkirkan sepenuhnya dari penulis eksternal;
    ancestry yang ada tidak dapat ditukar ke direktori lain tanpa ditolak.
+   Pemeriksaan yang sama diulang di dalam `_remove_tree` setelah
+   perbandingan inventaris final dan tepat sebelum mutasi pertama (callback
+   `before_first_delete` khusus jalur output-hilang): pemindaian/hash kedua
+   di dalam `_remove_tree` sama sekali tidak boleh membuka jendela baru;
+   output yang dibuat ulang atau ancestry redirect yang baru muncul pada
+   titik itu menolak penghapusan dan pohon privat dibiarkan utuh.
 2. Job pra-seal tetap `_ABSENT`, tidak pernah dihapus, bukan kegagalan, dan
    kini dihitung pada counter baru `no_seal`. Bukti yang ada tetapi tidak
    lolos verifikasi (seal rusak/diganti, pohon sumber berubah, ancestry
@@ -85,7 +91,9 @@ Tes offline yang diperbarui/ditambahkan pada PR ini: job bersegel dengan
 output hilang kini terhapus (termasuk seluruh subtree output yang hilang),
 pratinjau dan eksekusi setuju untuk output hilang, output yang dibuat ulang
 selama hashing ditolak fail-closed, ancestry output yang dipin tidak dapat
-diganti selama pemeriksaan (Win32), kontrak konfirmasi manual
+diganti selama pemeriksaan (Win32), output yang dibuat ulang atau ancestry junction
+yang baru muncul selama hash kedua di dalam `_remove_tree` ditolak sebelum
+mutasi pertama dengan pohon privat tetap utuh, kontrak konfirmasi manual
 `allowed_ids=preview['candidate_ids']` dengan kandidat yang baru eligible
 setelah pratinjau tetap tidak tersentuh, counter `output_gone` tetap
 dihitung saat penghapusan gagal, counter

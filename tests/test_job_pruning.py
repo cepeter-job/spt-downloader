@@ -1694,3 +1694,118 @@ def test_output_gone_counter_counts_verification_not_removal(tmp_path, monkeypat
     assert rows[0]['removed'] == 0
     assert rows[0]['eligible'] == 1 and rows[0]['output_gone'] == 1
     assert orphan.is_dir()
+
+
+def test_output_restored_during_verified_removal_hashing_is_refused(tmp_path, monkeypatch):
+    """Restoration during _remove_tree's second hash pass refuses before mutation."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+    real_hash = prune._hash_file
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'restored': False}
+
+    def hash_with_restoration(path, *, deadline=None):
+        if state['removing'] and not state['restored']:
+            state['restored'] = True
+            published.mkdir(parents=True)
+            (published / 'resume.xlsx').write_bytes(b'SYNTHETIC RESTORED WORKBOOK')
+        return real_hash(path, deadline=deadline)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_hash_file', hash_with_restoration)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['restored']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert rows[0]['output_gone'] == 1 and rows[0]['removed'] == 0
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()
+
+
+def test_redirected_ancestor_introduced_during_verified_removal_is_refused(
+        tmp_path, monkeypatch):
+    """A junction created mid-removal where an ancestor was missing refuses."""
+    from spt_desktop import diagnostics, profile_lifecycle
+    from test_diagnostics import records
+
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    category = downloads / 'category'
+    real_dir = downloads / 'real-category'
+    real_dir.mkdir()
+    claim = json.loads((orphan / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(category / 'run')
+    (orphan / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+    probe = downloads / 'probe-link'
+    try:
+        os.symlink(real_dir, probe, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('Directory symlink/junction privileges unavailable')
+    probe.unlink()
+    real_hash = prune._hash_file
+    real_remove = profile_lifecycle._remove_tree
+    state = {'removing': False, 'introduced': False}
+
+    def hash_with_junction(path, *, deadline=None):
+        if state['removing'] and not state['introduced']:
+            state['introduced'] = True
+            os.symlink(real_dir, category, target_is_directory=True)
+        return real_hash(path, deadline=deadline)
+
+    def remove_wrapper(*args, **kwargs):
+        state['removing'] = True
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(prune, '_hash_file', hash_with_junction)
+    monkeypatch.setattr(profile_lifecycle, '_remove_tree', remove_wrapper)
+    with diagnostics.session(tmp_path, 'gui'):
+        result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
+
+    assert state['introduced']
+    assert result == {'removed': 0, 'incomplete': True}
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'jobs.prune_attempt']
+    assert rows[0]['reason'] == 'verification_failed'
+    assert orphan.is_dir()
+    assert (orphan / 'source.txt').is_file()
+    assert (orphan / prune.SEAL).is_file()
+
+
+def test_revalidate_missing_output_refuses_outside_declaration(tmp_path, monkeypatch):
+    """The pre-delete revalidation refuses a seal declaration outside Downloads.
+
+    Driven directly: through the full prune path the declaration is already
+    refused by _eligible, so this sub-condition is only reachable here.
+    """
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    folder = _job(root, 1, complete=True, sealed=True, final=published)
+    claim = json.loads((folder / prune.SEAL).read_text(encoding='utf-8'))
+    claim['output'] = str(tmp_path / 'outside' / 'run')
+    (folder / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
+
+    with prune.DirectoryGuard() as guard:
+        with pytest.raises(ValueError):
+            prune._revalidate_missing_output(folder, downloads, guard=guard)

@@ -1429,8 +1429,12 @@ terbukti; penghapusan itu dihitung pada counter `output_gone` (bagian dari
 sehingga penghapusan yang gagal tetap menghitungnya dan dilaporkan sebagai
 `verification_failed`). Ancestry output yang masih ada dipin di bawah guard
 direktori pemanggil dan ketiadaan output diperiksa ulang setelah hashing
-pohon sumber dan fingerprint; output yang muncul kembali selama pemeriksaan
-ditolak (fail closed). Folder output di Downloads tidak pernah disentuh. Seal yang
+pohon sumber dan fingerprint, lalu sekali lagi di dalam penghapusan terverifikasi
+tepat sebelum mutasi pertama (setelah perbandingan inventaris final
+`_remove_tree`, dengan revalidasi ancestry yang baru ada); output yang muncul
+kembali atau ancestry redirect yang baru pada titik mana pun ditolak
+(fail closed) dan pohon privat tetap utuh. Folder output di Downloads tidak
+pernah disentuh. Seal yang
 rusak, kebesaran, dialihkan, atau path output yang keluar dari Downloads tetap
 dilaporkan sebagai kegagalan.
 Event ini tidak membuktikan bahwa
