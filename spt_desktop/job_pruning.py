@@ -24,10 +24,13 @@ SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
-# Tri-state result of the single authoritative verification path.  Absence is a
+# Four-state result of the single authoritative verification path.  Absence is a
 # classification *within* that path, never a parallel one, so it can never
-# diverge from the deletion contract.
+# diverge from the deletion contract.  ``_OUTPUT_GONE`` is eligible: every
+# seal, run and source-tree check passed and only the published output is
+# already gone.  ``_ABSENT`` is now only a pre-seal job and never deletes.
 _ELIGIBLE = 'eligible'
+_OUTPUT_GONE = 'output_gone'
 _ABSENT = 'absent'
 _REFUSED = 'refused'
 # Process-local housekeeping serialization only. The normal Windows GUI
@@ -234,41 +237,61 @@ def _inside_downloads(final, downloads):
     return final
 
 
+def _seal_refused(reason):
+    diagnostics.record('jobs.seal_failed', reason=reason, level='WARNING')
+    return False
+
+
 def seal_completed_job(root, job_id, run, final, downloads):
+    """Issue a private deletion eligibility seal only after verified COMPLETE publication.
+
+    Sealing is optional housekeeping: a refusal or an internal error records
+    a fixed-reason ``jobs.seal_failed`` diagnostic (never job IDs, paths or
+    messages) and returns False, so it can never replace the caller's
+    verified export outcome.
+    """
+    try:
+        return _seal_completed_job(root, job_id, run, final, downloads)
+    except Exception as error:  # nosec B110 - Optional seal failure is diagnosed here; it must not mask the verified export.
+        diagnostics.record('jobs.seal_failed', reason='error', error=error, level='WARNING')
+        return False
+
+
+def _seal_completed_job(root, job_id, run, final, downloads):
     """Issue a private deletion eligibility seal only after verified COMPLETE publication."""
     if not _windows() or not _JOB.fullmatch(job_id) or run.get('complete') is not True:
-        return False
+        return _seal_refused('ineligible')
     root = Path(root).absolute()
     job = root / 'jobs' / job_id
     _checked_ancestors(job)
     saved = _read_json(job / 'run.json', max_bytes=16 * 1024 * 1024)
     if not isinstance(saved, dict):
-        return False
+        return _seal_refused('run_not_object')
     if (saved.get('complete') is not True or any(saved.get(k) != run.get(k)
             for k in ('npwp', 'year', 'year_basis'))):
-        return False
+        return _seal_refused('run_mismatch')
     if any(entry.name.startswith('publication-recovery-') for entry in job.iterdir()):
-        return False
+        return _seal_refused('recovery_present')
     # Reuse the exact, already-validated publication declarations rather than
     # guessing output names from the filesystem or copying any raw data to logs.
     from .output import _selected
     from .paths import downloads_folder
     if Path(downloads).absolute() != downloads_folder().absolute():
-        return False
+        return _seal_refused('downloads_mismatch')
     final = _inside_downloads(final, downloads)
     published, _ = _selected(run)
     if not published or len(published) > _LIMIT:
-        return False
+        return _seal_refused('no_published_files')
     import coretax
     files = {}
     for name in published:
         target = coretax.output_path(final, name)
         if not target.is_relative_to(final):
-            return False
+            return _seal_refused('target_escape')
         _checked_ancestors(target.parent)
         files[name] = _hash_file(target)
     if not (final / 'resume.xlsx').is_file():
-        return False
+        return _seal_refused('missing_resume')
     count, tree = _tree_digest(job, deadline=time.monotonic() + 60)
     receipt = {'schema': 1, 'job_id': job_id,
                'run_sha256': _hash_file(job / 'run.json')[1],
@@ -304,10 +327,11 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     """Single authoritative verification path.
 
     Returns ``_ELIGIBLE`` when every seal, source-tree and published-output
-    check passes, ``_ABSENT`` for genuine housekeeping (a job that predates
-    sealing, or a published output that is already gone while the rest of the
-    evidence still verifies), and ``_REFUSED`` for present-but-unverifiable
-    evidence.
+    check passes, ``_OUTPUT_GONE`` when the same seal, run and source-tree
+    checks pass but the published output is already gone (the private job
+    remains eligible; the output itself no longer exists to protect),
+    ``_ABSENT`` only for a job that predates sealing, and ``_REFUSED`` for
+    present-but-unverifiable evidence.
 
     Absence is decided here, inside the guarded path, from the same parsed and
     fingerprinted seal the deletion path uses, and only after the *full* seal
@@ -426,11 +450,23 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     if output_gone:
         # The output is gone but the rest of the evidence verifies.  Revalidate
         # the seal and run fingerprints *after* hashing the source tree: a seal
-        # or run.json replaced during inspection is a refusal, never an absence.
+        # or run.json replaced during inspection is a refusal, never eligible.
+        # A fully verified seal still authorizes deleting the private job:
+        # the published output was already removed by the operator, so there
+        # is no published evidence left to protect and no hash left to check.
         if (not _matches_fingerprint(job / SEAL, verified_seal, deadline=deadline)
                 or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
             return _REFUSED
-        return _ABSENT
+        if source_inventory is not None:
+            if source_inventory.get('run.json') != verified_run:
+                return _REFUSED
+            # Seal is deliberately absent from the publication tree digest.
+            # Its inventory entry must come from the *parsed* original handle.
+            source_inventory[SEAL] = verified_seal
+        if preview_bytes is not None:
+            # Only verified bytes contribute to the read-only estimate.
+            preview_bytes.append(tree[2] + verified_seal[3])
+        return _OUTPUT_GONE
     final = _inside_downloads(data['output'], downloads)
     # These exact output names were checked against the worker's validated
     # publication declarations when the private seal was created.  Keep the
@@ -513,15 +549,15 @@ def preview_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *, exclude=N
                 deadline = min(time.monotonic() + 60, global_deadline)
                 measurements = []
                 # Pin before reading the seal, run.json or source tree.  The
-                # same authoritative path classifies a genuinely absent output
-                # as an expected skip, never a partial scan.
+                # same authoritative path classifies a verified missing output
+                # as eligible, never a partial scan.
                 with DirectoryGuard() as source_guard:
                     source_guard.include(_checked_ancestors(job))
                     with DirectoryGuard() as output_guard, ExitStack() as handles:
                         outcome = _eligible(job, Path(downloads), deadline=deadline,
                                             outputs=handles, guard=output_guard,
                                             preview_bytes=measurements)
-                if outcome == _ELIGIBLE:
+                if outcome in (_ELIGIBLE, _OUTPUT_GONE):
                     eligible.append(job.name)
                     bytes_total += measurements[0]
             except (OSError, ValueError, TypeError, KeyError, RecursionError,
@@ -557,19 +593,21 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             raise ValueError('Duplicate approved prune candidates')
         if not approved:
             diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                                reason='no_candidates')
+                                output_gone=0, no_seal=0, reason='no_candidates')
             return {'removed': 0, 'incomplete': False} if report else 0
     else:
         approved = None
     if keep == 0 or not _windows():
         diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                            reason='disabled')
+                            output_gone=0, no_seal=0, reason='disabled')
         return {'removed': 0, 'incomplete': bool(approved)} if report else 0
     with _PRUNE_LOCK:
         try:
             candidates = _candidates(root, keep, exclude)
             removed = 0
             verified_count = 0
+            output_gone_count = 0
+            no_seal_count = 0
             incomplete = False
             interrupted = False
             refused = False
@@ -595,11 +633,11 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                                                 outputs=outputs, guard=output_guard,
                                                 source_inventory=verified)
                             if outcome == _ABSENT:
-                                # Nothing left to verify is normal housekeeping,
-                                # not a failure.  Absence was classified inside
-                                # the guarded path on the same parsed seal.
+                                # A pre-seal job has no deletion permit: normal
+                                # housekeeping, not a failure, and never deleted.
+                                no_seal_count += 1
                                 continue
-                            if outcome != _ELIGIBLE:
+                            if outcome not in (_ELIGIBLE, _OUTPUT_GONE):
                                 # The evidence is present but does not verify: a
                                 # changed tree, a changed workbook, a replaced
                                 # seal, a moved fingerprint. That is a genuine
@@ -607,6 +645,8 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                                 incomplete = True
                                 refused = True
                                 continue
+                            if outcome == _OUTPUT_GONE:
+                                output_gone_count += 1
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree
                             # _remove_tree must refuse any entries not in the
@@ -633,8 +673,8 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             # an OS error mid-deletion, or a candidate whose evidence is present
             # but does not verify. It keeps precedence over a partial success so
             # one good deletion cannot hide one bad refusal. A run that only met
-            # absent evidence (a pre-seal job, or output already gone) is normal
-            # housekeeping and is reported as such.
+            # pre-seal jobs is normal housekeeping and is reported as such;
+            # verified output-gone jobs are eligible deletions, counted apart.
             if interrupted or refused:
                 reason = 'verification_failed'
             elif removed:
@@ -644,9 +684,10 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             else:
                 reason = 'no_eligible_candidates'
             diagnostics.record('jobs.prune_attempt', removed=removed,
-                                eligible=verified_count, reason=reason)
+                                eligible=verified_count, output_gone=output_gone_count,
+                                no_seal=no_seal_count, reason=reason)
             return {'removed': removed, 'incomplete': bool(incomplete)} if report else removed
         except (OSError, ValueError, TypeError):
             diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                                reason='verification_failed')
+                                output_gone=0, no_seal=0, reason='verification_failed')
             return {'removed': 0, 'incomplete': True} if report else 0

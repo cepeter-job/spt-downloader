@@ -1827,7 +1827,15 @@ A checkpoint or folder age is never a deletion permit. Ten newest run
 directories (including failed/partial) are protected; older unsealed,
 modified, redirected, in-use or recovery-bearing jobs are always retained.
 The seal binds the private source inventory and current published output
-hashes, which must be checked again before any removal. Published
+hashes, which must be checked again before any removal. When that published
+output was already removed by the operator, the seal contract, run hash,
+source-tree digest and seal/run fingerprints are checked again instead, and
+the fully verified private job remains eligible; present-but-unverifiable
+evidence is still always retained. Pre-seal jobs are retained and counted
+separately (`no_seal`); verified output-gone deletions are counted separately
+(`output_gone`). Seal refusals and internal seal errors are diagnosed as
+`jobs.seal_failed` with fixed reasons and never change the verified export
+outcome. Published
 Downloads outputs are not deleted. This does not supply independent
 backup or authorize deleting historical, unsealed captures.
 Tests must exercise partial, failure, tampering, new files, symlinks,
