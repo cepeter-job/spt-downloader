@@ -1867,6 +1867,13 @@ fingerprint and record only fixed metadata refusal reasons. The temporary
 128 MiB candidate is exercised only in synthetic tests, not production.
 The standard-library parser still materializes the entire document and its
 decoded object graph; a byte cap alone does not bound peak memory tightly.
+The separate `run-metadata-benchmark.yml` hosted workflow measures exact-head
+synthetic 2/16/32/80/128/256 MiB files in isolated processes (three untraced
+samples per operation and separate traced read/resident-seal samples). It
+uses an experimental process-local cap only, measures native RSS, and retains
+commit/run/attempt-bound JSON and summaries. Linux exercises portable custody,
+Windows native custody. Tiny synthetic publication declarations do not prove
+live workbook/PDF/packet performance. No normal CI or release gate is replaced.
 Published Downloads outputs are not deleted. This does not supply independent
 backup or authorize deleting historical, unsealed captures.
 Tests must exercise partial, failure, tampering, new files, symlinks,
