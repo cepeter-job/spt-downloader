@@ -1468,6 +1468,7 @@ def test_eligible_refuses_redirected_downloads_root(tmp_path, monkeypatch):
     ('run-mismatch', 'run_mismatch'),
     ('run-too-large', 'run_metadata_too_large'),
     ('run-malformed', 'run_metadata_malformed'),
+    ('run-structural-budget', 'run_metadata_budget'),
     ('recovery-present', 'recovery_present'),
     ('downloads-mismatch', 'downloads_mismatch'),
     ('no-published', 'no_published_files'),
@@ -1494,6 +1495,8 @@ def test_seal_refusal_records_fixed_reason(tmp_path, monkeypatch, defect, reason
             stream.truncate(prune._MAX_RUN_BYTES + 1)
     elif defect == 'run-malformed':
         (folder / 'run.json').write_text('{"private":"SYNTHETIC",', encoding='utf-8')
+    elif defect == 'run-structural-budget':
+        (folder / 'run.json').write_text('[' * 130 + '0' + ']' * 130, encoding='utf-8')
     elif defect == 'recovery-present':
         (folder / 'publication-recovery-test.json').write_text('{}', encoding='utf-8')
     elif defect == 'downloads-mismatch':
@@ -1909,27 +1912,21 @@ def test_run_reader_rechecks_deadline_after_json_parse(tmp_path, monkeypatch):
     run_path.write_text('{"complete": true}', encoding='utf-8')
     clock = [0]
     monkeypatch.setattr(prune.time, 'monotonic', lambda: clock[0])
-    original = prune.json.loads
+    original = prune.parse_run_metadata
 
     def slow_parse(*args, **kwargs):
         result = original(*args, **kwargs)
         clock[0] = 2
         return result
 
-    monkeypatch.setattr(prune.json, 'loads', slow_parse)
+    monkeypatch.setattr(prune, 'parse_run_metadata', slow_parse)
     with pytest.raises(TimeoutError):
         prune._read_run_metadata(run_path, deadline=1)
 
 
-def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch, capsys):
-    """Hosted evidence only: the candidate cap is NOT enabled in production.
-
-    Generate nested synthetic ledger entries on disk, measure the full reader
-    (Python allocation peak, not OS RSS), then exercise all three consumers.
-    No real taxpayer data, network access or job deletion.
-    """
+def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch):
+    """Realistic-size synthetic regression; detailed RSS is in dedicated CI."""
     import time
-    import tracemalloc
 
     from spt_desktop import job_maintenance as maintenance
 
@@ -1954,26 +1951,10 @@ def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch, capsys):
             stream.write(entry)
         stream.write(b']}')
     assert 79 * 1024 * 1024 <= run_path.stat().st_size <= 81 * 1024 * 1024
-    with pytest.raises(prune._MetadataTooLarge):
-        prune._read_run_metadata(run_path, deadline=float('inf'))
-
-    monkeypatch.setattr(prune, '_MAX_RUN_BYTES', 128 * 1024 * 1024)
-    started = time.monotonic()
-    tracemalloc.start()
-    try:
-        parsed, fingerprint = prune._read_run_metadata(
-            run_path, deadline=started + 60)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    elapsed = time.monotonic() - started
-    assert parsed['complete'] is True
-    assert len(parsed['projection_ledger']) == count
+    parsed, fingerprint = prune._read_run_metadata(
+        run_path, deadline=time.monotonic() + 60)
+    assert parsed == {key: run[key] for key in ('complete', 'npwp', 'year', 'year_basis')}
     assert fingerprint[-1] == prune._hash_file(run_path)[1]
-    del parsed
-    with capsys.disabled():
-        print(f'issue413 synthetic metadata: bytes={run_path.stat().st_size} '
-              f'entries={count} python_peak_bytes={peak} traced_seconds={elapsed:.3f}')
     monkeypatch.setattr('spt_desktop.output._selected', lambda value: (['resume.xlsx'], {}))
     assert prune.seal_completed_job(root, folder.name, run, published, downloads)
     assert maintenance._classification(folder, time.monotonic() + 60) == 'COMPLETE'

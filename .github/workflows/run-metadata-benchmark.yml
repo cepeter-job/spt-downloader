@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/benchmark_run_metadata.py'
+      - 'spt_desktop/run_metadata.py'
+      - 'spt_desktop/job_pruning.py'
+      - 'spt_desktop/job_maintenance.py'
       - '.github/workflows/run-metadata-benchmark.yml'
 
 permissions:

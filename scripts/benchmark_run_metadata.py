@@ -145,18 +145,18 @@ def _child(args):
                 with run_path.open(encoding='utf-8') as stream:
                     resident = json.load(stream)
                 _require(len(resident['projection_ledger']) == entries, 'resident')
-            elapsed_parse = 0.0
-            original_loads = json.loads
+            elapsed_stream = 0.0
+            original_parse = prune.parse_run_metadata
 
-            def timed_loads(*positional, **keywords):
-                nonlocal elapsed_parse
+            def timed_stream(*positional, **keywords):
+                nonlocal elapsed_stream
                 started = time.perf_counter()
                 try:
-                    return original_loads(*positional, **keywords)
+                    return original_parse(*positional, **keywords)
                 finally:
-                    elapsed_parse += time.perf_counter() - started
+                    elapsed_stream += time.perf_counter() - started
 
-            patches.enter_context(patch.object(prune.json, 'loads', new=timed_loads))
+            patches.enter_context(patch.object(prune, 'parse_run_metadata', new=timed_stream))
             baseline, prior_peak = _memory()
             if args.trace:
                 tracemalloc.start()
@@ -165,8 +165,8 @@ def _child(args):
                 deadline = time.monotonic() + 60
                 if mode == 'read':
                     parsed, fingerprint = prune._read_run_metadata(run_path, deadline=deadline)
-                    _require(parsed['complete'] is True
-                             and len(parsed['projection_ledger']) == entries, 'read')
+                    _require(parsed == {'complete': True, 'npwp': 'SYNTHETIC',
+                                        'year': 2025, 'year_basis': 'period'}, 'read')
                 elif mode == 'seal-resident':
                     _require(prune.seal_completed_job(root, folder.name, resident, final, downloads),
                              'seal-refused')
@@ -193,8 +193,7 @@ def _child(args):
             _require(folder.is_dir(), 'source-preservation')
             return {'status': 'ok', 'size_mib': args.size, 'bytes': args.size * MIB,
                     'entries': entries, 'mode': mode, 'traced': args.trace,
-                    'seconds': elapsed, 'json_parse_seconds': elapsed_parse,
-                    'read_decode_hash_seconds': max(0.0, elapsed - elapsed_parse) if mode == 'read' else None,
+                    'seconds': elapsed, 'stream_validate_hash_seconds': elapsed_stream,
                     'standalone_hash_seconds': hash_seconds,
                     'baseline_rss_bytes': baseline, 'prior_peak_rss_bytes': prior_peak,
                     'peak_rss_bytes': peak, 'new_high_water_bytes': max(0, peak - prior_peak),
@@ -233,7 +232,7 @@ def _summaries(rows):
                      and row['mode'] == mode and not row['traced']]
             ok = [row for row in group if row['status'] == 'ok']
             summary = {'size_mib': size, 'mode': mode, 'ok': len(ok), 'attempted': len(group)}
-            for metric in ('seconds', 'json_parse_seconds', 'read_decode_hash_seconds',
+            for metric in ('seconds', 'stream_validate_hash_seconds',
                            'standalone_hash_seconds', 'peak_rss_bytes', 'peak_minus_baseline_bytes',
                            'baseline_rss_bytes', 'new_high_water_bytes'):
                 values = [row[metric] for row in ok if row[metric] is not None]
@@ -261,7 +260,7 @@ def _parent(args):
     output = args.output
     _require(output is not None and output.resolve().is_relative_to(
         Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
-    report = {'schema': 1, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
+    report = {'schema': 2, 'reader': 'streaming', 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(), 'candidate_cap_bytes': CANDIDATE_CAP,
               'fixture': 'nested synthetic ledger with tiny synthetic published file',
@@ -271,7 +270,9 @@ def _parent(args):
         for mode in MODES:
             for repetition in range(1, REPETITIONS + 1):
                 report['rows'].append(_run_sample(size, mode, False, repetition))
-            if mode in ('read', 'seal-resident'):
+            if size <= 32 and mode in ('read', 'seal-resident'):
+                # Pure-Python tracing changes execution costs substantially;
+                # large stress cases use native RSS and ordinary timings.
                 report['rows'].append(_run_sample(size, mode, True, 1))
             report['summaries'] = list(_summaries(report['rows']))
             output.write_text(json.dumps(report, indent=2), encoding='utf-8')
@@ -292,8 +293,9 @@ def _parent(args):
             display(row, 'peak_minus_baseline_bytes_max', MIB),
             display(row, 'python_peak_bytes_traced', MIB)]) + ' |')
     lines += ['', 'Peak RSS is a lifetime process high-water mark; prior peak and baseline RSS are retained in JSON.',
-              'Traced samples are separate from normal timings. Linux is portable custody only; Windows uses native handles.',
-              'Synthetic publication declarations and tiny outputs exclude real packet/PDF/workbook I/O. No production cap changed.']
+              'Traced samples (2–32 MiB) are separate from normal timings; stream validation includes reads and hash updates.',
+              'Linux is portable custody only; Windows uses native handles.',
+              'Synthetic publication declarations and tiny outputs exclude real packet/PDF/workbook I/O; 256 MiB cap is experimental.']
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
         stream.write('\n'.join(lines) + '\n')
     return int(any(row['status'] != 'ok' for row in report['rows']))

@@ -72,13 +72,18 @@ def _job_directories(root):
     return found, recovery
 
 
-def _terminal_status(job, deadline):
+def _terminal_status(job, deadline, *, evidence=None):
     path = job / TERMINAL
     try:
-        data, _ = pruning._read_json_fingerprinted(path, max_bytes=2048,
-                                                   deadline=deadline)
+        pruning._plain(path)
     except FileNotFoundError:
+        if evidence is not None:
+            evidence[TERMINAL] = None
         return None
+    data, fingerprint = pruning._read_json_fingerprinted(path, max_bytes=2048,
+                                                         deadline=deadline)
+    if evidence is not None:
+        evidence[TERMINAL] = fingerprint
     if (not isinstance(data, dict) or set(data) != {'schema', 'job_id', 'status'}
             or data['schema'] != 1 or data['job_id'] != job.name
             or data['status'] not in ('PARTIAL', 'ERROR', 'BLOCKED', 'CANCELLED')):
@@ -86,13 +91,18 @@ def _terminal_status(job, deadline):
     return data['status']
 
 
-def _classification(job, deadline):
+def _classification(job, deadline, *, evidence=None):
     """Unknown evidence is protected, not assumed to be a failed job."""
-    terminal = _terminal_status(job, deadline)
+    terminal = _terminal_status(job, deadline, evidence=evidence)
+    path = job / 'run.json'
     try:
-        run, _ = pruning._read_run_metadata(job / 'run.json', deadline=deadline)
+        pruning._plain(path)
     except FileNotFoundError:
-        run = None
+        run, fingerprint = None, None
+    else:
+        run, fingerprint = pruning._read_run_metadata(path, deadline=deadline)
+    if evidence is not None:
+        evidence['run.json'] = fingerprint
     if run is not None and not isinstance(run, dict):
         raise ValueError('Invalid run record')
     if run is not None and run.get('complete') is True:
@@ -156,11 +166,15 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
                 deadline = min(time.monotonic() + 60, global_deadline)
                 with DirectoryGuard() as guard:
                     guard.include(pruning._checked_ancestors(job))
-                    status = _classification(job, deadline)
+                    evidence = {}
+                    status = _classification(job, deadline, evidence=evidence)
                     inventory = {}
                     count, _, bytes_used = pruning._tree_digest(
                         job, deadline=deadline, include_bytes=True,
                         inventory=inventory)
+                    if any(inventory.get(name) != fingerprint
+                           for name, fingerprint in evidence.items()):
+                        raise ValueError('Job classification evidence changed')
                     sealed = (job / pruning.SEAL).exists()
                     if sealed:
                         bytes_used += pruning._plain(job / pruning.SEAL).st_size
@@ -255,7 +269,13 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                             incomplete = True
                             reject('no_terminal')
                             continue
-                        if _classification(job, deadline) not in ('PARTIAL', 'FAILED'):
+                        evidence = {}
+                        status = _classification(job, deadline, evidence=evidence)
+                        if evidence.get(TERMINAL) is None:
+                            incomplete = True
+                            reject('no_terminal')
+                            continue
+                        if status not in ('PARTIAL', 'FAILED'):
                             incomplete = True
                             reject('wrong_status')
                             continue
@@ -268,7 +288,9 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                         inventory = {}
                         pruning._tree_digest(
                             job, deadline=deadline, inventory=inventory)
-                        if _snapshot_digest(job, inventory) != approved_digest:
+                        if (any(inventory.get(name) != fingerprint
+                                for name, fingerprint in evidence.items())
+                                or _snapshot_digest(job, inventory) != approved_digest):
                             incomplete = True
                             reject('changed')
                             continue

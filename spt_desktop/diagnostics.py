@@ -302,7 +302,8 @@ ENUMS = {
         'no_eligible_candidates', 'verification_failed', 'ineligible',
         'run_not_object', 'run_mismatch', 'recovery_present',
         'downloads_mismatch', 'no_published_files', 'target_escape',
-        'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed'}),
+        'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed',
+        'run_metadata_budget'}),
 }
 COUNTERS = frozenset({'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',

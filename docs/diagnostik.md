@@ -1445,7 +1445,8 @@ penyelesaian job ditolak atau gagal di tengah jalan. Field `reason` memakai
 kategori tetap tanpa ID job, path, atau pesan bebas: `ineligible`,
 `run_not_object`, `run_mismatch`, `recovery_present`, `downloads_mismatch`,
 `no_published_files`, `target_escape`, `missing_resume`, `changed`,
-`run_metadata_too_large`, `run_metadata_malformed`, `deadline`, dan `error`. Untuk
+`run_metadata_too_large`, `run_metadata_malformed`, `run_metadata_budget`,
+`deadline`, dan `error`. Untuk
 `error`, hanya ringkasan tipe error diagnostics yang ikut dicatat. Kegagalan
 seal tidak mengubah hasil ekspor yang sudah terverifikasi; job tanpa seal
 tidak pernah memenuhi syarat auto-clean.
@@ -1453,8 +1454,9 @@ tidak pernah memenuhi syarat auto-clean.
 `jobs.run_metadata_refused` dicatat pada level `WARNING` oleh pembaca
 `run.json` bersama saat sealing, verifikasi seal, atau klasifikasi job.
 Field `reason` terbatas pada `run_metadata_too_large` (batas byte terlampaui),
-`run_metadata_malformed` (JSON/UTF-8 tidak valid atau kedalaman memicu
-RecursionError), dan `deadline` (anggaran waktu pembacaan/parsing terlampaui).
+`run_metadata_malformed` (JSON/UTF-8 tidak valid, termasuk kunci duplikat),
+`run_metadata_budget` (batas struktur, token, atau kunci terlampaui), dan
+`deadline` (anggaran waktu pembacaan/parsing terlampaui).
 Event ini tidak menyertakan ID job, path, nilai metadata, atau pesan exception.
 Pada jalur sealing, penolakan tersebut juga menghasilkan `jobs.seal_failed`
 dengan reason yang sama; kedua event menjelaskan satu penolakan, bukan dua

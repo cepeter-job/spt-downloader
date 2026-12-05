@@ -17,6 +17,7 @@ import time
 from . import diagnostics
 from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _identity, _ordinary
+from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
 
 DEFAULT_KEEP_JOBS = 10
 MAX_KEEP_JOBS = 100
@@ -24,9 +25,9 @@ SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
-# Issue #413: keep the production bound until hosted large-run measurements
-# justify a replacement. Seal/terminal bounds are independent.
-_MAX_RUN_BYTES = 16 * 1024 * 1024
+# Issue #413: bounded streaming supports observed ~79 MiB metadata.
+# Larger experimental caps remain benchmark-only; small markers are independent.
+_MAX_RUN_BYTES = 128 * 1024 * 1024
 # Four-state result of the single authoritative verification path.  Absence is a
 # classification *within* that path, never a parallel one, so it can never
 # diverge from the deletion contract.  ``_OUTPUT_GONE`` is eligible: every
@@ -162,20 +163,59 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None,
     return parsed, fingerprint
 
 
-def _read_run_metadata(path, *, deadline):
-    """Read the same bounded, fingerprinted run evidence in every caller.
+def _stream_run_metadata(path, *, deadline):
+    """Validate and hash the same original bytes under checked native custody."""
+    _check_deadline(deadline)
+    initial = _plain(path)
+    if initial.st_size > _MAX_RUN_BYTES:
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+    state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
+    digest = hashlib.sha256()
+    received = 0
+    with locked_file(path) as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != state:
+            raise ValueError('Job metadata changed while opening')
 
-    A refusal is not absence. Keep this stdlib-only for frozen desktop
-    maintenance and never log paths, original values or exception text.
-    """
+        def check():
+            _check_deadline(deadline)
+
+        def read(size):
+            nonlocal received
+            check()
+            part = stream.read(min(size, _MAX_RUN_BYTES + 1 - received))
+            check()
+            received += len(part)
+            if received > _MAX_RUN_BYTES:
+                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+            digest.update(part)
+            return part
+
+        projection = parse_run_metadata(read, check)
+        after = os.fstat(stream.fileno())
+        if (received != initial.st_size or
+                (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != state):
+            raise ValueError('Job metadata changed during reading')
+    current = _plain(path)
+    if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != state:
+        raise ValueError('Job metadata changed during reading')
+    _check_deadline(deadline)
+    return projection, ('F', *state, digest.hexdigest())
+
+
+def _read_run_metadata(path, *, deadline):
+    """Shared streaming policy; a refusal is never evidence of absence."""
     try:
-        return _read_json_fingerprinted(
-            path, max_bytes=_MAX_RUN_BYTES, deadline=deadline, utf8_only=True)
+        return _stream_run_metadata(path, deadline=deadline)
     except _MetadataTooLarge:
         diagnostics.record('jobs.run_metadata_refused',
                            reason='run_metadata_too_large', level='WARNING')
         raise
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except RunMetadataBudget:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_budget', level='WARNING')
+        raise
+    except (InvalidRunMetadata, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         diagnostics.record('jobs.run_metadata_refused',
                            reason='run_metadata_malformed', level='WARNING')
         raise
@@ -288,7 +328,9 @@ def seal_completed_job(root, job_id, run, final, downloads):
         return _seal_completed_job(root, job_id, run, final, downloads)
     except _MetadataTooLarge:
         return _seal_refused('run_metadata_too_large')
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except RunMetadataBudget:
+        return _seal_refused('run_metadata_budget')
+    except (InvalidRunMetadata, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return _seal_refused('run_metadata_malformed')
     except TimeoutError:
         return _seal_refused('deadline')
@@ -308,8 +350,9 @@ def _seal_completed_job(root, job_id, run, final, downloads):
     saved, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline)
     if not isinstance(saved, dict):
         return _seal_refused('run_not_object')
-    if (saved.get('complete') is not True or any(saved.get(k) != run.get(k)
-            for k in ('npwp', 'year', 'year_basis'))):
+    if (saved.get('complete') is not True or any(
+            k not in saved or k not in run or type(saved[k]) is not type(run[k])
+            or saved[k] != run[k] for k in ('npwp', 'year', 'year_basis'))):
         return _seal_refused('run_mismatch')
     del saved
     if any(entry.name.startswith('publication-recovery-') for entry in job.iterdir()):

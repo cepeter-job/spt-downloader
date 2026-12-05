@@ -1859,14 +1859,21 @@ introduced at any point is refused fail-closed and leaves the private tree
 intact. Seal refusals and internal seal errors are diagnosed as
 `jobs.seal_failed` with fixed reasons and never change the verified export
 outcome. Issue #413 shares one fingerprinted run.json reader for sealing,
-eligibility and classification. The production run-metadata cap stays at
-16 MiB pending hosted large-run memory/time evidence; the independent seal and
-terminal-marker limits stay unchanged. Hash the original bytes while reading,
-check the deadline after parsing, bind the new seal to the parsed run
-fingerprint and record only fixed metadata refusal reasons. The temporary
-128 MiB candidate is exercised only in synthetic tests, not production.
-The standard-library parser still materializes the entire document and its
-decoded object graph; a byte cap alone does not bound peak memory tightly.
+eligibility and classification. The candidate production run-metadata cap is
+128 MiB; the independent 128 KiB seal and 2 KiB terminal-marker bounds remain.
+The stdlib streaming reader validates the entire UTF-8 JSON document through
+EOF, rejects duplicate decoded keys, non-JSON literals, invalid completion
+flags and bounded structural excesses, and retains only the four top-level
+fields needed for maintenance (complete, npwp, year, year_basis). It hashes
+the exact original bytes under checked custody and checks deadlines between
+chunks and at EOF. Limits: 256 KiB read chunks, 128 nesting levels, 8 Mi
+string characters, 4096 key/retained-string characters, 1024 number
+characters, 16384 keys per object and 2 MiB conservative active-key charge.
+These are conservative refusal limits, not an exact process RSS promise.
+Classification binds the parsed run/terminal fingerprints (including absence)
+to the tree snapshot before manual authorization; no summary grants deletion.
+The benchmark can test a process-local 256 MiB cap, not production. Verify
+hosted streaming timing/RSS and strict regression evidence before merge.
 The separate `run-metadata-benchmark.yml` hosted workflow measures exact-head
 synthetic 2/16/32/80/128/256 MiB files in isolated processes (three untraced
 samples per operation and separate traced read/resident-seal samples). It
