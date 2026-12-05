@@ -169,7 +169,7 @@ def _tree(folder, identity, guard, expected, deadline):
 
 
 def _remove_tree(folder, identity, guard, expected, deadline, *,
-                 verified_inventory=None):
+                 verified_inventory=None, before_first_delete=None):
     try:
         info = folder.lstat()
     except FileNotFoundError:
@@ -199,6 +199,12 @@ def _remove_tree(folder, identity, guard, expected, deadline, *,
                 'F', *wanted, size, info.st_mtime_ns, digest)
         if observed != verified_inventory:
             raise ValueError('Verified job source inventory changed before deletion')
+    if before_first_delete is not None:
+        # The verified-inventory comparison above is the last comparison
+        # before mutation; a caller-supplied boundary check (e.g. a sealed
+        # job whose published output must still be missing) runs here,
+        # after that comparison and before the first unlink/rmdir.
+        before_first_delete()
     for path, wanted in files:
         if time.monotonic() >= deadline:
             raise TimeoutError('Profile recovery removal budget exceeded')
