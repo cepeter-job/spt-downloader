@@ -151,7 +151,13 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None,
     fingerprint = ('F', initial.st_dev, initial.st_ino,
                    initial.st_size, initial.st_mtime_ns,
                    digest.hexdigest())
-    parsed = json.loads(raw.decode('utf-8') if utf8_only else raw)
+    if utf8_only:
+        decoded = raw.decode('utf-8')
+        del raw
+        _check_deadline(deadline)
+        parsed = json.loads(decoded)
+    else:
+        parsed = json.loads(raw)
     _check_deadline(deadline)
     return parsed, fingerprint
 
