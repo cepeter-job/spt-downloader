@@ -29,6 +29,35 @@ profiles, plus json-first whole-record fallback and strict json-only PARTIAL.
 Run all hosted CI and independent review; exact-build authorized live
 acceptance remains separate. Keep #382 open after this pilot.
 
+## Step 2: L10-A table contract (6 December, main b01a4d9)
+
+L6 desktop acceptance passed on 6161999; #413 was closed after #414
+introduced bounded streaming run metadata verification. No retention changes
+are included in this slice.
+
+- Empty-v1: one exact original page, positively proven zero TotalRecords,
+  null/array Data and retained Index; no fabricated header or row.
+- Populated/reacquired: nine reviewed cells per occurrence in page order,
+  exact original total, count, query and selected source sequence, all typed
+  cell evidence, selected descriptions and retained row identifiers, complete
+  catalog inventories and primary lifecycle/header/root evidence. Preserve
+  legitimate blanks, duplicate rows, per-page Index profiles, existing
+  acquisition authorization and the stronger-offer-to-empty downgrade.
+- Compute compact versioned page digests independently of the final rows
+  and ledger using verified original page operands and already-bound
+  catalogs. Keep page-sized working data; persist digests and counts, not
+  a second copy of raw provenance. Existing scalar renderers are reused;
+  this is an additional output completeness check, not independent DOM
+  rendering validation or a new source/pin authority.
+- Compare exact output and evidence before native admission. Reject missing
+  slots even if the original section gate passes. Preserve json-first
+  whole-record fallback and strict json-only PARTIAL with unchanged coverage.
+- Source header evidence is required for populated forms independently of
+  the omitted worksheet slots; do not change #385 mapping policy.
+- New regression tests use synthetic originals; existing deliberately
+  projection-isolated raw-grid fixture remains an isolated coverage test.
+  Hosted CI/review and exact-build live acceptance remain required.
+
 ## Subsequent slices
 
 1. L10-A: prove zero-row versus populated contracts separately; require

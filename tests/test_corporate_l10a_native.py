@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import html
+import importlib
 import json
 
 import pytest
@@ -472,6 +473,7 @@ def test_owned_l10a_catalog_acquisition_and_replay(browser, tmp_path, monkeypatc
                 assert binding['projection']['kind'] == 'corporate-l10a-reacquired-v1'
                 proof = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-A')
                 assert proof['kind'] == 'corporate-l10a-reacquired-v1'
+                assert _table_contract_complete(result, forms)
                 assert {x['response_sequence'] for x in proof['values']} >= set(receipt.values())
                 assert result == adapter.adapt_corporate_detail(capture.iter_bodies(), fixture.record, corpus.SCOPE, forms)
                 passive = deepcopy(forms)
@@ -549,6 +551,7 @@ def test_empty_original_grid_remains_valid_when_stronger_catalogs_are_available(
     report = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-A')
     assert report['kind'] == 'corporate-l10a-empty-v1'
     assert report['offered_kind'] == 'corporate-l10a-populated-v1'
+    assert _table_contract_complete(result, observed(marker()))
 
 
 def test_submitted_predecessor_and_last_submitted_data_cannot_overwrite_original_grid_rows():
@@ -605,3 +608,186 @@ def test_l10a_stop_aborts_pending_catalog_without_sealing(browser, tmp_path, mon
             assert not list(tmp_path.rglob('manifest.json'))
     finally:
         fixture.close()
+
+
+def _table_contract_complete(result, forms):
+    browser_api = importlib.import_module('coretax_browser')
+    return browser_api._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def _populated_contract_case():
+    raw = packets(rows=[row()] * 11)
+    forms = observed_grid_packets(raw)
+    result = adapt(raw, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert _table_contract_complete(result, forms)
+    return result, forms
+
+
+@pytest.mark.parametrize('defect', [
+    'missing-contract', 'unknown-kind', 'missing-row', 'short-column', 'changed-cell',
+    'duplicate-row', 'missing-header', 'wrong-header', 'wrong-headers', 'missing-table',
+    'duplicate-table', 'missing-cell-evidence', 'all-grid-sequences-changed',
+    'wrong-header-sequence', 'missing-header-evidence', 'missing-reference-evidence',
+    'missing-catalog-inventory', 'missing-predicate', 'changed-root', 'missing-page',
+    'wrong-page-query', 'consistent-short-total', 'missing-coverage',
+    'duplicate-report', 'duplicate-section', 'missing-contract-page', 'wrong-contract-version',
+    'wrong-contract-sequence',
+])
+def test_l10a_final_contract_rejects_incomplete_populated_dto(defect):
+    result, forms = _populated_contract_case()
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    table = section['tables'][0]
+    reports = result['provenance']['projections']
+    report = next(p for p in reports if p['form'] == 'L10-A')
+    values = report['values']
+    if defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    elif defect == 'unknown-kind':
+        report['kind'] = 'unreviewed'
+    elif defect == 'missing-row':
+        table['rows'].pop()
+    elif defect == 'short-column':
+        table['rows'][0].pop()
+    elif defect == 'changed-cell':
+        table['rows'][0][0] = 'SYNTHETIC CHANGED'
+    elif defect == 'duplicate-row':
+        table['rows'].append(deepcopy(table['rows'][0]))
+    elif defect == 'missing-header':
+        section['fields'].pop()
+    elif defect == 'wrong-header':
+        section['fields'][0]['value'] = '2026'
+    elif defect == 'wrong-headers':
+        table['headers'].reverse()
+    elif defect == 'missing-table':
+        section['tables'].clear()
+    elif defect == 'duplicate-table':
+        section['tables'].append(deepcopy(table))
+    elif defect == 'missing-cell-evidence':
+        values.pop(0)
+    elif defect == 'all-grid-sequences-changed':
+        for value in values:
+            if value['path'][0] in ('Data', 'TotalRecords', 'Index'):
+                value['response_sequence'] = result['provenance']['primary_sequence']
+    elif defect == 'wrong-header-sequence':
+        values[-1]['response_sequence'] = 2
+    elif defect == 'missing-header-evidence':
+        values.pop()
+    elif defect == 'missing-reference-evidence':
+        values.remove(next(v for v in values if v.get('rule', '').startswith(
+            'reviewed-corporate-catalog-active-version:') and 'row' in v.get('destination', {})))
+    elif defect == 'missing-catalog-inventory':
+        values.remove(next(v for v in values if 'reference' in v.get('destination', {})))
+    elif defect == 'missing-predicate':
+        values.remove(next(v for v in values if v.get('rule') == 'retained-original-submitted-grid-predicate'))
+    elif defect == 'changed-root':
+        report['source_root']['response_sequence'] = 2
+    elif defect == 'missing-page':
+        report['grid_requests'].pop()
+    elif defect == 'wrong-page-query':
+        report['grid_requests'][1]['First'] = 9
+    elif defect == 'consistent-short-total':
+        table['rows'].pop()
+        table['source_total'] = table['body_row_count'] = 10
+        grid = next(g for g in result['coverage']['grids'] if g['name'] == projection.L10A_GRID_NAME)
+        grid['total'] = grid['received'] = 10
+    elif defect == 'missing-coverage':
+        result['coverage']['grids'].clear()
+    elif defect == 'duplicate-report':
+        reports.append(deepcopy(report))
+    elif defect == 'duplicate-section':
+        result['sections'].append(deepcopy(section))
+    elif defect == 'missing-contract-page':
+        result['provenance']['field_contracts']['L10-A']['pages'].pop()
+    elif defect == 'wrong-contract-version':
+        result['provenance']['field_contracts']['L10-A']['version'] = 2
+    elif defect == 'wrong-contract-sequence':
+        result['provenance']['field_contracts']['L10-A']['pages'][0]['sequence'] = 99
+    assert not _table_contract_complete(result, forms)
+
+
+@pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
+@pytest.mark.parametrize('defect', ['missing-row', 'missing-header', 'missing-contract', 'wrong-sequence'])
+def test_l10a_final_contract_preserves_whole_return_dispatch(monkeypatch, mode, used, defect):
+    browser_api = importlib.import_module('coretax_browser')
+    result, forms = _populated_contract_case()
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-A')
+    if defect == 'missing-row':
+        section['tables'][0]['rows'].pop()
+    elif defect == 'missing-header':
+        section['fields'].pop()
+    elif defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    else:
+        for entry in report['values']:
+            if entry['path'][0] == 'Data':
+                entry['response_sequence'] = 99
+    assert browser_api._corporate_contract_complete(forms=forms, decoded=result)
+    assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+
+    class Capture:
+        def request_observations(self):
+            return []
+
+        def drain(self, **kwargs):
+            return {'complete': True, 'reasons': []}
+
+        def iter_bodies(self, **kwargs):
+            return iter(())
+
+    dom_calls, events = [], []
+    sentinel = {'name': 'DOM SENTINEL'}
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True, 'attachments': [], 'errors': []}
+
+    def unexpected_financial(*args, **kwargs):
+        pytest.fail('Incomplete L10-A reached native publication')
+
+    monkeypatch.setattr(browser_api, 'observe_corporate_forms', lambda *args, **kwargs: forms)
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', lambda *args, **kwargs: result)
+    monkeypatch.setattr(browser_api, 'capture_detail', dom)
+    monkeypatch.setattr(browser_api, 'capture_financial_detail', unexpected_financial)
+    monkeypatch.setattr(browser_api.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
+    actual = browser_api._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None,
+                                        detail_source=mode)
+    audit = actual['detail_source']
+    assert audit['used'] == used and audit['coverage']['complete'] is True
+    assert audit['projection']['complete'] is False
+    assert dom_calls == ([True] if mode == 'json-first' else [])
+    assert actual['sections'] == ([sentinel] if mode == 'json-first' else [])
+    assert actual['capture_complete'] is (mode == 'json-first')
+    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
+               for event, data in events)
+
+
+def test_l10a_contract_preserves_duplicate_rows_and_original_sequence_selection():
+    result, forms = _populated_contract_case()
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    table = section['tables'][0]
+    assert len(table['rows']) == 11 and len({tuple(r) for r in table['rows']}) == 1
+    contract = result['provenance']['field_contracts']['L10-A']
+    assert [page['rows'] for page in contract['pages']] == [10, 1]
+    assert [page['query']['First'] for page in contract['pages']] == [0, 10]
+    assert _table_contract_complete(result, forms)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_l10a_unknown_or_unprojected_form_contract_is_not_admitted_when_enabled(enabled):
+    result, forms = _populated_contract_case()
+    result['provenance']['projections'] = [p for p in result['provenance']['projections'] if p['form'] != 'L10-A']
+    result['provenance'].pop('field_contracts')
+    forms[-1]['disabled'] = not enabled
+    assert _table_contract_complete(result, forms) is (not enabled)
+
+
+def test_l10a_contract_preserves_nonidentical_row_order():
+    raw = packets(rows=[row(Name='SYNTHETIC FIRST'), row(Name='SYNTHETIC SECOND')])
+    forms = observed_grid_packets(raw)
+    result = adapt(raw, forms)
+    assert _table_contract_complete(result, forms)
+    table = next(s for s in result['sections'] if s['name'] == 'L10-A')['tables'][0]
+    table['rows'].reverse()
+    assert not _table_contract_complete(result, forms)

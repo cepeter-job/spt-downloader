@@ -376,3 +376,30 @@ def test_observer_emits_empty_only_capability_on_the_literal_selected_route(monk
     else:
         assert 'projection' not in binding  # Legacy leaves grant no semantic mapping.
     assert evaluations == [observer.CIT_SOURCE_URL]
+
+
+@pytest.mark.parametrize('data', [[], None])
+@pytest.mark.parametrize('defect', [None, 'missing-proof', 'wrong-total', 'missing-data',
+                                    'wrong-sequence', 'fabricated-row', 'unknown-kind'])
+def test_l10a_empty_contract_requires_positive_original_zero_proof(data, defect):
+    browser_api = importlib.import_module('coretax_browser')
+    forms = observed()
+    result = adapt(forms, [primary(), grid_packet(data)])
+    assert result['eligible'], result['reason']
+    assert browser_api._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-A')
+    if defect == 'missing-proof':
+        result['provenance'].pop('field_contracts')
+    elif defect == 'wrong-total':
+        report['values'][1]['value'] = '1'
+    elif defect == 'missing-data':
+        report['values'].pop(0)
+    elif defect == 'wrong-sequence':
+        for entry in report['values']:
+            entry['response_sequence'] = 99
+    elif defect == 'fabricated-row':
+        section['tables'][0]['rows'].append([''] * 9)
+    elif defect == 'unknown-kind':
+        report['kind'] = 'unreviewed-empty'
+    assert browser_api._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
