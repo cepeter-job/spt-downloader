@@ -171,8 +171,22 @@ before the audit-dump and section gates consume them. Preserve only the existing
 null/absent-to-zero policy. This check consumes the already verified ledger;
 it grants no source, pin or replay authority. Refusal keeps whole-record DOM
 fallback in json-first and PARTIAL with no DOM values in json-only.
-Other forms still require separately reviewed field/table contracts; this
-pilot is not global per-field completeness or Excel mapping acceptance.
+For enabled Corporate L10-A, additionally require exactly one reviewed
+empty/populated/reacquired section and report. The adapter retains compact
+versioned page expectations independently enumerated from verified original
+pages and bound catalogs, including the earliest selected sequence, exact
+query/total, all nine ordered cell slots, retained row IDs, typed original
+controls and selected descriptions. Require contiguous page counts, exact
+coverage totals, original primary root/header/predicate and catalog inventory
+proof, and exact rendered cells. Empty-v1 requires the positive original
+zero-count null/array Data proof, not absence. The two populated header
+controls remain required source fields even when the reviewed worksheet
+omits their slots (#385). Do not change catalog acquisition or infer
+permission from the compact digests; they are final DTO completeness checks
+against an already source-verified adapter result, not independent source
+admission or a historical checkpoint migration.
+Other forms still require separately reviewed field/table contracts; these
+slices are not global per-field completeness or Excel mapping acceptance.
 
 Submitted-list JSON metadata supports the reviewed `ICT_RCIT/ICT_RCITR`,
 `VAT_VAT/VAT_VATR`, `ICT_WIT/ICT_WITR` and `ICT_WT/ICT_WTR` pairs, including mixed

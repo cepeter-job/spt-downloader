@@ -2180,29 +2180,37 @@ def _corporate_projection_containers_valid(decoded):
 
 
 def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
-    """Incremental field-level checks; L6 is the first reviewed contract.
+    """Incremental field-level checks for L6 and L10-A.
 
-    Other forms retain the existing source, coverage, dump and section gates
-    until their independent required-field/table contracts are reviewed.
+    Other forms retain the existing admission gates pending reviewed contracts.
     """
-    enabled_l6 = [form for form in forms or ()
-                  if isinstance(form, dict) and form.get('name') == 'L6'
-                  and not form.get('disabled')]
-    if not enabled_l6:
+    enabled = [form['name'] for form in forms or ()
+               if isinstance(form, dict) and form.get('name') in ('L6', 'L10-A')
+               and not form.get('disabled')]
+    if not enabled:
         return True
     if not _corporate_projection_containers_valid(decoded):
         return False
     provenance = decoded['provenance']
     if 'projections' not in provenance:
         return False
-    from coretax_corporate_projection import l6_projection_complete
-    sections = [section for section in decoded['sections']
-                if isinstance(section, dict) and section.get('name') == 'L6']
-    reports = [report for report in provenance['projections']
-               if isinstance(report, dict) and report.get('form') == 'L6']
-    return (len(enabled_l6) == len(sections) == len(reports) == 1
-            and l6_projection_complete(sections[0], reports[0],
-                                       primary_sequence=provenance.get('primary_sequence')))
+    from coretax_corporate_projection import l6_projection_complete, l10a_projection_complete
+    for name in set(enabled):
+        sections = [section for section in decoded['sections'] if section.get('name') == name]
+        reports = [report for report in provenance['projections'] if report.get('form') == name]
+        if enabled.count(name) != 1 or len(sections) != 1 or len(reports) != 1:
+            return False
+        if name == 'L6':
+            if not l6_projection_complete(sections[0], reports[0],
+                                          primary_sequence=provenance.get('primary_sequence')):
+                return False
+        else:
+            contracts = provenance.get('field_contracts')
+            if (not isinstance(contracts, dict)
+                    or not l10a_projection_complete(sections[0], reports[0], contracts.get(name),
+                        decoded.get('coverage'), primary_sequence=provenance.get('primary_sequence'))):
+                return False
+    return True
 
 
 def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded, projection_complete):

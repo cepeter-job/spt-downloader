@@ -1774,10 +1774,13 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
             # Bind downstream completeness checks to the actual verified
             # primary selected by this adapter, independently of the ledger.
             provenance['primary_sequence'] = event['sequence']
+            contracts = {}
             projected = apply_projections(sections, observed_forms, root=root, payload=payload,
                 record=record, event=event, country_packets=country_packets,
                 reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
-                grid_packets=grid_packets)
+                grid_packets=grid_packets, contracts=contracts)
+            if contracts:
+                provenance['field_contracts'] = contracts
             if projected:
                 provenance['projections'] = projected
         except _UnsupportedMetadata as error:

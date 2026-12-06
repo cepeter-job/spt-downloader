@@ -3,6 +3,8 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, localcontext
 from fractions import Fraction
+from hashlib import sha256
+import json
 import re
 
 from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyError,
@@ -2442,8 +2444,201 @@ def _l10a_page_source(packets, request):
     return min(matches, key=lambda packet: packet['event']['sequence'])
 
 
+def _l10a_digest(value):
+    # Only already-validated JSON DTOs. Type-sensitive canonical bytes also
+    # distinguish bool from int and preserve the order of duplicate rows.
+    return sha256(json.dumps(value, ensure_ascii=True, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False).encode('ascii')).hexdigest()
+
+
+def _l10a_source_page(source, query, catalogs):
+    """Derive required slots from original page operands, not projected rows.
+
+    At most ten rows per page. Reuse the reviewed scalar renderers and the
+    already bound catalog lookups, but independently enumerate every required
+    column and retained row id. The digest covers both display and evidence.
+    No extra portal read or catalog admission is granted by this contract.
+    """
+    page, sequence = source['payload'], source['event']['sequence']
+    offset, rows, values = query['First'], [], []
+    if catalogs is None:
+        data = page['Data']
+        if data is not None and data != []:
+            raise _UnsupportedMetadata('unsupported_corporate_l10a_populated')
+        values.append({'path': ['Data'], 'type': 'null' if data is None else 'array',
+                       'value': deepcopy(data)})
+    else:
+        for local, original in enumerate(page['Data']):
+            row, absolute = [], offset + local
+            for column, key in enumerate(L10A_COLUMNS):
+                value = original[key]
+                dest = {'table': L10A_GRID_NAME, 'row': absolute, 'column': column}
+                entry = _evidence(value, ['Data', local, key])
+                kind = L10A_LABELS.get(key)
+                if kind is not None:
+                    text, rule = catalogs[kind]['lookups'].get(value, ''), 'bound-reference-description'
+                elif key == 'RelationshipCode':
+                    text, rule = L10A_RELATIONSHIP_LABELS.get(value, ''), 'reviewed-relationship-enum'
+                elif key == 'TransactionValue':
+                    text, rule = _l10a_number(value)
+                else:
+                    text, rule = '' if value is None else value, 'literal-string'
+                entry.update(destination=dest, rule=rule, response_sequence=sequence, container=['Payload'])
+                values.append(entry)
+                if kind is not None and value in catalogs[kind]['selected']:
+                    values.append({**deepcopy(catalogs[kind]['selected'][value]),
+                        'response_sequence': catalogs[kind]['source']['sequence'], 'container': ['Payload'],
+                        'destination': dict(dest)})
+                row.append(text)
+            if 'RecordId' in original:
+                entry = _evidence(original['RecordId'], ['Data', local, 'RecordId'])
+                entry.update(rule='retained-original-unused-row-id', response_sequence=sequence,
+                             container=['Payload'], destination={'table': L10A_GRID_NAME,
+                             'row': absolute, 'control': 'RecordId'})
+                values.append(entry)
+            rows.append(row)
+    for key in ('TotalRecords', 'Index'):
+        values.append(_evidence(page[key], [key]))
+    # Empty proof also carries the original null/array Data control.
+    controls = values if catalogs is None else values[-2:]
+    for entry in controls:
+        entry.update(response_sequence=sequence, container=['Payload'],
+                     rule='captured-empty-grid-control' if catalogs is None else 'captured-original-grid-control')
+    total = _corporate_integer(page['TotalRecords'])
+    return {'query': deepcopy(query), 'sequence': sequence, 'total': total,
+            'rows': len(rows), 'values': len(values),
+            'digest': _l10a_digest([sequence, query, total, rows, values])}
+
+
+def _l10a_source_contract(kind, root, payload, event, pages, *, catalog_values=()):
+    present, value = L10A_ROOT in root, root.get(L10A_ROOT)
+    original_root = {'present': present, 'path': [L10A_ROOT], 'response_sequence': event['sequence'],
+                     'container': ['Payload', 'CurrentFormData']}
+    if present:
+        # This root is only read by the digest, not retained in the DTO.
+        original_root.update(type='null' if value is None else 'array' if type(value) is list else 'object',
+                             value=value)
+    fields, evidence, predicates = [], [], []
+    if kind != 'corporate-l10a-empty-v1':
+        for owner, prefix, container, keys in (
+                (payload, [], ['Payload'], ('ReturnSheetStatusCode', 'ReturnSheetModel',
+                                             'PreviousFormData', 'IsTransactionWithRelated')),
+                (root['MainFormData'], ['MainFormData'], ['Payload', 'CurrentFormData'],
+                 ('IsTransactionWithRelated',))):
+            for key in keys:
+                if key in owner:
+                    entry = _evidence(owner[key], prefix + [key])
+                    entry.update(response_sequence=event['sequence'], container=container,
+                                 rule='retained-original-submitted-grid-predicate')
+                    predicates.append(entry)
+        for control, key, label in (('PeriodYear', 'PeriodYear', 'Tahun Pajak'),
+                                    ('CollectorTin', 'TIN', 'Nomor Identitas WP')):
+            fields.append({'group': 'HEADER', 'field': control, 'label': label, 'value': str(payload[key])})
+            entry = _evidence(payload[key], [key])
+            entry.update(response_sequence=event['sequence'], container=['Payload'],
+                         rule='outer-baseFormData/input-text', destination={'form': 'L10-A', 'field': control})
+            evidence.append(entry)
+    return {'version': 1, 'kind': kind, 'primary_sequence': event['sequence'],
+            'root_digest': _l10a_digest(original_root),
+            'fields_digest': _l10a_digest(fields), 'header_digest': _l10a_digest(evidence),
+            'catalog_count': len(catalog_values), 'catalog_digest': _l10a_digest(list(catalog_values)),
+            'predicate_digest': _l10a_digest(predicates), 'pages': pages}
+
+
+def l10a_projection_complete(section, report, contract, coverage, *, primary_sequence):
+    """Verify the final DTO against compact expectations from verified originals.
+
+    This does not replace the adapter's source/custody or catalog checks.
+    The workbook mapping status (omitted template header slots) is separate.
+    """
+    if (not isinstance(section, dict) or section.get('name') != 'L10-A'
+            or not isinstance(report, dict) or report.get('form') != 'L10-A'
+            or not isinstance(contract, dict) or not isinstance(coverage, dict)
+            or type(contract.get('version')) is not int or contract['version'] != 1
+            or coverage.get('complete') is not True
+            or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int
+            or contract['primary_sequence'] != primary_sequence
+            or contract.get('kind') != report.get('kind')
+            or report.get('kind') not in ('corporate-l10a-empty-v1', 'corporate-l10a-populated-v1',
+                                          L10A_REACQUIRED_KIND)):
+        return False
+    tables, fields, values, pages = (section.get('tables'), section.get('fields'),
+                                     report.get('values'), contract.get('pages'))
+    grids = coverage.get('grids')
+    if (not isinstance(tables, list) or len(tables) != 1 or not isinstance(tables[0], dict)
+            or not isinstance(fields, list) or not isinstance(values, list)
+            or not isinstance(pages, list) or not 1 <= len(pages) <= 1000
+            or not isinstance(grids, list)):
+        return False
+    table = tables[0]
+    rows, total = table.get('rows'), table.get('source_total')
+    if (table.get('name') != L10A_GRID_NAME or table.get('headers') != L10A_HEADERS
+            or table.get('footer') != [] or table.get('footer_spans') != []
+            or table.get('complete') is not True or type(total) is not int or not 0 <= total <= 10000
+            or type(table.get('body_row_count')) is not int or table['body_row_count'] != total
+            or not isinstance(rows, list) or len(rows) != total
+            or any(not isinstance(row, list) or len(row) != len(L10A_COLUMNS) for row in rows)):
+        return False
+    matched = [grid for grid in grids if isinstance(grid, dict) and grid.get('name') == L10A_GRID_NAME]
+    if (len(matched) != 1 or matched[0].get('complete') is not True
+            or any(type(matched[0].get(key)) is not int or matched[0][key] != total
+                   for key in ('total', 'received'))):
+        return False
+    empty = report['kind'] == 'corporate-l10a-empty-v1'
+    if empty != (total == 0) or (empty and len(pages) != 1):
+        return False
+    row_cursor = value_cursor = 0
+    queries, sequences = [], set()
+    try:
+        for page in pages:
+            if not isinstance(page, dict):
+                return False
+            count, entries, seq, query = (page.get('rows'), page.get('values'),
+                                          page.get('sequence'), page.get('query'))
+            if (type(count) is not int or not 0 <= count <= 10 or (not empty and count == 0)
+                    or type(entries) is not int
+                    or entries < (3 if empty else len(L10A_COLUMNS) * count + 2)
+                    or entries > (3 if empty else (len(L10A_COLUMNS) + len(L10A_LABELS) + 1) * count + 2)
+                    or type(seq) is not int or seq <= 0 or seq == primary_sequence or seq in sequences
+                    or type(page.get('total')) is not int or page['total'] != total
+                    or not isinstance(query, dict) or type(query.get('First')) is not int
+                    or query['First'] != row_cursor or row_cursor + count > total
+                    or value_cursor + entries > len(values)):
+                return False
+            if _l10a_digest([seq, query, total, rows[row_cursor:row_cursor + count],
+                             values[value_cursor:value_cursor + entries]]) != page.get('digest'):
+                return False
+            queries.append(query)
+            sequences.add(seq)
+            row_cursor += count
+            value_cursor += entries
+        if row_cursor != total:
+            return False
+        reported_queries = [report.get('grid_request')] if empty else report.get('grid_requests')
+        if _l10a_digest(queries) != _l10a_digest(reported_queries):
+            return False
+        if (_l10a_digest(fields) != contract.get('fields_digest')
+                or _l10a_digest(report.get('source_root')) != contract.get('root_digest')):
+            return False
+        if empty:
+            return fields == [] and value_cursor == len(values)
+        if [field.get('field') for field in fields if isinstance(field, dict)] != ['PeriodYear', 'CollectorTin']:
+            return False
+        catalog_count = contract.get('catalog_count')
+        if (type(catalog_count) is not int or catalog_count < 0
+                or value_cursor + catalog_count + 2 > len(values)
+                or _l10a_digest(values[value_cursor:value_cursor + catalog_count]) != contract.get('catalog_digest')
+                or _l10a_digest(values[-2:]) != contract.get('header_digest')):
+            return False
+        return (_l10a_digest(values[value_cursor + catalog_count:-2])
+                == contract.get('predicate_digest'))
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
+
+
 def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, record, event,
-                          grid_packets, reference_packets):
+                          grid_packets, reference_packets, contracts=None):
     proof = binding['projection']
     # Call-time allowlist, matching the observer's per-call resolution.
     cit_url, main_url, vendor_url = _current_urls()
@@ -2510,7 +2705,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
             'builds': {cit_url: proof['builds'][cit_url]}, 'route': proof['route']}}
         empty_forms = [empty if form is binding else form for form in observed_forms]
         report = _apply_l10a(empty, section, empty_forms, root=root, payload=payload,
-            record=record, event=event, grid_packets=grid_packets)
+            record=record, event=event, grid_packets=grid_packets, contracts=contracts)
         report['offered_kind'] = proof['kind']
         return report
     if (proof['route'] != route or event.get('component_lifetime') is None
@@ -2562,6 +2757,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
             and str(row['Index']) == '0' for row in data)
         for data in page_rows)
     rows, values, queries, total = [], [], [], None
+    source_pages = []
     for source, query in sorted(pages, key=lambda item: item[1]['First']):
         page, source_event = source['payload'], source['event']
         count = _corporate_integer(page['TotalRecords'])
@@ -2570,10 +2766,16 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
                 or len(data) > 10 or total is not None and total != count):
             raise _UnsupportedMetadata('unverified_corporate_l10a_complete_pages')
         total = count
+        # Snapshot just this bounded page before the presentation function;
+        # derive the independent expectation after its existing shape checks.
+        original = ({'payload': deepcopy(page), 'event': {'sequence': source_event['sequence']}}
+                    if contracts is not None else None)
         result = project_l10a_populated(data, headers=proof['tables'][0]['headers'],
             tax_type=fields['TaxTypeCode'], locale=proof['locale'],
             labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()},
             constant_zero_index=constant_zero_index)
+        if original is not None:
+            source_pages.append(_l10a_source_page(original, query, catalogs))
         for entry in result['provenance']:
             entry['destination']['row'] += len(rows)
             entry.update(response_sequence=source_event['sequence'], container=['Payload'])
@@ -2592,9 +2794,13 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         queries.append(deepcopy(query))
     if len(rows) != total:
         raise _UnsupportedMetadata('unverified_corporate_l10a_complete_pages')
-    for kind, catalog in catalogs.items():
-        values.extend({**entry, 'response_sequence': catalog['source']['sequence'], 'container': ['Payload'],
-            'destination': {'table': L10A_GRID_NAME, 'reference': kind}} for entry in catalog['provenance'])
+    catalog_values = [{**entry, 'response_sequence': catalog['source']['sequence'], 'container': ['Payload'],
+        'destination': {'table': L10A_GRID_NAME, 'reference': kind}}
+        for kind, catalog in catalogs.items() for entry in catalog['provenance']]
+    if contracts is not None:
+        contracts['L10-A'] = _l10a_source_contract(proof['kind'], root, payload, event,
+                                                   source_pages, catalog_values=catalog_values)
+    values.extend(catalog_values)
     for owner, source, prefix, keys in ((payload, 'primary', [], ('ReturnSheetStatusCode',
             'ReturnSheetModel', 'PreviousFormData', 'IsTransactionWithRelated')),
             (main, 'current', ['MainFormData'], ('IsTransactionWithRelated',))):
@@ -2633,11 +2839,12 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
 
 
 def _apply_l10a(binding, section, observed_forms, *, root, payload, record, event, grid_packets,
-                 reference_packets=None):
+                 reference_packets=None, contracts=None):
     proof = binding['projection']
     if isinstance(proof, dict) and proof.get('kind') in ('corporate-l10a-populated-v1', L10A_REACQUIRED_KIND):
         return _apply_l10a_populated(binding, section, observed_forms, root=root, payload=payload,
-            record=record, event=event, grid_packets=grid_packets, reference_packets=reference_packets or {})
+            record=record, event=event, grid_packets=grid_packets, reference_packets=reference_packets or {},
+            contracts=contracts)
     if (event.get('corporate_reference_providers') or {}).get('l10a_acquisition'):
         raise _UnsupportedMetadata('unverified_corporate_l10a_acquisition')
     cit_url, main_url, vendor_url = _current_urls()
@@ -2688,6 +2895,9 @@ def _apply_l10a(binding, section, observed_forms, *, root, payload, record, even
     for entry in values:
         entry.update(response_sequence=source_event['sequence'], container=['Payload'],
                      rule='captured-empty-grid-control')
+    if contracts is not None:
+        contracts['L10-A'] = _l10a_source_contract(proof['kind'], root, payload, event,
+                                                   [_l10a_source_page(source, request, None)])
     section['fields'] = []
     section['tables'] = [{'name': L10A_GRID_NAME, 'headers': list(L10A_HEADERS),
                           'rows': result['rows'], 'footer': [], 'footer_spans': [],
@@ -3799,7 +4009,7 @@ def l10b_nondisplay_covered(section, provenance):
 
 
 def apply_projections(sections, observed_forms, *, root, payload, record, event, country_packets=None,
-                      reference_packets=None, auxiliary_packets=None, grid_packets=None):
+                      reference_packets=None, auxiliary_packets=None, grid_packets=None, contracts=None):
     """Replace only explicitly declared semantic sections after packet safety."""
     projected = []
     for binding, section in zip(observed_forms, sections):
@@ -3815,7 +4025,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'L10-A':
             projected.append(_apply_l10a(binding, section, observed_forms, root=root,
                 payload=payload, record=record, event=event, grid_packets=grid_packets or {},
-                reference_packets=reference_packets or {}))
+                reference_packets=reference_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L6':
             projected.append(_apply_l6(binding, section, observed_forms, root=root,
