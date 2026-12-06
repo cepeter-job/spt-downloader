@@ -2515,8 +2515,9 @@ def _l10a_source_contract(kind, root, payload, event, pages, *, catalog_values=(
     original_root = {'present': present, 'path': [L10A_ROOT], 'response_sequence': event['sequence'],
                      'container': ['Payload', 'CurrentFormData']}
     if present:
+        # This root is only read by the digest, not retained in the DTO.
         original_root.update(type='null' if value is None else 'array' if type(value) is list else 'object',
-                             value=deepcopy(value))
+                             value=value)
     fields, evidence, predicates = [], [], []
     if kind != 'corporate-l10a-empty-v1':
         for owner, prefix, container, keys in (
@@ -2596,8 +2597,9 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
             count, entries, seq, query = (page.get('rows'), page.get('values'),
                                           page.get('sequence'), page.get('query'))
             if (type(count) is not int or not 0 <= count <= 10 or (not empty and count == 0)
-                    or type(entries) is not int or entries < (3 if empty else 9 * count + 2)
-                    or entries > (3 if empty else 13 * count + 2)
+                    or type(entries) is not int
+                    or entries < (3 if empty else len(L10A_COLUMNS) * count + 2)
+                    or entries > (3 if empty else (len(L10A_COLUMNS) + len(L10A_LABELS) + 1) * count + 2)
                     or type(seq) is not int or seq <= 0 or seq == primary_sequence or seq in sequences
                     or type(page.get('total')) is not int or page['total'] != total
                     or not isinstance(query, dict) or type(query.get('First')) is not int
