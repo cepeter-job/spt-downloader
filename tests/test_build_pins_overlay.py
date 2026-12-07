@@ -414,7 +414,7 @@ def test_gate_records_the_overlay_when_the_loaded_digest_is_missing(
 
     def evaluate(script, *args):
         # Nothing loaded for the pinned CIT URL; a fresh fetch still verifies.
-        return None if script is coretax_corporate._BUILD_HASH else DIGEST_B
+        return None if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else DIGEST_B
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
     record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
@@ -504,7 +504,7 @@ def test_gate_refuses_and_records_nothing_when_the_remeasure_disagrees(
 
     def evaluate(script, *args):
         # The loaded chunk is DIGEST_B; a fresh fetch of the same URL says DIGEST_A.
-        return DIGEST_A if script is not coretax_corporate._BUILD_HASH else DIGEST_B
+        return DIGEST_A if script not in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else DIGEST_B
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
     record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
@@ -624,7 +624,7 @@ def test_missing_retired_cit_retries_once_before_form_observation(
     hashes, observed = [], []
 
     def evaluate(script, arg):
-        if script is coretax_corporate._BUILD_HASH:
+        if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH):
             hashes.append(arg)
             return loaded if arg == new else None
         if script is coretax_corporate._DISCOVER_PIN_JS:
@@ -757,7 +757,7 @@ def test_healthy_cit_can_repair_l1_once_without_losing_existing_pins(
     discoveries = []
 
     def evaluate(script, arg):
-        if script is coretax_corporate._BUILD_HASH:
+        if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH):
             return DIGEST_B
         if script is coretax_corporate._DISCOVER_PIN_JS:
             discoveries.append(arg)
@@ -799,7 +799,7 @@ def test_positive_replacement_contradiction_preserves_existing_overlay(
     def evaluate(script, arg):
         if script is coretax_corporate._DISCOVER_PIN_JS:
             return {old: new}
-        if script is coretax_corporate._BUILD_HASH:
+        if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH):
             reads.append(arg)
             return DIGEST_A
         return DIGEST_B
@@ -817,7 +817,7 @@ def test_missing_replacement_proof_records_only_for_next_job(isolated_overlay):
     def evaluate(script, arg):
         if script is coretax_corporate._DISCOVER_PIN_JS:
             return {old: new}
-        if script is coretax_corporate._BUILD_HASH:
+        if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH):
             return None
         return DIGEST_B
 
@@ -838,7 +838,7 @@ def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
     def evaluate(script, arg):
         if script is coretax_corporate._DISCOVER_PIN_JS:
             return {old: new}
-        if script is coretax_corporate._BUILD_HASH:
+        if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH):
             checked.append(arg)
         return DIGEST_B
 
@@ -851,3 +851,36 @@ def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
             SimpleNamespace(evaluate=evaluate), stop, expected_digest=None, retry_loaded=True)
     assert checked == [new]
     assert isolated_overlay.read_bytes() == before
+
+def test_fetch_only_drift_cannot_admit_a_new_pin(monkeypatch, tmp_path, isolated_overlay):
+    """Legacy resource evidence must never become loaded-script custody."""
+    import coretax_browser
+    import coretax_json
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
+    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
+    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
+    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    monkeypatch.setattr(coretax_corporate, '_tabs',
+                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+
+    def evaluate(script, *args):
+        if script is coretax_corporate._BUILD_HASH:
+            return None
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {}
+        return DIGEST_B
+
+    page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
+    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
+    with diagnostics.session(tmp_path, 'worker') as log:
+        assert coretax_corporate.observe_forms(
+            page, record, ('synthetic', 2025, 'period'), object(),
+            approved_digest=DIGEST_A) is None
+        assert log.flush()
+    events = records(tmp_path)
+    assert any(e['event'] == 'build.contract_drift' for e in events)
+    assert not any(e['event'] == 'build.auto_admitted' for e in events)
+    assert isolated_overlay.exists()  # record-only, never in-run admission

@@ -69,6 +69,14 @@ _BUILD_HASH = r'''async url => {
    .map(x=>x.toString(16).padStart(2,'0')).join('');
 }'''
 
+# The existing structural/v1 tripwire accepts an already observed resource
+# with a matching configured digest. It is not loaded-script custody and must
+# never authorize a new pin or an optional stronger projection. Preserve it
+# for known builds; strict script evidence is required on every refresh path.
+_STRUCTURAL_BUILD_HASH = _BUILD_HASH.replace(
+    "e=>e.name===url && e.initiatorType==='script'", 'e=>e.name===url')
+
+
 # Same measurement as _BUILD_HASH but without the "already loaded" precondition:
 # a redeploy may serve chunks this page never pulled in, and the overlay records
 # what the portal currently serves rather than what this document happened to
@@ -114,6 +122,9 @@ _DISCOVER_PIN_JS = r'''async urls => {
       return u;
     } catch { return null; }
   };
+  // Do not fetch a shell at an arbitrary SPA detail-route parent. There
+  // must be at least one reviewed asset in the resolved application directory.
+  if (!urls.some(url => asset(url))) return out;
   const scripts = [...document.scripts].map(s => s.src).filter(Boolean);
   const loaded = [...scripts, ...performance.getEntriesByType('resource')
     .filter(e => e.initiatorType === 'script').map(e => e.name)];
@@ -595,7 +606,7 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     route, builds = page.url, {}
     for url in urls:
         _check_cancel(check_cancel)
-        script = _PPN_MAIN_BUILD_HASH if url == main_url else _BUILD_HASH
+        script = _PPN_MAIN_BUILD_HASH if url == main_url else _STRUCTURAL_BUILD_HASH
         script = script.replace('s=>s.src===url', 's=>s.isConnected&&s.src===url').replace(
             'e=>e.name===url)', "e=>e.name===url&&e.initiatorType==='script')")
         digest = page.evaluate(script, url)
@@ -679,7 +690,7 @@ def _observe_l7_negative(page, form, grid, tab, panel, capture, legacy, check_ca
     for url in urls:
         # Preserve MAIN's 5MiB reader. Only this optional capability strengthens
         # provider predicates; generic/v1 readers remain byte-for-byte separate.
-        script = _PPN_MAIN_BUILD_HASH if url == main_url else _BUILD_HASH
+        script = _PPN_MAIN_BUILD_HASH if url == main_url else _STRUCTURAL_BUILD_HASH
         script = script.replace('s=>s.src===url', 's=>s.isConnected&&s.src===url').replace(
             'e=>e.name===url)', "e=>e.name===url&&e.initiatorType==='script')")
         digest = read(lambda: page.evaluate(script, url))
@@ -2002,7 +2013,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
     try:
         urls, pins = _current_pins()
         cit_url, main_url, vendor_url = urls
-        digest = page.evaluate(_BUILD_HASH, cit_url)
+        digest = page.evaluate(_STRUCTURAL_BUILD_HASH, cit_url)
         _check_cancel(check_cancel)
         # Both digests must be positive 64-hex SHAs; None == None must
         # never admit a build (missing pin + missing asset).
@@ -2019,6 +2030,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # digest this page loaded, and structural validation below remains
             # the real gate on the build.
             original_cit_url = cit_url
+            # The v1 structural digest is only a tripwire. A resource fetched
+            # or preloaded but never loaded as script cannot authorize drift.
+            if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest):
+                strict_digest = page.evaluate(_BUILD_HASH, cit_url)
+                _check_cancel(check_cancel)
+                digest = strict_digest
             refreshed = _auto_refresh_build_pins(page, check_cancel,
                                                  expected_digest=digest,
                                                  retry_loaded=True)
@@ -2051,8 +2068,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             previous = claim_partial_refresh()
             if previous:
                 _check_cancel(check_cancel)
-                refreshed = _auto_refresh_build_pins(
-                    page, check_cancel, expected_digest=digest, preserve_pins=previous)
+                strict_digest = page.evaluate(_BUILD_HASH, cit_url)
+                _check_cancel(check_cancel)
+                # Optional recovery must not use the weaker structural proof.
+                refreshed = (_auto_refresh_build_pins(
+                    page, check_cancel, expected_digest=strict_digest, preserve_pins=previous)
+                    if strict_digest == digest else None)
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
                 _check_corporate_route(page.url, selected)
                 _check_cancel(check_cancel)
@@ -2291,7 +2312,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     return unavailable()
                 main_digest = page.evaluate(_PPN_MAIN_BUILD_HASH, main_url)
                 _check_cancel(check_cancel)
-                vendor_digest = page.evaluate(_BUILD_HASH, vendor_url)
+                vendor_digest = page.evaluate(_STRUCTURAL_BUILD_HASH, vendor_url)
                 _check_cancel(check_cancel)
                 if (main_digest != pins.get(main_url)
                         or vendor_digest != pins.get(vendor_url)):

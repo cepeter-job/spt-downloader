@@ -115,7 +115,7 @@ def test_corporate_build_gate_refuses_when_nothing_loaded_and_fetch_succeeds(
 
     def evaluate(script, *args):
         # Nothing loaded -> None; a fresh fetch of the pinned URL succeeds.
-        return None if script is coretax_corporate._BUILD_HASH else 'b' * 64
+        return None if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else 'b' * 64
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
     record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
@@ -225,7 +225,7 @@ def test_corporate_contract_drift_carries_only_fixed_enums(monkeypatch, tmp_path
     # A page whose assets cannot be re-measured is the drift path: the digest
     # is a tripwire, so the run continues to the structural probe.
     def evaluate(script, *args):
-        return 'a' * 64 if script is coretax_corporate._BUILD_HASH else 'fallback_html'
+        return 'a' * 64 if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else 'fallback_html'
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
     record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}

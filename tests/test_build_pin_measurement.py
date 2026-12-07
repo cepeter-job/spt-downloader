@@ -27,7 +27,7 @@ def origin(tmp_path):
     (serve / 'small.js').write_bytes(SMALL)
     (serve / 'main.js').write_bytes(BIG)
     # A retired chunk name serves the SPA shell: 2xx, but text/html.
-    (serve / 'shell').write_bytes(b'<!doctype html><title>shell</title>')
+    (serve / 'shell.html').write_bytes(b'<!doctype html><title>shell</title>')
     handler = functools.partial(http.server.SimpleHTTPRequestHandler,
                                 directory=str(serve))
     httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
@@ -76,7 +76,7 @@ def test_retired_chunk_name_is_named_fallback_html(origin, browser):
     with isolated_context(browser) as context:
         page = context.new_page()
         page.goto(origin + '/small.js')
-        state = page.evaluate(coretax_corporate._MEASURE_PIN_JS, origin + '/shell')
+        state = page.evaluate(coretax_corporate._MEASURE_PIN_JS, origin + '/shell.html')
     assert state == 'fallback_html'
 
 
@@ -128,9 +128,29 @@ def test_fetch_only_measurement_does_not_mint_loaded_script_proof(origin, browse
 
     with isolated_context(browser) as context:
         page = context.new_page()
-        page.goto(origin + '/shell')
+        page.goto(origin + '/shell.html')
         url = origin + '/small.js'
         assert len(page.evaluate(coretax_corporate._MEASURE_PIN_JS, url)) == 64
+        assert len(page.evaluate(coretax_corporate._STRUCTURAL_BUILD_HASH, url)) == 64
         assert page.evaluate(coretax_corporate._BUILD_HASH, url) is None
         page.evaluate("url => new Promise((resolve, reject) => { const s = document.createElement('script'); s.onload = resolve; s.onerror = reject; s.src = url; document.head.append(s); })", url)
         assert len(page.evaluate(coretax_corporate._BUILD_HASH, url)) == 64
+
+def test_discovery_does_not_fetch_unrelated_detail_route_parent(origin, browser):
+    import coretax_corporate
+
+    old = origin + '/803.1111111111111111.js'
+    detail = origin + '/detail/record/view'
+    requests = []
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def route(request):
+            requests.append(request.request.url)
+            request.fulfill(content_type='text/html', body='<!doctype html><title>detail</title>')
+
+        page.route(origin + '/**', route)
+        page.goto(detail)
+        before = list(requests)
+        assert page.evaluate(coretax_corporate._DISCOVER_PIN_JS, [old]) == {}
+        assert requests == before
