@@ -318,6 +318,8 @@ def test_absent_body_tables_project_as_empty_not_refusal():
         value.pop(key)
     result = project(value)
     assert result['tables'] and all(t['body_row_count'] == 0 for t in result['tables'])
+    entries = [e for e in result['provenance'] if e['rule'] == 'empty-grid-total']
+    assert len(entries) == 4 and all(e['type'] == 'missing' and e['value'] is None for e in entries)
 
 
 def test_adapter_preserves_custody_and_explicit_omissions():

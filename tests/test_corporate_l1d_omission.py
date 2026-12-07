@@ -102,7 +102,7 @@ def reject_source(raw, layer, *, migrated=False):
 
 
 def assert_real_leaves(entries, root):
-    """Resolve every claimed source leaf, including legitimate absent masks."""
+    """Resolve every claimed source leaf, including reviewed absent optional operands."""
     for entry in entries:
         path = entry['path']
         assert path
@@ -110,7 +110,8 @@ def assert_real_leaves(entries, root):
         for token in path[:-1]:
             parent = parent[token]
         if entry['type'] == 'missing':
-            assert path[-2] == 'BlockFields'
+            assert (path[-2] == 'BlockFields' or path[-2] == 'Data'
+                    or path[1] in ('L1dAssets', 'L1dLiabilitiesAndEquity'))
             assert path[-1] not in parent
             assert entry['value'] is None
             continue
@@ -561,3 +562,39 @@ def test_l1d_omission_contract_keeps_positive_absent_account():
     assert report['omitted_account_codes'] == ['5322']
     report['omitted_account_codes'].clear()
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('state', ['missing', 'null'])
+def test_optional_l1d_cells_preserve_original_presence(state):
+    raw = omission_source()
+    data = l1d_source.tree_row(raw, '4021')
+    keys = ('Amount', 'SubjectToFinalTax', 'CorrectionCode')
+    for key in keys:
+        if state == 'missing':
+            data.pop(key, None)
+        else:
+            data[key] = None
+    # These fixture accounts are optional empty balance operands, not totals.
+    for group, key in (('L1dAssets', 'AC1123'), ('L1dLiabilitiesAndEquity', 'AC2103')):
+        if state == 'missing':
+            raw[group].pop(key, None)
+        else:
+            raw[group][key] = None
+    value, observed, record = native_case(raw)
+    result, _ = adapt(value, observed, record)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L1-D']
+    section, = [s for s in result['sections'] if s['name'] == 'L1-D']
+    table = section['tables'][0]
+    index, = [i for i, row in enumerate(table['rows']) if row[0] == '4021']
+    entries = [e for e in report['values'] if
+        (e['destination'].get('table') == 'L1-D/tree' and e['destination'].get('row') == index
+         and e['path'][-1] in keys and e['path'][-2] == 'Data')
+        or e['path'] in ([l1d_native.ROOT, 'L1dAssets', 'AC1123'],
+                        [l1d_native.ROOT, 'L1dLiabilitiesAndEquity', 'AC2103'])]
+    assert len(entries) == 5
+    assert all(e['type'] == state and e['value'] is None for e in entries)
+    assert all(table['rows'][index][e['destination']['column']] == '' for e in entries[:3])
+    entries[0]['type'] = 'null' if state == 'missing' else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)

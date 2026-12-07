@@ -276,6 +276,7 @@ def test_l11a_absent_inert_total_is_blank_with_explicit_rule():
     entry = [item for item in result['provenance']
              if item['destination'].get('field') == 'TotalAmountofCosts'][0]
     assert entry['rule'] == 'absent-inert-zero-total'
+    assert entry['type'] == 'missing' and entry['value'] is None
 
 
 def test_l11a_absent_total_with_a_numeric_cost_still_refuses():

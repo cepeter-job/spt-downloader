@@ -227,13 +227,20 @@ def test_negative_main_requires_explicit_original_reset_predicates(key):
 
 def test_negative_main_tolerates_absent_is_income_solely():
     # A submitted return with a negative main whose IsIncomeSolely key is simply
-    # absent (not solely-set) is valid; absence is the same as a null flag.
+    # absent (not solely-set) is valid for rendering but distinct in evidence.
     value = source(NetIncomeBeforeTax=-1234)
     current = json.loads(value['Payload']['CurrentFormData'])
     del current['MainFormData']['IsIncomeSolely']
     value['Payload']['CurrentFormData'] = corpus.wire(current)
     result = adapt(packet(value))
     assert result['eligible'], result['reason']
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    assert _reviewed_corporate_field_contracts_complete(forms=bindings(), decoded=result)
+    report, = result['provenance']['projections']
+    entry, = [e for e in report['values'] if e['path'] == ['MainFormData', 'IsIncomeSolely']]
+    assert entry['type'] == 'missing' and entry['value'] is None
+    entry['type'] = 'null'
+    assert not _reviewed_corporate_field_contracts_complete(forms=bindings(), decoded=result)
 
 
 def test_mixed_component_attempt_remains_fatal_before_projection():

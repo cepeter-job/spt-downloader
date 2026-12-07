@@ -636,13 +636,15 @@ def test_l11a_rejects_incomplete_dto(defect):
 
 
 @pytest.mark.parametrize('defect', [None, 'missing-empty-page', 'fabricated-facility', 'missing-recap',
-                                    'absent-total-changed', 'unexpected-catalog'])
+                                    'absent-total-changed', 'absent-as-null', 'unexpected-catalog'])
 def test_l11a_entertainment_only_positive_empty_contract(defect):
     result, forms = completeness_case(entertainment=True, absent_total=True, envelope_index=True)
     section, report, contract = completeness_parts(result)
     assert [g['rows'] for g in contract['groups']] == [0, 11, 0, 0, 0]
     assert contract['groups'][3]['state'] == 'null' and contract['absent_total'] is True
     assert [part['count'] for part in contract['ledger'][1:3]] == [0, 0]
+    entry, = [e for e in report['values'] if e.get('rule') == 'absent-inert-zero-total']
+    assert entry['type'] == 'missing' and entry['value'] is None
     if defect == 'missing-empty-page':
         contract['groups'][0]['pages'].clear()
     elif defect == 'fabricated-facility':
@@ -651,6 +653,8 @@ def test_l11a_entertainment_only_positive_empty_contract(defect):
         section['fields'].pop()
     elif defect == 'absent-total-changed':
         contract['absent_total'] = False
+    elif defect == 'absent-as-null':
+        entry['type'] = 'null'
     elif defect == 'unexpected-catalog':
         report['values'].append({'type': 'string', 'value': 'SYNTHETIC'})
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

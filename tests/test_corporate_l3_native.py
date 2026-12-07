@@ -334,13 +334,15 @@ def contract_bindings():
     return observed
 
 
-def contract_case(*, empty=False, overseas=None, model='Normal', extended=False, large=False):
+def contract_case(*, empty=False, overseas=None, model='Normal', extended=False, large=False, refund_missing=False):
     form, pages, footer = inputs()
     if empty:
         form.update(IncomeOverseas=overseas, OverseasTotalNetIncome=0, OverseasTotalTaxPayable=0,
                     OverseasTotalTaxCredit=0, OverseasRefundPreviousYear=None)
         pages = [{'offset': 0, 'rows': 10, 'total': 0, 'data': []}]
         footer = {'TaxBase': 0, 'IncomeTax': 0, 'IncomeTaxUsd': 0}
+    if refund_missing:
+        form.pop('OverseasRefundPreviousYear')
     if large:
         row = pages[0]['data'][0]
         pages = [{'offset': n, 'rows': 10, 'total': 4654,
@@ -621,3 +623,15 @@ def test_l3_unprojected_enabled_form_requires_contract(disabled):
     forms[1]['disabled'] = disabled
     result['provenance']['field_contracts'].pop('L3')
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is disabled
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_l3_optional_refund_preserves_all_three_original_destinations(missing):
+    result, forms = contract_case(empty=True, refund_missing=missing)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L3']
+    entries = [e for e in report['values'] if e['path'] == [ROOT, 'OverseasRefundPreviousYear']]
+    assert len(entries) == 3
+    assert all(e['type'] == ('missing' if missing else 'null') and e['value'] is None for e in entries)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    entries[-1]['type'] = 'null' if missing else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

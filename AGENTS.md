@@ -264,7 +264,12 @@ re-run current admission gates and compare saved projection, coverage and
 provenance exactly before reuse. Historical native checkpoints without the
 registry evidence are refused with a new-output-folder instruction, not
 deleted, migrated or silently accepted. DOM, other taxes, strict PARTIAL
-and historical offline export remain separate. Verify replay overhead in
+and historical offline export remain separate. For reviewed optional corporate
+leaves, preserve missing, explicit null and empty collections as distinct
+evidence even when the rendered blank or zero is identical. This does not
+relax any source shape or required operand. Replay refuses stale evidence
+that encoded an absent key as null; preserve old checkpoints and use a new
+output folder rather than rewriting their ledger. Verify replay overhead in
 authorized live acceptance; do not assume performance parity.
 Implementation is not acceptance: hosted checks, independent review and
 exact-candidate live acceptance remain required; #385 mapping is separate.

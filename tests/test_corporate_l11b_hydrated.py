@@ -622,3 +622,27 @@ def test_l11b_hydrated_closed_contract(part_ii, defect):
     elif defect == 'condition':
         result['provenance']['field_contracts']['L11-B']['part_ii'] = not part_ii
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+@pytest.mark.parametrize('state', ['missing', 'null', 'array'])
+def test_hydrated_empty_collections_preserve_source_presence(state):
+    value = populated()
+    keys = ('BorrowingCosts', 'DebtBalanceAverage', 'EquityBalanceAverage')
+    for key in keys:
+        if state == 'missing':
+            value.pop(key)
+        else:
+            value[key] = None if state == 'null' else []
+    forms = bindings()
+    result = adapt(forms=forms, packet=packet(value))
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L11-B']
+    entries = [e for e in report['values'] if e['rule'] in ('empty-grid-total', 'empty-view-model-total')]
+    assert len(entries) == 30
+    assert all(e['type'] == state and e['value'] == ([] if state == 'array' else None) for e in entries)
+    section, = [s for s in result['sections'] if s['name'] == 'L11-B']
+    assert all(t['body_row_count'] == 0 and all(v == '0' for v in t['footer'][0][1:])
+               for t in section['tables'][1:])
+    entries[0]['type'] = 'null' if state == 'missing' else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

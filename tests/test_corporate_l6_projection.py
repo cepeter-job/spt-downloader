@@ -359,6 +359,11 @@ def test_l6_field_contract_preserves_reviewed_null_or_absent_compensation(absent
     assert _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
     section = next(s for s in result['sections'] if s['name'] == 'L6')
     assert section['fields'][1]['value'] == '0'
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L6']
+    entry, = [e for e in report['values'] if e['path'] == ['FiscalYearIncomeTax', 'FiscalLossCompensation']]
+    assert entry['type'] == ('missing' if absent else 'null') and entry['value'] is None
+    entry['value'] = '0'
+    assert not _reviewed_corporate_field_contracts_complete(forms=observed(), decoded=result)
 
 
 def test_l6_field_contract_does_not_require_disabled_or_unobserved_form():

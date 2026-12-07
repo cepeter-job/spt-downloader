@@ -31,6 +31,19 @@ CIT_SOURCE = resolve_role_url('cit', ORIGIN + '/returnsheets/id-ID/525.4e63a9d49
 MAIN_SOURCE = resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')
 VENDOR_SOURCE = resolve_role_url('vendor', ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js')
 
+def _presence_evidence(value, path, *, missing=False):
+    """Preserve absence only at a caller's already reviewed optional leaf.
+
+    This is evidence encoding, not a new source admission or default rule.
+    The caller continues to validate source shape and render its nullish value.
+    """
+    if missing:
+        if value is not None:
+            raise ValueError('Missing corporate source leaf has a value')
+        return {'path': path, 'type': 'missing', 'value': None}
+    return _evidence(value, path)
+
+
 def _corporate_pins(urls):
     # Imported inside the call so a test or a mid-run overlay that replaces
     # ``load_build_pins`` is followed; a module-level import would freeze the
@@ -609,7 +622,7 @@ def project_l10c(form, *, headers, footer_spans, tax_type, locale, labels):
         rows.append(rendered)
     if not body:
         provenance.append({'path': [L10C_ROOT, L10C_BODY],
-            'type': 'null' if original_body is None else 'array',
+            'type': 'missing' if L10C_BODY not in form else 'null' if original_body is None else 'array',
             'value': None if original_body is None else '[]', 'rule': 'retained-original-empty-body'})
     total = _evidence(form['TotalTransactionValue'], [L10C_ROOT, 'TotalTransactionValue'])
     total['rule'] = 'retained-nondisplayed-total/no-footer/no-sum'
@@ -663,7 +676,7 @@ def _l10c_source_contract(root, payload, event, catalogs, sources, contributors)
         rows.append(cells)
     if not body:
         original = form.get(L10C_BODY)
-        add({'path': [L10C_ROOT, L10C_BODY], 'type': 'null' if original is None else 'array',
+        add({'path': [L10C_ROOT, L10C_BODY], 'type': 'missing' if L10C_BODY not in form else 'null' if original is None else 'array',
              'value': None if original is None else '[]', 'rule': 'retained-original-empty-body'})
     add({**_evidence(form['TotalTransactionValue'], [L10C_ROOT, 'TotalTransactionValue']),
          'rule': 'retained-nondisplayed-total/no-footer/no-sum'})
@@ -1290,7 +1303,7 @@ def project_l11b(form, *, tax_type, locale, null_defaults=False):
         destination = {'table': 'L11-B/costs', 'footer': 0, 'column': column}
         if not rows:
             empty_path = [L11B_ROOT, 'BorrowingCosts']
-            empty_evidence = (_evidence(source, empty_path) if source is None else
+            empty_evidence = (_presence_evidence(source, empty_path, missing='BorrowingCosts' not in form) if source is None else
                               {'path': empty_path, 'type': 'array', 'value': []})
             evidence.append({**empty_evidence,
                              'rule': 'empty-grid-total', 'destination': destination})
@@ -1427,7 +1440,7 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
                                     'column': column + len(text_keys) + 1}})
             body.append(rendered)
         if not rows:
-            empty = (_evidence(source, [L11B_ROOT, key]) if source is None else
+            empty = (_presence_evidence(source, [L11B_ROOT, key], missing=key not in form) if source is None else
                      {'path': [L11B_ROOT, key], 'type': 'array', 'value': []})
             evidence.extend({**empty, 'rule': 'empty-view-model-total',
                              'destination': {'table': table_name, 'footer': 0, 'column': column}}
@@ -1483,7 +1496,7 @@ def _l11b_source_contract(form, payload, event, proof):
 
     def empty(key):
         value = form.get(key)
-        return {'path': [L11B_ROOT, key], 'type': 'null' if value is None else 'array',
+        return {'path': [L11B_ROOT, key], 'type': 'missing' if key not in form else 'null' if value is None else 'array',
                 'value': value}
 
     for key, caption in L11B_FIELDS:
@@ -1700,8 +1713,8 @@ def _l1d_source_contract(root, payload, event, proof):
     form = root['L1dFormData']
     seq, values, nodes = event['sequence'], [], {}
 
-    def add(value, path, destination, rule='literal-source'):
-        values.append({**_evidence(value, ['L1dFormData', *path]), 'destination': destination, 'rule': rule,
+    def add(value, path, destination, rule='literal-source', *, missing=False):
+        values.append({**_presence_evidence(value, ['L1dFormData', *path], missing=missing), 'destination': destination, 'rule': rule,
                        'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
 
     def index_tree(rows, prefix):
@@ -1740,17 +1753,18 @@ def _l1d_source_contract(root, payload, event, proof):
             amount = data.get(field)
             cells.append('' if masked or amount is None else _number(amount, 0, locale='id-ID'))
             add(amount, [*path, field], {**dest, 'column': col},
-                'source-mask' if masked else 'angular-number-1.0-0-id')
+                'source-mask' if masked else 'angular-number-1.0-0-id', missing=field not in data)
         correction = data.get('CorrectionCode')
         cells.append('; '.join(correction) if isinstance(correction, list) else correction or '')
         if isinstance(correction, list):
             for i, value in enumerate(correction):
                 add(value, [*path, 'CorrectionCode', i], {**dest, 'column': 8})
         else:
-            add(correction, [*path, 'CorrectionCode'], {**dest, 'column': 8})
+            add(correction, [*path, 'CorrectionCode'], {**dest, 'column': 8},
+                missing='CorrectionCode' not in data)
         amount = data.get('FinalAmount')
         cells.append('' if amount is None else _number(amount, 0, locale='id-ID'))
-        add(amount, [*path, 'FinalAmount'], {**dest, 'column': 9})
+        add(amount, [*path, 'FinalAmount'], {**dest, 'column': 9}, missing='FinalAmount' not in data)
         body.append(cells)
     footer = ['4800', 'Laba (Rugi) Sebelum Pajak']
     for field in _L1D_FIELDS:
@@ -1779,7 +1793,7 @@ def _l1d_source_contract(root, payload, event, proof):
                 destination = {'table': f'L1-D/grid{i+1}', 'footer': 0} if location == 'footer' else {
                     'table': f'L1-D/grid{i+1}', 'row': len(rows), 'column': 2}
                 add(value, [key, control], destination, 'reconciled-reported-total' if control in totals
-                    else 'angular-number-1.0-0-id')
+                    else 'angular-number-1.0-0-id', missing=control not in data)
             if location == 'footer':
                 foot = cells
             else:
@@ -2618,7 +2632,7 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
                             or main.get('IsIncomeSolely') is not None):
                         raise _UnsupportedMetadata('unsupported_corporate_induk_submitted_number')
                     for key in ('IsIncomeUnder', 'IsIncomeSolely'):
-                        predicate = _evidence(main.get(key), [INDUK_ROOT, key])
+                        predicate = _presence_evidence(main.get(key), [INDUK_ROOT, key], missing=key not in main)
                         predicate.update(rule='submitted-negative-main/no-solely-reset',
                             destination={'form': 'Induk', 'control': 'negative-main-stability'})
                         result['provenance'].append(predicate)
@@ -2706,7 +2720,7 @@ def _induk_source_contract(root, payload, event, kind):
                 'InstallmentOfIncome', 'NoticeOfCollection', 'TotalApprovalInstallment')
             if name == 'NetIncomeBeforeTax' and _integer(value) < 0:
                 for key in ('IsIncomeUnder', 'IsIncomeSolely'):
-                    add({**_evidence(main.get(key), [INDUK_ROOT, key]),
+                    add({**_presence_evidence(main.get(key), [INDUK_ROOT, key], missing=key not in main),
                          'rule': 'submitted-negative-main/no-solely-reset',
                          'destination': {'form': 'Induk', 'control': 'negative-main-stability'}})
             display = ('0' if defaulted else '' if value is None else _number(value, 0, locale='id-ID'))
@@ -3947,7 +3961,7 @@ def project_l6(form, *, tax_type, locale):
         value = form.get(name)
         fields.append({'group': '', 'field': name, 'label': caption,
                        'value': '0' if value is None else _number(value, 0, locale=locale)})
-        entry = _evidence(value, [L6_ROOT, name])
+        entry = _presence_evidence(value, [L6_ROOT, name], missing=name not in form)
         entry.update(rule='literal-installment-control',
                      destination={'form': 'L6', 'field': name})
         provenance.append(entry)
@@ -3986,6 +4000,8 @@ def l6_projection_complete(section, report, *, primary_sequence):
         if name in L6_EDIT_FLAGS:
             if kind != 'boolean' or type(value) is not bool:
                 return False
+        elif name == 'FiscalLossCompensation' and kind == 'missing' and value is None:
+            continue
         elif name == 'FiscalLossCompensation' and kind == 'null' and value is None:
             # Preserve only the already reviewed L6 zero-default policy.
             pass
@@ -5632,8 +5648,8 @@ def project_l1d(form, *, migrated, headers, footer_spans, tax_type, locale, time
     data_fields = {*_L1D_FIELDS, 'AccountCode', 'Description', 'CorrectionCode'}
     metadata_fields = {'BlockFields', 'RowOptions', 'StyleOptions'}
 
-    def evidence(value, path, destination, rule='literal-source'):
-        item = _evidence(value, ['L1dFormData', *path])
+    def evidence(value, path, destination, rule='literal-source', *, missing=False):
+        item = _presence_evidence(value, ['L1dFormData', *path], missing=missing)
         provenance.append({**item, 'destination': destination, 'rule': rule})
 
     def walk(rows, path, depth=0):
@@ -5707,17 +5723,19 @@ def project_l1d(form, *, migrated, headers, footer_spans, tax_type, locale, time
                 or code in _L1D_UNCHANGED and masks.get(field) is True)
             row.append('' if masked or data.get(field) is None else _number(data.get(field), 0, locale=locale))
             evidence(data.get(field), [*path, field], {**destination, 'column': column},
-                     'source-mask' if masked else 'angular-number-1.0-0-id')
+                     'source-mask' if masked else 'angular-number-1.0-0-id', missing=field not in data)
         correction = data.get('CorrectionCode')
         row.append('; '.join(correction) if isinstance(correction, list) else correction or '')
         if isinstance(correction, list):
             for index, value in enumerate(correction):
                 evidence(value, [*path, 'CorrectionCode', index], {**destination, 'column': 8})
         else:
-            evidence(correction, [*path, 'CorrectionCode'], {**destination, 'column': 8})
+            evidence(correction, [*path, 'CorrectionCode'], {**destination, 'column': 8},
+                         missing='CorrectionCode' not in data)
         final_amount = data.get('FinalAmount')
         row.append('' if final_amount is None else _number(final_amount, 0, locale=locale))
-        evidence(final_amount, [*path, 'FinalAmount'], {**destination, 'column': 9})
+        evidence(final_amount, [*path, 'FinalAmount'], {**destination, 'column': 9},
+                     missing='FinalAmount' not in data)
         body.append(row)
     reported = form['L1dTreeTotalRow']
     if (not isinstance(reported, dict) or not set(_L1D_FIELDS) <= set(reported)
@@ -5766,7 +5784,7 @@ def project_l1d(form, *, migrated, headers, footer_spans, tax_type, locale, time
                 evidence(data.get(key), [root, key], {'table': f'L1-D/grid{index + 1}',
                     'footer': 0} if location == 'footer' else {'table': f'L1-D/grid{index + 1}',
                     'row': len(rows), 'column': 2}, 'reconciled-reported-total' if key in
-                    {total for total, _ in calculations} else 'angular-number-1.0-0-id')
+                    {total for total, _ in calculations} else 'angular-number-1.0-0-id', missing=key not in data)
             if location == 'footer':
                 foot = row
             else:
@@ -5916,8 +5934,8 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
         raise _UnsupportedMetadata('missing_corporate_l3_footer_or_pages')
     provenance, arows, brows = [], [], []
 
-    def evidence(value, path, destination, *, source='current', page_index=None, rule='literal-source'):
-        item = {**_evidence(value, path), 'source': source, 'destination': destination, 'rule': rule}
+    def evidence(value, path, destination, *, source='current', page_index=None, rule='literal-source', missing=False):
+        item = {**_presence_evidence(value, path, missing=missing), 'source': source, 'destination': destination, 'rule': rule}
         if page_index is not None:
             item['page_index'] = page_index
         provenance.append(item)
@@ -5947,7 +5965,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
             _l3_usd(value, nullish=True)
         else:
             _l3_integer(value, nullish=True)
-        evidence(value, [_L3_ROOT, field], {'control': field})
+        evidence(value, [_L3_ROOT, field], {'control': field}, missing=field not in form)
     sums = []
     for field, reported in zip(('NetIncome', 'PayableRupiah', 'CreditCalculated'), _L3_SCALARS[:3]):
         if any(not isinstance(row, dict) or set(row) != set(_L3_A_FIELDS) for row in overseas):
@@ -6071,7 +6089,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
             evidence(row['CreditCalculated'], [_L3_ROOT, 'IncomeOverseas', index, 'CreditCalculated'],
                      destination, rule='credit-sum-minus-refund')
         evidence(form.get('OverseasRefundPreviousYear'), [_L3_ROOT, 'OverseasRefundPreviousYear'],
-                 destination, rule='credit-sum-minus-refund')
+                 destination, rule='credit-sum-minus-refund', missing='OverseasRefundPreviousYear' not in form)
         if footer_index == 2:
             evidence(footer_payload['IncomeTax'], ['IncomeTax'], destination, source='footer',
                      rule='overseas-model-plus-footer-income-tax')
@@ -6151,8 +6169,8 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
                     'IncomeCode': 'FOREIGN_INCOME_TYPE_CIT', 'TaxType': 'TAX_TYPE_BY_OTHER_PARTIES'}
 
     def evidence(value, path, dest, *, source='current', sequence=primary,
-                 page_index=None, rule='literal-source'):
-        item = {**_evidence(value, path), 'source': source, 'destination': dest, 'rule': rule,
+                 page_index=None, rule='literal-source', missing=False):
+        item = {**_presence_evidence(value, path, missing=missing), 'source': source, 'destination': dest, 'rule': rule,
                 'response_sequence': sequence,
                 'container': ['Payload', 'CurrentFormData'] if source == 'current' else ['Payload']}
         if page_index is not None:
@@ -6179,7 +6197,7 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
         return '' if value in (None, '') else labels[kind][value]
 
     for field in _L3_SCALARS:
-        evidence(form.get(field), [_L3_ROOT, field], {'control': field})
+        evidence(form.get(field), [_L3_ROOT, field], {'control': field}, missing=field not in form)
     arows = sha256()
     for index, row in enumerate(overseas):
         _l3_digest_add(arows, [str(index + 1), text(row['Name']), label(row['CountryCode'], 'COUNTRY_CODE'),
@@ -6238,7 +6256,7 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
             evidence(row['CreditCalculated'], [_L3_ROOT, 'IncomeOverseas', index, 'CreditCalculated'],
                      dest, rule='credit-sum-minus-refund')
         evidence(form.get('OverseasRefundPreviousYear'), [_L3_ROOT, 'OverseasRefundPreviousYear'],
-                 dest, rule='credit-sum-minus-refund')
+                 dest, rule='credit-sum-minus-refund', missing='OverseasRefundPreviousYear' not in form)
         if footer_index == 2:
             evidence(amounts['IncomeTax'], ['IncomeTax'], dest, source='footer',
                      sequence=footer_sequence, rule='overseas-model-plus-footer-income-tax')
@@ -6639,9 +6657,9 @@ def _l11a_source_contract(form, *, pages, page_sources, index_present, event, ca
     direct, references, inventory, indices = (sha256() for _ in range(4))
     counts = [0, 0, 0, 0]
 
-    def add(value, path, destination, *, endpoint=None, pi=None, rule='literal-source'):
+    def add(value, path, destination, *, endpoint=None, pi=None, rule='literal-source', missing=False):
         source = event if endpoint is None else page_sources[endpoint][pi]
-        entry = {**_evidence(value, path), 'source': 'current' if endpoint is None else 'grid',
+        entry = {**_presence_evidence(value, path, missing=missing), 'source': 'current' if endpoint is None else 'grid',
             'destination': destination, 'rule': rule, 'response_sequence': source['sequence'],
             'container': ['Payload', 'CurrentFormData'] if endpoint is None else ['Payload']}
         if endpoint is not None:
@@ -6722,7 +6740,7 @@ def _l11a_source_contract(form, *, pages, page_sources, index_present, event, ca
         else:
             display, rule = text(value), 'literal-input/null-blank'
         fields.append({'group': _L11A_GROUP, 'field': key, 'label': caption, 'value': display})
-        add(value, [_L11A_ROOT, 'Recapitulation', key], {'field': key}, rule=rule)
+        add(value, [_L11A_ROOT, 'Recapitulation', key], {'field': key}, rule=rule, missing=key not in recap)
     for ref_kind, catalog, source in contributors:
         for entry in catalog['provenance']:
             _l3_digest_add(inventory, {**entry, 'response_sequence': source['sequence'],
@@ -6856,7 +6874,9 @@ def l11a_projection_complete(section, report, contract, coverage, events, bindin
                 if type(entry.get('response_sequence')) is not int or entry['response_sequence'] != seq:
                     raise ValueError('Invalid L11-A evidence sequence')
                 if entry.get('path') == [_L11A_ROOT, 'Recapitulation', 'TotalAmountofCosts']:
-                    if (entry.get('rule') == 'absent-inert-zero-total') != contract['absent_total']:
+                    if ((entry.get('rule') == 'absent-inert-zero-total') != contract['absent_total']
+                            or (entry.get('type') == 'missing') != contract['absent_total']
+                            or contract['absent_total'] and entry.get('value') is not None):
                         raise ValueError('Invalid L11-A total presence')
                 yield entry
 
@@ -7083,8 +7103,8 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
         raise _UnsupportedMetadata('unsupported_corporate_l11a_missing_total')
     provenance = []
 
-    def evidence(value, path, destination, *, endpoint=None, page_index=None, rule='literal-source'):
-        entry = _evidence(value, path)
+    def evidence(value, path, destination, *, endpoint=None, page_index=None, rule='literal-source', missing=False):
+        entry = _presence_evidence(value, path, missing=missing)
         entry.update(source='current' if endpoint is None else 'grid', destination=destination, rule=rule)
         if endpoint is not None:
             entry.update(endpoint=endpoint, page_index=page_index)
@@ -7216,5 +7236,5 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
         else:
             display, rule = text(value), 'literal-input/null-blank'
         fields.append({'group': _L11A_GROUP, 'field': key, 'label': caption, 'value': display})
-        evidence(value, [_L11A_ROOT, 'Recapitulation', key], {'field': key}, rule=rule)
+        evidence(value, [_L11A_ROOT, 'Recapitulation', key], {'field': key}, rule=rule, missing=key not in recap)
     return {'tables': tables, 'fields': fields, 'provenance': provenance}

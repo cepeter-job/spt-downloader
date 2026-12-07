@@ -499,3 +499,30 @@ def test_l10c_closed_contract(consumer_contract, defect):
     elif defect == 'kind':
         report['kind'] = 'unknown'
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+@pytest.mark.parametrize('state', ['missing', 'null', 'array'])
+def test_l10c_empty_body_retains_exact_source_presence(consumer_contract, state):
+    raw, record, forms = inputs()
+    value = json.loads(raw[0]['body'])
+    current = json.loads(value['Payload']['CurrentFormData'])
+    source = current[projection.L10C_ROOT]
+    if state == 'missing':
+        source.pop(projection.L10C_BODY)
+    else:
+        source[projection.L10C_BODY] = None if state == 'null' else []
+    value['Payload']['CurrentFormData'] = corpus.wire(current)
+    original = raw[0]['context']
+    raw[0] = packet(value)
+    raw[0]['context'].update({key: deepcopy(original[key]) for key in
+        ('frame_url', 'component_lifetime', 'corporate_l10c_lifetime')})
+    result = adapter.adapt_corporate_detail(raw, record, corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L10-C']
+    entry, = [e for e in report['values'] if e['path'] == [projection.L10C_ROOT, projection.L10C_BODY]]
+    assert entry['type'] == state and entry['value'] == ('[]' if state == 'array' else None)
+    section, = [s for s in result['sections'] if s['name'] == 'L10-C']
+    assert section['tables'][0]['rows'] == section['tables'][0]['footer'] == []
+    entry['type'] = 'null' if state == 'missing' else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
