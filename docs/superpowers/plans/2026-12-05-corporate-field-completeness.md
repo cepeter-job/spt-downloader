@@ -153,6 +153,25 @@ local automated product execution or unrelated refactors.
    publication. Finish with exact-head hosted tests and authorized live
    Normal/Amendment comparisons.
 
-This is a staged migration: the reviewed L6, L10-A and L3 profiles are
-checked at native admission; unknown contracts for other forms have not
-yet been globally gated.
+## Implementation status in draft #417
+
+All remaining display contracts, exact registry and held-source resume
+checks are implemented; acceptance is pending. The individual validators
+remain separately testable, but production requires the exact observed
+inventory and all applicable validators. Unknown enabled profiles, including
+enabled L1-B, fail closed. Keep non-display L10-B/L10-D custody separate
+from display admission and retain unresolved #385 mappings.
+
+Native corporate checkpoints now retain versioned observed bindings tied
+to their held manifest hash. Reuse and final aggregation replay the held
+packets and compare sections, coverage and provenance under current policy.
+Older native checkpoints without this evidence cannot be reused as complete;
+preserve originals and require a new output folder. This is not a migration
+or an offline reexport change. DOM/other-tax and strict PARTIAL policy stays
+separate. Include repeated replay time and memory in acceptance; do not infer
+performance from source changes alone.
+
+Keep #417 draft and #382 open through exact-head hosted CI, CodeQL, packaging,
+review and authorized Normal/Amendment pre-merge acceptance. No live
+acceptance or historical checkpoint compatibility claim is established by
+this implementation.

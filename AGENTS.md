@@ -246,11 +246,28 @@ a structural claim. Independently derive ordered field/ledger digests and
 complete original MainFormData custody (including unresolved captions),
 bound to the verified primary query/sequence. Do not guess unreviewed
 amounts, declare them N/A or change partial template mapping (#385).
-During the staged registry work, gate Induk when its projection is declared;
-audit-only callers still face the older Induk floor. The final registry must
-remove that interim selection distinction and reject unknown/missing proofs.
-Other forms still require separately reviewed field/table contracts; these
-slices are not global per-field completeness or Excel mapping acceptance.
+All fourteen reviewed display-form contracts now have an implementation
+in draft #417, including L1-D tree, balance and omitted-account evidence;
+L2 owner tables; L7 regular and negative-compensation profiles; L8 original
+fixed-point controls; L10-C original rows and controls; L11-B hydrated and
+restricted profiles; and L11-C debt and reference inventories. Source-derived
+expectations remain independent of projector output.
+Production requires the exact enabled registry in addition to each
+individual contract. Require Induk proof, reject unknown/missing/duplicate
+bindings and surplus sections/reports/contracts; an inert reviewed disabled
+root is not a display form. Preserve L7 negative and L10-A reviewed empty
+selection, L10-B original-only validation and L10-D non-display custody
+without granting either a worksheet. Enabled L1-B remains unsupported.
+A new native corporate checkpoint records the observer binding inventory and
+manifest hash. Resume and final aggregation replay held original packets,
+re-run current admission gates and compare saved projection, coverage and
+provenance exactly before reuse. Historical native checkpoints without the
+registry evidence are refused with a new-output-folder instruction, not
+deleted, migrated or silently accepted. DOM, other taxes, strict PARTIAL
+and historical offline export remain separate. Verify replay overhead in
+authorized live acceptance; do not assume performance parity.
+Implementation is not acceptance: hosted checks, independent review and
+exact-candidate live acceptance remain required; #385 mapping is separate.
 
 ### Issue #382 consolidated implementation (7 December 2026)
 
