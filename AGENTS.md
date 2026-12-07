@@ -204,6 +204,19 @@ their existing whole-record fallback/PARTIAL behavior.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
+### Issue #382 consolidated implementation (7 December 2026)
+
+After accepted L6/L10-A/L3, the maintainer requests one draft PR containing
+all remaining completeness slices in focused commits. Preserve each reviewed
+form's independent source-derived requirements, synthetic mutation tests,
+existing admission/mapping boundaries and the pre-merge live acceptance
+below. Do not merge incomplete registry enforcement or treat a checksum of
+projected output as an independently source-derived contract. Keep unknown
+profiles explicitly blocked once the reviewed registry is complete; resolve
+held/resume compatibility without silently grandfathering historical DTOs.
+Keep #382 open until the full registry, hosted checks, review, authorized
+Normal/Amendment acceptance and final main checks succeed.
+
 ### Issue #382 pre-merge live acceptance (7 December 2026)
 
 For remaining completeness slices starting with L3/#416, the maintainer
