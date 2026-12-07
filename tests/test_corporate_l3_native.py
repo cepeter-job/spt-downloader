@@ -324,6 +324,16 @@ def test_l3_changed_cross_page_count_is_fatal_before_any_semantic_fallback(bound
     assert raw == before
 
 
+def contract_bindings():
+    # The original adapter-only L3 fixture deliberately leaves Induk as
+    # audit evidence. For the admission-seam tests, bind the existing reviewed
+    # identity projector to the same synthetic primary (including TaxYear,
+    # Tin and Name). Do not mock the legacy gate or fabricate its DTO fields.
+    observed = bindings()
+    observed[0]['projection'] = corpus.induk_projection(route=DETAIL)
+    return observed
+
+
 def contract_case(*, empty=False, overseas=None, model='Normal', extended=False, large=False):
     form, pages, footer = inputs()
     if empty:
@@ -352,12 +362,20 @@ def contract_case(*, empty=False, overseas=None, model='Normal', extended=False,
     first_reference = len(raw) + 1
     raw.extend(packet({'IsSuccessful': True, 'Payload': catalog(kind)}, first_reference + index,
                       url, None, method='GET') for index, (kind, url) in enumerate(REFERENCES.items()))
-    observed = bindings()
+    observed = contract_bindings()
     observed[1]['responses'][0]['requests'] = [request(page['offset']) for page in pages]
     for index, ref in enumerate(observed[1]['projection']['references']):
         ref['sequences'] = [first_reference + index]
     result = adapt_corporate_detail(iter(raw), selected(model), corpus.SCOPE, observed)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
+    induk = next(section for section in result['sections'] if section['name'] == 'Induk')
+    assert {field['field']: field['value'] for field in induk['fields']} == {
+        'TaxYear': '2025', 'Tin': corpus.NPWP, 'Name': 'SYNTHETIC COMPANY'}
+    report = next(item for item in result['provenance']['projections'] if item['form'] == 'Induk')
+    assert report['kind'] == 'corporate-induk-v1'
+    assert all(entry['response_sequence'] == result['provenance']['primary_sequence']
+               and entry['container'] == ['Payload', 'CurrentFormData'] for entry in report['values'])
+    assert driver._corporate_contract_complete(forms=observed, decoded=result)
     assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
     return result, observed
 
@@ -521,7 +539,7 @@ def test_l3_contract_not_derived_from_projector_output(monkeypatch):
         return result
 
     monkeypatch.setattr(projection, 'project_l3', omit_slot)
-    forms = bindings()
+    forms = contract_bindings()
     result = adapt_corporate_detail(iter(packets()), selected(), corpus.SCOPE, forms)
     assert result['eligible'] and result['coverage']['complete']
     assert driver._corporate_contract_complete(forms=forms, decoded=result)
@@ -545,6 +563,7 @@ def test_l3_final_contract_whole_return_dispatch(monkeypatch, mode, used, defect
         result['provenance'].pop('field_contracts')
     assert driver._corporate_contract_complete(forms=forms, decoded=result)
     assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
 
     class Capture:
         def request_observations(self):

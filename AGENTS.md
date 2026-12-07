@@ -204,6 +204,29 @@ their existing whole-record fallback/PARTIAL behavior.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
+### Issue #382 pre-merge live acceptance (7 December 2026)
+
+For remaining completeness slices starting with L3/#416, the maintainer
+requires live acceptance before merge. This is a scoped exception to the
+earlier main-only manual acceptance sequence, not to runner-only automated
+test/build requirements. Use the hosted PR merge-candidate Windows artifact
+only after exact-head CI, CodeQL, packaging and review pass. Record PR head,
+base, tested merge-candidate SHA/tree, workflow run/attempt, artifact ID and
+SHA-256; verify archive and build-info before the authorized operator manually
+launches it from a separate Downloads directory. Preserve private scope,
+consent, capture custody and recovery protections.
+
+Validate required original operands/ledger/worksheet parity, earlier accepted
+contracts, valid job sealing and comparable phase timings. Missing or failed
+acceptance blocks merge. Recheck exact head/base/candidate tree, CI and review
+before maintainer-authorized merge; if the tested tree changed, reassess and
+repeat affected acceptance. Verify identical merged source tree and green main
+CI/packaging afterwards. An identical tested tree with equivalent relevant
+build/runtime behavior does not routinely need a second full live test; repeat
+when evidence or relevant behavior differs. Never infer global, Amendment or
+strict-mode acceptance from a single Normal workload. Historical L6/L10-A
+main-build acceptance is unchanged. No local automated product execution.
+
 Submitted-list JSON metadata supports the reviewed `ICT_RCIT/ICT_RCITR`,
 `VAT_VAT/VAT_VATR`, `ICT_WIT/ICT_WITR` and `ICT_WT/ICT_WTR` pairs, including mixed
 pages. Bind the six current reference/model captions without reading control

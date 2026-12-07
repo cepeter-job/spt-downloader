@@ -90,8 +90,25 @@ and a valid job seal. Preserve L6, L10-A and #414.
 - Add synthetic mutations, actual mode dispatch, positive zero profiles,
   Normal/Amendment adapter success, projector omission regression and
   466-page/4,654-row extended metadata test. Hosted CI/review and authorized
-  exact-main live acceptance remain independent, including comparable
-  timing/memory observations and a valid job seal.
+  pre-merge exact-candidate live acceptance remain independent, including
+  comparable timing/memory observations and a valid job seal.
+
+## Remaining-slice acceptance order (maintainer decision, 7 December 2026)
+
+Starting with #416, require green exact-head hosted Windows CI, CodeQL,
+packaging and review, then authorized manual live acceptance of the verified
+PR merge-candidate artifact before merge. Record head/base/candidate SHA and
+tree, run/attempt, artifact ID, archive SHA-256 and build-info. Keep the live
+scope and original captures private. Require source and workbook parity,
+earlier contract regressions, valid seal and comparable timing observations.
+
+Recheck head/base/candidate and review before merging. Changes to the tested
+tree require reassessment and affected retesting. Verify the merged tree
+matches the tested tree and final main CI/packaging succeeds. Do not repeat a
+full live run routinely when the tree and relevant runtime behavior are
+unchanged; retest on changes or incomplete evidence. This is a scoped manual
+acceptance policy, not a waiver of automated GitHub-runner-only testing or
+review gates. L6/L10-A historical main acceptance is unchanged.
 
 ## Subsequent slices
 
