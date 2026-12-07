@@ -2116,4 +2116,16 @@ nonempty original L4 body and equal saved TotalGrossIncome. Active E16 is
 not admitted without a reviewed L13-C owner. No new requests, no calculation
 or source completeness relaxation. Preserve v3 inactive profile, original
 operand lexemes, absence/null, footer hashes and independent digest checks.
-Other Induk captions still require separate source display proof.
+The additive corporate-induk-submitted-fiscal-v6 descriptor requires owned
+disabled D7/D9 controls as well as v5 structure. Use the original exact
+whole-Rupiah amounts, not newly computed output. D7 requires inactive
+L13-A/B selectors, absent/null corresponding roots and zero amounts,
+no solely reset, and saved fiscal income equal to before-tax income
+less those deductions. D9 additionally requires either inactive absent
+L7/zero carried loss or the independently admitted current stable-negative
+L7 owner and matching original current-year carried-loss total. Retain
+original typed predicates, missing/null roots, operands and independent
+field/ledger digest. Validate the submitted thousand truncation and
+zero floor, including negative income; never replace a conflicting saved
+value. Active L13-A/B, unsupported L7 profiles and other Induk captions
+remain unresolved. Preserve v1?v5 checkpoints and source completeness.
