@@ -117,6 +117,8 @@ def test_all_populated_grids_use_original_packets_and_reopen_all_template_cells(
     assert all(t['headers'] == ['JSON path', 'JSON type', 'Source value'] for t in section['custody_tables'])
     assert all(len(t['rows']) == 26 for t in section['custody_tables'][1:])
     assert not adapter.has_audit_dump_tables(result['sections'])
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     assert adapter.has_audit_dump_tables([*result['sections'], {'name': 'L2', 'fields': [],
         'tables': [{'headers': ['JSON path', 'JSON type', 'Source value']}]}])
     assert (raw, forms) == before
@@ -285,3 +287,226 @@ def test_full_projected_l9_survives_save_output_physical_verifier_and_reopen(sha
         assert len(rows) == 24 and all(row[2].value == '02-2024' and row[7].value == 26 for row in rows)
     finally:
         book.close()
+
+
+def completeness_case(urls, *, empty=False, empty_value=None):
+    import coretax_browser as driver
+    forms, raw = bindings(urls), packets(urls)
+    if empty:
+        for index, item in enumerate(raw[1:13], start=1):
+            value = {'IsSuccessful': True, 'Payload': {'TotalRecords': 0, 'Data': empty_value, 'Index': None}}
+            replacement = corpus.packet(value, item['context']['sequence'],
+                endpoint=item['context']['url'], request=item['context']['request_json'])
+            replacement['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
+            raw[index] = replacement
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    return result, forms
+
+
+def completeness_parts(result):
+    section = next(s for s in result['sections'] if s['name'] == 'L9')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L9')
+    return section, report, result['provenance']['field_contracts']['L9']
+
+
+@pytest.mark.parametrize('index', range(12))
+def test_l9_requires_every_reviewed_grid(shared_catalog_contract, index):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    result, forms = completeness_case(shared_catalog_contract)
+    section, _, _ = completeness_parts(result)
+    section['tables'].pop(index)
+    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('defect', ['missing-contract', 'unknown-kind', 'recap-only', 'wrong-version',
+    'wrong-primary', 'missing-field', 'missing-group', 'duplicate-table', 'missing-row', 'short-cell',
+    'changed-cell', 'changed-footer-in-both', 'wrong-header', 'wrong-span', 'wrong-owner',
+    'missing-recap-operand', 'missing-metadata', 'missing-grid-operand', 'missing-selected-reference',
+    'missing-catalog-inventory', 'missing-footer-evidence', 'wrong-sequence', 'wrong-query',
+    'wrong-event-status', 'wrong-total', 'wrong-coverage', 'unresolved-grid', 'malformed-ledger'])
+def test_l9_rejects_incomplete_dto(shared_catalog_contract, defect):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    result, forms = completeness_case(shared_catalog_contract)
+    section, report, contract = completeness_parts(result)
+    table = section['tables'][0]
+    group = contract['groups'][0]
+    values = report['values']
+    if defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    elif defect in ('unknown-kind', 'recap-only'):
+        report['kind'] = 'unknown' if defect == 'unknown-kind' else 'corporate-l9-v1'
+    elif defect == 'wrong-version':
+        contract['version'] = 2
+    elif defect == 'wrong-primary':
+        contract['primary_sequence'] = 2
+    elif defect == 'missing-field':
+        section['fields'].pop()
+    elif defect == 'missing-group':
+        contract['groups'].pop()
+    elif defect == 'duplicate-table':
+        section['tables'][1] = deepcopy(table)
+    elif defect == 'missing-row':
+        table['rows'].pop(0)
+        table['body_row_count'] -= 1
+        table['source_total'] -= 1
+    elif defect == 'short-cell':
+        table['rows'][0].pop()
+    elif defect == 'changed-cell':
+        table['rows'][0][1] = 'WRONG'
+    elif defect == 'changed-footer-in-both':
+        table['rows'][-1][1] = table['footer'][0][1] = '0'
+    elif defect == 'wrong-header':
+        table['headers'][0] = 'WRONG'
+    elif defect == 'wrong-span':
+        table['footer_spans'][0][0] = 6
+    elif defect == 'wrong-owner':
+        table['source_structure']['component'] = 'WRONG'
+    elif defect == 'missing-recap-operand':
+        values.remove(next(e for e in values if e.get('rule') == 'retained-original-recap-reduction-operand'))
+    elif defect == 'missing-metadata':
+        values.remove(next(e for e in values if e.get('rule') == 'retained-original-grid-metadata'))
+    elif defect == 'missing-grid-operand':
+        values.remove(next(e for e in values if e.get('source') == 'grid' and 'column' in e['destination']))
+    elif defect == 'missing-selected-reference':
+        values.remove(next(e for e in values if 'source' not in e and 'row' in e['destination']))
+    elif defect == 'missing-catalog-inventory':
+        values.remove(next(e for e in values if 'reference' in e['destination']))
+    elif defect == 'missing-footer-evidence':
+        values.remove(next(e for e in values if 'footer' in e['destination']))
+    elif defect == 'wrong-sequence':
+        group['pages'][0]['sequence'] = contract['groups'][1]['pages'][0]['sequence']
+    elif defect == 'wrong-query':
+        forms[1]['grids'][0]['pages'][0]['request_json']['First'] = 1
+    elif defect == 'wrong-event-status':
+        next(e for e in result['provenance']['events'] if e['sequence'] == group['pages'][0]['sequence'])['status'] = 400
+    elif defect == 'wrong-total':
+        group['pages'][0]['total'] = 1
+    elif defect == 'wrong-coverage':
+        next(g for g in result['coverage']['grids'] if g['name'] == group['name'])['received'] = 1
+    elif defect == 'unresolved-grid':
+        section['unprojected_grids'].append(group['name'])
+    elif defect == 'malformed-ledger':
+        report['values'][0] = None
+    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('data', [None, []])
+@pytest.mark.parametrize('defect', [None, 'missing-page', 'wrong-state', 'fabricated-row', 'missing-empty-proof'])
+def test_l9_positive_empty_groups(shared_catalog_contract, data, defect):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    result, forms = completeness_case(shared_catalog_contract, empty=True, empty_value=data)
+    section, report, contract = completeness_parts(result)
+    assert all(t['body_row_count'] == 0 for t in section['tables'])
+    assert all(len(g['pages']) == 1 and g['pages'][0]['state'] == ('null' if data is None else 'array')
+               and g['pages'][0]['total'] == 0 for g in contract['groups'])
+    page = contract['groups'][0]['pages'][0]
+    if defect == 'missing-page':
+        contract['groups'][0]['pages'].clear()
+    elif defect == 'wrong-state':
+        page['state'] = 'array' if data is None else 'null'
+    elif defect == 'fabricated-row':
+        section['tables'][0]['rows'].insert(0, [''] * 9)
+    elif defect == 'missing-empty-proof':
+        report['values'].remove(next(e for e in report['values'] if e.get('rule') == 'retained-original-empty-grid-container'))
+    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+def test_l9_independent_contract_detects_projector_omission(shared_catalog_contract, monkeypatch):
+    import coretax_browser as driver
+    original = projection.project_l9_grid
+
+    def omit(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if kwargs['index'] == 11:
+            result['table']['rows'][0][7] = ''
+            result['provenance'].remove(next(e for e in result['provenance']
+                if e.get('destination', {}).get('column') == 7))
+        return result
+
+    monkeypatch.setattr(projection, 'project_l9_grid', omit)
+    forms = bindings(shared_catalog_contract)
+    result = adapt(shared_catalog_contract, forms=forms)
+    assert result['eligible'] and result['coverage']['complete']
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
+def test_l9_completeness_refusal_preserves_whole_record_dispatch(shared_catalog_contract, monkeypatch, mode, used):
+    import coretax_browser as driver
+    result, forms = completeness_case(shared_catalog_contract)
+    section, _, _ = completeness_parts(result)
+    section['tables'][-1]['rows'].pop(0)
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+    class Capture:
+        def request_observations(self):
+            return []
+
+        def drain(self, **kwargs):
+            return {'complete': True, 'reasons': []}
+
+        def iter_bodies(self, **kwargs):
+            return iter(())
+
+    dom_calls, events = [], []
+    sentinel = {'name': 'DOM SENTINEL'}
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True, 'attachments': [], 'errors': []}
+
+    def unexpected_financial(*args, **kwargs):
+        pytest.fail('Incomplete L9 reached native publication')
+
+    monkeypatch.setattr(driver, 'observe_corporate_forms', lambda *args, **kwargs: forms)
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', lambda *args, **kwargs: result)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    monkeypatch.setattr(driver, 'capture_financial_detail', unexpected_financial)
+    monkeypatch.setattr(driver.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
+    actual = driver._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None, detail_source=mode)
+    audit = actual['detail_source']
+    assert audit['used'] == used and audit['coverage']['complete'] is True
+    assert audit['projection']['complete'] is False
+    assert dom_calls == ([True] if mode == 'json-first' else [])
+    assert actual['sections'] == ([sentinel] if mode == 'json-first' else [])
+    assert actual['capture_complete'] is (mode == 'json-first')
+    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
+               for event, data in events)
+
+
+def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_contract):
+    from coretax_browser import _reviewed_corporate_field_contracts_complete
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    grid = forms[1]['grids'][0]
+    first = raw[1]['context']
+    second_query = {**grid['pages'][0]['request_json'], 'First': 10}
+    grid['pages'].append({'offset': 10, 'request_json': second_query})
+    raw[1] = corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 12,
+        'Data': [wire_asset(0) for _ in range(10)], 'Index': None}}, first['sequence'],
+        endpoint=first['url'], request=first['request_json'])
+    sequence = max(item['context']['sequence'] for item in raw) + 1
+    raw.append(corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 12,
+        'Data': [wire_asset(0), wire_asset(0)], 'Index': None}}, sequence,
+        endpoint=first['url'], request=second_query))
+    for item in (raw[1], raw[-1]):
+        item['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section, _, contract = completeness_parts(result)
+    pages = contract['groups'][0]['pages']
+    assert [page['rows'] for page in pages] == [10, 2]
+    assert [page['offset'] for page in pages] == [0, 10]
+    assert section['tables'][0]['body_row_count'] == 12
+    repeated = deepcopy(next(e for e in result['provenance']['events'] if e['sequence'] == sequence))
+    repeated['sequence'] = sequence + 1
+    result['provenance']['events'].append(repeated)
+    pages[1]['sequence'] = repeated['sequence']
+    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

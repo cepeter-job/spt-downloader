@@ -3912,8 +3912,231 @@ def project_l9(form, *, tax_type, locale, migrated):
     return {'fields': fields, 'provenance': provenance}
 
 
+def _l9_source_contract(form, *, flag, flag_path, pages, page_sources, event, catalogs, sources, labels):
+    """Enumerate the reviewed recap and twelve detail grids from original operands."""
+    ledger = sha256()
+    count = 0
+    primary = event['sequence']
+
+    def add(entry):
+        nonlocal count
+        _l3_digest_add(ledger, entry)
+        count += 1
+
+    def recap(entry):
+        add({**entry, 'response_sequence': primary, 'container': ['Payload', 'CurrentFormData']})
+
+    def grid_entry(entry, source):
+        add({**entry, 'response_sequence': source['sequence'], 'response_sha256': source['sha256'],
+            'attempt': source['attempt'], 'container': ['Payload'] if entry['source'] == 'grid'
+            else ['Payload', 'CurrentFormData']})
+
+    fields = []
+    for name, caption in L9_FIELDS:
+        fraction = _l9_fraction(_l9_amount(form[name]))
+        fields.append({'group': '', 'field': name, 'label': caption,
+                       'value': _number(form[name], fraction, locale='id-ID')})
+        recap({**_evidence(form[name], [L9_ROOT, name]),
+            'rule': 'nonmigrated-reconciled-recap/angular-integer-id' if fraction == 0
+                    else 'nonmigrated-reconciled-recap/angular-cents-id',
+            'destination': {'form': 'L9', 'field': name}})
+    for name in L9_TABLE_TOTALS:
+        recap({**_evidence(form[name], [L9_ROOT, name]), 'rule': 'retained-original-recap-reduction-operand',
+               'destination': {'form': 'L9', 'control': name}})
+    recap({'path': flag_path, 'type': 'boolean' if flag is False else 'number',
+           'value': False if flag is False else str(flag), 'rule': 'retained-original-nonmigrated-initialization',
+           'destination': {'form': 'L9', 'control': 'IsMigrated'}})
+
+    groups = []
+    for index, (name, _) in enumerate(L9_GRIDS):
+        cursor, page_contracts = 0, []
+        label_columns = {1: 'TANGIBLE_ASSET' if index < 5 else
+                            'GROUP_OF_BUILDINGS' if index < 7 else 'INTANGIBLE_ASSET',
+                         5: 'COMMERCIAL_METHOD', 6: 'FISCAL_METHOD'}
+        for pi, (page, source) in enumerate(zip(pages[index], page_sources[index], strict=True)):
+            original = page['payload']
+            data = original['Data'] or []
+            for key in ('TotalRecords', 'Index'):
+                grid_entry({**_evidence(original[key], [key]), 'source': 'grid',
+                    'page_index': pi, 'rule': 'retained-original-grid-envelope',
+                    'destination': {'table': name, 'control': key}}, source)
+            if not data:
+                grid_entry({'path': ['Data'], 'type': 'null' if original['Data'] is None else 'array',
+                    'value': None if original['Data'] is None else '[]', 'source': 'grid',
+                    'page_index': pi, 'rule': 'retained-original-empty-grid-container',
+                    'destination': {'table': name, 'control': 'Data'}}, source)
+            body = sha256()
+            for local, row in enumerate(data):
+                absolute = cursor + local
+                for key in row:
+                    if key in L9_ROW_METADATA:
+                        grid_entry({**_evidence(row[key], ['Data', local, key]),
+                            'source': 'grid', 'page_index': pi, 'source_row': absolute,
+                            'rule': 'retained-original-grid-metadata',
+                            'destination': {'table': name, 'control': key}}, source)
+                rendered = []
+                for column, key in enumerate(L9_GRID_COLUMNS):
+                    value = row[key]
+                    dest = {'table': name, 'row': absolute, 'column': column}
+                    entry = {**_evidence(value, ['Data', local, key]), 'source': 'grid',
+                        'page_index': pi, 'source_row': absolute, 'destination': dest}
+                    kind = label_columns.get(column)
+                    if kind is not None:
+                        text, entry['rule'], entry['reference'] = labels[kind][value], 'bound-reference-label', kind
+                    elif column in (3, 4, 7):
+                        text, entry['rule'] = _l9_grid_number(value), 'angular-decimal-1.0-0-id'
+                    elif column == 2:
+                        text, entry['rule'] = _l9_month(value), 'dayjs-MM-YYYY-jakarta'
+                    else:
+                        text, entry['rule'] = '' if value is None else value, 'literal-grid-text'
+                    rendered.append(text)
+                    grid_entry(entry, source)
+                    if kind is not None:
+                        ref = sources[kind]
+                        add({**catalogs[kind]['selected'][value], 'response_sequence': ref['sequence'],
+                             'response_sha256': ref['sha256'], 'attempt': ref['attempt'],
+                             'container': ['Payload'], 'destination': dest})
+                _l3_digest_add(body, rendered)
+            page_contracts.append({'sequence': source['sequence'], 'offset': cursor, 'rows': len(data),
+                'total': _corporate_integer(original['TotalRecords']),
+                'state': 'null' if original['Data'] is None else 'array',
+                'query_digest': _corporate_contract_digest(source['request_json']),
+                'body_digest': body.hexdigest()})
+            cursor += len(data)
+        total = form[L9_TABLE_TOTALS[index]]
+        footer = [['TOTAL', _l9_grid_number(total), '']]
+        grid_entry({**_evidence(total, [L9_ROOT, L9_TABLE_TOTALS[index]]), 'source': 'current',
+            'rule': 'initial-nonmigrated-stored-custom-footer/angular-decimal-1.0-0-id',
+            'destination': {'table': name, 'footer': 0, 'column': 1}}, event)
+        groups.append({'name': name, 'rows': cursor, 'pages': page_contracts,
+                       'footer_digest': _corporate_contract_digest(footer)})
+    for kind, catalog in catalogs.items():
+        ref = sources[kind]
+        for entry in catalog['provenance']:
+            add({**entry, 'response_sequence': ref['sequence'], 'response_sha256': ref['sha256'],
+                'attempt': ref['attempt'], 'container': ['Payload'],
+                'destination': {'form': 'L9', 'reference': kind}})
+    return {'version': 1, 'kind': 'corporate-l9-details-v1', 'primary_sequence': primary,
+            'groups': groups, 'fields_digest': _corporate_contract_digest(fields),
+            'ledger_count': count, 'ledger_digest': ledger.hexdigest()}
+
+
+def l9_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    """Recap alone cannot certify any of the twelve required detail inventories."""
+    if (not isinstance(section, dict) or section.get('name') != 'L9'
+            or section.get('projection_complete') is not True or section.get('unprojected_grids') != []
+            or section.get('unprojected_grid_reasons') != {}
+            or not isinstance(report, dict) or report.get('form') != 'L9'
+            or report.get('kind') != 'corporate-l9-details-v1'
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    groups, tables, fields, values = (contract.get('groups'), section.get('tables'),
+                                      section.get('fields'), report.get('values'))
+    if (not isinstance(groups, list) or len(groups) != len(L9_GRIDS)
+            or not isinstance(tables, list) or len(tables) != len(L9_GRIDS)
+            or not isinstance(fields, list) or len(fields) != len(L9_FIELDS)
+            or not isinstance(values, list)):
+        return False
+    try:
+        if (_corporate_contract_digest(fields) != contract.get('fields_digest')
+                or binding.get('projection', {}).get('kind') != report['kind']):
+            return False
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        if primary_sequence not in event_map:
+            return False
+        declared, proofs = binding['grids'], binding['projection']['tables']
+        if len(declared) != len(groups) or len(proofs) != len(groups):
+            return False
+        seen, by_name = {primary_sequence}, {}
+        for index, (name, endpoint) in enumerate(L9_GRIDS):
+            group, table, grid, proof = groups[index], tables[index], declared[index], proofs[index]
+            count, rows, footer, pages = group['rows'], table['rows'], table['footer'], group['pages']
+            if (group['name'] != name or table['name'] != name or grid['name'] != name or grid['endpoint'] != endpoint
+                    or table.get('headers') != L9_GRID_HEADERS or table.get('footer_spans') != L9_GRID_SPANS
+                    or table.get('source_structure') != proof['source_structure']
+                    or table.get('complete') is not True or type(count) is not int or not 0 <= count <= 10000
+                    or any(type(table.get(k)) is not int or table[k] != count for k in ('source_total', 'body_row_count'))
+                    or not isinstance(rows, list) or not isinstance(footer, list) or len(footer) != 1
+                    or len(rows) != count + 1 or _corporate_contract_digest(rows[count:]) != _corporate_contract_digest(footer)
+                    or _corporate_contract_digest(footer) != group['footer_digest']
+                    or not isinstance(pages, list) or not 1 <= len(pages) <= 1000
+                    or len(grid['pages']) != len(pages)):
+                return False
+            matched = [g for g in coverage['grids'] if isinstance(g, dict) and g.get('name') == name]
+            if (len(matched) != 1 or matched[0].get('complete') is not True
+                    or any(type(matched[0].get(k)) is not int or matched[0][k] != count for k in ('total', 'received'))):
+                return False
+            cursor = 0
+            for page, declaration in zip(pages, grid['pages'], strict=True):
+                seq, n, offset, total = (page[k] for k in ('sequence', 'rows', 'offset', 'total'))
+                query = declaration['request_json']
+                source = event_map.get(seq, {})
+                if (any(type(v) is not int for v in (seq, n, offset, total))
+                        or seq <= 0 or seq in seen or offset != cursor or total != count
+                        or not 0 <= n == min(10, count - cursor)
+                        or n == 0 and (count != 0 or len(pages) != 1)
+                        or page['state'] not in ('null', 'array') or page['state'] == 'null' and n != 0
+                        or type(query.get('First')) is not int or query['First'] != cursor
+                        or type(declaration.get('offset')) is not int or declaration['offset'] != cursor
+                        or type(query.get('Rows')) is not int or query['Rows'] != 10
+                        or query.get('GroupType') != name.rsplit('/', 1)[1]
+                        or source.get('url') != endpoint or source.get('method') != 'POST'
+                        or type(source.get('status')) is not int or not 200 <= source['status'] < 300
+                        or _corporate_contract_digest(query) != page['query_digest']
+                        or _corporate_contract_digest(source.get('request_json')) != page['query_digest']
+                        or _l3_stream_digest(rows[cursor:cursor+n]) != page['body_digest']):
+                    return False
+                seen.add(seq)
+                cursor += n
+            if cursor != count:
+                return False
+            by_name[name] = pages
+
+        # Bind direct row/envelope entries to the selected original occurrence,
+        # not another response with an identical query. The digest also fixes
+        # every path, type, destination, reference, footer and ordering.
+        envelope_controls = {(name, pi): set() for name, pages in by_name.items() for pi in range(len(pages))}
+        for entry in values:
+            seq = entry.get('response_sequence')
+            if type(seq) is not int or seq not in event_map:
+                return False
+            if entry.get('source') == 'grid':
+                name, pi = entry['destination']['table'], entry['page_index']
+                pages = by_name[name]
+                if type(pi) is not int or not 0 <= pi < len(pages) or pages[pi]['sequence'] != seq:
+                    return False
+                if entry.get('rule') in ('retained-original-grid-envelope', 'retained-original-empty-grid-container'):
+                    envelope_controls[name, pi].add(entry['path'][0])
+                    if entry['path'] == ['Data'] and entry['type'] != pages[pi]['state']:
+                        return False
+            elif entry.get('source') == 'current' or seq == primary_sequence:
+                if seq != primary_sequence:
+                    return False
+            if 'response_sha256' in entry and entry['response_sha256'] != event_map[seq].get('sha256'):
+                return False
+            if 'attempt' in entry and entry['attempt'] != event_map[seq].get('attempt'):
+                return False
+        for name, pages in by_name.items():
+            for pi, page in enumerate(pages):
+                expected = {'TotalRecords', 'Index'} if page['rows'] else {'TotalRecords', 'Index', 'Data'}
+                if envelope_controls[name, pi] != expected:
+                    return False
+        return (type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
+                and _l3_stream_digest(values) == contract.get('ledger_digest'))
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
 def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
-              reference_packets, auxiliary_packets):
+              reference_packets, auxiliary_packets, contracts=None):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
     grids = binding.get('grids')
@@ -3984,13 +4207,14 @@ def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
         entry.update(response_sequence=event['sequence'], container=['Payload', 'CurrentFormData'])
     if details:
         _apply_l9_details(binding, section, result['provenance'], root=root, record=record, event=event,
-            reference_packets=reference_packets, auxiliary_packets=auxiliary_packets)
+            reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
+            contracts=contracts, flag=flag, flag_path=flag_path)
     return {'form': 'L9', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance']}
 
 
 def _apply_l9_details(binding, section, evidence, *, root, record, event,
-                       reference_packets, auxiliary_packets):
+                       reference_packets, auxiliary_packets, contracts=None, flag=None, flag_path=None):
     """Consume only shared-admitted original catalogs and exact original grids."""
     proof, tables, references = binding['projection'], binding['projection']['tables'], binding['projection']['references']
     if (proof['timezone'] != 'Asia/Jakarta' or event.get('clock_interval') is None
@@ -4106,6 +4330,9 @@ def _apply_l9_details(binding, section, evidence, *, root, record, event,
     section.update(tables=semantic, custody_tables=original, unprojected_grids=unresolved,
         unprojected_grid_reasons=reasons, projection_complete=not unresolved)
     if not unresolved:
+        if contracts is not None:
+            contracts['L9'] = _l9_source_contract(root[L9_ROOT], flag=flag, flag_path=flag_path,
+                pages=pages, page_sources=page_sources, event=event, catalogs=catalogs, sources=sources, labels=labels)
         section.pop('projection_reason', None)
     else:
         section['projection_reason'] = 'unprojected_l9_detail_grids'
@@ -4344,7 +4571,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'L9':
             projected.append(_apply_l9(binding, section, observed_forms, root=root, payload=payload,
                 record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}))
+                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L11-C':
             projected.append(_apply_l11c(binding, section, observed_forms, root=root, payload=payload,

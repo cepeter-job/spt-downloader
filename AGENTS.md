@@ -213,6 +213,17 @@ income reduce, null/signed-zero, catalog acquisition, and absent-form policies.
 Do not certify a missing B body from an empty rendered table alone or replace
 a callback with a body sum. This slice does not establish new source authority
 or Excel mapping acceptance.
+For enabled Corporate L9, recap-only remains incomplete. Require the
+reviewed details-v1 report, all six recap fields, twelve retained reduction
+operands, nonmigrated control, and all twelve exact original detail group
+inventories with their reviewed headers/owners. Require contiguous original
+page counts/queries/sequences, positive zero-count null/array Data proof,
+ordered cell and typed metadata evidence, catalog descriptions and inventory,
+and stored per-group footer operands. Independently derive incremental
+ledger/body digests from originals; preserve existing cents/remainder
+reconciliation and initial stored footer semantics, never sum displayed
+detail rows to fabricate a total. Bind page, primary, response hash and
+attempt metadata; keep unresolved grids and recap-only refusal intact.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
