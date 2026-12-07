@@ -1,5 +1,6 @@
 """Pinned L3 original-packet/footer/catalog integration contracts; runners only."""
 from copy import deepcopy
+import importlib
 
 import pytest
 from openpyxl import load_workbook
@@ -120,6 +121,7 @@ def test_l3_original_packets_reach_final_saved_form_with_authoritative_footer_an
     result = adapt_corporate_detail(iter(raw), record, corpus.SCOPE, observed)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert (raw, observed, record) == before
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
     section, = [s for s in result['sections'] if s['name'] == 'L3']
     assert [t['body_row_count'] for t in section['tables']] == [2, 12]
     assert section['tables'][1]['footer'] == [['JUMLAH', '50', '40', ''],
@@ -320,3 +322,283 @@ def test_l3_changed_cross_page_count_is_fatal_before_any_semantic_fallback(bound
     with pytest.raises(JsonSafetyError, match='snapshot|count'):
         adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, bindings() if bound else [])
     assert raw == before
+
+
+def contract_case(*, empty=False, overseas=None, model='Normal', extended=False, large=False):
+    form, pages, footer = inputs()
+    if empty:
+        form.update(IncomeOverseas=overseas, OverseasTotalNetIncome=0, OverseasTotalTaxPayable=0,
+                    OverseasTotalTaxCredit=0, OverseasRefundPreviousYear=None)
+        pages = [{'offset': 0, 'rows': 10, 'total': 0, 'data': []}]
+        footer = {'TaxBase': 0, 'IncomeTax': 0, 'IncomeTaxUsd': 0}
+    if large:
+        row = pages[0]['data'][0]
+        pages = [{'offset': n, 'rows': 10, 'total': 4654,
+                  'data': [deepcopy(row) for _ in range(min(10, 4654 - n))]}
+                 for n in range(0, 4654, 10)]
+    if extended:
+        for page in pages:
+            for row in page['data']:
+                row.update(IncomeTaxUsd=16.50003087, IsManually=False, TableSource='EBUPOTBPU_GRID',
+                           Index=0, Action=None, TaxType='Pasal 23',
+                           WithholdingSlipsDate='2024-02-29T00:00:00+07:00')
+        footer['IncomeTaxUsd'] = 10736.41742465
+    raw = [fresh_packet(envelope(model, form)),
+           packet({'IsSuccessful': True, 'Payload': footer}, 2, FOOTER,
+                  {'ReturnSheetRecordId': corpus.RECORD_ID})]
+    raw.extend(packet({'IsSuccessful': True, 'Payload': {'TotalRecords': page['total'],
+                    'Data': page['data'], **({'Index': None} if extended else {})}},
+                  index + 3, GRID, request(page['offset'])) for index, page in enumerate(pages))
+    first_reference = len(raw) + 1
+    raw.extend(packet({'IsSuccessful': True, 'Payload': catalog(kind)}, first_reference + index,
+                      url, None, method='GET') for index, (kind, url) in enumerate(REFERENCES.items()))
+    observed = bindings()
+    observed[1]['responses'][0]['requests'] = [request(page['offset']) for page in pages]
+    for index, ref in enumerate(observed[1]['projection']['references']):
+        ref['sequences'] = [first_reference + index]
+    result = adapt_corporate_detail(iter(raw), selected(model), corpus.SCOPE, observed)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
+    return result, observed
+
+
+@pytest.mark.parametrize('defect', [
+    'missing-contract', 'contract-version', 'missing-table', 'duplicate-table', 'unknown-kind',
+    'missing-overseas-row', 'missing-domestic-row', 'consistent-short-domestic', 'short-column',
+    'changed-value', 'reordered-row', 'missing-field', 'changed-header', 'wrong-structure',
+    'missing-footer', 'changed-footer', 'changed-footer-in-both', 'wrong-span',
+    'missing-scalar', 'missing-row-key', 'missing-grid-cell', 'missing-hidden-metadata',
+    'missing-selected-description', 'missing-catalog-inventory', 'missing-index',
+    'wrong-grid-sequences', 'wrong-footer-sequence', 'wrong-primary-sequence',
+    'missing-page', 'wrong-offset', 'wrong-query', 'wrong-page-sequence', 'wrong-page-index-state',
+    'wrong-observed-request', 'wrong-event-request', 'wrong-event-status',
+    'malformed-ledger', 'malformed-page', 'duplicate-report', 'duplicate-section',
+])
+def test_l3_final_contract_rejects_incomplete_dto(defect):
+    result, forms = contract_case(extended=True)
+    section = next(s for s in result['sections'] if s['name'] == 'L3')
+    a, b = section['tables']
+    reports = result['provenance']['projections']
+    report = next(r for r in reports if r['form'] == 'L3')
+    values = report['values']
+    contract = result['provenance']['field_contracts']['L3']
+    if defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    elif defect == 'contract-version':
+        contract['version'] = 2
+    elif defect == 'missing-table':
+        section['tables'].pop()
+    elif defect == 'duplicate-table':
+        section['tables'].append(deepcopy(b))
+    elif defect == 'unknown-kind':
+        report['kind'] = 'unreviewed'
+    elif defect == 'missing-overseas-row':
+        a['rows'].pop(0)
+    elif defect == 'missing-domestic-row':
+        b['rows'].pop(0)
+    elif defect == 'consistent-short-domestic':
+        b['rows'].pop(0)
+        b['body_row_count'] -= 1
+        b['source_total'] -= 1
+    elif defect == 'short-column':
+        b['rows'][0].pop()
+    elif defect == 'changed-value':
+        b['rows'][0][4] = '999'
+    elif defect == 'reordered-row':
+        b['rows'][0], b['rows'][1] = b['rows'][1], b['rows'][0]
+    elif defect == 'missing-field':
+        section['fields'].pop()
+    elif defect == 'changed-header':
+        a['headers'][0] = 'SYNTHETIC CHANGED'
+    elif defect == 'wrong-structure':
+        b['source_structure']['component'] = 'unknown'
+    elif defect == 'missing-footer':
+        b['footer'].pop()
+    elif defect == 'changed-footer':
+        b['footer'][0] = ['JUMLAH', '0', '0', '']
+    elif defect == 'changed-footer-in-both':
+        b['footer'][0][1] = b['rows'][b['body_row_count']][1] = '0'
+    elif defect == 'wrong-span':
+        b['footer_spans'][0][0] = 3
+    elif defect == 'missing-scalar':
+        values.remove(next(e for e in values if e['destination'] == {'control': 'OtherPartiesTotalCreditUsd'}))
+    elif defect == 'missing-row-key':
+        values.remove(next(e for e in values if e.get('rule') == 'non-displayed-row-key'))
+    elif defect == 'missing-grid-cell':
+        values.remove(next(e for e in values if e.get('source') == 'grid' and 'column' in e['destination']))
+    elif defect == 'missing-hidden-metadata':
+        values.remove(next(e for e in values if e.get('rule') == 'non-displayed-domestic-row-metadata'))
+    elif defect == 'missing-selected-description':
+        values.remove(next(e for e in values if 'source' not in e and 'row' in e.get('destination', {})))
+    elif defect == 'missing-catalog-inventory':
+        values.remove(next(e for e in values if 'reference' in e.get('destination', {})))
+    elif defect == 'missing-index':
+        values.remove(next(e for e in values if e.get('rule') == 'unused-null-envelope-index'))
+    elif defect == 'wrong-grid-sequences':
+        for e in values:
+            if e.get('source') == 'grid':
+                e['response_sequence'] = 2
+    elif defect == 'wrong-footer-sequence':
+        contract['footer_sequence'] = 3
+    elif defect == 'wrong-primary-sequence':
+        contract['primary_sequence'] = 2
+    elif defect == 'missing-page':
+        contract['pages'].pop()
+    elif defect == 'wrong-offset':
+        contract['pages'][1]['offset'] = 9
+    elif defect == 'wrong-query':
+        contract['pages'][0]['query_digest'] = '0' * 64
+    elif defect == 'wrong-page-sequence':
+        contract['pages'][0]['sequence'] = contract['pages'][1]['sequence']
+    elif defect == 'wrong-page-index-state':
+        contract['pages'][0]['has_index'] = False
+    elif defect == 'wrong-observed-request':
+        forms[1]['responses'][0]['requests'][0]['First'] = 1
+    elif defect in ('wrong-event-request', 'wrong-event-status'):
+        event = next(e for e in result['provenance']['events'] if e['sequence'] == contract['pages'][0]['sequence'])
+        if defect == 'wrong-event-request':
+            event['request_json']['First'] = 2
+        else:
+            event['status'] = 400
+    elif defect == 'malformed-ledger':
+        contract['ledger'][0] = None
+    elif defect == 'malformed-page':
+        contract['pages'][0] = 1
+    elif defect == 'duplicate-report':
+        reports.append(deepcopy(report))
+    elif defect == 'duplicate-section':
+        result['sections'].append(deepcopy(section))
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('overseas', [None, []])
+@pytest.mark.parametrize('defect', [None, 'missing-contract', 'fabricated-row', 'missing-footer',
+                                    'wrong-total', 'missing-page'])
+def test_l3_final_contract_requires_positive_empty_tables(overseas, defect):
+    result, forms = contract_case(empty=True, overseas=overseas)
+    section = next(s for s in result['sections'] if s['name'] == 'L3')
+    contract = result['provenance']['field_contracts']['L3']
+    assert contract['overseas']['state'] == ('null' if overseas is None else 'array')
+    assert [t['body_row_count'] for t in section['tables']] == [0, 0]
+    assert len(contract['pages']) == 1 and contract['pages'][0]['total'] == 0
+    if defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    elif defect == 'fabricated-row':
+        section['tables'][0]['rows'].insert(0, [''] * 10)
+    elif defect == 'missing-footer':
+        section['tables'][1]['footer'].clear()
+    elif defect == 'wrong-total':
+        contract['pages'][0]['total'] = 1
+    elif defect == 'missing-page':
+        contract['pages'].clear()
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+def test_l3_final_contract_large_extended_pages_with_authoritative_footer():
+    result, forms = contract_case(large=True, extended=True)
+    contract = result['provenance']['field_contracts']['L3']
+    b = next(s for s in result['sections'] if s['name'] == 'L3')['tables'][1]
+    assert b['body_row_count'] == 4654 and len(contract['pages']) == 466
+    assert b['rows'][4653][0] == '4654'
+    assert b['footer'] == [['JUMLAH', '50', '40', ''],
+        ['KREDIT PAJAK LUAR NEGERI', '', '1', ''], ['JUMLAH KREDIT PAJAK', '', '41', '']]
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    # All earlier gates still see a section and a ledger; a lost last cell
+    # cannot hide behind the correct row count and footer.
+    b['rows'][4653][7] = ''
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def test_l3_contract_not_derived_from_projector_output(monkeypatch):
+    import coretax_corporate_projection as projection
+    original = projection.project_l3
+
+    def omit_slot(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result['tables'][1]['rows'][0][4] = ''
+        result['provenance'].remove(next(e for e in result['provenance']
+            if e.get('source') == 'grid' and e['destination'] == {'table': 'L3/domestic', 'row': 0, 'column': 4}))
+        return result
+
+    monkeypatch.setattr(projection, 'project_l3', omit_slot)
+    forms = bindings()
+    result = adapt_corporate_detail(iter(packets()), selected(), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete']
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
+@pytest.mark.parametrize('defect', ['missing-row', 'missing-footer', 'missing-evidence', 'missing-contract'])
+def test_l3_final_contract_whole_return_dispatch(monkeypatch, mode, used, defect):
+    adapter = importlib.import_module('coretax_json')
+    result, forms = contract_case()
+    section = next(s for s in result['sections'] if s['name'] == 'L3')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L3')
+    if defect == 'missing-row':
+        section['tables'][1]['rows'].pop(0)
+    elif defect == 'missing-footer':
+        section['tables'][1]['footer'].pop()
+    elif defect == 'missing-evidence':
+        report['values'].pop()
+    else:
+        result['provenance'].pop('field_contracts')
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+
+    class Capture:
+        def request_observations(self):
+            return []
+
+        def drain(self, **kwargs):
+            return {'complete': True, 'reasons': []}
+
+        def iter_bodies(self, **kwargs):
+            return iter(())
+
+    dom_calls, events = [], []
+    sentinel = {'name': 'DOM SENTINEL'}
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True, 'attachments': [], 'errors': []}
+
+    def unexpected_financial(*args, **kwargs):
+        pytest.fail('Incomplete L3 reached native publication')
+
+    monkeypatch.setattr(driver, 'observe_corporate_forms', lambda *args, **kwargs: forms)
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', lambda *args, **kwargs: result)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    monkeypatch.setattr(driver, 'capture_financial_detail', unexpected_financial)
+    monkeypatch.setattr(driver.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
+    actual = driver._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None, detail_source=mode)
+    audit = actual['detail_source']
+    assert audit['used'] == used and audit['coverage']['complete'] is True
+    assert audit['projection']['complete'] is False
+    assert dom_calls == ([True] if mode == 'json-first' else [])
+    assert actual['sections'] == ([sentinel] if mode == 'json-first' else [])
+    assert actual['capture_complete'] is (mode == 'json-first')
+    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
+               for event, data in events)
+
+
+def test_l3_contract_refuses_rebinding_to_other_identical_request_event():
+    result, forms = contract_case()
+    contract = result['provenance']['field_contracts']['L3']
+    events = result['provenance']['events']
+    page = contract['pages'][0]
+    repeated = deepcopy(next(e for e in events if e['sequence'] == page['sequence']))
+    repeated['sequence'] = max(e['sequence'] for e in events) + 1
+    events.append(repeated)
+    page['sequence'] = repeated['sequence']
+    # Correct query and HTTP metadata are insufficient: the direct ledger
+    # must still refer to the selected original event.
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('disabled', [False, True])
+def test_l3_unprojected_enabled_form_requires_contract(disabled):
+    result, forms = contract_case()
+    forms[1]['disabled'] = disabled
+    result['provenance']['field_contracts'].pop('L3')
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is disabled

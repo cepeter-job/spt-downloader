@@ -185,6 +185,22 @@ omits their slots (#385). Do not change catalog acquisition or infer
 permission from the compact digests; they are final DTO completeness checks
 against an already source-verified adapter result, not independent source
 admission or a historical checkpoint migration.
+For enabled Corporate L3, require exactly one reviewed section and
+corporate-l3-v1 report, with both ordered overseas/domestic tables and two
+standalone fields. The source contract must retain positive null/array
+overseas state and original counts, contiguous domestic auxiliary pages
+(including a positive zero-count page for an empty grid), exact selected
+response sequences and query digests, the distinct authoritative footer
+callback, and source-derived body/field/footer digests. Preserve all eleven
+scalar controls, row IDs, typed metadata, selected description evidence,
+catalog inventories and optional null envelope Index controls in the exact
+ordered ledger. Stream canonical evidence hashing one entry at a time; do
+not build a second full ledger or replace authoritative domestic footer
+operands with sums of visible rows. Preserve existing bare-label resolution,
+date/number semantics, optional absent refund policy and source/mapping
+boundaries. The DTO check is not independent source admission, historical
+checkpoint migration or DOM acceptance. Both source modes must retain
+their existing whole-record fallback/PARTIAL behavior.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
