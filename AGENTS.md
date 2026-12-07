@@ -1964,7 +1964,11 @@ A healthy CIT with a due incomplete active overlay may attempt optional repair
 once per 30 minutes across cooperating workers. The separate local cooldown
 marker is not pin evidence; unsuccessful attempts neither replace existing
 pins nor renew their lifetime. Optional repair must add a reviewed role and
-re-measure every existing overlay pin unchanged. Mandatory CIT drift recovery
-is not throttled. Corporate consumers and reference providers resolve the same current roles
+re-measure every existing overlay pin unchanged (exact URL and digest). If a
+known role rotates its filename or digest while CIT remains healthy, optional
+repair refuses even if another role becomes discoverable; mandatory CIT drift
+or recovery after overlay expiry is required. Mandatory CIT drift recovery
+is not throttled. Corporate consumers and reference providers resolve the same
+current roles
 rather than retaining import-time rotated filenames. Hosted synthetic tests
 and separate exact-build live acceptance remain required.

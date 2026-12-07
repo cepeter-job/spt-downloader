@@ -827,7 +827,7 @@ def test_missing_replacement_proof_records_only_for_next_job(isolated_overlay):
 
 
 def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
-    from coretax_browser import CaptureCancelled
+    import coretax_browser
 
     old = coretax_corporate.CIT_SOURCE_URL
     new = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
@@ -844,9 +844,9 @@ def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
 
     def stop():
         if checked:
-            raise CaptureCancelled()
+            raise coretax_browser.CaptureCancelled()
 
-    with pytest.raises(CaptureCancelled):
+    with pytest.raises(coretax_browser.CaptureCancelled):
         coretax_corporate._auto_refresh_build_pins(
             SimpleNamespace(evaluate=evaluate), stop, expected_digest=None, retry_loaded=True)
     assert checked == [new]
