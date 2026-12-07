@@ -6,6 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
+import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
 from test_corporate_l7_native import FRAME, selected, packet as primary_packet, bindings as old_bindings
@@ -263,3 +264,29 @@ def test_matching_outer_and_current_classifications_keep_legacy_l1d_readable():
     value['Payload']['BusinessClassification'] = 'BC04'
     result = adapt_corporate_detail([packet(value)], selected(), corpus.SCOPE, bindings())
     assert result['eligible'] and result['coverage']['complete'], result['reason']
+
+
+@pytest.mark.parametrize('migrated', [False, True])
+@pytest.mark.parametrize('defect', [None, 'contract', 'table', 'account', 'mask', 'ledger', 'footer', 'sequence'])
+def test_l1d_closed_contract(migrated, defect):
+    forms = bindings()
+    result = adapt_corporate_detail([packet(envelope(migrated=migrated))], selected(), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L1-D')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L1-D')
+    if defect == 'contract':
+        result['provenance']['field_contracts'].pop('L1-D')
+    elif defect == 'table':
+        section['tables'].pop()
+    elif defect == 'account':
+        section['tables'][0]['rows'].pop(1)
+    elif defect == 'mask':
+        report['values'].remove(next(e for e in report['values'] if e['rule'] == 'captured-mask-truthiness'))
+    elif defect == 'ledger':
+        report['values'].pop()
+    elif defect == 'footer':
+        section['tables'][2]['footer'][0][2] = 'WRONG'
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 99
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

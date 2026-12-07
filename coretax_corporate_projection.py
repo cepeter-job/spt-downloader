@@ -1556,7 +1556,116 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
             'der_exact': result.get('der_exact', True)}
 
 
-def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event):
+def _l1d_source_contract(root, payload, event, proof):
+    """Review every account slot, source path, mask, footer and omission."""
+    form = root['L1dFormData']
+    seq, values, nodes = event['sequence'], [], {}
+
+    def add(value, path, destination, rule='literal-source'):
+        values.append({**_evidence(value, ['L1dFormData', *path]), 'destination': destination, 'rule': rule,
+                       'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
+
+    def index_tree(rows, prefix):
+        for i, node in enumerate(rows):
+            data = node['Data']
+            nodes[data['AccountCode']] = (data, [*prefix, i, 'Data'])
+            if node.get('Children') is not None:
+                index_tree(node['Children'], [*prefix, i, 'Children'])
+
+    index_tree(form['L1dTreeData'], ['L1dTreeData'])
+    omitted = ['5322'] if 'body_layout' in proof else []
+    body = []
+    for code in _L1D_ORDER:
+        if code in omitted:
+            continue
+        if not code.isdecimal():
+            body.append(['', code, *([''] * 8)])
+            continue
+        data, path = nodes[code]
+        dest = {'table': 'L1-D/tree', 'row': len(body)}
+        cells = [code, data['Description']]
+        add(code, [*path, 'AccountCode'], {**dest, 'column': 0})
+        add(data['Description'], [*path, 'Description'], {**dest, 'column': 1})
+        masks = data.get('BlockFields') or {}
+        if code in _L1D_UNCHANGED:
+            for field in sorted(_L1D_MASKS):
+                value = masks.get(field)
+                values.append({'path': ['L1dFormData', *path, 'BlockFields', field],
+                    'type': 'missing' if field not in masks else 'null' if value is None else 'boolean',
+                    'value': value, 'destination': dict(dest), 'rule': 'captured-mask-truthiness',
+                    'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
+        for col, field in enumerate(_L1D_FIELDS[:6], 2):
+            masked = field in _L1D_MASKS and (
+                field in ('NonTaxableObject', 'SubjectToFinalTax') and code not in _L1D_UNCHANGED
+                or code in _L1D_SUBTOTALS or code in _L1D_UNCHANGED and masks.get(field) is True)
+            amount = data.get(field)
+            cells.append('' if masked or amount is None else _number(amount, 0, locale='id-ID'))
+            add(amount, [*path, field], {**dest, 'column': col},
+                'source-mask' if masked else 'angular-number-1.0-0-id')
+        correction = data.get('CorrectionCode')
+        cells.append('; '.join(correction) if isinstance(correction, list) else correction or '')
+        if isinstance(correction, list):
+            for i, value in enumerate(correction):
+                add(value, [*path, 'CorrectionCode', i], {**dest, 'column': 8})
+        else:
+            add(correction, [*path, 'CorrectionCode'], {**dest, 'column': 8})
+        amount = data.get('FinalAmount')
+        cells.append('' if amount is None else _number(amount, 0, locale='id-ID'))
+        add(amount, [*path, 'FinalAmount'], {**dest, 'column': 9})
+        body.append(cells)
+    footer = ['4800', 'Laba (Rugi) Sebelum Pajak']
+    for field in _L1D_FIELDS:
+        value = form['L1dTreeTotalRow'][field]
+        footer.append(_number(value, 0, locale='id-ID'))
+        add(value, ['L1dTreeTotalRow', field], {'table': 'L1-D/tree', 'footer': 0},
+            'migrated-reported-total' if payload['IsMigrated'] else 'reconciled-reported-total')
+    footer.insert(8, '')
+
+    def table(i, rows, foot):
+        return {'name': ('L1-D/tree', 'L1-D/assets', 'L1-D/liabilities-equity')[i],
+                'headers': list(_L1D_HEADERS[i]), 'rows': rows + [foot], 'footer': [foot],
+                'footer_spans': [[1] * (10 if i == 0 else 3)], 'body_row_count': len(rows),
+                'source_total': len(rows), 'complete': True, 'source_structure': {'form': 'L1-D',
+                    'component': f'rsh-citr-l1d-grid{i+1}',
+                    'groups': ['A. LAPORAN LABA RUGI' if i == 0 else 'B. LAPORAN POSISI KEUANGAN']}}
+
+    tables = [table(0, body, footer)]
+    for i, key in enumerate(('L1dAssets', 'L1dLiabilitiesAndEquity'), 1):
+        data, rows, foot = form[key], [], None
+        totals = {'AC1700'} if i == 1 else {'AC2999', 'AC3299', 'AC3300'}
+        for _, location, code, caption, control in _L1D_BALANCE_ROWS[i - 1]:
+            value = data.get(control) if control is not None else None
+            cells = [code or '', caption, '' if value is None else _number(value, 0, locale='id-ID')]
+            if control is not None:
+                destination = {'table': f'L1-D/grid{i+1}', 'footer': 0} if location == 'footer' else {
+                    'table': f'L1-D/grid{i+1}', 'row': len(rows), 'column': 2}
+                add(value, [key, control], destination, 'reconciled-reported-total' if control in totals
+                    else 'angular-number-1.0-0-id')
+            if location == 'footer':
+                foot = cells
+            else:
+                rows.append(cells)
+        tables.append(table(i, rows, foot))
+    if 'BusinessClassification' not in payload:
+        values.append({**_evidence(root['MainFormData']['BusinessClassification'],
+                                   ['MainFormData', 'BusinessClassification']),
+            'destination': {'form': 'L1-D', 'control': 'classification'}, 'rule': 'current-induk-services-enabled-v1',
+            'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
+    facts = {}
+    if 'body_layout' in proof:
+        facts.update(body_layout=proof['body_layout'], omitted_account_codes=omitted)
+    if 'visibility_binding' in proof:
+        facts['visibility_binding'] = proof['visibility_binding']
+    return _closed_form_expectation('corporate-l1d-v1', event, tables=tables, fields=[], values=values,
+                                    report_facts=facts)
+
+
+def l1d_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    return _closed_form_complete(section, report, contract, coverage, events, binding,
+        primary_sequence=primary_sequence, kinds=('corporate-l1d-v1',))
+
+
+def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     if (not isinstance(proof, dict)
             or set(proof) - {'visibility_binding', 'body_layout'} != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables'}
@@ -1629,6 +1738,8 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
         result['provenance'].append(entry)
     for entry in result['provenance']:
         entry.update(response_sequence=event['sequence'], container=['Payload', 'CurrentFormData'])
+    if contracts is not None:
+        contracts['L1-D'] = _l1d_source_contract(root, payload, event, proof)
     return {'form': 'L1-D', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance'],
             **({'body_layout': proof['body_layout'], 'omitted_account_codes': result['omitted_account_codes']}
@@ -5128,7 +5239,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L1-D':
             projected.append(_apply_l1d(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event))
+                record=record, event=event, contracts=contracts))
             continue
         if binding['name'] == 'L8':
             projected.append(_apply_l8(binding, section, observed_forms, root=root, payload=payload,

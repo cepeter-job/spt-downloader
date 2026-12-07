@@ -11,6 +11,7 @@ import pytest
 import openpyxl
 
 import coretax
+import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_json as native_json
 import support_json_corpus as corpus
@@ -549,3 +550,14 @@ def test_native_omission_final_save_reopen_maps_original_34_slot_template_withou
         assert depreciation[2].value == -5
     finally:
         workbook.close()
+
+
+def test_l1d_omission_contract_keeps_positive_absent_account():
+    value, forms, record = native_case()
+    result, _ = adapt(value, forms, record)
+    assert result['eligible'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L1-D')
+    assert report['omitted_account_codes'] == ['5322']
+    report['omitted_account_codes'].clear()
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
