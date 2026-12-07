@@ -110,6 +110,33 @@ unchanged; retest on changes or incomplete evidence. This is a scoped manual
 acceptance policy, not a waiver of automated GitHub-runner-only testing or
 review gates. L6/L10-A historical main acceptance is unchanged.
 
+## Consolidated remaining PR (maintainer decision, 7 December 2026)
+
+L3 accepted on PR candidate 8a79901 and merged as 35238bd with identical
+source trees. Keep all remaining #382 work on one draft PR, developed as
+independently reviewable commits. Do not merge a partial registry or claim
+#382 complete solely because selected existing profiles pass. The exact
+candidate must have green CI, review and pre-merge live acceptance.
+
+| Commit boundary | Required work |
+| --- | --- |
+| L4 | Empty, populated and reacquired A/B profiles; original grid counts, separate footer dependencies, catalog evidence and non-taxable body |
+| L9 | Recap and every reviewed detail/conditional grid, counts, references and positive empty proof |
+| L11-A | All five reviewed tables, entertainment-only profile, recap controls, previous/current and four paged sources |
+| Induk | Identity and submitted profile controls; reviewed conditional/N/A proof, distinguish source completeness from unresolved mapping |
+| Other admitted forms | L1-D, L2 variants, L7 variants, L8, L10-C, L11-B variants, L11-C; explicit source-derived requirements and mutations |
+| Registry | Exact enabled form/profile allowlist; reject unknown, duplicate or missing requirements; preserve L10-B/L10-D non-display policies |
+| Resume and final tests | Held-original replay under current policy; no grandfathered unknown DTO; preserve PARTIAL, PDF and custody, test Normal/Amendment and prior contracts |
+
+Do not gate a form until its independently source-derived contract and
+regressions are implemented. A digest copied from the projected output is
+not proof of completeness. Keep source admission, rendering and #385 mapping
+policy distinct. If an admitted shape cannot be independently reviewed,
+record it as a blocker rather than invent a required field or default value.
+Keep the consolidated PR draft until the full reviewed registry and resume
+checks are ready. Recheck main and other sessions before each push; no
+local automated product execution or unrelated refactors.
+
 ## Subsequent slices
 
 1. L4, L9, L11-A: table-heavy profiles with conditional grids, independent
@@ -126,6 +153,25 @@ review gates. L6/L10-A historical main acceptance is unchanged.
    publication. Finish with exact-head hosted tests and authorized live
    Normal/Amendment comparisons.
 
-This is a staged migration: the reviewed L6, L10-A and L3 profiles are
-checked at native admission; unknown contracts for other forms have not
-yet been globally gated.
+## Implementation status in draft #417
+
+All remaining display contracts, exact registry and held-source resume
+checks are implemented; acceptance is pending. The individual validators
+remain separately testable, but production requires the exact observed
+inventory and all applicable validators. Unknown enabled profiles, including
+enabled L1-B, fail closed. Keep non-display L10-B/L10-D custody separate
+from display admission and retain unresolved #385 mappings.
+
+Native corporate checkpoints now retain versioned observed bindings tied
+to their held manifest hash. Reuse and final aggregation replay the held
+packets and compare sections, coverage and provenance under current policy.
+Older native checkpoints without this evidence cannot be reused as complete;
+preserve originals and require a new output folder. This is not a migration
+or an offline reexport change. DOM/other-tax and strict PARTIAL policy stays
+separate. Include repeated replay time and memory in acceptance; do not infer
+performance from source changes alone.
+
+Keep #417 draft and #382 open through exact-head hosted CI, CodeQL, packaging,
+review and authorized Normal/Amendment pre-merge acceptance. No live
+acceptance or historical checkpoint compatibility claim is established by
+this implementation.

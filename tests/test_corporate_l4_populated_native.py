@@ -83,6 +83,7 @@ def test_populated_original_pages_and_both_catalogs_project_without_mutation():
     result = adapt(raw, forms)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert (raw, forms) == before
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     value = next(s for s in result['sections'] if s['name'] == 'L4')
     assert [t['body_row_count'] for t in value['tables']] == [12, 2]
     proof = next(p for p in result['provenance']['projections'] if p['form'] == 'L4')
@@ -228,6 +229,7 @@ def test_owned_populated_l4_capture_adapter_held_replay_and_reopened_workbook(
                 assert original['body'] == expected
             result = adapt_corporate_detail(iter(bodies), fixture.record, corpus.SCOPE, forms)
             assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
             fixture.record['detail_url'] = DETAIL
             replay = adapt_corporate_detail(checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
                 fixture.record, corpus.SCOPE, forms)

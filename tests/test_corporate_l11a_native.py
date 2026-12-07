@@ -123,6 +123,7 @@ def test_l11a_entertainment_only_uses_original_pages_without_catalogs():
     result = adapt_corporate_detail(iter(reversed(raw)), selected(), corpus.SCOPE, observed)
 
     assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
     section = next(s for s in result['sections'] if s['name'] == 'L11-A')
     assert [t['body_row_count'] for t in section['tables']] == [0, 11, 0, 0, 0]
     assert [r[-1] for r in section['tables'][1]['rows']] == ['SYNTHETIC DESCRIPTION'] * 10 + ['SYNTHETIC LAST']
@@ -175,6 +176,7 @@ def test_l11a_original_packets_keep_five_tables_recap_and_compact_saved_form(tmp
     result = adapt_corporate_detail(iter(raw), record, corpus.SCOPE, observed)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert (raw, observed, record) == before
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
     section, = [s for s in result['sections'] if s['name'] == 'L11-A']
     assert [t['body_row_count'] for t in section['tables']] == [12, 2, 2, 2, 2]
     assert all(t['footer'] == t['footer_spans'] == [] for t in section['tables'])
@@ -508,3 +510,241 @@ def test_l11a_and_l3_share_one_primary_without_mixing_auxiliary_sources():
     assert any(e['response_sequence'] == 3 + offset and e['path'] == ['Data', 0, 'Index'] and e['value'] == '0007'
                for e in evidence['L11-A'])
     assert (raw, observed) == before
+
+
+def completeness_case(*, entertainment=False, empty_facilities=None, absent_total=False,
+                      previous=None, envelope_index=False):
+    form, pages = entertainment_inputs() if entertainment else inputs()
+    if empty_facilities is not None:
+        form['Facilities'] = empty_facilities
+    if absent_total:
+        assert form['Facilities'] is None
+        for key in RECAP[5:-1]:
+            form['Recapitulation'][key] = None
+        form['Recapitulation'].pop('TotalAmountofCosts')
+    transport = 'none' if entertainment else 'pair-overlap'
+    raw = packets(transport=transport, form=form, pages=pages, previous=previous)
+    forms = bindings(transport, pages=pages)
+    forms[0]['projection'] = corpus.induk_projection(route=DETAIL)
+    if entertainment:
+        forms[1]['projection']['kind'] = 'corporate-l11a-entertainment-only-v1'
+    if envelope_index:
+        for index, item in enumerate(raw):
+            if item['context']['url'] in GRIDS.values():
+                replace_payload(raw, index, {**item['payload']['Payload'], 'Index': None})
+    result = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    return result, forms
+
+
+def completeness_parts(result):
+    section = next(s for s in result['sections'] if s['name'] == 'L11-A')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-A')
+    return section, report, result['provenance']['field_contracts']['L11-A']
+
+
+@pytest.mark.parametrize('index', range(5))
+def test_l11a_requires_each_reviewed_table(index):
+    result, forms = completeness_case()
+    section, _, _ = completeness_parts(result)
+    section['tables'].pop(index)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('defect', [
+    'missing-contract', 'unknown-kind', 'wrong-version', 'wrong-primary', 'wrong-previous',
+    'missing-group', 'duplicate-table', 'missing-row', 'consistent-short-row', 'short-cell',
+    'changed-cell', 'changed-facility', 'missing-field', 'changed-field', 'wrong-header',
+    'wrong-structure', 'invented-footer', 'missing-row-key', 'missing-grid-operand',
+    'missing-facility-operand', 'missing-recap-operand', 'missing-reference',
+    'missing-catalog-inventory', 'missing-index', 'wrong-sequence', 'wrong-query', 'wrong-total',
+    'missing-page', 'wrong-index-presence', 'malformed-partition', 'wrong-absent-total',
+])
+def test_l11a_rejects_incomplete_dto(defect):
+    result, forms = completeness_case(envelope_index=True)
+    section, report, contract = completeness_parts(result)
+    table, facility = section['tables'][0], section['tables'][3]
+    group = contract['groups'][0]
+    values = report['values']
+    if defect == 'missing-contract':
+        result['provenance'].pop('field_contracts')
+    elif defect == 'unknown-kind':
+        report['kind'] = 'unknown'
+    elif defect == 'wrong-version':
+        contract['version'] = False
+    elif defect == 'wrong-primary':
+        contract['primary_sequence'] = 2
+    elif defect == 'wrong-previous':
+        contract['previous_state'] = 'populated'
+    elif defect == 'missing-group':
+        contract['groups'].pop()
+    elif defect == 'duplicate-table':
+        section['tables'][1] = deepcopy(table)
+    elif defect == 'missing-row':
+        table['rows'].pop(0)
+    elif defect == 'consistent-short-row':
+        table['rows'].pop()
+        table['body_row_count'] -= 1
+        table['source_total'] -= 1
+    elif defect == 'short-cell':
+        table['rows'][0].pop()
+    elif defect == 'changed-cell':
+        table['rows'][0][2] = 'WRONG'
+    elif defect == 'changed-facility':
+        facility['rows'][0][3] = 'WRONG'
+    elif defect == 'missing-field':
+        section['fields'].pop()
+    elif defect == 'changed-field':
+        section['fields'][0]['value'] = 'WRONG'
+    elif defect == 'wrong-header':
+        table['headers'][0] = 'WRONG'
+    elif defect == 'wrong-structure':
+        table['source_structure']['component'] = 'WRONG'
+    elif defect == 'invented-footer':
+        table['footer'].append(['TOTAL'])
+    elif defect == 'missing-row-key':
+        values.remove(next(e for e in values if e.get('destination', {}).get('key') == 'RecordId'))
+    elif defect == 'missing-grid-operand':
+        values.remove(next(e for e in values if e.get('source') == 'grid' and 'column' in e['destination']))
+    elif defect == 'missing-facility-operand':
+        values.remove(next(e for e in values if e['path'][:2] == [ROOT, 'Facilities']))
+    elif defect == 'missing-recap-operand':
+        values.remove(next(e for e in values if e['path'][:2] == [ROOT, 'Recapitulation']))
+    elif defect == 'missing-reference':
+        values.remove(next(e for e in values if 'source' not in e and 'row' in e.get('destination', {})))
+    elif defect == 'missing-catalog-inventory':
+        values.remove(next(e for e in values if 'reference' in e.get('destination', {})))
+    elif defect == 'missing-index':
+        values.remove(next(e for e in values if e.get('rule') == 'unused-null-envelope-index'))
+    elif defect == 'wrong-sequence':
+        group['pages'][0]['sequence'] = group['pages'][1]['sequence']
+    elif defect == 'wrong-query':
+        group['pages'][0]['query_digest'] = '0' * 64
+    elif defect == 'wrong-total':
+        group['pages'][0]['total'] = 11
+    elif defect == 'missing-page':
+        group['pages'].pop()
+    elif defect == 'wrong-index-presence':
+        group['pages'][0]['has_index'] = False
+    elif defect == 'malformed-partition':
+        contract['ledger'][0] = None
+    elif defect == 'wrong-absent-total':
+        contract['absent_total'] = True
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('defect', [None, 'missing-empty-page', 'fabricated-facility', 'missing-recap',
+                                    'absent-total-changed', 'absent-as-null', 'unexpected-catalog'])
+def test_l11a_entertainment_only_positive_empty_contract(defect):
+    result, forms = completeness_case(entertainment=True, absent_total=True, envelope_index=True)
+    section, report, contract = completeness_parts(result)
+    assert [g['rows'] for g in contract['groups']] == [0, 11, 0, 0, 0]
+    assert contract['groups'][3]['state'] == 'null' and contract['absent_total'] is True
+    assert [part['count'] for part in contract['ledger'][1:3]] == [0, 0]
+    entry, = [e for e in report['values'] if e.get('rule') == 'absent-inert-zero-total']
+    assert entry['type'] == 'missing' and entry['value'] is None
+    if defect == 'missing-empty-page':
+        contract['groups'][0]['pages'].clear()
+    elif defect == 'fabricated-facility':
+        section['tables'][3]['rows'].append([''] * 7)
+    elif defect == 'missing-recap':
+        section['fields'].pop()
+    elif defect == 'absent-total-changed':
+        contract['absent_total'] = False
+    elif defect == 'absent-as-null':
+        entry['type'] = 'null'
+    elif defect == 'unexpected-catalog':
+        report['values'].append({'type': 'string', 'value': 'SYNTHETIC'})
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+@pytest.mark.parametrize('previous,state', [(None, 'null'), ('null', 'encoded-null'),
+    ('{}', 'absent-root'), ('{"L11AFormData":null}', 'null-root')])
+def test_l11a_previous_current_only_states(previous, state):
+    result, forms = completeness_case(previous=previous, empty_facilities=[])
+    _, _, contract = completeness_parts(result)
+    assert contract['previous_state'] == state
+    assert contract['groups'][3]['state'] == 'array' and contract['groups'][3]['rows'] == 0
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def test_l11a_empty_page_without_index_cannot_rebind_to_duplicate_event():
+    result, forms = completeness_case(entertainment=True)
+    _, _, contract = completeness_parts(result)
+    page = contract['groups'][0]['pages'][0]
+    assert page['rows'] == 0 and not page['has_index']
+    events = result['provenance']['events']
+    repeated = deepcopy(next(e for e in events if e['sequence'] == page['sequence']))
+    repeated['sequence'] = max(e['sequence'] for e in events) + 1
+    events.append(repeated)
+    page['sequence'] = repeated['sequence']
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def test_l11a_original_expectations_detect_projector_omission(monkeypatch):
+    import coretax_corporate_projection as projection
+    original = projection.project_l11a
+
+    def omit(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result['tables'][3]['rows'][0][3] = ''
+        result['provenance'].remove(next(e for e in result['provenance']
+            if e['destination'] == {'table': 'L11-A/grid4', 'row': 0, 'column': 3}))
+        return result
+
+    monkeypatch.setattr(projection, 'project_l11a', omit)
+    forms = bindings()
+    forms[0]['projection'] = corpus.induk_projection(route=DETAIL)
+    result = adapt_corporate_detail(iter(packets()), selected(), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete']
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
+def test_l11a_completeness_refusal_preserves_source_modes(monkeypatch, mode, used):
+    import importlib
+    adapter = importlib.import_module('coretax_json')
+    result, forms = completeness_case()
+    section, _, _ = completeness_parts(result)
+    section['tables'][1]['rows'].pop(0)
+    assert driver._corporate_contract_complete(forms=forms, decoded=result)
+    assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+    class Capture:
+        def request_observations(self):
+            return []
+
+        def drain(self, **kwargs):
+            return {'complete': True, 'reasons': []}
+
+        def iter_bodies(self, **kwargs):
+            return iter(())
+
+    dom_calls, events = [], []
+    sentinel = {'name': 'DOM SENTINEL'}
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True, 'attachments': [], 'errors': []}
+
+    def unexpected_financial(*args, **kwargs):
+        pytest.fail('Incomplete L11-A reached native publication')
+
+    monkeypatch.setattr(driver, 'observe_corporate_forms', lambda *args, **kwargs: forms)
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', lambda *args, **kwargs: result)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    monkeypatch.setattr(driver, 'capture_financial_detail', unexpected_financial)
+    monkeypatch.setattr(driver.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
+    actual = driver._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None, detail_source=mode)
+    audit = actual['detail_source']
+    assert audit['used'] == used and audit['coverage']['complete'] is True
+    assert audit['projection']['complete'] is False
+    assert dom_calls == ([True] if mode == 'json-first' else [])
+    assert actual['sections'] == ([sentinel] if mode == 'json-first' else [])
+    assert actual['capture_complete'] is (mode == 'json-first')
+    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
+               for event, data in events)

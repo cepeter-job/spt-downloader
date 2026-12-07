@@ -201,8 +201,91 @@ date/number semantics, optional absent refund policy and source/mapping
 boundaries. The DTO check is not independent source admission, historical
 checkpoint migration or DOM acceptance. Both source modes must retain
 their existing whole-record fallback/PARTIAL behavior.
-Other forms still require separately reviewed field/table contracts; these
-slices are not global per-field completeness or Excel mapping acceptance.
+For enabled Corporate L4, require one reviewed empty/populated/reacquired
+report and both ordered A/B tables. Bind exact original paginated A totals
+and query/sequence, positive empty Data and Index controls, every displayed
+cell and retained row metadata, original B null/array state and count,
+stored totals and all declared authoritative footer callbacks. Independently
+enumerate and incrementally hash the complete ordered original operand and
+catalog evidence; bind every direct operand to the selected primary/page/
+footer sequence. Preserve fractional USD evidence and existing exact gross
+income reduce, null/signed-zero, catalog acquisition, and absent-form policies.
+Do not certify a missing B body from an empty rendered table alone or replace
+a callback with a body sum. This slice does not establish new source authority
+or Excel mapping acceptance.
+For enabled Corporate L9, recap-only remains incomplete. Require the
+reviewed details-v1 report, all six recap fields, twelve retained reduction
+operands, nonmigrated control, and all twelve exact original detail group
+inventories with their reviewed headers/owners. Require contiguous original
+page counts/queries/sequences, positive zero-count null/array Data proof,
+ordered cell and typed metadata evidence, catalog descriptions and inventory,
+and stored per-group footer operands. Independently derive incremental
+ledger/body digests from originals; preserve existing cents/remainder
+reconciliation and initial stored footer semantics, never sum displayed
+detail rows to fabricate a total. Bind page, primary, response hash and
+attempt metadata; keep unresolved grids and recap-only refusal intact.
+For enabled Corporate L11-A, require one reviewed full or
+entertainment-only report, all five ordered tables and twelve recap slots.
+Verify original four auxiliary page inventories, selected response/query
+bindings even for zero pages without Index, exact ordered cell/row ID
+evidence, and original Facilities null/array state/count. Require the
+current-only previous-state proof and explicit inert missing-cost-total rule;
+preserve the existing six-cost calculation, date rendering and catalog
+authority (including overlapping contributor inventories). Hash required
+rows and evidence incrementally, keep optional original envelope Index
+controls in declaration order. Entertainment-only requires the positive
+nonempty entertainment table and null/empty other source inventories with
+no catalog acquisition. Do not invent footer rows, promote omitted
+non-display metadata into display requirements, or change mapping policy.
+For reviewed Induk identity-v1 and submitted-v2/v3, require all
+original present identity slots and explicit missing/null/blank states for
+optional identities; exact eight submitted amount controls, permitted null
+defaults, negative-main predicates, base-identity and lifecycle evidence.
+The v3 inactive controls require the original typed fixed point, never just
+a structural claim. Independently derive ordered field/ledger digests and
+complete original MainFormData custody (including unresolved captions),
+bound to the verified primary query/sequence. Do not guess unreviewed
+amounts, declare them N/A or change partial template mapping (#385).
+All fourteen reviewed display-form contracts now have an implementation
+in draft #417, including L1-D tree, balance and omitted-account evidence;
+L2 owner tables; L7 regular and negative-compensation profiles; L8 original
+fixed-point controls; L10-C original rows and controls; L11-B hydrated and
+restricted profiles; and L11-C debt and reference inventories. Source-derived
+expectations remain independent of projector output.
+Production requires the exact enabled registry in addition to each
+individual contract. Require Induk proof, reject unknown/missing/duplicate
+bindings and surplus sections/reports/contracts; an inert reviewed disabled
+root is not a display form. Preserve L7 negative and L10-A reviewed empty
+selection, L10-B original-only validation and L10-D non-display custody
+without granting either a worksheet. Enabled L1-B remains unsupported.
+A new native corporate checkpoint records the observer binding inventory and
+manifest hash. Resume and final aggregation replay held original packets,
+re-run current admission gates and compare saved projection, coverage and
+provenance exactly before reuse. Historical native checkpoints without the
+registry evidence are refused with a new-output-folder instruction, not
+deleted, migrated or silently accepted. DOM, other taxes, strict PARTIAL
+and historical offline export remain separate. For reviewed optional corporate
+leaves, preserve missing, explicit null and empty collections as distinct
+evidence even when the rendered blank or zero is identical. This does not
+relax any source shape or required operand. Replay refuses stale evidence
+that encoded an absent key as null; preserve old checkpoints and use a new
+output folder rather than rewriting their ledger. Verify replay overhead in
+authorized live acceptance; do not assume performance parity.
+Implementation is not acceptance: hosted checks, independent review and
+exact-candidate live acceptance remain required; #385 mapping is separate.
+
+### Issue #382 consolidated implementation (7 December 2026)
+
+After accepted L6/L10-A/L3, the maintainer requests one draft PR containing
+all remaining completeness slices in focused commits. Preserve each reviewed
+form's independent source-derived requirements, synthetic mutation tests,
+existing admission/mapping boundaries and the pre-merge live acceptance
+below. Do not merge incomplete registry enforcement or treat a checksum of
+projected output as an independently source-derived contract. Keep unknown
+profiles explicitly blocked once the reviewed registry is complete; resolve
+held/resume compatibility without silently grandfathering historical DTOs.
+Keep #382 open until the full registry, hosted checks, review, authorized
+Normal/Amendment acceptance and final main checks succeed.
 
 ### Issue #382 pre-merge live acceptance (7 December 2026)
 

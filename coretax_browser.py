@@ -23,6 +23,7 @@ from time import perf_counter as _diagnostic_clock
 import re
 import json
 import os
+import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from uuid import uuid4
@@ -2180,13 +2181,16 @@ def _corporate_projection_containers_valid(decoded):
 
 
 def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
-    """Incremental field-level checks for L6, L10-A and L3.
+    """Per-form checks; production additionally requires the closed registry.
 
-    Other forms retain the existing admission gates pending reviewed contracts.
+    Isolated form fixtures may exercise a contract without projecting Induk.
     """
     enabled = [form['name'] for form in forms or ()
-               if isinstance(form, dict) and form.get('name') in ('L6', 'L10-A', 'L3')
-               and not form.get('disabled')]
+               if isinstance(form, dict) and not form.get('disabled')
+               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-D', 'L11-B')
+                    # Isolated contract fixtures may omit the Induk proof;
+                    # the production registry never permits that omission.
+                    or form.get('name') == 'Induk' and 'projection' in form)]
     if not enabled:
         return True
     if not _corporate_projection_containers_valid(decoded):
@@ -2194,7 +2198,11 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     provenance = decoded['provenance']
     if 'projections' not in provenance:
         return False
-    from coretax_corporate_projection import l6_projection_complete, l10a_projection_complete, l3_projection_complete
+    from coretax_corporate_projection import (
+        l6_projection_complete, l10a_projection_complete, l3_projection_complete,
+        l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
+        l7_projection_complete, l8_projection_complete, l11c_projection_complete, l10c_projection_complete,
+        l2_projection_complete, l1d_projection_complete, l11b_projection_complete)
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2214,11 +2222,134 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
             else:
                 binding = next(form for form in forms if isinstance(form, dict)
                                and form.get('name') == name and not form.get('disabled'))
-                complete = l3_projection_complete(sections[0], reports[0], contracts.get(name),
+                validator = {'L3': l3_projection_complete, 'L4': l4_projection_complete,
+                             'L9': l9_projection_complete, 'L11-A': l11a_projection_complete,
+                             'Induk': induk_projection_complete, 'L7': l7_projection_complete,
+                             'L8': l8_projection_complete, 'L11-C': l11c_projection_complete,
+                             'L10-C': l10c_projection_complete, 'L2': l2_projection_complete,
+                             'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
+                complete = validator(sections[0], reports[0], contracts.get(name),
                     decoded.get('coverage'), provenance.get('events'), binding,
                     primary_sequence=provenance.get('primary_sequence'))
             if not complete:
                 return False
+    return True
+
+
+# Complete display inventory; L10-B and L10-D have separate non-display
+# custody contracts. L1-B has only a reviewed disabled/inert profile.
+_CORPORATE_REVIEWED_FORMS = frozenset((
+    'Induk', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'L10-A', 'L10-C', 'L11-A', 'L11-B', 'L11-C'))
+
+
+def _corporate_registry_complete(*, forms, decoded):
+    """Require exact observed inventory before admitting any native record.
+
+    This is a consumer gate over already verified source data. Unknown
+    enabled forms, missing projections and surplus DTOs never inherit a
+    different form's admission. Disabled bindings were checked for inert
+    source roots by the adapter.
+    """
+    from coretax_corporate import FORMS
+    from coretax_corporate_projection import l10b_nondisplay_covered
+    from coretax_corporate_l10d import KIND, FINAL_CUSTODY_BLOCKER
+
+    if (not isinstance(forms, list) or not forms
+            or not _corporate_projection_containers_valid(decoded)
+            or decoded.get('eligible') is not True
+            or not isinstance(decoded.get('coverage'), dict)
+            or decoded['coverage'].get('complete') is not True):
+        return False
+    provenance = decoded['provenance']
+    seen, enabled, custody_only = set(), {}, {}
+    for binding in forms:
+        if not isinstance(binding, dict):
+            return False
+        name = binding.get('name')
+        if not isinstance(name, str) or name not in FORMS or name in seen:
+            return False
+        seen.add(name)
+        if binding.get('paths') != [[FORMS[name][1]]]:
+            return False
+        if 'disabled' in binding:
+            if (binding['disabled'] is not True
+                    or any(k in binding for k in ('projection', 'original_custody', 'primary'))
+                    or any(binding.get(k) for k in ('grids', 'responses', 'dependencies'))):
+                return False
+            continue
+        if name == 'L10-D':
+            proof = binding.get('original_custody')
+            if (not isinstance(proof, dict) or proof.get('kind') != KIND
+                    or 'projection' in binding):
+                return False
+            custody_only[name] = proof
+            continue
+        proof = binding.get('projection')
+        if (name not in _CORPORATE_REVIEWED_FORMS | {'L10-B'}
+                or not isinstance(proof, dict) or not isinstance(proof.get('kind'), str)):
+            return False
+        enabled[name] = binding
+
+    if 'Induk' not in enabled:
+        return False
+    sections = decoded['sections']
+    reports = provenance.get('projections')
+    contracts = provenance.get('field_contracts')
+    if (not isinstance(reports, list) or not isinstance(contracts, dict)
+            or len(sections) != len(enabled) or len(reports) != len(enabled)
+            or any(not isinstance(item, dict) for item in sections + reports)
+            or {item.get('name') for item in sections if isinstance(item.get('name'), str)} != set(enabled)
+            or {item.get('form') for item in reports if isinstance(item.get('form'), str)} != set(enabled)
+            or set(contracts) != set(enabled) - {'L6', 'L10-B'}):
+        return False
+    section_by_name = {item['name']: item for item in sections}
+    primary_sequence = provenance.get('primary_sequence')
+    events = provenance.get('events')
+    if (type(primary_sequence) is not int or primary_sequence <= 0
+            or not isinstance(events, list)):
+        return False
+    primary = [event for event in events if isinstance(event, dict)
+               and type(event.get('sequence')) is int and event['sequence'] == primary_sequence]
+    if len(primary) != 1:
+        return False
+    for report in reports:
+        name, kind = report['form'], report.get('kind')
+        offered = enabled[name]['projection']['kind']
+        if name == 'L7' and kind == 'corporate-l7-stable-negative-v1':
+            negative = enabled[name].get('raw_negative_projection')
+            if not isinstance(negative, dict) or negative.get('kind') != kind:
+                return False
+        elif (name == 'L10-A' and kind == 'corporate-l10a-empty-v1'
+              and offered == 'corporate-l10a-populated-v1'):
+            if report.get('offered_kind') != offered:
+                return False
+        elif kind != offered:
+            return False
+        if name == 'L10-B' and not l10b_nondisplay_covered(section_by_name[name], provenance):
+            return False
+    originals = provenance.get('non_display_originals', [])
+    partials = provenance.get('non_display_partials', [])
+    if 'L10-D' in custody_only:
+        if (not isinstance(originals, list) or len(originals) != 1
+                or not isinstance(originals[0], dict)
+                or partials != [{'kind': KIND, 'blocker': FINAL_CUSTODY_BLOCKER}]):
+            return False
+        candidate = originals[0]
+        source = candidate.get('source')
+        if (candidate.get('form') != 'L10-D' or candidate.get('kind') != KIND
+                or candidate.get('native_admission') is not False
+                or candidate.get('blocker') != FINAL_CUSTODY_BLOCKER
+                or not isinstance(source, dict)
+                or type(source.get('response_sequence')) is not int
+                or source['response_sequence'] != primary_sequence
+                or source.get('body_sha256') != primary[0].get('sha256')
+                or source.get('attempt') != primary[0].get('attempt')
+                or source.get('path') != ['L10dFormData']
+                or source.get('container') != ['Payload', 'CurrentFormData']):
+            return False
+    elif originals != [] or partials != []:
+        return False
     return True
 
 
@@ -3677,7 +3808,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # falls back to DOM instead of being admitted.
         if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
             eligible = False
-        if eligible and not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded):
+        if eligible and (not _corporate_registry_complete(forms=forms, decoded=decoded)
+                         or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
             projection_complete = False
             eligible = False
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,
@@ -3696,6 +3828,11 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     audit['projection'] = {'complete': projection_complete}
     if eligible:
         if corporate:
+            # Preserve the exact observer bindings, not an inventory inferred
+            # from the resulting worksheet. Resume replays these against the
+            # held manifest and re-runs both completeness gates.
+            audit['corporate_registry'] = {'version': 1, 'forms': forms,
+                'manifest_sha256': manifest.get('manifest_sha256')}
             result = capture_financial_detail(page, record=record, folder=folder, check_cancel=check_cancel)
         else:
             result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
@@ -3745,6 +3882,51 @@ def _atomic_checkpoint(path, value):
                     temporary.unlink()
 
 
+def _revalidate_corporate_checkpoint(saved, record, scope, audit, packets):
+    """No historical native checkpoint is grandfathered into COMPLETE.
+
+    A binding inventory is a saved observation, not new source authority.
+    Rebuild the projection from held original packets under the current
+    adapter and registry, and compare all saved output and evidence. Do not
+    infer bindings from worksheet names or silently recapture in DOM mode.
+    """
+    from coretax_json import adapt_corporate_detail, has_audit_dump_tables
+    from itertools import zip_longest
+
+    registry = audit.get('corporate_registry')
+    if (not isinstance(registry, dict) or set(registry) != {'version', 'forms', 'manifest_sha256'}
+            or type(registry['version']) is not int or registry['version'] != 1
+            or not isinstance(registry['forms'], list)
+            or not isinstance(audit.get('capture'), dict)
+            or audit['capture'].get('complete') is not True
+            or not isinstance(registry['manifest_sha256'], str)
+            or registry['manifest_sha256'] != audit['capture'].get('manifest_sha256')
+            or audit.get('projection') != {'complete': True}):
+        raise JsonSafetyError('Corporate checkpoint lacks current reviewed binding evidence; use a new output folder')
+    forms = registry['forms']
+    # Keep the fresh inventory identity, never trust the checkpoint to
+    # substitute taxpayer/record source fields.
+    replay_record = {**record, 'detail_url': saved.get('detail_url')}
+    decoded = adapt_corporate_detail(iter(packets), record=replay_record, scope=scope,
+                                     observed_forms=forms)
+    if (not _corporate_registry_complete(forms=forms, decoded=decoded)
+            or has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance'])
+            or not _corporate_contract_complete(forms=forms, decoded=decoded)
+            or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
+        raise JsonSafetyError('Corporate checkpoint no longer satisfies reviewed completeness; use a new output folder')
+
+    # Compare exact JSON types without materializing another giant serialized
+    # copy of the ledger. Tuple/list representation in memory is normalized
+    # by the same JSON encoder used for a checkpoint.
+    encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    for original, held in ((decoded['sections'], saved.get('sections')),
+                           (decoded['coverage'], audit.get('coverage')),
+                           (decoded['provenance'], audit.get('json'))):
+        if not all(left == right for left, right in zip_longest(
+                encoder.iterencode(original), encoder.iterencode(held))):
+            raise JsonSafetyError('Corporate checkpoint projection differs from held source; use a new output folder')
+
+
 def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
     """Return only reusable detail fields bound to this inventory record/scope.
 
@@ -3790,7 +3972,9 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
-            checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+            packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+            if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],
@@ -3926,6 +4110,37 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
     return current_response
 
 
+def _close_detail_resources(observer, group_routes, *, active_error):
+    """Attempt every owned teardown without masking the collector outcome.
+
+    Security refusals remain fatal even if raised by cleanup. Otherwise an
+    active capture error (including Stop) owns the outcome; a cleanup error
+    on a successful body must itself fail the collection.
+    """
+    failure = active_error
+    security = (PortalAccessBlocked, JsonSafetyError)
+    callbacks = [group_routes.close]
+    if observer is not None:
+        observer.request_filter = None
+        callbacks.insert(0, observer.close)
+    for close in callbacks:
+        try:
+            close()
+        except (Exception, KeyboardInterrupt) as error:
+            # Contain ordinary teardown failures and explicit Stop only.
+            # Process-exit and generator termination are not intercepted.
+            # Preserve sanitized secondary diagnostics and attempt the other
+            # resource for the supported browser/interrupt failure classes.
+            diagnostics.record('operation.failed', level='WARNING', phase='details', error=error)
+            if (failure is None
+                    or isinstance(error, security) and not isinstance(failure, security)
+                    or active_error is None and isinstance(error, KeyboardInterrupt)
+                    and isinstance(failure, Exception) and not isinstance(failure, security)):
+                failure = error
+    if failure is not None and failure is not active_error:
+        raise failure
+
+
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
                     check_cancel=None, *, detail_source='dom', on_view=None):
@@ -3951,6 +4166,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     scope = [run['npwp'], run['year'], run['year_basis']]
     run['complete'] = False
     attempted = 0
+    body_completed = False
     try:
         observer = ListObserver(page, check_cancel=check_cancel)
         for ordinal, record in enumerate(run['records'], 1):
@@ -4109,11 +4325,13 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))
+        body_completed = True
     finally:
-        if observer is not None:
-            observer.request_filter = None
-            observer.close()
-        group_routes.close()
+        # sys.exception() is the unwinding body exception, if any. Ignore
+        # an exception being handled by the caller after normal completion.
+        # No catch-all is needed to preserve fatal errors through teardown.
+        active_error = None if body_completed else sys.exception()
+        _close_detail_resources(observer, group_routes, active_error=active_error)
     # Baca ulang checkpoint tersimpan dan agregasikan sebelum menetapkan COMPLETE.
     for ordinal, record in enumerate(run['records'], 1):
         _check_cancel(check_cancel)

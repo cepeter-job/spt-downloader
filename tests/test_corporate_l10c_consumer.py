@@ -6,6 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
+import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_json as adapter
 from coretax_json import JsonSafetyError
@@ -465,3 +466,63 @@ def test_mixed_c_fact_is_fatal_before_consumer_fallback(consumer_contract):
     packets[2]['context']['corporate_l10c_lifetime']['attempt'] = 'b' * 32
     with pytest.raises(JsonSafetyError):
         adapter.adapt_corporate_detail(packets, record, corpus.SCOPE, observed)
+
+
+@pytest.mark.parametrize('defect', [None, 'contract', 'row', 'cell', 'control', 'reference',
+                                    'presence', 'invented-footer', 'mapping', 'sequence', 'kind'])
+def test_l10c_closed_contract(consumer_contract, defect):
+    raw, record, forms = inputs()
+    result = adapter.adapt_corporate_detail(raw, record, corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L10-C')
+    table = section['tables'][0]
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L10-C')
+    if defect == 'contract':
+        result['provenance']['field_contracts'].pop('L10-C')
+    elif defect == 'row':
+        table['rows'].pop(0)
+    elif defect == 'cell':
+        table['rows'][0][2] = 'WRONG'
+    elif defect == 'control':
+        report['values'].remove(next(e for e in report['values'] if e['path'][-1] == 'DeterminationOfTransactionQuestion'))
+    elif defect == 'reference':
+        report['values'].remove(next(e for e in report['values'] if e['response_sequence'] != 1))
+    elif defect == 'presence':
+        report['presence_facts'].clear()
+    elif defect == 'invented-footer':
+        table['footer'].append(['TOTAL'])
+    elif defect == 'mapping':
+        section['projection_complete'] = True
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 2
+    elif defect == 'kind':
+        report['kind'] = 'unknown'
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+@pytest.mark.parametrize('state', ['missing', 'null', 'array'])
+def test_l10c_empty_body_retains_exact_source_presence(consumer_contract, state):
+    raw, record, forms = inputs()
+    value = json.loads(raw[0]['body'])
+    current = json.loads(value['Payload']['CurrentFormData'])
+    source = current[projection.L10C_ROOT]
+    if state == 'missing':
+        source.pop(projection.L10C_BODY)
+    else:
+        source[projection.L10C_BODY] = None if state == 'null' else []
+    value['Payload']['CurrentFormData'] = corpus.wire(current)
+    original = raw[0]['context']
+    raw[0] = packet(value)
+    raw[0]['context'].update({key: deepcopy(original[key]) for key in
+        ('frame_url', 'component_lifetime', 'corporate_l10c_lifetime')})
+    result = adapter.adapt_corporate_detail(raw, record, corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L10-C']
+    entry, = [e for e in report['values'] if e['path'] == [projection.L10C_ROOT, projection.L10C_BODY]]
+    assert entry['type'] == state and entry['value'] == ('[]' if state == 'array' else None)
+    section, = [s for s in result['sections'] if s['name'] == 'L10-C']
+    assert section['tables'][0]['rows'] == section['tables'][0]['footer'] == []
+    entry['type'] = 'null' if state == 'missing' else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
