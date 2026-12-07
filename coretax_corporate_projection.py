@@ -1504,6 +1504,134 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
             **({'visibility_binding': proof['visibility_binding']} if 'visibility_binding' in proof else {})}
 
 
+# Closed primary-source form contracts. Expected rows and evidence are
+# enumerated from admitted original operands, not from projector results.
+def _closed_form_expectation(kind, event, *, tables, fields, values, section_facts=None, report_facts=None):
+    table_contracts = []
+    for table in tables:
+        table_contracts.append({
+            'name': table['name'], 'rows': len(table['rows']),
+            'metadata_digest': _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}),
+            'rows_digest': _l3_stream_digest(table['rows'])})
+    return {'version': 1, 'kind': kind, 'primary_sequence': event['sequence'],
+            'tables': table_contracts, 'fields_count': len(fields),
+            'fields_digest': _corporate_contract_digest(fields),
+            'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
+            'section_facts': section_facts or {}, 'report_facts': report_facts or {}}
+
+
+def _closed_form_complete(section, report, contract, coverage, events, binding, *, primary_sequence, kinds):
+    if (not isinstance(section, dict) or not isinstance(report, dict)
+            or section.get('name') != report.get('form') or report.get('kind') not in kinds
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    try:
+        proof = (binding['raw_negative_projection'] if report['kind'] == 'corporate-l7-stable-negative-v1'
+                 else binding['projection'])
+        if any(report.get(k) != proof.get(k) for k in ('kind', 'builds', 'route')):
+            return False
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        if primary_sequence not in event_map:
+            return False
+        tables, expected, fields, values = section['tables'], contract['tables'], section['fields'], report['values']
+        if (not isinstance(tables, list) or not isinstance(expected, list) or len(tables) != len(expected)
+                or not isinstance(fields, list) or not isinstance(values, list)
+                or type(contract.get('fields_count')) is not int or contract['fields_count'] != len(fields)
+                or type(contract.get('ledger_count')) is not int or contract['ledger_count'] != len(values)
+                or _corporate_contract_digest(fields) != contract.get('fields_digest')):
+            return False
+        for table, spec in zip(tables, expected, strict=True):
+            if (not isinstance(table, dict) or not isinstance(spec, dict)
+                    or table.get('name') != spec.get('name') or not isinstance(table.get('rows'), list)
+                    or type(spec.get('rows')) is not int or len(table['rows']) != spec['rows']
+                    or _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}) != spec.get('metadata_digest')
+                    or _l3_stream_digest(table['rows']) != spec.get('rows_digest')):
+                return False
+        # Optional profile facts are exact, not merely truthy. Unknown or
+        # newly introduced facts cannot silently change the reviewed report.
+        report_facts = {k: v for k, v in report.items() if k not in ('form', 'kind', 'builds', 'route', 'values')}
+        section_facts = {k: section[k] for k in ('projection_complete', 'projection_reason',
+                          'projection_unresolved_fields') if k in section}
+        if (_corporate_contract_digest(report_facts) != _corporate_contract_digest(contract['report_facts'])
+                or _corporate_contract_digest(section_facts) != _corporate_contract_digest(contract['section_facts'])):
+            return False
+        for entry in values:
+            seq = entry['response_sequence']
+            if type(seq) is not int or seq not in event_map:
+                return False
+            if entry.get('container') == ['Payload', 'CurrentFormData'] and seq != primary_sequence:
+                return False
+        return _l3_stream_digest(values) == contract.get('ledger_digest')
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
+def _l7_source_contract(root, payload, event, kind):
+    form, main = root[L7_ROOT], root['MainFormData']
+    year = _year(payload['PeriodYear'])
+    body = form[L7_BODY]
+    first = next(i for i, row in enumerate(body) if _year(row['TaxYear']) == year)
+    negative = _integer(main['NetIncomeBeforeTax']) < 0
+    seq = event['sequence']
+    values, rows = [], []
+
+    def add(value, path, rule, destination, source=None):
+        entry = {**_evidence(value, path), 'rule': rule, 'destination': destination,
+                 'response_sequence': seq, 'container': ['Payload'] if source == 'primary'
+                 else ['Payload', 'CurrentFormData']}
+        if source is not None:
+            entry['source'] = source
+        values.append(entry)
+
+    keys = ['TaxYear', 'FiscalNetProfitIncome', *['FiscalLossCompensation' + suffix for suffix in L7_SUFFIXES]]
+    totals = ['TotalFiscalLossCompensation' + suffix for suffix in L7_SUFFIXES]
+    for i, row in enumerate(body):
+        replace = i == first and _integer(row['FiscalNetProfitIncome']) == 0
+        rows.append([str(i + 1), str(row['TaxYear']),
+            _number(main['NetIncomeBeforeTax'] if replace else row['FiscalNetProfitIncome'], 0, locale='id-ID'),
+            *[_number(row[key], 0, locale='id-ID') for key in keys[2:]]])
+        for col, key in enumerate(keys, 1):
+            rule = ('literal-year' if col == 1 else 'submitted-first-current-year-zero-to-main'
+                    if col == 2 and replace else 'angular-number-1.0-0-id')
+            add(row[key], [L7_ROOT, L7_BODY, i, key], rule, {'table': 'L7', 'row': i, 'column': col})
+    footer = ['JUMLAH', *[_number(form[key], 0, locale='id-ID') for key in totals]]
+    for col, key in enumerate(totals, 3):
+        add(form[key], [L7_ROOT, key], 'reconciled-reported-total/angular-number-1.0-0-id',
+            {'table': 'L7', 'footer': 0, 'column': col})
+    add(main['NetIncomeBeforeTax'], ['MainFormData', 'NetIncomeBeforeTax'],
+        'submitted-stable-negative-main/raw-profit-identity' if negative else 'submitted-nonnegative-main-invariant',
+        {'table': 'L7', 'row': first, 'column': 2})
+    facts = {}
+    if negative:
+        for source, prefix, owner, names in (
+                (main, ['MainFormData'], 'current', ('TaxYear', 'IsIncomeUnder', 'IsIncomeSolely', 'IsCarriedForward')),
+                (root, [], 'current', ('TaxType',)),
+                (payload, [], 'primary', ('PeriodYear', 'ReturnSheetStatusCode', 'ReturnSheetModel',
+                                          'PreviousFormData', 'LastSubmittedFormData'))):
+            for key in names:
+                add(source[key], [*prefix, key], 'retained-original-raw-negative-predicate',
+                    {'table': 'L7', 'control': 'stable-raw-negative'}, owner)
+        facts = {'presence_facts': [{'response_sequence': seq, 'container': ['Payload'],
+            'path': ['IsCarriedForward'], 'present': False, 'rule': 'outer-carry-absent/current-induk-enable'}]}
+    table = {'name': 'L7', 'headers': l7_headers(year), 'rows': rows + [footer],
+             'footer': [footer], 'footer_spans': [[3, 1, 1, 1, 1, 1, 1]],
+             'body_row_count': len(body), 'source_total': len(body), 'complete': True}
+    return _closed_form_expectation(kind, event, tables=[table], fields=[], values=values, report_facts=facts)
+
+
+def l7_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    return _closed_form_complete(section, report, contract, coverage, events, binding,
+        primary_sequence=primary_sequence, kinds=('corporate-l7-v1', 'corporate-l7-stable-negative-v1'))
+
+
 def _apply_l8(binding, section, observed_forms, *, root, payload, record, event):
     proof = binding['projection']
     if (not isinstance(proof, dict)
@@ -4806,6 +4934,8 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         for entry in result['provenance']:
             entry.update(response_sequence=event['sequence'], container=(['Payload']
                 if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']))
+        if contracts is not None:
+            contracts['L7'] = _l7_source_contract(root, payload, event, proof['kind'])
         projected.append({'form': 'L7', 'kind': proof['kind'], 'builds': dict(proof['builds']),
                           'route': proof['route'], 'values': result['provenance'],
                           **({'presence_facts': [{'response_sequence': event['sequence'],

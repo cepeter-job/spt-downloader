@@ -2186,7 +2186,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     """
     enabled = [form['name'] for form in forms or ()
                if isinstance(form, dict) and not form.get('disabled')
-               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A')
+               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7')
                     # Legacy audit-only Induk is still handled by the older
                     # gate until the final registry migrates those callers.
                     or form.get('name') == 'Induk' and 'projection' in form)]
@@ -2199,7 +2199,8 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
         return False
     from coretax_corporate_projection import (
         l6_projection_complete, l10a_projection_complete, l3_projection_complete,
-        l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete)
+        l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
+        l7_projection_complete)
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2221,7 +2222,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                                and form.get('name') == name and not form.get('disabled'))
                 validator = {'L3': l3_projection_complete, 'L4': l4_projection_complete,
                              'L9': l9_projection_complete, 'L11-A': l11a_projection_complete,
-                             'Induk': induk_projection_complete}[name]
+                             'Induk': induk_projection_complete, 'L7': l7_projection_complete}[name]
                 complete = validator(sections[0], reports[0], contracts.get(name),
                     decoded.get('coverage'), provenance.get('events'), binding,
                     primary_sequence=provenance.get('primary_sequence'))
