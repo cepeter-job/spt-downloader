@@ -2180,15 +2180,15 @@ def _corporate_projection_containers_valid(decoded):
 
 
 def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
-    """Incremental checks for reviewed Induk and six other form contracts.
+    """Per-form checks; production additionally requires the closed registry.
 
-    Other forms retain the existing admission gates pending reviewed contracts.
+    Isolated form fixtures may exercise a contract without projecting Induk.
     """
     enabled = [form['name'] for form in forms or ()
                if isinstance(form, dict) and not form.get('disabled')
                and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-D', 'L11-B')
-                    # Legacy audit-only Induk is still handled by the older
-                    # gate until the final registry migrates those callers.
+                    # Isolated contract fixtures may omit the Induk proof;
+                    # the production registry never permits that omission.
                     or form.get('name') == 'Induk' and 'projection' in form)]
     if not enabled:
         return True
@@ -2232,6 +2232,123 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                     primary_sequence=provenance.get('primary_sequence'))
             if not complete:
                 return False
+    return True
+
+
+# Complete display inventory; L10-B and L10-D have separate non-display
+# custody contracts. L1-B has only a reviewed disabled/inert profile.
+_CORPORATE_REVIEWED_FORMS = frozenset((
+    'Induk', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'L10-A', 'L10-C', 'L11-A', 'L11-B', 'L11-C'))
+
+
+def _corporate_registry_complete(*, forms, decoded):
+    """Require exact observed inventory before admitting any native record.
+
+    This is a consumer gate over already verified source data. Unknown
+    enabled forms, missing projections and surplus DTOs never inherit a
+    different form's admission. Disabled bindings were checked for inert
+    source roots by the adapter.
+    """
+    from coretax_corporate import FORMS
+    from coretax_corporate_projection import l10b_nondisplay_covered
+    from coretax_corporate_l10d import KIND, FINAL_CUSTODY_BLOCKER
+
+    if (not isinstance(forms, list) or not forms
+            or not _corporate_projection_containers_valid(decoded)
+            or decoded.get('eligible') is not True
+            or not isinstance(decoded.get('coverage'), dict)
+            or decoded['coverage'].get('complete') is not True):
+        return False
+    provenance = decoded['provenance']
+    seen, enabled, custody_only = set(), {}, {}
+    for binding in forms:
+        if not isinstance(binding, dict):
+            return False
+        name = binding.get('name')
+        if not isinstance(name, str) or name not in FORMS or name in seen:
+            return False
+        seen.add(name)
+        if binding.get('paths') != [[FORMS[name][1]]]:
+            return False
+        if 'disabled' in binding:
+            if (binding['disabled'] is not True
+                    or any(k in binding for k in ('projection', 'original_custody', 'primary'))
+                    or any(binding.get(k) for k in ('grids', 'responses', 'dependencies'))):
+                return False
+            continue
+        if name == 'L10-D':
+            proof = binding.get('original_custody')
+            if (not isinstance(proof, dict) or proof.get('kind') != KIND
+                    or 'projection' in binding):
+                return False
+            custody_only[name] = proof
+            continue
+        proof = binding.get('projection')
+        if (name not in _CORPORATE_REVIEWED_FORMS | {'L10-B'}
+                or not isinstance(proof, dict) or not isinstance(proof.get('kind'), str)):
+            return False
+        enabled[name] = binding
+
+    if 'Induk' not in enabled:
+        return False
+    sections = decoded['sections']
+    reports = provenance.get('projections')
+    contracts = provenance.get('field_contracts')
+    if (not isinstance(reports, list) or not isinstance(contracts, dict)
+            or len(sections) != len(enabled) or len(reports) != len(enabled)
+            or any(not isinstance(item, dict) for item in sections + reports)
+            or {item.get('name') for item in sections if isinstance(item.get('name'), str)} != set(enabled)
+            or {item.get('form') for item in reports if isinstance(item.get('form'), str)} != set(enabled)
+            or set(contracts) != set(enabled) - {'L6', 'L10-B'}):
+        return False
+    section_by_name = {item['name']: item for item in sections}
+    primary_sequence = provenance.get('primary_sequence')
+    events = provenance.get('events')
+    if (type(primary_sequence) is not int or primary_sequence <= 0
+            or not isinstance(events, list)):
+        return False
+    primary = [event for event in events if isinstance(event, dict)
+               and type(event.get('sequence')) is int and event['sequence'] == primary_sequence]
+    if len(primary) != 1:
+        return False
+    for report in reports:
+        name, kind = report['form'], report.get('kind')
+        offered = enabled[name]['projection']['kind']
+        if name == 'L7' and kind == 'corporate-l7-stable-negative-v1':
+            negative = enabled[name].get('raw_negative_projection')
+            if not isinstance(negative, dict) or negative.get('kind') != kind:
+                return False
+        elif (name == 'L10-A' and kind == 'corporate-l10a-empty-v1'
+              and offered == 'corporate-l10a-populated-v1'):
+            if report.get('offered_kind') != offered:
+                return False
+        elif kind != offered:
+            return False
+        if name == 'L10-B' and not l10b_nondisplay_covered(section_by_name[name], provenance):
+            return False
+    originals = provenance.get('non_display_originals', [])
+    partials = provenance.get('non_display_partials', [])
+    if 'L10-D' in custody_only:
+        if (not isinstance(originals, list) or len(originals) != 1
+                or not isinstance(originals[0], dict)
+                or partials != [{'kind': KIND, 'blocker': FINAL_CUSTODY_BLOCKER}]):
+            return False
+        candidate = originals[0]
+        source = candidate.get('source')
+        if (candidate.get('form') != 'L10-D' or candidate.get('kind') != KIND
+                or candidate.get('native_admission') is not False
+                or candidate.get('blocker') != FINAL_CUSTODY_BLOCKER
+                or not isinstance(source, dict)
+                or type(source.get('response_sequence')) is not int
+                or source['response_sequence'] != primary_sequence
+                or source.get('body_sha256') != primary[0].get('sha256')
+                or source.get('attempt') != primary[0].get('attempt')
+                or source.get('path') != ['L10dFormData']
+                or source.get('container') != ['Payload', 'CurrentFormData']):
+            return False
+    elif originals != [] or partials != []:
+        return False
     return True
 
 
@@ -3690,7 +3807,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # falls back to DOM instead of being admitted.
         if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
             eligible = False
-        if eligible and not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded):
+        if eligible and (not _corporate_registry_complete(forms=forms, decoded=decoded)
+                         or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
             projection_complete = False
             eligible = False
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,

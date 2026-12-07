@@ -285,6 +285,7 @@ def test_real_native_bridge_binds_all_grid_roles_and_all_sixty_duplicate_rows(br
     import coretax_json
     monkeypatch.setattr(coretax_json, 'has_audit_dump_tables', lambda sections, **kwargs: False)
     monkeypatch.setattr(driver, '_reviewed_corporate_field_contracts_complete', lambda **kwargs: True)
+    monkeypatch.setattr(driver, '_corporate_registry_complete', lambda **kwargs: True)
     fixture = NativeFixture(browser, tmp_path, monkeypatch, groups=True)
     try:
         result = fixture.collect()
