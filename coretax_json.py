@@ -67,7 +67,6 @@ def _current_corporate_reference_sources():
                  zip(('cit', 'main', 'vendor'), _CORPORATE_REFERENCE_DEFAULTS))
 
 
-CORPORATE_REFERENCE_SOURCES = _current_corporate_reference_sources()
 SUBMITTED_ENDPOINT = '/returnsheet/api/returnsheetssubmitted'
 LOOKUP_HEADERS = {
     'TaxTypeCode': 'Jenis Pajak',

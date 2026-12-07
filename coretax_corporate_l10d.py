@@ -14,7 +14,6 @@ def current_providers():
     return _current_corporate_reference_sources()
 
 
-PROVIDERS = current_providers()
 KIND = 'corporate-l10d-originals-v1'
 FLAG = 'IsObligationTransferPricing'
 FINAL_CUSTODY_BLOCKER = 'unverified_corporate_l10d_final_selection_custody'
