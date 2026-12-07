@@ -58,19 +58,67 @@ are included in this slice.
   projection-isolated raw-grid fixture remains an isolated coverage test.
   Hosted CI/review and exact-build live acceptance remain required.
 
+## Step 3: L3 completeness (7 December, main f13264d)
+
+L10-A populated Normal desktop acceptance passed with all 31 rows,
+279 cell operands, 93 reference descriptions, 13 unchanged worksheets
+and a valid job seal. Preserve L6, L10-A and #414.
+
+- L3-A: require explicit original IncomeOverseas null/array state,
+  exact original count, ten display columns (including generated row
+  number), nine source cells per occurrence, reported overseas totals,
+  both standalone controls and one footer. Preserve the already reviewed
+  absent refund rule and original numeric/date/label rendering.
+- L3-B: require every exact observed auxiliary page from the selected
+  original response, contiguous offsets, consistent original total,
+  eight display columns, retained row ID and any reviewed five metadata
+  slots. The zero-count page is positive proof; no row absence shortcut.
+  Verify all three footer rows against the separately captured footer
+  callback and reviewed foreign-credit formula, not domestic row sums.
+- Derive versioned compact expectations from verified original operands
+  after existing pure projection source validation. Enumerate required
+  rows/evidence independently of the projector result, reuse reviewed
+  scalar renderers, hash one canonical item at a time, and retain compact
+  body/page, field/footer and four ordered ledger-partition digests. No
+  second full L3 ledger. Match page sequence and request against original
+  event metadata and observed request inventory; bind direct evidence to
+  selected primary/page/footer sequences and optional original Index.
+- Preserve existing catalog authority and bare-label behavior, duplicate
+  occurrences, source coverage, #385 mapping and #406 DOM-only boundaries.
+  A digest is only a completeness comparison to verified originals,
+  not authority to acquire data or upgrade old checkpoints.
+- Add synthetic mutations, actual mode dispatch, positive zero profiles,
+  Normal/Amendment adapter success, projector omission regression and
+  466-page/4,654-row extended metadata test. Hosted CI/review and authorized
+  pre-merge exact-candidate live acceptance remain independent, including
+  comparable timing/memory observations and a valid job seal.
+
+## Remaining-slice acceptance order (maintainer decision, 7 December 2026)
+
+Starting with #416, require green exact-head hosted Windows CI, CodeQL,
+packaging and review, then authorized manual live acceptance of the verified
+PR merge-candidate artifact before merge. Record head/base/candidate SHA and
+tree, run/attempt, artifact ID, archive SHA-256 and build-info. Keep the live
+scope and original captures private. Require source and workbook parity,
+earlier contract regressions, valid seal and comparable timing observations.
+
+Recheck head/base/candidate and review before merging. Changes to the tested
+tree require reassessment and affected retesting. Verify the merged tree
+matches the tested tree and final main CI/packaging succeeds. Do not repeat a
+full live run routinely when the tree and relevant runtime behavior are
+unchanged; retest on changes or incomplete evidence. This is a scoped manual
+acceptance policy, not a waiver of automated GitHub-runner-only testing or
+review gates. L6/L10-A historical main acceptance is unchanged.
+
 ## Subsequent slices
 
-1. L10-A: prove zero-row versus populated contracts separately; require
-   independent original totals, contiguous coverage, required column slots
-   and header evidence for the applicable reviewed profile. Active and
-   passive catalog proof is unchanged.
-2. L3, L4, L9, L11-A: table-heavy profiles with conditional grids, independent
+1. L4, L9, L11-A: table-heavy profiles with conditional grids, independent
    totals and field/row-level proof. Preserve order, duplicate rows, footer
    semantics, positive empty proof and existing special exclusions.
-3. Induk and remaining admitted forms: define reviewed, profile-specific
+2. Induk and remaining admitted forms: define reviewed, profile-specific
    required slots, including conditional values and explicit N/A. Do not
    infer required fields from what happened to be captured.
-4. Once the full enabled-form/profile registry is reviewed and fixtures
+3. Once the full enabled-form/profile registry is reviewed and fixtures
    cover every supported variant, reject unknown requirements at the global
    gate. Check resume/held custody semantics separately; do not silently
    upgrade historical checkpoints. Preserve existing L10-B/L10-D worksheet
@@ -78,5 +126,6 @@ are included in this slice.
    publication. Finish with exact-head hosted tests and authorized live
    Normal/Amendment comparisons.
 
-This is a staged migration: unknown L6 proof kinds refuse in the first
-slice; unknown contracts for other forms have not yet been globally gated.
+This is a staged migration: the reviewed L6, L10-A and L3 profiles are
+checked at native admission; unknown contracts for other forms have not
+yet been globally gated.

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, localcontext
 from fractions import Fraction
 from hashlib import sha256
+from itertools import islice
 import json
 import re
 
@@ -2444,7 +2445,7 @@ def _l10a_page_source(packets, request):
     return min(matches, key=lambda packet: packet['event']['sequence'])
 
 
-def _l10a_digest(value):
+def _corporate_contract_digest(value):
     # Only already-validated JSON DTOs. Type-sensitive canonical bytes also
     # distinguish bool from int and preserve the order of duplicate rows.
     return sha256(json.dumps(value, ensure_ascii=True, sort_keys=True,
@@ -2507,7 +2508,7 @@ def _l10a_source_page(source, query, catalogs):
     total = _corporate_integer(page['TotalRecords'])
     return {'query': deepcopy(query), 'sequence': sequence, 'total': total,
             'rows': len(rows), 'values': len(values),
-            'digest': _l10a_digest([sequence, query, total, rows, values])}
+            'digest': _corporate_contract_digest([sequence, query, total, rows, values])}
 
 
 def _l10a_source_contract(kind, root, payload, event, pages, *, catalog_values=()):
@@ -2539,10 +2540,10 @@ def _l10a_source_contract(kind, root, payload, event, pages, *, catalog_values=(
                          rule='outer-baseFormData/input-text', destination={'form': 'L10-A', 'field': control})
             evidence.append(entry)
     return {'version': 1, 'kind': kind, 'primary_sequence': event['sequence'],
-            'root_digest': _l10a_digest(original_root),
-            'fields_digest': _l10a_digest(fields), 'header_digest': _l10a_digest(evidence),
-            'catalog_count': len(catalog_values), 'catalog_digest': _l10a_digest(list(catalog_values)),
-            'predicate_digest': _l10a_digest(predicates), 'pages': pages}
+            'root_digest': _corporate_contract_digest(original_root),
+            'fields_digest': _corporate_contract_digest(fields), 'header_digest': _corporate_contract_digest(evidence),
+            'catalog_count': len(catalog_values), 'catalog_digest': _corporate_contract_digest(list(catalog_values)),
+            'predicate_digest': _corporate_contract_digest(predicates), 'pages': pages}
 
 
 def l10a_projection_complete(section, report, contract, coverage, *, primary_sequence):
@@ -2606,7 +2607,7 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
                     or query['First'] != row_cursor or row_cursor + count > total
                     or value_cursor + entries > len(values)):
                 return False
-            if _l10a_digest([seq, query, total, rows[row_cursor:row_cursor + count],
+            if _corporate_contract_digest([seq, query, total, rows[row_cursor:row_cursor + count],
                              values[value_cursor:value_cursor + entries]]) != page.get('digest'):
                 return False
             queries.append(query)
@@ -2616,10 +2617,10 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
         if row_cursor != total:
             return False
         reported_queries = [report.get('grid_request')] if empty else report.get('grid_requests')
-        if _l10a_digest(queries) != _l10a_digest(reported_queries):
+        if _corporate_contract_digest(queries) != _corporate_contract_digest(reported_queries):
             return False
-        if (_l10a_digest(fields) != contract.get('fields_digest')
-                or _l10a_digest(report.get('source_root')) != contract.get('root_digest')):
+        if (_corporate_contract_digest(fields) != contract.get('fields_digest')
+                or _corporate_contract_digest(report.get('source_root')) != contract.get('root_digest')):
             return False
         if empty:
             return fields == [] and value_cursor == len(values)
@@ -2628,10 +2629,10 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
         catalog_count = contract.get('catalog_count')
         if (type(catalog_count) is not int or catalog_count < 0
                 or value_cursor + catalog_count + 2 > len(values)
-                or _l10a_digest(values[value_cursor:value_cursor + catalog_count]) != contract.get('catalog_digest')
-                or _l10a_digest(values[-2:]) != contract.get('header_digest')):
+                or _corporate_contract_digest(values[value_cursor:value_cursor + catalog_count]) != contract.get('catalog_digest')
+                or _corporate_contract_digest(values[-2:]) != contract.get('header_digest')):
             return False
-        return (_l10a_digest(values[value_cursor + catalog_count:-2])
+        return (_corporate_contract_digest(values[value_cursor + catalog_count:-2])
                 == contract.get('predicate_digest'))
     except (TypeError, ValueError, OverflowError, RecursionError):
         return False
@@ -4047,7 +4048,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'L3':
             projected.append(_apply_l3(binding, section, observed_forms, root=root, payload=payload,
                 record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}))
+                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L1-D':
             projected.append(_apply_l1d(binding, section, observed_forms, root=root, payload=payload,
@@ -4773,8 +4774,310 @@ def _unused_grid_index(source, event, form):
              'destination': {'table': form, 'metadata': 'Index'}}]
 
 
+def _l3_digest_add(digest, item):
+    """Hash one canonical JSON item; newline cannot occur unescaped in JSON."""
+    digest.update(json.dumps(item, ensure_ascii=True, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False).encode('ascii'))
+    digest.update(b'\n')
+
+
+def _l3_stream_digest(items):
+    digest = sha256()
+    for item in items:
+        _l3_digest_add(digest, item)
+    return digest.hexdigest()
+
+
+def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sources, labels):
+    """Enumerate required output and evidence from verified original operands.
+
+    The existing pure projector has already validated source shapes, arithmetic
+    and label domains. Read those unchanged originals, not its output or ledger.
+    Hash entries incrementally: no second full L3 table or provenance list.
+    """
+    overseas = [] if form['IncomeOverseas'] is None else form['IncomeOverseas']
+    primary = event['sequence']
+    footer_sequence = footer['event']['sequence']
+    amounts = footer['payload']
+    base, references, inventory, indices = (sha256() for _ in range(4))
+    counts = [0, 0, 0, 0]
+    label_fields = {'CountryCode': 'COUNTRY_CODE', 'PayableCurrency': 'CURRENCY',
+                    'IncomeCode': 'FOREIGN_INCOME_TYPE_CIT', 'TaxType': 'TAX_TYPE_BY_OTHER_PARTIES'}
+
+    def evidence(value, path, dest, *, source='current', sequence=primary,
+                 page_index=None, rule='literal-source'):
+        item = {**_evidence(value, path), 'source': source, 'destination': dest, 'rule': rule,
+                'response_sequence': sequence,
+                'container': ['Payload', 'CurrentFormData'] if source == 'current' else ['Payload']}
+        if page_index is not None:
+            item['page_index'] = page_index
+        _l3_digest_add(base, item)
+        counts[0] += 1
+        kind = label_fields.get(path[-1]) if rule == 'bound-reference-label' else None
+        # Match the existing literal-source selected-description ledger. A
+        # reviewed bare tax label is rendered via its resolved catalog code,
+        # while the complete original catalog inventory is still retained.
+        if kind is not None and value in catalogs[kind]['selected']:
+            _l3_digest_add(references, {**catalogs[kind]['selected'][value],
+                'response_sequence': sources[kind]['sequence'], 'container': ['Payload'],
+                'destination': dest})
+            counts[1] += 1
+
+    def number(value, fraction=0):
+        return _number(value, fraction, locale='id-ID')
+
+    def text(value):
+        return '' if value is None else value
+
+    def label(value, kind):
+        return '' if value in (None, '') else labels[kind][value]
+
+    for field in _L3_SCALARS:
+        evidence(form.get(field), [_L3_ROOT, field], {'control': field})
+    arows = sha256()
+    for index, row in enumerate(overseas):
+        _l3_digest_add(arows, [str(index + 1), text(row['Name']), label(row['CountryCode'], 'COUNTRY_CODE'),
+            _l3_date(row['DateOfTransaction'], offline=True), label(row['IncomeCode'], 'FOREIGN_INCOME_TYPE_CIT'),
+            number(row['NetIncome']), number(row['PayableRupiah']), label(row['PayableCurrency'], 'CURRENCY'),
+            number(row['AmountForeignCurrency'], 2), number(row['CreditCalculated'])])
+        for column, field in enumerate(_L3_A_FIELDS, 1):
+            evidence(row[field], [_L3_ROOT, 'IncomeOverseas', index, field],
+                {'table': 'L3/overseas', 'row': index, 'column': column},
+                rule='bound-reference-label' if field in label_fields
+                else 'date-id-jakarta' if field == 'DateOfTransaction'
+                else 'number-id-fraction-2' if field == 'AmountForeignCurrency'
+                else 'number-id-fraction-0' if field in ('NetIncome', 'PayableRupiah', 'CreditCalculated')
+                else 'literal-source')
+    for field, column in zip(_L3_SCALARS[:3], (5, 6, 9)):
+        evidence(form[field], [_L3_ROOT, field], {'table': 'L3/overseas', 'footer': 0, 'column': column},
+                 rule='reconciled-model-ordered-sum')
+
+    page_contracts = []
+    for page_index, (page, source_event) in enumerate(zip(pages, page_sources, strict=True)):
+        sequence, offset = source_event['sequence'], page['offset']
+        body = sha256()
+        for local, row in enumerate(page['data']):
+            absolute = offset + local
+            code = _L3_B_TAX_TYPE_BARE_LABELS.get(row['TaxType'], row['TaxType'])
+            _l3_digest_add(body, [str(absolute + 1), text(row['Name']), text(row['TIN']),
+                label(code, 'TAX_TYPE_BY_OTHER_PARTIES'), number(row['TaxBase']), number(row['IncomeTax']),
+                text(row['WithholdingSlipsNumber']), _l3_date(row['WithholdingSlipsDate'], domestic_jakarta_midnight=True)])
+            dest = {'table': 'L3/domestic', 'row': absolute}
+            evidence(row['RecordId'], ['Data', local, 'RecordId'], dest,
+                     source='grid', sequence=sequence, page_index=page_index, rule='non-displayed-row-key')
+            for column, field in enumerate(_L3_B_FIELDS, 1):
+                evidence(row[field], ['Data', local, field], {**dest, 'column': column},
+                    source='grid', sequence=sequence, page_index=page_index,
+                    rule='bound-reference-label' if field == 'TaxType' else 'date-id-jakarta'
+                    if field == 'WithholdingSlipsDate' else 'number-id-fraction-0'
+                    if field in ('TaxBase', 'IncomeTax') else 'literal-source')
+            if set(row) == _L3_B_EXTENDED_FIELDS:
+                for field in _L3_B_METADATA:
+                    evidence(row[field], ['Data', local, field], {**dest, 'metadata': field},
+                        source='grid', sequence=sequence, page_index=page_index,
+                        rule='non-displayed-domestic-row-metadata')
+        page_contracts.append({'sequence': sequence, 'offset': offset, 'rows': len(page['data']),
+            'total': page['total'], 'has_index': page['has_index'],
+            'query_digest': _corporate_contract_digest(source_event['request_json']),
+            'body_digest': body.hexdigest()})
+
+    for field, value in amounts.items():
+        dest = ({'table': 'L3/domestic', 'footer': 0, 'column': 4 if field == 'TaxBase' else 5}
+                if field != 'IncomeTaxUsd' else {'hidden_control': 'OtherPartiesIncomeTaxWithheldUsd'})
+        evidence(value, [field], dest, source='footer', sequence=footer_sequence,
+                 rule='captured-footer-nullish-zero')
+    for footer_index in (1, 2):
+        dest = {'table': 'L3/domestic', 'footer': footer_index, 'column': 5}
+        for index, row in enumerate(overseas):
+            evidence(row['CreditCalculated'], [_L3_ROOT, 'IncomeOverseas', index, 'CreditCalculated'],
+                     dest, rule='credit-sum-minus-refund')
+        evidence(form.get('OverseasRefundPreviousYear'), [_L3_ROOT, 'OverseasRefundPreviousYear'],
+                 dest, rule='credit-sum-minus-refund')
+        if footer_index == 2:
+            evidence(amounts['IncomeTax'], ['IncomeTax'], dest, source='footer',
+                     sequence=footer_sequence, rule='overseas-model-plus-footer-income-tax')
+    for kind, catalog in catalogs.items():
+        for entry in catalog['provenance']:
+            _l3_digest_add(inventory, {**entry, 'response_sequence': sources[kind]['sequence'],
+                'container': ['Payload'], 'destination': {'table': 'L3', 'reference': kind}})
+            counts[2] += 1
+    # The auxiliary page's optional null envelope Index is not a body field.
+    for page, source_event in zip(pages, page_sources, strict=True):
+        if page['has_index']:
+            _l3_digest_add(indices, {**_evidence(None, ['Index']), 'response_sequence': source_event['sequence'],
+                'container': ['Payload'], 'rule': 'unused-null-envelope-index',
+                'destination': {'table': 'L3', 'metadata': 'Index'}})
+            counts[3] += 1
+
+    foreign = _l3_sum([_l3_sum(_l3_integer(row['CreditCalculated']) for row in overseas),
+                       -_l3_integer(form.get('OverseasRefundPreviousYear'), nullish=True)])
+    tax_base, tax = (_l3_integer(amounts[key], nullish=True) for key in ('TaxBase', 'IncomeTax'))
+    footers = [[['', 'JUMLAH', number(form[_L3_SCALARS[0]]), number(form[_L3_SCALARS[1]]),
+                 '', number(form[_L3_SCALARS[2]])]],
+               [['JUMLAH', number(str(tax_base)), number(str(tax)), ''],
+                ['KREDIT PAJAK LUAR NEGERI', '', number(str(foreign)), ''],
+                ['JUMLAH KREDIT PAJAK', '', number(str(_l3_sum([foreign, tax]))), '']]]
+    fields = [{'field': field, 'label': caption,
+               'value': '' if form.get(field) is None else number(form[field]), 'group': _L3_GROUPS[0]}
+              for field, caption in zip(_L3_SCALARS[3:5], _L3_CAPTIONS)]
+    return {'version': 1, 'kind': 'corporate-l3-v1', 'primary_sequence': primary,
+            'overseas': {'state': 'null' if form['IncomeOverseas'] is None else 'array',
+                         'rows': len(overseas), 'body_digest': arows.hexdigest()},
+            'pages': page_contracts, 'footer_sequence': footer_sequence,
+            'footer_query_digest': _corporate_contract_digest(footer['event']['request_json']),
+            'footer_digest': _corporate_contract_digest(footers), 'fields_digest': _corporate_contract_digest(fields),
+            'ledger': [{'count': count, 'digest': digest.hexdigest()}
+                       for count, digest in zip(counts, (base, references, inventory, indices), strict=True)]}
+
+
+def l3_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    """Final L3 DTO check; independent source admission remains in the adapter."""
+    if (not isinstance(section, dict) or section.get('name') != 'L3'
+            or not isinstance(report, dict) or report.get('form') != 'L3' or report.get('kind') != 'corporate-l3-v1'
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    tables, fields, values = section.get('tables'), section.get('fields'), report.get('values')
+    overseas, pages, ledger = contract.get('overseas'), contract.get('pages'), contract.get('ledger')
+    if (not isinstance(tables, list) or len(tables) != 2 or not isinstance(fields, list)
+            or not isinstance(values, list) or not isinstance(overseas, dict)
+            or overseas.get('state') not in ('null', 'array')
+            or not isinstance(pages, list) or not 1 <= len(pages) <= 1000
+            or not isinstance(ledger, list) or len(ledger) != 4):
+        return False
+    try:
+        spans = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2]] * 3]
+        footers, totals = [], []
+        for index, table in enumerate(tables):
+            if not isinstance(table, dict):
+                return False
+            count, rows, footer = table.get('body_row_count'), table.get('rows'), table.get('footer')
+            if (table.get('name') != ('L3/overseas', 'L3/domestic')[index]
+                    or table.get('headers') != _L3_HEADERS[index] or table.get('footer_spans') != spans[index]
+                    or table.get('source_structure') != {'form': 'L3', 'component': _L3_OWNERS[index],
+                                                         'groups': [_L3_GROUPS[index]]}
+                    or table.get('complete') is not True
+                    or type(count) is not int or not 0 <= count <= 100000
+                    or type(table.get('source_total')) is not int or table['source_total'] != count
+                    or not isinstance(rows, list) or not isinstance(footer, list)
+                    or len(footer) != (1 if index == 0 else 3) or len(rows) != count + len(footer)
+                    or _corporate_contract_digest(rows[count:]) != _corporate_contract_digest(footer)):
+                return False
+            totals.append(count)
+            footers.append(footer)
+        if (type(overseas.get('rows')) is not int or overseas['rows'] != totals[0]
+                or overseas['state'] == 'null' and totals[0] != 0
+                or _l3_stream_digest(islice(tables[0]['rows'], totals[0])) != overseas.get('body_digest')
+                or _corporate_contract_digest(footers) != contract.get('footer_digest')
+                or _corporate_contract_digest(fields) != contract.get('fields_digest')):
+            return False
+        # L3 uses auxiliary responses/dependencies, not the generic grid
+        # coverage list. Bind every compact page to the observed exact request
+        # inventory and the verified event selected by the adapter.
+        responses, dependencies = binding.get('responses'), binding.get('dependencies')
+        if (not isinstance(responses, list) or len(responses) != 1
+                or not isinstance(dependencies, list) or len(dependencies) != 1):
+            return False
+        requests = responses[0]['requests']
+        if not isinstance(requests, list) or len(requests) != len(pages):
+            return False
+        requests = sorted(requests, key=lambda request: request['First'])
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        if primary_sequence not in event_map:
+            return False
+        seen = {primary_sequence}
+
+        def bound(sequence, url, query_digest):
+            if type(sequence) is not int or sequence <= 0 or sequence in seen:
+                return False
+            source = event_map.get(sequence, {})
+            if (source.get('url') != url or source.get('method') != 'POST'
+                    or type(source.get('status')) is not int or not 200 <= source['status'] < 300
+                    or _corporate_contract_digest(source.get('request_json')) != query_digest):
+                return False
+            seen.add(sequence)
+            return True
+
+        cursor = 0
+        for page, request in zip(pages, requests, strict=True):
+            if not isinstance(page, dict) or not isinstance(request, dict):
+                return False
+            count, offset, total = page.get('rows'), page.get('offset'), page.get('total')
+            if (type(count) is not int or type(offset) is not int or offset != cursor
+                    or type(total) is not int or total != totals[1]
+                    or type(page.get('has_index')) is not bool
+                    or type(request.get('First')) is not int or request['First'] != cursor
+                    or type(request.get('Rows')) is not int or request['Rows'] != 10
+                    or not 0 <= count == min(10, total - cursor)
+                    or count == 0 and (total != 0 or len(pages) != 1)
+                    or _corporate_contract_digest(request) != page.get('query_digest')
+                    or not bound(page.get('sequence'), CORPORATE_L3_GRID_URL, page.get('query_digest'))
+                    or _l3_stream_digest(tables[1]['rows'][cursor:cursor + count]) != page.get('body_digest')):
+                return False
+            cursor += count
+        if (cursor != totals[1]
+                or _corporate_contract_digest(dependencies[0]['request_json']) != contract.get('footer_query_digest')
+                or not bound(contract.get('footer_sequence'), CORPORATE_L3_FOOTER_URL,
+                             contract.get('footer_query_digest'))):
+            return False
+        # Exact ordered partition, no omitted, duplicated or extra evidence.
+        # Each hash consumes only one entry at a time, including large L3-B.
+        iterator = iter(values)
+        consumed = 0
+        # The selected sequence in the compact page/footers must also match
+        # each retained direct operand, even when an identical query repeated.
+        def direct_entries(entries):
+            for entry in entries:
+                source = entry['source']
+                if source == 'grid':
+                    page_index = entry.get('page_index')
+                    if type(page_index) is not int or not 0 <= page_index < len(pages):
+                        raise ValueError('Invalid L3 evidence page')
+                    sequence = pages[page_index]['sequence']
+                elif source == 'footer':
+                    sequence = contract['footer_sequence']
+                elif source == 'current':
+                    sequence = primary_sequence
+                else:
+                    raise ValueError('Invalid L3 evidence source')
+                if type(entry.get('response_sequence')) is not int or entry['response_sequence'] != sequence:
+                    raise ValueError('Invalid L3 evidence sequence')
+                yield entry
+
+        for index, part in enumerate(ledger):
+            if not isinstance(part, dict) or type(part.get('count')) is not int:
+                return False
+            count = part['count']
+            if not 0 <= count <= len(values) - consumed:
+                return False
+            entries = islice(iterator, count)
+            if index == 0:
+                entries = direct_entries(entries)
+            if index == 3:
+                expected_indices = ({**_evidence(None, ['Index']), 'response_sequence': page['sequence'],
+                    'container': ['Payload'], 'rule': 'unused-null-envelope-index',
+                    'destination': {'table': 'L3', 'metadata': 'Index'}}
+                    for page in pages if page['has_index'])
+                if (count != sum(page['has_index'] for page in pages)
+                        or _l3_stream_digest(expected_indices) != part.get('digest')):
+                    return False
+            if _l3_stream_digest(entries) != part.get('digest'):
+                return False
+            consumed += count
+        return consumed == len(values)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
 def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
-              reference_packets, auxiliary_packets):
+              reference_packets, auxiliary_packets, contracts=None):
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
     if (not isinstance(proof, dict)
@@ -4843,7 +5146,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
             raise _UnsupportedMetadata('unsupported_corporate_l3_page_request')
     requests = sorted(requests, key=lambda value: value['First'])
     page_sources, pages, expected = [], [], set()
-    index_provenance = []
+    index_provenance, index_present = [], []
     for request in requests:
         key = (CORPORATE_L3_GRID_URL, _corporate_request_key(request))
         expected.add(key)
@@ -4855,6 +5158,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
                       'total': _corporate_integer(source['TotalRecords']), 'data': source['Data']})
         page_sources.append(packet['event'])
         index_provenance.extend(_unused_grid_index(source, packet['event'], 'L3'))
+        index_present.append('Index' in source)
     footer_key = (CORPORATE_L3_FOOTER_URL, _corporate_request_key(footer_request))
     expected.add(footer_key)
     if expected != {key for key in auxiliary_packets
@@ -4891,6 +5195,10 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     result = project_l3(root.get(_L3_ROOT), pages=pages, footer_payload=footer['payload'],
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'], labels=labels)
+    if contracts is not None:
+        contracts['L3'] = _l3_source_contract(root[_L3_ROOT],
+            [{**page, 'has_index': present} for page, present in zip(pages, index_present, strict=True)],
+            page_sources, footer, event, catalogs, sources, labels)
     for index, table in enumerate(result['tables']):
         table['source_structure'] = deepcopy(tables[index]['source_structure'])
     section['tables'], section['fields'] = result['tables'], result['fields']

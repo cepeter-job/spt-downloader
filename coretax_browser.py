@@ -2180,12 +2180,12 @@ def _corporate_projection_containers_valid(decoded):
 
 
 def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
-    """Incremental field-level checks for L6 and L10-A.
+    """Incremental field-level checks for L6, L10-A and L3.
 
     Other forms retain the existing admission gates pending reviewed contracts.
     """
     enabled = [form['name'] for form in forms or ()
-               if isinstance(form, dict) and form.get('name') in ('L6', 'L10-A')
+               if isinstance(form, dict) and form.get('name') in ('L6', 'L10-A', 'L3')
                and not form.get('disabled')]
     if not enabled:
         return True
@@ -2194,7 +2194,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     provenance = decoded['provenance']
     if 'projections' not in provenance:
         return False
-    from coretax_corporate_projection import l6_projection_complete, l10a_projection_complete
+    from coretax_corporate_projection import l6_projection_complete, l10a_projection_complete, l3_projection_complete
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2206,9 +2206,18 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                 return False
         else:
             contracts = provenance.get('field_contracts')
-            if (not isinstance(contracts, dict)
-                    or not l10a_projection_complete(sections[0], reports[0], contracts.get(name),
-                        decoded.get('coverage'), primary_sequence=provenance.get('primary_sequence'))):
+            if not isinstance(contracts, dict):
+                return False
+            if name == 'L10-A':
+                complete = l10a_projection_complete(sections[0], reports[0], contracts.get(name),
+                    decoded.get('coverage'), primary_sequence=provenance.get('primary_sequence'))
+            else:
+                binding = next(form for form in forms if isinstance(form, dict)
+                               and form.get('name') == name and not form.get('disabled'))
+                complete = l3_projection_complete(sections[0], reports[0], contracts.get(name),
+                    decoded.get('coverage'), provenance.get('events'), binding,
+                    primary_sequence=provenance.get('primary_sequence'))
+            if not complete:
                 return False
     return True
 

@@ -185,8 +185,47 @@ omits their slots (#385). Do not change catalog acquisition or infer
 permission from the compact digests; they are final DTO completeness checks
 against an already source-verified adapter result, not independent source
 admission or a historical checkpoint migration.
+For enabled Corporate L3, require exactly one reviewed section and
+corporate-l3-v1 report, with both ordered overseas/domestic tables and two
+standalone fields. The source contract must retain positive null/array
+overseas state and original counts, contiguous domestic auxiliary pages
+(including a positive zero-count page for an empty grid), exact selected
+response sequences and query digests, the distinct authoritative footer
+callback, and source-derived body/field/footer digests. Preserve all eleven
+scalar controls, row IDs, typed metadata, selected description evidence,
+catalog inventories and optional null envelope Index controls in the exact
+ordered ledger. Stream canonical evidence hashing one entry at a time; do
+not build a second full ledger or replace authoritative domestic footer
+operands with sums of visible rows. Preserve existing bare-label resolution,
+date/number semantics, optional absent refund policy and source/mapping
+boundaries. The DTO check is not independent source admission, historical
+checkpoint migration or DOM acceptance. Both source modes must retain
+their existing whole-record fallback/PARTIAL behavior.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
+
+### Issue #382 pre-merge live acceptance (7 December 2026)
+
+For remaining completeness slices starting with L3/#416, the maintainer
+requires live acceptance before merge. This is a scoped exception to the
+earlier main-only manual acceptance sequence, not to runner-only automated
+test/build requirements. Use the hosted PR merge-candidate Windows artifact
+only after exact-head CI, CodeQL, packaging and review pass. Record PR head,
+base, tested merge-candidate SHA/tree, workflow run/attempt, artifact ID and
+SHA-256; verify archive and build-info before the authorized operator manually
+launches it from a separate Downloads directory. Preserve private scope,
+consent, capture custody and recovery protections.
+
+Validate required original operands/ledger/worksheet parity, earlier accepted
+contracts, valid job sealing and comparable phase timings. Missing or failed
+acceptance blocks merge. Recheck exact head/base/candidate tree, CI and review
+before maintainer-authorized merge; if the tested tree changed, reassess and
+repeat affected acceptance. Verify identical merged source tree and green main
+CI/packaging afterwards. An identical tested tree with equivalent relevant
+build/runtime behavior does not routinely need a second full live test; repeat
+when evidence or relevant behavior differs. Never infer global, Amendment or
+strict-mode acceptance from a single Normal workload. Historical L6/L10-A
+main-build acceptance is unchanged. No local automated product execution.
 
 Submitted-list JSON metadata supports the reviewed `ICT_RCIT/ICT_RCITR`,
 `VAT_VAT/VAT_VATR`, `ICT_WIT/ICT_WITR` and `ICT_WT/ICT_WTR` pairs, including mixed
