@@ -788,7 +788,12 @@ WithholdingSlipsNumber/Date fields, page-local row numbers, exact A/B footer spa
 and safe ordered integral arithmetic. Final B footers use captured footer data
 and model overseas-credit operands, never a sum of B rows or stale saved totals.
 Preserve original numeric lexemes, overwritten/unused control provenance and the
-two standalone field values even though their template mappings remain unresolved.
+two standalone field values. Issue #385 maps only the exact reviewed group,
+field name and caption of these controls into generated rows below the L3-A
+footer and before the existing spacer, with merged A:I captions and J whole-
+Rupiah numeric cells. Preserve blank versus zero; reject duplicate/unknown
+identities, unsafe values or changed reference anchors. The bundled resource,
+source contracts, original body/footer values and audit custody stay unchanged.
 Offline A admits an empty date as blank under its explicit null conversion;
 active B admits null as blank but refuses empty-string dates in the bounded subset.
 The approved resource and independent native/Induk/PDF gates remain unchanged.
@@ -1861,7 +1866,8 @@ values. Recheck the structure on both observer passes. Persist only optional
 standalone_layout=overseas-controls-v1 in the existing L3 projection proof;
 unknown explicit markers are unsupported and absent markers keep legacy
 two-table replay. Other extras remain whole-record fallback. Scalar projection,
-unresolved template fields and independent native/capture/PDF gates are intact.
+template mapping remains separately verified under #385; independent
+native/capture/PDF gates are intact.
 
 Only the existing 250-cap DOM cursor combines global loading-overlay readiness
 and the existing180ms settling interval with its same-owner atomic snapshot.

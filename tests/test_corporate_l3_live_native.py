@@ -263,7 +263,7 @@ def test_owned_live_l3_native_source_held_replay_and_saved_workbook_keep_indepen
         finally:
             book.close()
         mapping, = [r for r in run['template_mapping'] if r['form'] == 'L3']
-        assert mapping['complete'] is False and mapping['unmapped_fields'] == 2
+        assert mapping['complete'] is True and mapping['unmapped_fields'] == 0
         assert mapping['unmapped_rows'] == mapping['unmapped_tables'] == 0
         induk, = [r for r in run['template_mapping'] if r['form'] == 'Induk']
         assert induk['complete'] is False

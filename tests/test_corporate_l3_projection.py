@@ -355,7 +355,7 @@ def test_unproved_l3_source_arithmetic_pages_or_metadata_remains_unsupported(def
 
 
 @pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])
-def test_l3_final_saved_export_preserves_all_footers_and_truthful_unresolved_fields(tmp_path, model):
+def test_l3_final_saved_export_preserves_all_footers_and_maps_overseas_controls(tmp_path, model):
     result = project(*inputs())
     run = source_run('PPh Badan', [section('L3', fields=result['fields'], tables=result['tables'])])
     run['records'][0]['meta']['Model SPT'] = model
@@ -370,6 +370,10 @@ def test_l3_final_saved_export_preserves_all_footers_and_truthful_unresolved_fie
         sheet = book['L3']
         assert sheet['D3'].value == '02-12-2025'
         assert sheet['I3'].value == '12,00'  # Number2 display remains literal source rendering.
+        assert sheet['A6'].value == result['fields'][0]['label'] and sheet['J6'].value == 1
+        assert sheet['A7'].value == result['fields'][1]['label'] and sheet['J7'].value == 888
+        assert 'A6:I6' in sheet.merged_cells and 'A7:I7' in sheet.merged_cells
+        assert sheet['A8'].value is None and sheet['A9'].value == 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN'
         captions = [(cell.row, cell.value) for row in sheet for cell in row if cell.column == 1
                     and cell.value in ('JUMLAH', 'KREDIT PAJAK LUAR NEGERI', 'JUMLAH KREDIT PAJAK')]
         assert [label for _, label in captions] == ['JUMLAH', 'JUMLAH',
@@ -386,5 +390,5 @@ def test_l3_final_saved_export_preserves_all_footers_and_truthful_unresolved_fie
     finally:
         book.close()
     report, = [r for r in run['template_mapping'] if r['form'] == 'L3']
-    assert report['unmapped_fields'] == 2 and not report['complete']
+    assert report['unmapped_fields'] == 0 and report['complete']
     assert report['unmapped_rows'] == report['unmapped_tables'] == 0

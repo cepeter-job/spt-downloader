@@ -161,7 +161,7 @@ def test_l3_original_packets_reach_final_saved_form_with_authoritative_footer_an
     finally:
         book.close()
     mapping, = [r for r in run['template_mapping'] if r['form'] == 'L3']
-    assert mapping['unmapped_fields'] == 2 and not mapping['complete']
+    assert mapping['unmapped_fields'] == 0 and mapping['complete']
     assert mapping['unmapped_tables'] == mapping['unmapped_rows'] == 0
     induk, = [r for r in run['template_mapping'] if r['form'] == 'Induk']
     assert not induk['complete']  # L3 cannot certify the other form's mapping.

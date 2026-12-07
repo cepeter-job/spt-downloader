@@ -504,6 +504,89 @@ def _l9_role(table):
     return -1
 
 
+# The sanitized L3 reference has no standalone overseas-control value cells.
+# The approved #385 presentation extension inserts only these two exact
+# source-bound controls beneath the overseas total, ahead of the blank spacer.
+_L3_OVERSEAS_GROUP = 'A. PENGHASILAN DARI LUAR NEGERI'
+_L3_OVERSEAS_CONTROLS = (
+    ('OverseasRefundPreviousYear',
+     'PENGEMBALIAN/PENGURANGAN PAJAK PENGHASILAN LUAR NEGERI (PASAL 24) YANG TELAH DIKREDITKAN UNTUK TAHUN SEBELUMNYA'),
+    ('OverseasTotalCalculatedCurrentYear',
+     'JUMLAH PAJAK PENGHASILAN YANG DIBAYAR DI LUAR NEGERI YANG DAPAT DIPERHITUNGKAN DALAM TAHUN BERJALAN'),
+)
+
+
+def _l3_control_amount(value):
+    # The native controls are whole Rupiah. Blank is distinct from zero;
+    # no recomputation from the overseas total or domestic credit footer.
+    if value is None or value == '':
+        return True, None
+    if type(value) is str:
+        if len(value) > 20 or not re.fullmatch(
+                r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)', value):
+            return False, None
+        value = int(value.replace('.', ''))
+    if type(value) is not int or abs(value) > 999_999_999_999_999:
+        return False, None
+    return True, value
+
+
+def _l3_overseas_controls(sheet, fields, boundary, deleted):
+    # Bind all three identity components, never a similarly worded footer,
+    # ordinal, or numeric value. Duplicate controls remain unresolved.
+    bound = []
+    for name, caption in _L3_OVERSEAS_CONTROLS:
+        matches = [(index, field) for index, field in enumerate(fields)
+                   if field.get('field') == name]
+        if len(matches) != 1:
+            continue
+        index, field = matches[0]
+        if (field.get('group') != _L3_OVERSEAS_GROUP or field.get('label') != caption
+                or 'value' not in field
+                or sum(f.get('group') == _L3_OVERSEAS_GROUP and f.get('label') == caption
+                       for f in fields) != 1):
+            continue
+        valid, amount = _l3_control_amount(field['value'])
+        if valid:
+            bound.append((index, caption, amount))
+    if not bound:
+        return fields, deleted
+
+    # Require the inspected reference anchors, including the existing overseas
+    # footer merge, its numeric column, the spacer and the domestic heading.
+    # The boundary already follows any growth of the overseas body.
+    footer = boundary - 1
+    if (sheet['A1'].value != _L3_OVERSEAS_GROUP
+            or sheet.cell(footer, 1).value != 'JUMLAH'
+            or f'A{footer}:E{footer}' not in sheet.merged_cells
+            or isinstance(sheet.cell(footer, 10), MergedCell)
+            or any(cell.value not in ('', None) for cell in sheet[boundary])
+            or sheet.cell(boundary + 1, 1).value != 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN'
+            or sheet.cell(boundary + 2, 1).value != 'NO.'
+            or any(region.min_row <= boundary <= region.max_row for region in sheet.merged_cells.ranges)):
+        return fields, deleted
+
+    # Grow after body/footer binding, but before compaction, shifting the
+    # deletion plan with the original domestic rows. Keep the bundled resource
+    # unchanged; other forms and L3 without these controls retain their layout.
+    count = len(bound)
+    _grow(sheet, boundary, count, footer)
+    for row, (_, caption, amount) in enumerate(bound, boundary):
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
+        _write(sheet, row, 1, caption)
+        alignment = copy(sheet.cell(row, 1).alignment)
+        alignment.wrap_text = True
+        alignment.horizontal = 'left'
+        sheet.cell(row, 1).alignment = alignment
+        sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, 36)
+        # Numeric conversion was checked before any layout changes.
+        _write(sheet, row, 10, amount)
+        sheet.cell(row, 10).number_format = ACCOUNTING_LITERAL
+    used = {index for index, _, _ in bound}
+    return ([field for index, field in enumerate(fields) if index not in used],
+            {row + count if row >= boundary else row for row in deleted})
+
+
 def _scalar_fields(sheet, form, fields):
     anchors = {
         'l1-d': [(2, 2), (3, 2)],
@@ -826,7 +909,10 @@ def render_template_form(sheet, form, sections, *, period=None):
             index, columns = candidates[0]
             grouped[index].append((table, columns, rows[:count]))
     offset, deleted = 0, set()
+    l3_boundary = 5
     for block, ((header, first, last), items) in enumerate(zip(blocks, grouped)):
+        if (form, block) == ('l3', 1):
+            l3_boundary += offset
         header, first, last = header + offset, first + offset, last + offset
         if len(items) != 1:
             pending.extend({**table, 'complete': False} for table, _, _ in items)
@@ -900,6 +986,8 @@ def render_template_form(sheet, form, sections, *, period=None):
                     if cell.value not in (None, ''):
                         cell.number_format = ACCOUNTING
         offset += extra
+    if form == 'l3':
+        fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
     der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
     derived = _l11b_der(sheet, der_row, averages) if form == 'l11-b' else {}
     # A projected section that is still partial (for example a form whose detail
