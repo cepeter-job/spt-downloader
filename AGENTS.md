@@ -1942,3 +1942,21 @@ Published Downloads outputs are not deleted. This does not supply independent
 backup or authorize deleting historical, unsealed captures.
 Tests must exercise partial, failure, tampering, new files, symlinks,
 recovery notices, disabled/invalid limits and GUI persistence.
+
+
+## Corporate build-pin rotation recovery
+
+When the original CIT filename is retired, a positively measured same-role
+overlay may be atomically recorded and its replacement loaded-script digest
+rechecked once within the existing owned Document, before form observation.
+A fetch-only resource entry is not loaded-script evidence. Never reload or
+replay a taxpayer request to manufacture a proof. Discovery is restricted to
+unambiguous same-origin, same-directory filenames of the reviewed roles, from
+script providers, bounded shell/runtime reads and exact numeric chunk IDs.
+An unobservable or renumbered L1 chunk remains a named refusal; no guessed
+replacement or widened role allowlist. Keep the seven-day overlay lifetime,
+Stop, route/identity, original response custody, structural/projection and
+completeness gates; a retry is not permission to mark the job COMPLETE.
+Corporate consumers and reference providers resolve the same current roles
+rather than retaining import-time rotated filenames. Hosted synthetic tests
+and separate exact-build live acceptance remain required.

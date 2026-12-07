@@ -89,3 +89,48 @@ def test_absent_asset_is_named_missing(origin, browser):
         page.goto(origin + '/small.js')
         state = page.evaluate(coretax_corporate._MEASURE_PIN_JS, origin + '/absent.js')
     assert state == 'missing'
+
+@pytest.mark.parametrize('mode', ['runtime', 'loaded', 'ambiguous', 'absent'])
+def test_l1_discovery_uses_real_script_evidence(origin, browser, mode):
+    """Run the shipped discovery JavaScript, not a mocked evaluate result."""
+    import coretax_corporate
+
+    old = origin + '/803.1111111111111111.js'
+    new = origin + '/803.2222222222222222.js'
+    runtime = origin + '/runtime.3333333333333333.js'
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def route(request):
+            url = request.request.url
+            if url == origin + '/':
+                tags = f'<script src="{runtime}"></script>'
+                if mode == 'loaded':
+                    tags += f'<script src="{new}"></script>'
+                request.fulfill(content_type='text/html', body='<html>' + tags + '</html>')
+            elif url == runtime:
+                mapping = "{'803': '2222222222222222'}" if mode == 'runtime' else '{}'
+                if mode == 'ambiguous':
+                    mapping = "{'803':'2222222222222222',803:'4444444444444444'}"
+                request.fulfill(content_type='application/javascript', body='void (' + mapping + ');')
+            elif url == new:
+                request.fulfill(content_type='application/javascript', body='/* synthetic L1 */')
+            else:
+                request.fulfill(content_type='text/html', body='<!doctype html>')
+        page.route(origin + '/**', route)
+        page.goto(origin + '/')
+        discovered = page.evaluate(coretax_corporate._DISCOVER_PIN_JS, [old])
+    assert discovered == ({old: new} if mode in ('runtime', 'loaded') else {})
+
+
+def test_fetch_only_measurement_does_not_mint_loaded_script_proof(origin, browser):
+    import coretax_corporate
+
+    with isolated_context(browser) as context:
+        page = context.new_page()
+        page.goto(origin + '/shell')
+        url = origin + '/small.js'
+        assert len(page.evaluate(coretax_corporate._MEASURE_PIN_JS, url)) == 64
+        assert page.evaluate(coretax_corporate._BUILD_HASH, url) is None
+        page.evaluate("url => new Promise((resolve, reject) => { const s = document.createElement('script'); s.onload = resolve; s.onerror = reject; s.src = url; document.head.append(s); })", url)
+        assert len(page.evaluate(coretax_corporate._BUILD_HASH, url)) == 64

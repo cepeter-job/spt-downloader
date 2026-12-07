@@ -23,11 +23,9 @@ def _current_pins():
     on the same URLs, which is what D needs: the structure decides and the
     digest is only ever a tripwire.
     """
-    from coretax_build_pins import load_build_pins, resolve_role_url
-    from coretax_corporate_projection import CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE
-    urls = (resolve_role_url('cit', CIT_SOURCE),
-            resolve_role_url('main', MAIN_SOURCE),
-            resolve_role_url('vendor', VENDOR_SOURCE))
+    from coretax_build_pins import load_build_pins
+    from coretax_json import _current_corporate_reference_sources
+    urls = _current_corporate_reference_sources()
     pins = load_build_pins()
     return urls, {url: pins[url] for url in urls if url in pins}
 FORMS = {
@@ -61,7 +59,7 @@ GRID_ROLES = {
 _REFERENCE_REACQUIRE_TIMEOUT_MS = 8000
 _BUILD_HASH = r'''async url => {
  const loaded=[...document.scripts].some(s=>s.src===url) ||
-   performance.getEntriesByType('resource').some(e=>e.name===url);
+   performance.getEntriesByType('resource').some(e=>e.name===url && e.initiatorType==='script');
  if(!loaded)return null;
  const response=await fetch(url,{credentials:'same-origin',redirect:'error',cache:'no-store'});
  if(!response.ok || !/javascript/i.test(response.headers.get('content-type')||''))return null;
@@ -99,33 +97,79 @@ _MEASURE_MAIN_PIN_JS = _MEASURE_PIN_JS.replace('4*1024*1024', '5*1024*1024')
 # digest or byte count, which would make the record a source fingerprint.
 _REFRESH_STATES = ('alive', 'missing', 'fallback_html', 'too_large')
 
-# Resolve what the portal currently serves for each pinned asset. A rotation
-# renames the hashed filename but keeps the numeric chunk id, so the reviewed
-# URL's id is looked up in the live webpack map; named chunks (main, vendor)
-# are read straight from the shell's script tags. Returns {reviewed_url:
-# live_url} for the roles it could resolve, so a rename is followed instead of
-# refused. Same-origin only, and never widens the allowlist: the caller still
-# measures and verifies whatever comes back.
+# Resolve only unambiguous same-role filenames using loaded script evidence,
+# parsed shell script tags and the bounded live webpack id/hash map. No guessed
+# numeric IDs, cross-origin candidates or directory changes are admitted. The
+# caller still measures and verifies every discovered URL.
 _DISCOVER_PIN_JS = r'''async urls => {
- const out = {};
- const base = document.baseURI;
- const shell = await (await fetch(base, {credentials:'same-origin',cache:'no-store'})).text();
- const srcs = [...shell.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]);
- const runtime = srcs.find(s => /^runtime\./.test(s));
- let map = {};
- if (runtime) {
-   const text = await (await fetch(new URL(runtime, base),
-     {credentials:'same-origin',cache:'no-store'})).text();
-   for (const m of text.matchAll(/(\d{2,4}):"([0-9a-f]{16})"/g)) map[m[1]] = m[2];
- }
- for (const url of urls) {
-   const name = url.split('/').pop();
-   const id = (name.match(/^(\d{3,4})\./) || [])[1];
-   if (id && map[id]) { out[url] = new URL(id + '.' + map[id] + '.js', base).href; continue; }
-   const named = srcs.find(s => s.startsWith(name.split('.')[0] + '.'));
-   if (named) out[url] = new URL(named, base).href;
- }
- return out;
+  const out = {};
+  const base = document.baseURI;
+  const directory = new URL('.', base);
+  if (directory.origin !== location.origin) return out;
+  const asset = (value) => {
+    try {
+      const u = new URL(value, base);
+      if (u.origin !== location.origin || new URL('.', u).href !== directory.href ||
+          u.search || u.hash || u.username || u.password) return null;
+      return u;
+    } catch { return null; }
+  };
+  const scripts = [...document.scripts].map(s => s.src).filter(Boolean);
+  const loaded = [...scripts, ...performance.getEntriesByType('resource')
+    .filter(e => e.initiatorType === 'script').map(e => e.name)];
+  const shellScripts = [];
+  const read = async (url, mime, limit) => {
+    try {
+      const response = await fetch(url, {credentials:'same-origin', redirect:'error',
+        cache:'no-store', signal:AbortSignal.timeout(5000)});
+      if (!response.ok || !mime.test(response.headers.get('content-type') || '')) return '';
+      if (!response.body) return '';
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let size = 0, text = '';
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) return text + decoder.decode();
+          size += value.byteLength;
+          if (size > limit) { await reader.cancel(); return ''; }
+          text += decoder.decode(value, {stream:true});
+        }
+      } finally { reader.releaseLock(); }
+    } catch { return ''; }
+  };
+  const shell = await read(directory.href, /text\/html/i, 512*1024);
+  if (shell) {
+    const doc = new DOMParser().parseFromString(shell, 'text/html');
+    shellScripts.push(...[...doc.querySelectorAll('script[src]')]
+      .map(s => s.getAttribute('src')));
+  }
+  const refs = [...loaded, ...shellScripts].map(asset).filter(Boolean);
+  const runtimes = [...new Set(refs.filter(u =>
+    /^runtime\.[0-9a-f]{16}\.js$/.test(u.pathname.split('/').pop())).map(u => u.href))];
+  const map = new Map();
+  // Never guess a replacement from an ambiguous runtime generation.
+  if (runtimes.length === 1) {
+    const text = await read(runtimes[0], /javascript/i, 1024*1024);
+    for (const m of text.matchAll(/(?:^|[,{])\s*["']?(\d{2,4})["']?\s*:\s*["']([0-9a-f]{16})["']/g)) {
+      if (!map.has(m[1])) map.set(m[1], new Set());
+      map.get(m[1]).add(m[2]);
+    }
+  }
+  for (const url of urls) {
+    const original = asset(url);
+    if (!original) continue;
+    const name = original.pathname.split('/').pop();
+    const role = (name.match(/^(\d{3,4}|main|vendor)\.[0-9a-f]{16}\.js$/) || [])[1];
+    if (!role) continue;
+    const pattern = new RegExp('^' + role + '\\.[0-9a-f]{16}\\.js$');
+    const candidates = new Set(refs.filter(u => pattern.test(u.pathname.split('/').pop()))
+      .map(u => u.href));
+    for (const hash of map.get(role) || []) {
+      candidates.add(new URL(role + '.' + hash + '.js', directory).href);
+    }
+    if (candidates.size === 1) out[url] = [...candidates][0];
+  }
+  return out;
 }'''
 
 
@@ -135,7 +179,8 @@ def _refresh_asset_role(url):
     return role_for_url(url)
 
 
-def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
+def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
+                             retry_loaded=False):
     """Re-measure every pinned asset from the live page and record it locally.
 
     The Coretax frontend redeploys without notice; each redeploy used to break
@@ -154,27 +199,40 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
     page loaded, or None when it loaded nothing (a renamed chunk the document
     never referenced). A usable expectation must equal the re-measured CIT asset
     before the build is admitted; when the expectation is missing the verified
-    assets are still recorded for the next run, but nothing is admitted. Returns
+    assets are still recorded. The observer may retry the renamed, loaded asset
+    once on the same document; no fetch-only proof is admitted. Returns
     the verified mapping when the build is admitted, otherwise None, and the
     caller then keeps the fail-closed DOM fallback.
     """
-    from coretax_build_pins import load_build_pins, record_local_pins
+    from coretax_build_pins import load_build_pins, record_local_pins, resolve_role_url
     from coretax_browser import _check_cancel
     pins = load_build_pins()
     if not pins:
         return None
+    # The merged loader retains the reviewed URL alongside the rotated one.
+    # Measure the current URL exactly once per role, not both generations.
+    pins = {resolve_role_url(_refresh_asset_role(url), url) for url in pins}
+    cit_url = _current_pins()[0][0]
     # Follow a rename before measuring: the reviewed URL may now serve the SPA
     # shell, but the same chunk id usually still exists under a new hash.
     try:
-        discovered = page.evaluate(_DISCOVER_PIN_JS, list(pins)) or {}
+        discovered = page.evaluate(_DISCOVER_PIN_JS, sorted(pins)) or {}
     except Exception:
         discovered = {}
+    _check_cancel(check_cancel)
     if not isinstance(discovered, dict):
         discovered = {}
     measured, refused = {}, []
-    for url in pins:
+    for url in sorted(pins):
         _check_cancel(check_cancel)
         live = discovered.get(url) or url
+        # Browser discovery is a hint, not authority. Keep the exact origin,
+        # directory, role and hashed filename even if its result is malformed.
+        if (not isinstance(live, str) or live.rsplit('/', 1)[0] != url.rsplit('/', 1)[0]
+                or _refresh_asset_role(live) != _refresh_asset_role(url)
+                or not re.fullmatch(r'(?:[0-9]{3,4}|main|vendor)\.[0-9a-f]{16}\.js',
+                                    live.rsplit('/', 1)[-1])):
+            live = url
         script = _MEASURE_MAIN_PIN_JS if _refresh_asset_role(url) == 'main' else _MEASURE_PIN_JS
         try:
             result = page.evaluate(script, live)
@@ -183,7 +241,7 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
             # whole refresh's: the remaining assets still get measured.
             refused.append((url, 'missing'))
             continue
-        if isinstance(result, str) and len(result) == 64:
+        if isinstance(result, str) and re.fullmatch(r'[0-9a-f]{64}', result):
             # Recorded under the live URL so the role follows the rename.
             measured[live] = result
         else:
@@ -192,20 +250,30 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
     # A missing/unusable expectation means this page loaded nothing we can
     # compare against (a renamed chunk). Record what does verify so the next
     # run can use it, but never admit: None == None must not admit a build.
-    usable = (isinstance(expected_digest, str) and len(expected_digest) == 64
-              and all(c in '0123456789abcdef' for c in expected_digest))
-    if not usable:
-        # Persist only a positively measured CIT asset; an unverified build is
-        # never recorded as admitted.
-        if measured.get(discovered.get(CIT_SOURCE_URL) or CIT_SOURCE_URL) is not None:
-            record_local_pins(measured)
+    usable = (isinstance(expected_digest, str)
+              and re.fullmatch(r'[0-9a-f]{64}', expected_digest))
+    measured_cit = next((url for url in measured if _refresh_asset_role(url) == 'cit'), None)
+    if measured_cit is None:
         return None
-    if measured.get(discovered.get(CIT_SOURCE_URL) or CIT_SOURCE_URL) != expected_digest:
-        # A positive mismatch means the page and the server disagree right now,
-        # so nothing is persisted: recording it would poison the next run.
+    if usable and measured[measured_cit] != expected_digest:
+        # A positive mismatch must never be persisted or retried.
         return None
+    _check_cancel(check_cancel)
     if not record_local_pins(measured):
         return None
+    if not usable:
+        # A retired name may not have been loaded, even though its successor
+        # already was. Retry the loaded-asset proof once, on the same document,
+        # only after an atomic, positively measured overlay write.
+        if not retry_loaded or measured_cit == cit_url:
+            return None
+        _check_cancel(check_cancel)
+        digest = page.evaluate(_BUILD_HASH, measured_cit)
+        _check_cancel(check_cancel)
+        urls, current = _current_pins()
+        if (urls[0] != measured_cit or digest != measured[measured_cit]
+                or current.get(measured_cit) != digest):
+            return None
     return measured
 
 
@@ -628,7 +696,7 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
     from coretax_corporate_projection import (L2_COMPONENTS, L2_GROUPS,
         L2_SHAREHOLDER_HEADERS, L2_SHAREHOLDER_SPANS, L2_AFFILIATE_HEADERS,
-        L2_AFFILIATE_SPANS, MAIN_SOURCE, VENDOR_SOURCE)
+        L2_AFFILIATE_SPANS)
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
@@ -709,8 +777,8 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
             or not _enabled_form_binding(form, tab, 'L2')):
         return None
     _check_cancel(check_cancel)
-    return {'kind': 'corporate-l2-owner-v2', 'builds': {CIT_SOURCE_URL: digest,
-        MAIN_SOURCE: main_digest, VENDOR_SOURCE: vendor_digest}, 'route': page.url,
+    return {'kind': 'corporate-l2-owner-v2', 'builds': {cit_url: digest,
+        main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
         **environment, 'tables': tables, 'references': references}
 
 
@@ -1783,8 +1851,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import (CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE,
-                                              L10B_KIND, _l10b_pins)
+    from coretax_corporate_projection import L10B_KIND, _l10b_pins
     from coretax_masa_observer import _REFERENCE_ORDER_BUILD_HASH
     if any(not callable(getattr(capture, name, None)) for name in
            ('observe_component_lifetime', 'bind_l10b_structure', 'observe_l10b_lifetime')):
@@ -1795,7 +1862,7 @@ def _observe_l10b(page, form, tab, panel, capture, check_cancel):
             or not capture.bind_l10b_structure(form, tab, panel, phase='start', check_cancel=check_cancel)):
         return None
     route, builds = page.url, {}
-    for url in (CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE):
+    for url in _current_pins()[0]:
         builds[url] = page.evaluate(_REFERENCE_ORDER_BUILD_HASH.replace('4*1024*1024', '5*1024*1024'), url)
         _check_cancel(check_cancel)
     if not _l10b_pins(builds):
@@ -1812,11 +1879,12 @@ def _observe_l10b(page, form, tab, panel, capture, check_cancel):
 def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, panel=None):
     """Optional current-owner offer, expressly not a final-selection capability."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_l10d import PROVIDERS, KIND, approved_builds
+    from coretax_corporate_l10d import KIND, approved_builds, current_providers
     from coretax_masa_observer import _REFERENCE_ORDER_BUILD_HASH
+    providers = current_providers()
     pins = load_build_pins()
-    expected = {url: pins.get(url) for url in PROVIDERS}
-    if (not approved_builds(expected) or digest != expected[CIT_SOURCE_URL]
+    expected = {url: pins.get(url) for url in providers}
+    if (not approved_builds(expected) or digest != expected[providers[0]]
             or not callable(getattr(capture, 'observe_component_lifetime', None))):
         return None
     _check_cancel(check_cancel)
@@ -1827,11 +1895,11 @@ def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, p
     history_started = panel is not None and callable(bind_history) and bind_history(
         form, tab, panel, phase='start', check_cancel=check_cancel)
     builds = {}
-    for url in PROVIDERS:
+    for url in providers:
         # MAIN exceeds 4 MiB. Keep its existing reviewed 5 MiB reader bound,
         # while retaining script-provider and hash checks in the same RPC.
         script = (_REFERENCE_ORDER_BUILD_HASH.replace('4*1024*1024', '5*1024*1024')
-                  if url == PROVIDERS[1] else _REFERENCE_ORDER_BUILD_HASH)
+                  if url == providers[1] else _REFERENCE_ORDER_BUILD_HASH)
         builds[url] = page.evaluate(script, url)
         _check_cancel(check_cancel)
     if not approved_builds(builds):
@@ -1927,7 +1995,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
         if (not isinstance(digest, str) or not isinstance(approved_digest, str)
                 or len(digest) != 64 or len(approved_digest) != 64
                 or any(c not in '0123456789abcdef' for c in digest + approved_digest)
-                or digest != approved_digest):
+                or digest not in (approved_digest, pins.get(cit_url))):
             # A redeploy is the common cause, so try to re-measure the pinned
             # assets from this authenticated page before giving up. This runs
             # when the loaded digest is missing as well as when it mismatches:
@@ -1936,35 +2004,34 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # requires the re-measured CIT asset to equal a positive 64-hex
             # digest this page loaded, and structural validation below remains
             # the real gate on the build.
+            original_digest = digest
+            original_cit_url = cit_url
             refreshed = _auto_refresh_build_pins(page, check_cancel,
-                                                 expected_digest=digest)
-            if refreshed is None:
-                # D: the digest is a tripwire, not the gate. A build nobody
-                # reviewed still reaches the structural probe below, which is
-                # the real contract check; if that probe passes, the bindings
-                # this run consumes are proven by observation. Name the drift
-                # loudly (fixed enum only, never the digest, URL or bytes) so a
-                # live run is diagnosable, and let the structure decide.
-                diagnostics.record('build.contract_drift', level='WARNING',
-                                   build_source='corporate')
-            else:
-                # Admitted on a re-measured build. Say so loudly: the reviewed
-                # bundle no longer matches and only the structural checks below
-                # stand between this build and the spreadsheet.
-                diagnostics.record('build.auto_admitted', level='WARNING',
-                                   build_source='corporate')
-        # The gate above may have re-measured the bundle and written a new
-        # overlay. Re-read the allowlist so every per-form validator below
-        # compares against the same URLs/digests the gate just admitted --
-        # otherwise the run that *discovers* a rotation refuses itself here.
-        # When the CIT role moved to a new filename, measure the loaded digest
-        # at the new URL so the per-form checks compare like with like.
-        previous_cit_url = cit_url
-        urls, pins = _current_pins()
-        cit_url, main_url, vendor_url = urls
-        if cit_url != previous_cit_url:
-            digest = page.evaluate(_BUILD_HASH, cit_url)
+                                                 expected_digest=digest,
+                                                 retry_loaded=True)
+            urls, pins = _current_pins()
+            cit_url, main_url, vendor_url = urls
+            if cit_url != original_cit_url:
+                if refreshed is None:
+                    # No positively verified retry: keep the existing structural
+                    # refusal/fallback behavior; do not promote a fetch-only pin.
+                    digest = None
+                elif not isinstance(original_digest, str) or not re.fullmatch(
+                        r'[0-9a-f]{64}', original_digest):
+                    # The missing-digest retry has already measured this loaded URL.
+                    digest = (refreshed.get(cit_url)
+                              if refreshed.get(cit_url) == pins.get(cit_url) else None)
+                else:
+                    digest = page.evaluate(_BUILD_HASH, cit_url)
+                    _check_cancel(check_cancel)
+            admitted = (refreshed is not None and isinstance(digest, str)
+                        and re.fullmatch(r'[0-9a-f]{64}', digest)
+                        and digest == refreshed.get(cit_url) == pins.get(cit_url))
+            verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+            _check_corporate_route(page.url, selected)
             _check_cancel(check_cancel)
+            diagnostics.record('build.auto_admitted' if admitted else 'build.contract_drift',
+                               level='WARNING', build_source='corporate')
         _advance('tabs')
         view, tabs = _tabs(page)
         if not tabs.count():

@@ -595,3 +595,101 @@ def test_discovery_follows_a_renamed_chunk_from_the_live_runtime_map(
     stored = json.loads(isolated_overlay.read_text(encoding='utf-8'))
     assert stored['roles']['cit']['url'] == new_cit
     assert shell and runtime  # the fixtures document the real page shape
+
+
+@pytest.mark.parametrize('loaded,write_ok,admitted', [
+    (DIGEST_B, True, True),
+    (None, True, False),
+    (DIGEST_A, True, False),
+    (DIGEST_B, False, False),
+])
+def test_missing_retired_cit_retries_once_before_form_observation(
+        monkeypatch, tmp_path, isolated_overlay, loaded, write_ok, admitted):
+    import coretax_browser
+    import coretax_json
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    old = coretax_corporate.CIT_SOURCE_URL
+    new = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
+    old_l1 = next(url for url in pins_mod.load_build_pins()
+                  if pins_mod.role_for_url(url) == 'l1')
+    new_l1 = old_l1.rsplit('/', 1)[0] + '/803.abcdef0123456789.js'
+    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
+    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
+    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
+    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    if not write_ok:
+        monkeypatch.setattr(pins_mod, 'record_local_pins', lambda *a: False)
+    hashes, observed = [], []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._BUILD_HASH:
+            hashes.append(arg)
+            return loaded if arg == new else None
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {old: new, old_l1: new_l1}
+        return DIGEST_B
+
+    def tabs(page):
+        observed.append(coretax_corporate._current_pins()[0][0])
+        return object(), SimpleNamespace(count=lambda: 0)
+
+    monkeypatch.setattr(coretax_corporate, '_tabs', tabs)
+    page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
+    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
+    with diagnostics.session(tmp_path, 'worker') as log:
+        assert coretax_corporate.observe_forms(
+            page, record, ('synthetic', 2025, 'period'), object(),
+            approved_digest=DIGEST_A) is None  # structural refusal still applies
+        assert log.flush()
+    assert hashes == ([old, new] if write_ok else [old])
+    assert observed == ([new] if write_ok else [old])
+    events = records(tmp_path)
+    assert sum(e['event'] == 'build.auto_admitted' for e in events) == int(admitted)
+    assert sum(e['event'] == 'build.contract_drift' for e in events) == int(not admitted)
+    if write_ok:
+        assert json.loads(isolated_overlay.read_text(encoding='utf-8'))['roles']['l1']['url'] == new_l1
+    else:
+        assert not isolated_overlay.exists()
+
+
+def test_refresh_after_previous_rotation_measures_one_url_per_role(
+        isolated_overlay, reviewed):
+    old = coretax_corporate.CIT_SOURCE_URL
+    current = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
+    assert pins_mod.record_local_pins({current: DIGEST_A})
+    reads = []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {}
+        reads.append(arg)
+        return DIGEST_B
+
+    refreshed = coretax_corporate._auto_refresh_build_pins(
+        SimpleNamespace(evaluate=evaluate), expected_digest=DIGEST_B)
+    assert refreshed is not None
+    assert current in reads and old not in reads
+    assert len(reads) == len(reviewed) == len(set(reads))
+    assert json.loads(isolated_overlay.read_text(encoding='utf-8'))['roles']['cit']['url'] == current
+
+
+@pytest.mark.parametrize('replacement', [
+    'https://synthetic.invalid/803.abcdef0123456789.js',
+    'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/804.abcdef0123456789.js',
+    'https://coretax.intranet.pajak.go.id/another/803.abcdef0123456789.js',
+])
+def test_discovery_cannot_fetch_outside_the_reviewed_role(isolated_overlay, replacement):
+    l1 = next(url for url in pins_mod.load_build_pins() if pins_mod.role_for_url(url) == 'l1')
+    reads = []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {l1: replacement}
+        reads.append(arg)
+        return DIGEST_B
+
+    assert coretax_corporate._auto_refresh_build_pins(
+        SimpleNamespace(evaluate=evaluate), expected_digest=DIGEST_B)
+    assert l1 in reads and replacement not in reads

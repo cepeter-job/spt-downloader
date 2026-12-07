@@ -6,14 +6,15 @@ cannot enable a native capture or a worksheet by itself.
 from datetime import date
 import re
 
-from coretax_build_pins import load_build_pins, resolve_role_url
+from coretax_build_pins import load_build_pins
 from coretax_json import (ORIGIN, JsonSafetyError, _CorporateNumber, _UnsupportedMetadata,
-                          _capture_component_lifetime)
+                          _capture_component_lifetime, _current_corporate_reference_sources)
 
-PROVIDERS = tuple(resolve_role_url(role, ORIGIN + '/returnsheets/id-ID/' + name)
-                  for role, name in (('cit', '525.4e63a9d496f5561d.js'),
-                                     ('main', 'main.cc3b47ac53bd3440.js'),
-                                     ('vendor', 'vendor.c32c4ee39d966e30.js')))
+def current_providers():
+    return _current_corporate_reference_sources()
+
+
+PROVIDERS = current_providers()
 KIND = 'corporate-l10d-originals-v1'
 FLAG = 'IsObligationTransferPricing'
 FINAL_CUSTODY_BLOCKER = 'unverified_corporate_l10d_final_selection_custody'
@@ -277,10 +278,11 @@ def validate_binding(binding):
 def approved_builds(builds):
     """Positive exact equality with all three reviewed loader pins, never None == None."""
     pins = load_build_pins()
-    return (isinstance(builds, dict) and set(builds) == set(PROVIDERS)
+    providers = current_providers()
+    return (isinstance(builds, dict) and set(builds) == set(providers)
             and all(type(pins.get(url)) is str and re.fullmatch(r'[a-f0-9]{64}', pins[url])
                     and type(builds[url]) is str and re.fullmatch(r'[a-f0-9]{64}', builds[url])
-                    and builds[url] == pins[url] for url in PROVIDERS))
+                    and builds[url] == pins[url] for url in providers))
 
 
 def _owned_enabled_flag(payload, main, offer):

@@ -142,3 +142,21 @@ def test_rotation_never_widens_the_allowlist(monkeypatch, tmp_path):
     assert pins_mod.record_local_pins(
         {'https://example.invalid/999.0000000000000000.js': DIGEST_B}) is False
     assert pins_mod.load_build_pins() == reviewed
+
+def test_rotated_reference_and_l10d_providers_share_current_role_urls(monkeypatch, tmp_path):
+    import coretax_json
+    import coretax_corporate_l10d as l10d
+
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'local'))
+    old = projection._current_urls()
+    current = tuple(url.rsplit('/', 1)[0] + '/' + url.rsplit('/', 1)[-1].split('.')[0]
+                    + '.abcdef0123456789.js' for url in old)
+    assert pins_mod.record_local_pins(dict.fromkeys(current, DIGEST_B))
+    assert coretax_json._current_corporate_reference_sources() == current
+    assert corporate._current_pins()[0] == current == projection._current_urls()
+    assert coretax_json._corporate_reference_builds(dict.fromkeys(current, DIGEST_B))
+    assert l10d.approved_builds(dict.fromkeys(current, DIGEST_B))
+    assert not coretax_json._corporate_reference_builds(dict.fromkeys(old, DIGEST_B))
+    assert not l10d.approved_builds(dict.fromkeys(old, DIGEST_B))
+    pins_mod.clear_local_pins()
+    assert projection._current_urls() == old
