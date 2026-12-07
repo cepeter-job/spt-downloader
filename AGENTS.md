@@ -2075,6 +2075,12 @@ independent source contracts or DOM omissions. Other unresolved tables/fields
 continue to block complete mapping. L11-A IV.B uses existing projected scalar
 values only. Raw Induk/L11-B evidence table counts may be annotated separately
 after exact root/header/typed-row validation; these remain in unresolved
-counts and cannot clear unproved semantic controls. L10-C question/header,
-L11-B header/question and unprojected Induk captions require separate source
-display proof; raw JSON values and radio codes alone do not establish it.
+counts and cannot clear unproved semantic controls. L10-C controls use an
+additive corporate-l10c-controls-v2 descriptor only on the exact independently
+reviewed 2026-12-07 provider tuple; the original v1 descriptor/ledger and
+unsupported control-value profiles remain PARTIAL. Bind all three control
+values to original typed parent/form evidence and independently require the
+same fields and ledger destinations. Emit only the proved Ya/Tidak choices,
+not arbitrary coercions, and never manufacture a transaction footer. A pin
+rotation is not new semantic proof. L11-B header/question and unprojected
+Induk captions still require separate source display proof.

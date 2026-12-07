@@ -546,6 +546,47 @@ _L10C_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENG
                   'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
 
 
+# Exact decoded public provider bytes reviewed on 2026-12-07. A rotated
+# custody pin alone does not authorize this additional renderer.
+L10C_CONTROL_KIND = 'corporate-l10c-controls-v2'
+L10C_CONTROL_BUILDS = {
+    ORIGIN + '/returnsheets/id-ID/525.98aaab04bf61e25a.js':
+        'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
+    ORIGIN + '/returnsheets/id-ID/main.d61f01fa867aea90.js':
+        'b9962ab70f213747fb2c1d9da8caa052c4d3cac419355c560a4930475799134d',
+    ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js':
+        '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173',
+}
+
+
+def l10c_controls_reviewed(builds):
+    return isinstance(builds, dict) and builds == L10C_CONTROL_BUILDS
+
+
+def _l10c_control_fields(form, payload):
+    # The owned child reads the literal baseFormData headers and patches the
+    # original nullish Question. The unchanged vendor compares with "1"/"0".
+    # Restrict to explicitly tested representations, not arbitrary coercion.
+    from coretax_json import _CIT_INVALID_XML
+    year, tin = payload['PeriodYear'], payload['TIN']
+    value = form['DeterminationOfTransactionQuestion']
+    if (type(year) is not _CorporateNumber or not re.fullmatch(r'[0-9]{4}', year)
+            or type(tin) is not str or not tin.strip() or len(tin) > 32767
+            or _CIT_INVALID_XML.search(tin)):
+        return []
+    if value is True or type(value) in (str, _CorporateNumber) and value == '1':
+        choice = 'Ya'
+    elif value is False or value is None or type(value) in (str, _CorporateNumber) and value == '0':
+        choice = 'Tidak'
+    else:
+        return []
+    return [
+        {'group': 'HEADER', 'field': 'PeriodYear', 'label': 'Tahun Pajak', 'value': str(year)},
+        {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'Nomor Identitas WP', 'value': tin},
+        {'group': '', 'field': 'Question', 'label': _L10C_QUESTION, 'value': choice},
+    ]
+
+
 def _l10c_number(value, locale):
     """Actual DecimalPipe defaults: 1.0-3 with half-up on Number.toString digits.
 
@@ -644,7 +685,7 @@ def project_l10c(form, *, headers, footer_spans, tax_type, locale, labels):
             'provenance': provenance}
 
 
-def _l10c_source_contract(root, payload, event, catalogs, sources, contributors):
+def _l10c_source_contract(root, payload, event, catalogs, sources, contributors, *, kind='corporate-l10c-v1'):
     form = root[L10C_ROOT]
     body = form.get(L10C_BODY) or []
     seq = event['sequence']
@@ -694,20 +735,55 @@ def _l10c_source_contract(root, payload, event, catalogs, sources, contributors)
          'rule': 'current-induk-callback/owned-enabled-l10c'})
     table = {'name': 'L10-C', 'headers': list(L10C_HEADERS), 'rows': rows, 'footer': [], 'footer_spans': [],
              'body_row_count': len(body), 'source_total': len(body), 'complete': True}
-    return _closed_form_expectation('corporate-l10c-v1', event, tables=[table], fields=[], values=values,
-        section_facts={'projection_complete': False, 'projection_reason': L10C_UNPROJECTED_REASON,
-            'projection_unresolved_fields': [
-                {'group': 'HEADER', 'field': 'PeriodYear', 'label': 'Tahun Pajak'},
-                {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'Nomor Identitas WP'},
-                {'group': '', 'field': 'Question', 'label': _L10C_QUESTION}]},
+    # Independently enumerate fields from original typed inputs, not the
+    # producer's field DTO. Keep every legacy field/ledger byte unchanged.
+    fields = []
+    facts = {'projection_complete': False, 'projection_reason': L10C_UNPROJECTED_REASON,
+             'projection_unresolved_fields': [
+                 {'group': 'HEADER', 'field': 'PeriodYear', 'label': 'Tahun Pajak'},
+                 {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'Nomor Identitas WP'},
+                 {'group': '', 'field': 'Question', 'label': _L10C_QUESTION}]}
+    if kind == L10C_CONTROL_KIND:
+        from coretax_json import _CIT_INVALID_XML
+        q = form['DeterminationOfTransactionQuestion']
+        year, tin = payload['PeriodYear'], payload['TIN']
+        choices = {(bool, True): 'Ya', (bool, False): 'Tidak', (type(None), None): 'Tidak',
+                   (str, '1'): 'Ya', (str, '0'): 'Tidak',
+                   (_CorporateNumber, '1'): 'Ya', (_CorporateNumber, '0'): 'Tidak'}
+        answer = choices.get((type(q), q))
+        if (answer is not None and type(year) is _CorporateNumber and len(year) == 4
+                and year.isascii() and year.isdigit() and type(tin) is str
+                and tin.strip() and len(tin) <= 32767 and not _CIT_INVALID_XML.search(tin)):
+            fields = [
+                {**facts['projection_unresolved_fields'][0], 'value': str(year)},
+                {**facts['projection_unresolved_fields'][1], 'value': tin},
+                {**facts['projection_unresolved_fields'][2], 'value': answer},
+            ]
+            facts = {'projection_complete': True, 'projection_reason': None,
+                     'projection_unresolved_fields': []}
+            for entry in values:
+                if entry['response_sequence'] != seq:
+                    continue
+                if entry['container'] == ['Payload'] and entry['path'] in (['PeriodYear'], ['TIN']):
+                    entry.update(rule='outer-baseFormData/input-text',
+                                 destination={'form': 'L10-C', 'field': 'PeriodYear' if entry['path'] == ['PeriodYear'] else 'CollectorTin'})
+                elif (entry['container'] == ['Payload', 'CurrentFormData']
+                        and entry['path'] == [L10C_ROOT, 'DeterminationOfTransactionQuestion']):
+                    entry.update(rule='submitted-nullish-zero/vendor-radio-loose-equality',
+                                 destination={'form': 'L10-C', 'field': 'Question'})
+    return _closed_form_expectation(kind, event, tables=[table], fields=fields, values=values,
+        section_facts=facts,
         report_facts={'presence_facts': [{'response_sequence': seq, 'container': ['Payload'],
             'path': ['IsTransactionWithRelated'], 'present': 'IsTransactionWithRelated' in payload,
             'rule': 'outer-selection-presence/current-induk-enabled'}]})
 
 
 def l10c_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    if (isinstance(report, dict) and report.get('kind') == L10C_CONTROL_KIND
+            and not l10c_controls_reviewed(report.get('builds'))):
+        return False
     return _closed_form_complete(section, report, contract, coverage, events, binding,
-        primary_sequence=primary_sequence, kinds=('corporate-l10c-v1',))
+        primary_sequence=primary_sequence, kinds=('corporate-l10c-v1', L10C_CONTROL_KIND))
 
 
 def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event, reference_packets, contracts=None):
@@ -716,7 +792,8 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references', 'visibility_binding'}
     current_urls = _current_urls()
     if (not isinstance(proof, dict) or set(proof) != keys
-            or proof['kind'] != 'corporate-l10c-v1'
+            or proof['kind'] not in ('corporate-l10c-v1', L10C_CONTROL_KIND)
+            or (proof['kind'] == L10C_CONTROL_KIND and not l10c_controls_reviewed(proof['builds']))
             or proof['builds'] != _corporate_pins(current_urls)
             or set(_corporate_pins(current_urls)) != set(current_urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
@@ -815,8 +892,24 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     entry.update(response_sequence=event['sequence'], container=['Payload', 'CurrentFormData'],
                  rule='current-induk-callback/owned-enabled-l10c')
     result['provenance'].append(entry)
+    if proof['kind'] == L10C_CONTROL_KIND:
+        controls = _l10c_control_fields(root[L10C_ROOT], payload)
+        if controls:
+            section.update(fields=controls, projection_complete=True, projection_reason=None,
+                           projection_unresolved_fields=[])
+            for entry in result['provenance']:
+                if entry['response_sequence'] != event['sequence']:
+                    continue
+                if entry['container'] == ['Payload'] and entry['path'] in (['PeriodYear'], ['TIN']):
+                    entry.update(rule='outer-baseFormData/input-text',
+                                 destination={'form': 'L10-C', 'field': 'PeriodYear' if entry['path'] == ['PeriodYear'] else 'CollectorTin'})
+                elif (entry['container'] == ['Payload', 'CurrentFormData']
+                        and entry['path'] == [L10C_ROOT, 'DeterminationOfTransactionQuestion']):
+                    entry.update(rule='submitted-nullish-zero/vendor-radio-loose-equality',
+                                 destination={'form': 'L10-C', 'field': 'Question'})
     if contracts is not None:
-        contracts['L10-C'] = _l10c_source_contract(root, payload, event, catalogs, sources, contributors)
+        contracts['L10-C'] = _l10c_source_contract(root, payload, event, catalogs, sources, contributors,
+                                                   kind=proof['kind'])
     return {'form': 'L10-C', 'kind': proof['kind'], 'builds': dict(proof['builds']),
         'route': proof['route'], 'values': result['provenance'], 'presence_facts': [{
             'response_sequence': event['sequence'], 'container': ['Payload'],

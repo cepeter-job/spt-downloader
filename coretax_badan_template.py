@@ -753,6 +753,55 @@ def _l11a_recap_extension(sheet, fields):
     return [field for index, field in enumerate(fields) if index not in used]
 
 
+_L10C_CONTROL_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENGGUNAKAN '
+                          'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
+_L10C_CONTROL_HEADING = ('DALAM HAL WAJIB PAJAK DALAM TAHUN PAJAK INI MELAKUKAN TRANSAKSI DENGAN '
+                         'PIHAK-PIHAK YANG MERUPAKAN PENDUDUK TAX HAVEN COUNTRY')
+_L10C_CONTROL_HEADERS = ['NO.', 'NAMA MITRA TRANSAKSI', 'Jenis Transaksi', 'NEGARA', 'NILAI TRANSAKSI (RUPIAH)']
+
+
+def _l10c_control_extension(sheet, fields, sections):
+    # Legacy and DOM paths retain their existing presentation. Only the
+    # complete reviewed three-control DTO can extend the reference layout.
+    if (len(sections) != 1 or sections[0].get('name') != 'L10-C'
+            or sections[0].get('projection_complete') is not True
+            or sections[0].get('projection_reason') is not None
+            or sections[0].get('projection_unresolved_fields') != []
+            or len(fields) != 3 or sheet.max_column != 5
+            or sheet['A1'].value != _L10C_CONTROL_HEADING
+            or [sheet.cell(2, c).value for c in range(1, 6)] != _L10C_CONTROL_HEADERS
+            or sheet.merged_cells.ranges):
+        return fields
+    tables = sections[0].get('tables', [])
+    if (len(tables) != 1 or tables[0].get('name') != 'L10-C'
+            or tables[0].get('headers') != _L10C_CONTROL_HEADERS or tables[0].get('footer') != []
+            or tables[0].get('footer_spans') != []):
+        return fields
+    bound = []
+    for group, name, caption in (
+            ('HEADER', 'PeriodYear', 'Tahun Pajak'), ('HEADER', 'CollectorTin', 'Nomor Identitas WP'),
+            ('', 'Question', _L10C_CONTROL_QUESTION)):
+        match = _exact_control(fields, group, name, caption)
+        if match is None:
+            return fields
+        _, value = match
+        safe, literal = _literal_control(value)
+        if (not safe or type(literal) is not str or not literal.strip()
+                or name == 'PeriodYear' and not re.fullmatch(r'[0-9]{4}', literal)
+                or name == 'Question' and literal not in ('Ya', 'Tidak')):
+            return fields
+        bound.append((caption, literal))
+    # Shift the already bound/compacted transaction table intact; append the
+    # question after its last body row and one spacer. No transaction footer.
+    _grow(sheet, 1, 2, 3)
+    for row, (caption, value) in enumerate(bound[:2], 1):
+        _write_control_row(sheet, row, caption, value, width=5)
+    row = sheet.max_row + 2
+    _grow(sheet, row, 1, 3)
+    _write_control_row(sheet, row, *bound[2], width=5)
+    return []
+
+
 def _scalar_fields(sheet, form, fields):
     anchors = {
         'l1-d': [(2, 2), (3, 2)],
@@ -1159,6 +1208,8 @@ def render_template_form(sheet, form, sections, *, period=None):
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
     if form == 'l11-a':
         fields = _l11a_recap_extension(sheet, fields)
+    if form == 'l10-c':
+        fields = _l10c_control_extension(sheet, fields, sections)
     # A projected section that is still partial (for example a form whose detail
     # grids have no provable cell value) must never be reported as a complete
     # worksheet; keep the reason separate from the unresolved audit counts.

@@ -580,7 +580,7 @@ def _observe_l10c_history(form, tab, panel, capture, check_cancel):
 def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     """Offer only shared passive catalogs and positively loaded exact providers."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10C_HEADERS
+    from coretax_corporate_projection import L10C_HEADERS, L10C_CONTROL_KIND, l10c_controls_reviewed
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
     from spt_desktop import diagnostics
@@ -635,7 +635,8 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     if (kinds_seen != needed or page.url != route
             or capture.observe_l10c_lifetime(check_cancel=check_cancel) is None):
         return _refuse('references_or_lifetime')
-    return {'kind': 'corporate-l10c-v1', 'builds': builds, 'route': route, **environment,
+    kind = L10C_CONTROL_KIND if l10c_controls_reviewed(builds) else 'corporate-l10c-v1'
+    return {'kind': kind, 'builds': builds, 'route': route, **environment,
         'visibility_binding': 'current-induk-enabled-v1', 'references': references,
         'tables': [{'component': 'rsh-citr-l10c-grid1', 'headers': list(L10C_HEADERS), 'footer_spans': []}]}
 
