@@ -778,7 +778,7 @@ def test_l10a_contract_preserves_duplicate_rows_and_original_sequence_selection(
 def test_l10a_unknown_or_unprojected_form_contract_is_not_admitted_when_enabled(enabled):
     result, forms = _populated_contract_case()
     result['provenance']['projections'] = [p for p in result['provenance']['projections'] if p['form'] != 'L10-A']
-    result['provenance'].pop('field_contracts')
+    result['provenance']['field_contracts'].pop('L10-A')
     forms[-1]['disabled'] = not enabled
     assert _table_contract_complete(result, forms) is (not enabled)
 

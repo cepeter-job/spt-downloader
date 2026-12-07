@@ -19,6 +19,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           CORPORATE_L10A_GRID_URL,
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
                           _corporate_request_key, _corporate_integer,
+                          _corporate_rows, _corporate_table,
                           _select_reference_version, _reference_consumer_order, _reference_locale)
 from coretax_masa_bindings import _decimal, _number, _evidence
 from coretax_build_pins import load_build_pins, resolve_role_url
@@ -2099,7 +2100,158 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
     return result
 
 
-def _apply_induk(binding, section, observed_forms, *, root, payload, record, event):
+_INDUK_CONTRACT_KINDS = ('corporate-induk-v1', 'corporate-induk-submitted-v2',
+                         'corporate-induk-submitted-v3')
+_INDUK_BASE_IDENTITY = ('PeriodYear', 'PeriodMonthStart', 'PeriodMonthEnd', 'ReturnSheetModel',
+                        'TIN', 'Name', 'Email', 'PhoneNumber')
+
+
+def _induk_source_contract(root, payload, event, kind):
+    """Exact reviewed control requirements plus full original MainFormData custody.
+
+    This checks the existing admitted projection, not the unresolved template
+    captions. Missing, null and blank optional identities remain distinguishable.
+    Expectations are built from original operands, not project_induk output.
+    """
+    main = root[INDUK_ROOT]
+    seq = event['sequence']
+    fields, values, identity_states = [], [], []
+
+    def add(entry, *, outer=False):
+        values.append({**entry, 'response_sequence': seq,
+                       'container': ['Payload'] if outer else ['Payload', 'CurrentFormData']})
+
+    for group, name, caption in INDUK_IDENTITY_FIELDS:
+        value = main.get(name)
+        state = ('missing' if name not in main else 'null' if value is None else
+                 'blank' if not str(value).strip() else 'present')
+        identity_states.append({'field': name, 'state': state})
+        if state == 'present':
+            entry = _evidence(value, [INDUK_ROOT, name])
+            fields.append({'group': group, 'field': name, 'label': caption, 'value': entry['value']})
+            add({**entry, 'rule': 'literal-identity-control', 'destination': {'form': 'Induk', 'field': name}})
+
+    submitted = kind != 'corporate-induk-v1'
+    inactive = kind == 'corporate-induk-submitted-v3' and _induk_inactive_profile(main)
+    if submitted:
+        for group, name, caption in INDUK_SUBMITTED_FIELDS:
+            value = main[name]
+            defaulted = value is None and name in (
+                'InstallmentOfIncome', 'NoticeOfCollection', 'TotalApprovalInstallment')
+            if name == 'NetIncomeBeforeTax' and _integer(value) < 0:
+                for key in ('IsIncomeUnder', 'IsIncomeSolely'):
+                    add({**_evidence(main.get(key), [INDUK_ROOT, key]),
+                         'rule': 'submitted-negative-main/no-solely-reset',
+                         'destination': {'form': 'Induk', 'control': 'negative-main-stability'}})
+            display = ('0' if defaulted else '' if value is None else _number(value, 0, locale='id-ID'))
+            fields.append({'group': group, 'field': '', 'label': caption, 'value': display})
+            add({**_evidence(value, [INDUK_ROOT, name]),
+                 'rule': 'submitted-nullish-zero/input-number-id-0' if defaulted
+                         else 'submitted-control/input-number-id-0',
+                 'destination': {'form': 'Induk', 'field': '', 'label': caption}})
+        if inactive:
+            for key in INDUK_INACTIVE_SELECTORS:
+                add({**_evidence(main[key], [INDUK_ROOT, key]), 'rule': 'submitted-original-inactive-selector',
+                     'destination': {'form': 'Induk', 'control': 'inactive-profile'}})
+            for group, name, caption in INDUK_INACTIVE_FIELDS:
+                last = name == INDUK_INACTIVE_FIELDS[-1][1]
+                fields.append({'group': group, 'field': '', 'label': caption, 'value': '' if last else '0'})
+                add({**_evidence(main[name], [INDUK_ROOT, name]),
+                     'rule': 'submitted-original-normal-null' if last else 'submitted-original-inactive-zero',
+                     'destination': {'form': 'Induk', 'field': '', 'label': caption}})
+        for name in (*_INDUK_BASE_IDENTITY, 'IsMigrated', 'ReturnSheetStatusCode',
+                     'PreviousFormData', 'LastSubmittedFormData'):
+            add({**_evidence(payload[name], [name]), 'source': 'primary',
+                 'rule': 'retained-original-submitted-predicate',
+                 'destination': {'form': 'Induk', 'control': 'submitted-profile'}}, outer=True)
+        add({**_evidence(root['TaxType'], ['TaxType']), 'rule': 'retained-original-submitted-predicate',
+             'destination': {'form': 'Induk', 'control': 'submitted-profile'}})
+    raw_rows = []
+    _corporate_rows(main, (INDUK_ROOT,), raw_rows)
+    raw_table = _corporate_table('/' + INDUK_ROOT, raw_rows)
+    return {'version': 1, 'kind': kind, 'primary_sequence': seq,
+            'identity_states': identity_states, 'inactive_profile': inactive,
+            'field_count': len(fields), 'fields_digest': _corporate_contract_digest(fields),
+            'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
+            'custody_count': len(raw_rows), 'custody_digest': _corporate_contract_digest(raw_table)}
+
+
+def induk_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    """Require every reviewed Induk control while retaining partial mapping."""
+    if (not isinstance(section, dict) or section.get('name') != 'Induk'
+            or section.get('projection_complete') is not False
+            or section.get('projection_reason') != INDUK_UNPROJECTED_REASON
+            or not isinstance(report, dict) or report.get('form') != 'Induk'
+            or report.get('kind') not in _INDUK_CONTRACT_KINDS
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind']
+            or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or type(contract.get('inactive_profile')) is not bool
+            or report.get('inactive_profile') is not contract['inactive_profile']
+            or contract['inactive_profile'] and report['kind'] != 'corporate-induk-submitted-v3'
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    fields, tables, values = section.get('fields'), section.get('tables'), report.get('values')
+    states = contract.get('identity_states')
+    if (not isinstance(fields, list) or not fields or not isinstance(tables, list) or len(tables) != 1
+            or not isinstance(values, list) or not isinstance(states, list) or len(states) != len(INDUK_IDENTITY_FIELDS)):
+        return False
+    try:
+        proof = binding['projection']
+        if (binding.get('paths') != [[INDUK_ROOT]]
+                or any(report.get(key) != proof.get(key) for key in ('kind', 'route', 'builds', 'locale', 'timezone', 'controls'))):
+            return False
+        submitted = report['kind'] != 'corporate-induk-v1'
+        primary = [item for item in events if isinstance(item, dict) and type(item.get('sequence')) is int
+                   and item['sequence'] == primary_sequence]
+        if len(primary) != 1:
+            return False
+        source, request = primary[0], binding['primary']
+        if (source.get('url') != request['endpoint'] or source.get('method') != 'POST'
+                or type(source.get('status')) is not int or not 200 <= source['status'] < 300
+                or _corporate_contract_digest(source.get('request_json')) != _corporate_contract_digest(request['request_json'])):
+            return False
+        table = tables[0]
+        rows = table['rows']
+        if (table['name'] != '/' + INDUK_ROOT or table['headers'] != ['JSON path', 'JSON type', 'Source value']
+                or table.get('complete') is not True or not isinstance(rows, list)
+                or type(contract.get('custody_count')) is not int or contract['custody_count'] != len(rows)
+                or _corporate_contract_digest(table) != contract.get('custody_digest')):
+            return False
+        # Cross-check optional identity presence against exact retained original
+        # scalar rows, and require the corresponding reviewed slot only when present.
+        by_path = {row[0]: row for row in rows}
+        expected = []
+        for state, (group, name, caption) in zip(states, INDUK_IDENTITY_FIELDS, strict=True):
+            raw = by_path.get('/' + INDUK_ROOT + '/' + name)
+            status = ('missing' if raw is None else 'null' if raw[1] == 'null' else
+                      'blank' if not str(raw[2]).strip() else 'present')
+            if state != {'field': name, 'state': status}:
+                return False
+            if status == 'present':
+                expected.append((group, name, caption))
+        if submitted:
+            expected.extend((group, '', caption) for group, _, caption in INDUK_SUBMITTED_FIELDS)
+        if contract['inactive_profile']:
+            expected.extend((group, '', caption) for group, _, caption in INDUK_INACTIVE_FIELDS)
+        if ([(field['group'], field['field'], field['label']) for field in fields] != expected
+                or type(contract.get('field_count')) is not int or contract['field_count'] != len(fields)
+                or _corporate_contract_digest(fields) != contract.get('fields_digest')):
+            return False
+        for entry in values:
+            container = ['Payload'] if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']
+            if (type(entry.get('response_sequence')) is not int or entry['response_sequence'] != primary_sequence
+                    or entry.get('container') != container):
+                return False
+        return (type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
+                and _l3_stream_digest(values) == contract.get('ledger_digest'))
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
+def _apply_induk(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     if isinstance(proof, dict) and proof.get('kind') in ('corporate-induk-submitted-v2', 'corporate-induk-submitted-v3'):
         result = _induk_submitted(binding, main=root.get(INDUK_ROOT), root=root,
@@ -2123,6 +2275,8 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                 or payload.get('ReturnSheetModel') != model):
             raise _UnsupportedMetadata('unverified_corporate_induk_submitted_lifecycle')
         result = project_induk(root.get(INDUK_ROOT), tax_type=record.get('source_fields', {}).get('TaxTypeCode'))
+    if contracts is not None:
+        contracts['Induk'] = _induk_source_contract(root, payload, event, proof['kind'])
     section['fields'] = result['fields']
     # Eight more amounts are proven; nine declarations are still unresolved.
     section['projection_complete'] = False
@@ -4526,7 +4680,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'Induk':
             if binding.get('paths') == [[INDUK_ROOT]]:
                 projected.append(_apply_induk(binding, section, observed_forms, root=root,
-                    payload=payload, record=record, event=event))
+                    payload=payload, record=record, event=event, contracts=contracts))
             continue
         if binding['name'] == 'L10-A':
             projected.append(_apply_l10a(binding, section, observed_forms, root=root,

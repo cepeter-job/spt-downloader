@@ -237,6 +237,18 @@ controls in declaration order. Entertainment-only requires the positive
 nonempty entertainment table and null/empty other source inventories with
 no catalog acquisition. Do not invent footer rows, promote omitted
 non-display metadata into display requirements, or change mapping policy.
+For reviewed Induk identity-v1 and submitted-v2/v3, require all
+original present identity slots and explicit missing/null/blank states for
+optional identities; exact eight submitted amount controls, permitted null
+defaults, negative-main predicates, base-identity and lifecycle evidence.
+The v3 inactive controls require the original typed fixed point, never just
+a structural claim. Independently derive ordered field/ledger digests and
+complete original MainFormData custody (including unresolved captions),
+bound to the verified primary query/sequence. Do not guess unreviewed
+amounts, declare them N/A or change partial template mapping (#385).
+During the staged registry work, gate Induk when its projection is declared;
+audit-only callers still face the older Induk floor. The final registry must
+remove that interim selection distinction and reject unknown/missing proofs.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
