@@ -10,6 +10,7 @@ from copy import deepcopy
 
 import pytest
 
+import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_json as adapter
 import support_json_corpus as corpus
@@ -117,8 +118,7 @@ def test_all_populated_grids_use_original_packets_and_reopen_all_template_cells(
     assert all(t['headers'] == ['JSON path', 'JSON type', 'Source value'] for t in section['custody_tables'])
     assert all(len(t['rows']) == 26 for t in section['custody_tables'][1:])
     assert not adapter.has_audit_dump_tables(result['sections'])
-    from coretax_browser import _reviewed_corporate_field_contracts_complete
-    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     assert adapter.has_audit_dump_tables([*result['sections'], {'name': 'L2', 'fields': [],
         'tables': [{'headers': ['JSON path', 'JSON type', 'Source value']}]}])
     assert (raw, forms) == before
@@ -290,7 +290,6 @@ def test_full_projected_l9_survives_save_output_physical_verifier_and_reopen(sha
 
 
 def completeness_case(urls, *, empty=False, empty_value=None):
-    import coretax_browser as driver
     forms, raw = bindings(urls), packets(urls)
     if empty:
         for index, item in enumerate(raw[1:13], start=1):
@@ -314,11 +313,10 @@ def completeness_parts(result):
 
 @pytest.mark.parametrize('index', range(12))
 def test_l9_requires_every_reviewed_grid(shared_catalog_contract, index):
-    from coretax_browser import _reviewed_corporate_field_contracts_complete
     result, forms = completeness_case(shared_catalog_contract)
     section, _, _ = completeness_parts(result)
     section['tables'].pop(index)
-    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
 
 
 @pytest.mark.parametrize('defect', ['missing-contract', 'unknown-kind', 'recap-only', 'wrong-version',
@@ -328,7 +326,6 @@ def test_l9_requires_every_reviewed_grid(shared_catalog_contract, index):
     'missing-catalog-inventory', 'missing-footer-evidence', 'wrong-sequence', 'wrong-query',
     'wrong-event-status', 'wrong-total', 'wrong-coverage', 'unresolved-grid', 'malformed-ledger'])
 def test_l9_rejects_incomplete_dto(shared_catalog_contract, defect):
-    from coretax_browser import _reviewed_corporate_field_contracts_complete
     result, forms = completeness_case(shared_catalog_contract)
     section, report, contract = completeness_parts(result)
     table = section['tables'][0]
@@ -390,13 +387,12 @@ def test_l9_rejects_incomplete_dto(shared_catalog_contract, defect):
         section['unprojected_grids'].append(group['name'])
     elif defect == 'malformed-ledger':
         report['values'][0] = None
-    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
 
 
 @pytest.mark.parametrize('data', [None, []])
 @pytest.mark.parametrize('defect', [None, 'missing-page', 'wrong-state', 'fabricated-row', 'missing-empty-proof'])
 def test_l9_positive_empty_groups(shared_catalog_contract, data, defect):
-    from coretax_browser import _reviewed_corporate_field_contracts_complete
     result, forms = completeness_case(shared_catalog_contract, empty=True, empty_value=data)
     section, report, contract = completeness_parts(result)
     assert all(t['body_row_count'] == 0 for t in section['tables'])
@@ -411,11 +407,10 @@ def test_l9_positive_empty_groups(shared_catalog_contract, data, defect):
         section['tables'][0]['rows'].insert(0, [''] * 9)
     elif defect == 'missing-empty-proof':
         report['values'].remove(next(e for e in report['values'] if e.get('rule') == 'retained-original-empty-grid-container'))
-    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
 
 
 def test_l9_independent_contract_detects_projector_omission(shared_catalog_contract, monkeypatch):
-    import coretax_browser as driver
     original = projection.project_l9_grid
 
     def omit(*args, **kwargs):
@@ -436,7 +431,6 @@ def test_l9_independent_contract_detects_projector_omission(shared_catalog_contr
 
 @pytest.mark.parametrize('mode,used', [('json-first', 'dom'), ('json-only', 'none')])
 def test_l9_completeness_refusal_preserves_whole_record_dispatch(shared_catalog_contract, monkeypatch, mode, used):
-    import coretax_browser as driver
     result, forms = completeness_case(shared_catalog_contract)
     section, _, _ = completeness_parts(result)
     section['tables'][-1]['rows'].pop(0)
@@ -481,7 +475,6 @@ def test_l9_completeness_refusal_preserves_whole_record_dispatch(shared_catalog_
 
 
 def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_contract):
-    from coretax_browser import _reviewed_corporate_field_contracts_complete
     urls = shared_catalog_contract
     forms, raw = bindings(urls), packets(urls)
     grid = forms[1]['grids'][0]
@@ -499,7 +492,7 @@ def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_co
         item['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
     result = adapt(urls, forms=forms, raw=raw)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
-    assert _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     section, _, contract = completeness_parts(result)
     pages = contract['groups'][0]['pages']
     assert [page['rows'] for page in pages] == [10, 2]
@@ -509,4 +502,4 @@ def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_co
     repeated['sequence'] = sequence + 1
     result['provenance']['events'].append(repeated)
     pages[1]['sequence'] = repeated['sequence']
-    assert not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
