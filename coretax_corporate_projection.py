@@ -1465,7 +1465,144 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
     return result
 
 
-def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event):
+def _l11b_source_contract(form, payload, event, proof):
+    """Original restricted/hydrated operands and conditional table inventory."""
+    seq, fields, values = event['sequence'], [], []
+    hydrated = proof['kind'] == 'corporate-l11b-hydrated-v2'
+    part_ii = hydrated and proof['part_ii']
+
+    def add(entry, *, outer=False):
+        values.append({**entry, 'response_sequence': seq,
+                       'container': ['Payload'] if outer else ['Payload', 'CurrentFormData']})
+
+    def evidence(value, path, rule, destination=None):
+        entry = {**_evidence(value, [L11B_ROOT, *path]), 'rule': rule}
+        if destination is not None:
+            entry['destination'] = destination
+        add(entry)
+
+    def empty(key):
+        value = form.get(key)
+        return {'path': [L11B_ROOT, key], 'type': 'null' if value is None else 'array',
+                'value': value}
+
+    for key, caption in L11B_FIELDS:
+        value = form[key]
+        defaulted = hydrated and value is None
+        fields.append({'group': '', 'field': key, 'label': caption,
+                       'value': '0' if defaulted else _number(value, 0, locale='id-ID')})
+        evidence(value, [key], 'submitted-null-default-zero' if defaulted else 'stable-submitted-manual-control',
+                 {'form': 'L11-B', 'field': key})
+    evidence(form['IsEbitdaManuallyEdited'], ['IsEbitdaManuallyEdited'], 'exclude-l1-auto-overwrite')
+    costs, rows = form.get('BorrowingCosts') or [], []
+    sums = [0] * 4
+    for i, row in enumerate(costs):
+        cells = [row['Name']]
+        evidence(row['Name'], ['BorrowingCosts', i, 'Name'], 'literal-grid-value',
+                 {'table': 'L11-B/costs', 'row': i, 'column': 1})
+        for j, key in enumerate(L11B_COST_ROW[1:]):
+            value = row[key]
+            sums[j] += _l11b_amount(value)
+            cells.append(_number(value, 0, locale='id-ID'))
+            evidence(value, ['BorrowingCosts', i, key], 'literal-grid-value',
+                     {'table': 'L11-B/costs', 'row': i, 'column': j+2})
+        rows.append(cells)
+    footer = ['JUMLAH', *[_number(str(total), 0, locale='id-ID') for total in sums]]
+    for j, key in enumerate(L11B_COST_ROW[1:], 2):
+        dest = {'table': 'L11-B/costs', 'footer': 0, 'column': j}
+        if not costs:
+            add({**empty('BorrowingCosts'), 'rule': 'empty-grid-total', 'destination': dest})
+        for i, row in enumerate(costs):
+            evidence(row[key], ['BorrowingCosts', i, key], 'checked-model-ordered-sum-operand', dest)
+
+    def table(name, rows, foot, headers, spans):
+        return {'name': name, 'headers': list(headers), 'rows': rows + [foot], 'footer': [foot],
+                'footer_spans': deepcopy(spans), 'body_row_count': len(rows), 'source_total': len(rows),
+                'complete': True}
+
+    tables = [table('L11-B/costs', rows, footer, L11B_COST_HEADERS, [[1] * 5])]
+    der_exact = True
+    if hydrated:
+        operands = [0 if form[key] is None else _l11b_exact(form[key]) for key, _ in L11B_FIELDS]
+        ebitda = _l11b_add(_l11b_add(operands[0], operands[1]), operands[2])
+        quarter = Decimal(ebitda) / 4
+        for key, amount, caption in (('Ebitda', ebitda, '5. EBITDA'), ('Ebitda25', quarter, '6. EBITDA (25%)')):
+            fields.append({'group': '', 'field': key, 'label': caption,
+                           'value': _number(str(amount), 0, locale='id-ID')})
+        for key, _ in L11B_FIELDS[:3]:
+            evidence(form[key], [key], 'submitted-disable-ebitda-operand')
+        for key in ('Ebitda', 'DebtToEquityRatio'):
+            evidence(form[key], [key], 'unused-saved-control')
+        evidence(form['Ebitda25'], ['Ebitda25'], 'reconciled-quarter-null-default'
+                 if form['Ebitda25'] is None else 'reconciled-quarter-hydration')
+        evidence(form['BorrowingCostExpense'], ['BorrowingCostExpense'], 'conditional-part-ii-operand')
+        monthly, averages = [], []
+        for index, (key, prefix, text_keys, name) in enumerate((
+                ('DebtBalanceAverage', 'Debt', ('IdentityNumber', 'Name', 'Relationship'), 'L11-B/debt'),
+                ('EquityBalanceAverage', 'Equity', ('TypeOfEquity',), 'L11-B/equity'))):
+            body = form.get(key) or []
+            rows, totals = [], [0] * 13
+            amount_keys = [f'{prefix}Month{i}' for i in range(1, 13)] + ['Average']
+            hidden = not part_ii
+            for i, row in enumerate(body):
+                if 'IsTinOrNik' in row:
+                    evidence(row['IsTinOrNik'], [key, i, 'IsTinOrNik'],
+                             'unused-hidden-view-model' if hidden else 'retained-null-identity-selector')
+                cells = [row[field] for field in text_keys]
+                for field in text_keys:
+                    evidence(row[field], [key, i, field],
+                             'unused-hidden-view-model' if hidden else 'literal-view-model-text')
+                for j, field in enumerate(amount_keys):
+                    value = row[field]
+                    totals[j] = _l11b_add(totals[j], _l11b_average(value) if field == 'Average' else _l11b_exact(value))
+                    cells.append(_number(value, 0, locale='id-ID'))
+                    evidence(value, [key, i, field],
+                             'unused-hidden-view-model' if hidden else 'view-model-ordered-sum-operand',
+                             None if hidden else {'table': name, 'row': i, 'column': j+len(text_keys)+1})
+                rows.append(cells)
+            if not body:
+                for col in range(len(text_keys)+1, len(text_keys)+14):
+                    add({**empty(key), 'rule': 'unused-hidden-view-model' if hidden else 'empty-view-model-total',
+                         **({} if hidden else {'destination': {'table': name, 'footer': 0, 'column': col}})})
+            foot = ['JUMLAH', *[_number(str(total), 0, locale='id-ID') for total in totals]]
+            metadata = l11b_tables(True)[index]
+            monthly.append(table(name, rows, foot, metadata['headers'], metadata['footer_spans']))
+            averages.append(totals[-1])
+        der_exact = False
+        if part_ii:
+            debt, equity = averages
+            if equity == 0:
+                der_exact = debt == 0
+            else:
+                ratio = Fraction(debt) / Fraction(equity)
+                der_exact = debt != 0 and ratio.denominator in (1, 2, 4) and abs(ratio * 100) <= _MAX_INTEGER
+            tables = monthly + tables
+        for key in ('ReturnSheetStatusCode', 'ReturnSheetModel', 'PreviousFormData', 'IsMigrated'):
+            if key in payload:
+                add({**_evidence(payload[key], [key]), 'rule': 'submitted-hydration-predicate'}, outer=True)
+    raw_rows = []
+    _corporate_rows(form, (L11B_ROOT,), raw_rows)
+    tables.insert(0, _corporate_table('/' + L11B_ROOT, raw_rows))
+    contract = _closed_form_expectation(proof['kind'], event, tables=tables, fields=fields, values=values,
+        section_facts={'projection_complete': False, 'projection_reason': 'unprojected_l11b_header_question'
+                       if hydrated else 'unprojected_l11b_lifecycle'},
+        report_facts={'der_exact': der_exact})
+    contract['part_ii'] = part_ii
+    return contract
+
+
+def l11b_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    if not isinstance(contract, dict) or type(contract.get('part_ii')) is not bool:
+        return False
+    if not _closed_form_complete(section, report, contract, coverage, events, binding,
+            primary_sequence=primary_sequence, kinds=('corporate-l11b-v1', 'corporate-l11b-hydrated-v2')):
+        return False
+    return (contract['part_ii'] is binding['projection'].get('part_ii', False)
+            and [table['name'] for table in section['tables']] ==
+            ['/' + L11B_ROOT] + (['L11-B/debt', 'L11-B/equity'] if contract['part_ii'] else []) + ['L11-B/costs'])
+
+
+def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
     hydrated = isinstance(proof, dict) and proof.get('kind') == 'corporate-l11b-hydrated-v2'
@@ -1549,6 +1686,8 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     for entry in result['provenance']:
         entry['response_sequence'] = event['sequence']
         entry.setdefault('container', ['Payload', 'CurrentFormData'])
+    if contracts is not None:
+        contracts['L11-B'] = _l11b_source_contract(root[L11B_ROOT], payload, event, proof)
     return {'form': 'L11-B', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance'],
             # A fractional saved Average makes the DER a non-binary fraction.
@@ -5261,7 +5400,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L11-B':
             projected.append(_apply_l11b(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event))
+                payload=payload, record=record, event=event, contracts=contracts))
             continue
         if binding['name'] == 'L10-C':
             projected.append(_apply_l10c(binding, section, observed_forms, root=root, payload=payload,

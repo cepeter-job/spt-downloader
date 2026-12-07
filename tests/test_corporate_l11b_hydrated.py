@@ -4,6 +4,7 @@ from copy import deepcopy
 from fractions import Fraction
 
 import pytest
+import coretax_browser as driver
 
 from coretax_json import _CorporateNumber as Number, _UnsupportedMetadata, has_audit_dump_tables
 import support_json_corpus as corpus
@@ -587,3 +588,37 @@ def test_fractional_average_outside_the_binary64_subset_still_refuses():
     source['DebtBalanceAverage'][0]['Average'] = Number('1000.10000000000001')
     with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_average_precision'):
         project(source)
+
+
+@pytest.mark.parametrize('part_ii', [True, False])
+@pytest.mark.parametrize('defect', [None, 'contract', 'field', 'table', 'raw', 'row', 'footer',
+                                    'ledger', 'sequence', 'der', 'condition'])
+def test_l11b_hydrated_closed_contract(part_ii, defect):
+    forms = bindings(part_ii)
+    raw = packet(populated(**({} if part_ii else {'BorrowingCostExpense': Number('1')})))
+    result = adapt(forms=forms, packet=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L11-B')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-B')
+    if defect == 'contract':
+        result['provenance']['field_contracts'].pop('L11-B')
+    elif defect == 'field':
+        section['fields'].pop()
+    elif defect == 'table':
+        section['tables'].pop()
+    elif defect == 'raw':
+        section['tables'][0]['rows'].pop()
+    elif defect == 'row':
+        section['tables'][-1]['rows'].pop(0)
+    elif defect == 'footer':
+        section['tables'][-1]['footer'][0][1] = 'WRONG'
+    elif defect == 'ledger':
+        report['values'].pop()
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 99
+    elif defect == 'der':
+        report['der_exact'] = not report['der_exact']
+    elif defect == 'condition':
+        result['provenance']['field_contracts']['L11-B']['part_ii'] = not part_ii
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
