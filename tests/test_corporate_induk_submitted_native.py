@@ -97,6 +97,7 @@ def test_owned_populated_induk_replays_original_bytes_and_saves_amounts_with_par
         report, = [r for r in run['template_mapping'] if r['form'] == 'Induk']
         assert report['complete'] is False and report['derived_complete'] is False
         assert report['derived_reason'] == 'unprojected_induk_captions'
+        assert report['retained_evidence_tables'] == 1 and report['retained_evidence_rows'] > 0
         audit = load_workbook(folder / 'resume.xlsx')
         try:
             texts = [str(c.value) for sheet in audit for row in sheet for c in row if c.value is not None]

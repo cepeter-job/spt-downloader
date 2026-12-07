@@ -344,10 +344,11 @@ def test_populated_observer_capture_held_replay_and_both_saved_workbook_blocks(b
             assert sheet.cell(totals[1], 7).value == 1000.25
             assert sheet.cell(totals[1], 10).value == 501
             report, = [r for r in run['template_mapping'] if r['form'] == 'L2']
-            assert report['complete'] is False and report['derived_complete'] is False
-            assert report['unmapped_rows'] == report['unmapped_tables'] == 0
-            assert report['derived_reason'] == 'unmapped_l2_header_controls'
-            assert 'header L2' in ' '.join(str(c.value) for row in resume['Audit'] for c in row)
+            assert report['complete'] and report['mapped_native_header_fields'] == 2
+            assert report['unmapped_rows'] == report['unmapped_tables'] == report['unmapped_fields'] == 0
+            assert sheet['A1'].value == 'Tahun Pajak/Bagian Tahun Pajak'
+            assert sheet['L1'].value == '2025' and sheet['L2'].data_type == 's'
+            assert 'header L2' not in ' '.join(str(c.value) for row in resume['Audit'] for c in row)
         finally:
             book.close()
             resume.close()

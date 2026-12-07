@@ -775,8 +775,10 @@ only the final sum before reconciling the reported total.
 Negative-zero cost operands remain unsupported across their numeric lexemes;
 the input control's signed-zero display has not been projected by this helper.
 Preserve ordinary PartnerName text despite its source numeric annotation. Keep all twelve IV.B
-controls canonical and unresolved because the approved template has no slots;
-do not alter facility text or approved accounting ranges to manufacture mapping.
+controls canonical. Under #385 generate their exact identity-bound rows between
+the reviewed IV.A and V anchors, using literal text/date and safe whole-Rupiah
+values; blank remains blank, no inferred total, no facility or source changes.
+Keep unresolved identities and unsafe values in the mapping audit.
 Native observation, catalog/packet custody, predecessors, Induk/PDF and live
 acceptance retain independent gates.
 
@@ -2061,3 +2063,18 @@ is not throttled. Corporate consumers and reference providers resolve the same
 current roles
 rather than retaining import-time rotated filenames. Hosted synthetic tests
 and separate exact-build live acceptance remain required.
+
+
+# Issue #385 consolidated mapping boundary
+
+L2/L10-A native header extensions consume only the existing exact two projected
+header controls (unique names, owner and captions, literal year/identity).
+Generate rows before the unchanged form heading; resolve only their exact
+historical display-only reason at export, never change saved section facts,
+independent source contracts or DOM omissions. Other unresolved tables/fields
+continue to block complete mapping. L11-A IV.B uses existing projected scalar
+values only. Raw Induk/L11-B evidence table counts may be annotated separately
+after exact root/header/typed-row validation; these remain in unresolved
+counts and cannot clear unproved semantic controls. L10-C question/header,
+L11-B header/question and unprojected Induk captions require separate source
+display proof; raw JSON values and radio codes alone do not establish it.

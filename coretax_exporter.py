@@ -762,6 +762,13 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 reviewed_note = (f" {report.get('reviewed_redundant_fields', 0)} field dan "
                     f"{report.get('reviewed_redundant_tables', 0)} tabel disetujui sebagai tampilan redundan; "
                     'hitungan belum dipetakan tetap mencakupnya.')
+            if report.get('retained_evidence_tables'):
+                reviewed_note += (f" {report['retained_evidence_tables']} tabel / "
+                    f"{report.get('retained_evidence_rows', 0)} baris merupakan bukti JSON asli pada checkpoint; "
+                    'termasuk dalam hitungan belum dipetakan, bukan bukti semua kontrol telah dipetakan.')
+            if report.get('mapped_native_header_fields'):
+                reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
+                    'dipetakan ke baris header tambahan.')
             derivation_note = {
                 'missing_average': ' DER belum dihitung: saldo rata-rata utang atau modal belum tersedia.',
                 'unsafe_average': ' DER belum dihitung: saldo rata-rata utang atau modal bukan angka Excel yang aman.',

@@ -90,13 +90,46 @@ def _reviewed_omissions(form, fields, source_tables):
             if reviewed_fields or reviewed_tables else {})
 
 
+def _retained_evidence(form, unresolved, source_tables):
+    root = {'induk': '/MainFormData', 'l11-b': '/L11BFormData'}.get(form)
+    if root is None:
+        return {}
+    matches = [table for table in source_tables if table.get('name') == root]
+    if len(matches) != 1:
+        return {}
+    table = matches[0]
+    rows = table.get('rows')
+    if (table.get('complete') is not True or table.get('headers') != ['JSON path', 'JSON type', 'Source value']
+            or not isinstance(rows, list) or not rows
+            or table.get('footer') or not any(t.get('name') == root and t.get('rows') == rows for t in unresolved)):
+        return {}
+    paths = set()
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 3:
+            return {}
+        path, kind, value = row
+        if (not isinstance(path, str) or not (path == root or path.startswith(root + '/'))
+                or path in paths or kind not in ('number', 'string', 'boolean', 'null', 'array', 'object')):
+            return {}
+        if (kind in ('number', 'string') and type(value) is not str
+                or kind == 'boolean' and type(value) is not bool
+                or kind == 'null' and value is not None
+                or kind == 'array' and value != '[]' or kind == 'object' and value != '{}'):
+            return {}
+        paths.add(path)
+    # This count is a subset of unresolved tables/rows, not a certification
+    # that every raw leaf is redundant or has a proved display interpretation.
+    return {'retained_evidence_tables': 1, 'retained_evidence_rows': len(rows)}
+
+
 def _clean_report(fields, tables, *, form=None, source_tables=(), **derived):
     unresolved = [table for table in tables if table.get('rows') or not table.get('complete', True)]
     return {'complete': not fields and not unresolved and derived.get('derived_complete', True),
             'unmapped_fields': len(fields), 'unmapped_tables': len(unresolved),
             'unmapped_rows': sum(len(table.get('rows', [])) for table in unresolved),
             **_unmapped_identities(fields, unresolved),
-            **_reviewed_omissions(form, fields, source_tables), **derived}
+            **_reviewed_omissions(form, fields, source_tables),
+            **_retained_evidence(form, unresolved, source_tables), **derived}
 
 
 # Approved clean Induk captions. Match the observed owner, field and caption
@@ -239,9 +272,10 @@ def _induk(sheet, sections):
         # A projected section that is still partial must never be reported as a
         # complete worksheet; keep the derivation signal separate from counts.
         derived = {'derived_complete': False, 'derived_reason': reason}
+    source_tables = [table for section in sections for table in section.get('tables', [])]
     return _clean_report([field for index, field in enumerate(fields) if index not in used],
-                         [{**table, 'complete': False} for section in sections
-                          for table in section.get('tables', [])], **derived)
+                         [{**table, 'complete': False} for table in source_tables],
+                         form='induk', source_tables=source_tables, **derived)
 
 
 def _l8_body(table, count):
@@ -585,6 +619,138 @@ def _l3_overseas_controls(sheet, fields, boundary, deleted):
     used = {index for index, _, _ in bound}
     return ([field for index, field in enumerate(fields) if index not in used],
             {row + count if row >= boundary else row for row in deleted})
+
+
+# Only these native header shortfalls have an already reviewed projection.
+# Keep DOM omissions and the historical checkpoint projection facts unchanged.
+_HEADER_EXTENSIONS = {
+    'l2': ('unmapped_l2_header_controls', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak',
+           'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
+           'NO.'),
+    'l10-a': ('l10a_header_slots_omitted', 'PeriodYear', 'Tahun Pajak',
+              'Daftar Transaksi Yang Dipengaruhi Hubungan Istimewa', 'Nama'),
+}
+
+
+def _exact_control(fields, group, name, caption):
+    matches = [(i, f) for i, f in enumerate(fields) if f.get('field') == name]
+    if len(matches) != 1:
+        return None
+    index, field = matches[0]
+    if (field.get('group') != group or field.get('label') != caption or 'value' not in field
+            or sum(f.get('group') == group and f.get('label') == caption for f in fields) != 1):
+        return None
+    return index, field['value']
+
+
+def _literal_control(value):
+    if value is None:
+        return True, None
+    if type(value) is not str or len(value) > 32767 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', value):
+        return False, None
+    return True, value
+
+
+def _write_control_row(sheet, row, caption, value, *, money=False, width=10):
+    sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=width - 1)
+    _write(sheet, row, 1, caption)
+    _write(sheet, row, width, value)
+    for column in (1, width):
+        cell = sheet.cell(row, column)
+        alignment = copy(cell.alignment)
+        alignment.wrap_text = True
+        alignment.horizontal = 'right' if money and column == width else 'left'
+        cell.alignment = alignment
+    sheet.cell(row, width).number_format = ACCOUNTING_LITERAL if money else '@'
+    sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, 36)
+
+
+def _native_header_extension(sheet, form, fields, sections):
+    config = _HEADER_EXTENSIONS.get(form)
+    if config is None or len(sections) != 1:
+        return fields, False
+    reason, year_name, year_caption, title, first_header = config
+    section = sections[0]
+    if (section.get('projection_complete') is not False or section.get('projection_reason') != reason
+            or section.get('projection_unresolved_fields') or section.get('unprojected_grids')
+            or sheet.max_column != (12 if form == 'l2' else 9)
+            or _label(sheet['A1'].value) != _label(title) or sheet['A2'].value != first_header
+            or any(region.min_row == 1 for region in sheet.merged_cells.ranges)):
+        return fields, False
+    bound = []
+    for name, caption in ((year_name, year_caption), ('CollectorTin', 'Nomor Identitas WP')):
+        match = _exact_control(fields, 'HEADER', name, caption)
+        if match is None:
+            return fields, False
+        index, value = match
+        valid, literal = _literal_control(value)
+        if not valid or not isinstance(literal, str) or not literal.strip() or (
+                name == year_name and not re.fullmatch(r'[0-9]{4}', literal)):
+            return fields, False
+        bound.append((index, caption, literal))
+    # Both owner controls are required before the historical display-only
+    # reason can be resolved. Existing table errors still determine PARTIAL.
+    _grow(sheet, 1, 2, 1 + 2)
+    # _grow copies from the shifted original heading (row 3).
+    for row, (_, caption, value) in enumerate(bound, 1):
+        _write_control_row(sheet, row, caption, value, width=sheet.max_column)
+    used = {index for index, _, _ in bound}
+    return [field for index, field in enumerate(fields) if index not in used], True
+
+
+_L11A_RECAP_GROUP = ('IV.B RINCIAN PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '
+                     'YANG DIBERIKAN BERKENAAN DENGAN PELAKSANAAN PEKERJAAN DI DAERAH TERTENTU')
+_L11A_RECAP_CONTROLS = (
+    ('LocationAddress', 'Alamat Lokasi'),
+    ('NumberOfDecreeOfSpecificAreasDetermination', 'Nomor Surat Keputusan Penetapan Daerah Tertentu'),
+    ('DateOfDecreeOfSpecificAreasDetermination', 'Tanggal Surat Keputusan Penetapan Daerah Tertentu'),
+    ('NumberOfDecreeOfExtensificationOfSpecificAreasDetermination', 'Nomor Surat Keputusan Perpanjangan Penetapan Daerah Tertentu'),
+    ('DateOfDecreeOfExtensificationOfSpecificAreasDetermination', 'Tanggal Surat Keputusan Perpanjangan Penetapan Daerah Tertentu'),
+    ('ResidencyCost', 'Biaya yang dikeluarkan untuk tempat tinggal, termasuk perumahan untuk pegawai dan keluarganya'),
+    ('HealthServiceCost', 'Biaya yang dikeluarkan untuk pelayanan kesehatan'),
+    ('EducationCost', 'Biaya yang dikeluarkan untuk pendidikan bagi pegawai dan keluarganya'),
+    ('WorshipCost', 'Biaya yang dikeluarkan untuk peribadatan'),
+    ('TransportationCost', 'Biaya yang dikeluarkan untuk pengangkutan bagi pegawai dan keluarganya'),
+    ('SportsCost', 'Biaya yang dikeluarkan untuk olahraga bagi pegawai dan keluarganya, tidak termasuk golf, power boating, pacuan kuda, dan terbang layang'),
+    ('TotalAmountofCosts', 'Jumlah Biaya yang dikeluarkan'),
+)
+
+
+def _l11a_recap_extension(sheet, fields):
+    bound = []
+    for ordinal, (name, caption) in enumerate(_L11A_RECAP_CONTROLS):
+        match = _exact_control(fields, _L11A_RECAP_GROUP, name, caption)
+        if match is None:
+            continue
+        index, value = match
+        money = ordinal >= 5
+        valid, amount = (_l3_control_amount(value) if money else _literal_control(value))
+        if (not valid or (name.startswith('DateOfDecree') and amount not in ('', None)
+                          and not re.fullmatch(r'[0-9]{2}-[0-9]{2}-[0-9]{4}', amount))):
+            continue
+        bound.append((index, caption, amount, money))
+    if not bound:
+        return fields
+    # Reference IV.A and V titles must occur exactly once and in order.
+    iv = [cell.row for cell in sheet['A'] if _label(cell.value) == _label(
+        'IV. RINCIAN BAGI WAJIB PAJAK PEMBERI NATURA DAN/ATAU KENIKMATAN - DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA')]
+    v = [cell.row for cell in sheet['A'] if _label(cell.value) == _label('V. DAFTAR DEBITUR NON-PERFORMING LOAN')]
+    if (len(iv) != 1 or len(v) != 1 or iv[0] >= v[0] - 2 or sheet.cell(v[0] + 1, 1).value != 'No.'
+            or any(region.min_row < v[0] <= region.max_row for region in sheet.merged_cells.ranges)):
+        return fields
+    boundary = v[0]
+    count = len(bound) + 2
+    _grow(sheet, boundary, count, iv[0])
+    sheet.merge_cells(start_row=boundary, start_column=1, end_row=boundary, end_column=10)
+    _write(sheet, boundary, 1, _L11A_RECAP_GROUP)
+    alignment = copy(sheet.cell(boundary, 1).alignment)
+    alignment.wrap_text = True
+    sheet.cell(boundary, 1).alignment = alignment
+    sheet.row_dimensions[boundary].height = 36
+    for row, (_, caption, value, money) in enumerate(bound, boundary + 1):
+        _write_control_row(sheet, row, caption, value, money=money)
+    used = {index for index, _, _, _ in bound}
+    return [field for index, field in enumerate(fields) if index not in used]
 
 
 def _scalar_fields(sheet, form, fields):
@@ -990,13 +1156,18 @@ def render_template_form(sheet, form, sections, *, period=None):
         fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
     der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
     derived = _l11b_der(sheet, der_row, averages) if form == 'l11-b' else {}
+    fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
+    if form == 'l11-a':
+        fields = _l11a_recap_extension(sheet, fields)
     # A projected section that is still partial (for example a form whose detail
     # grids have no provable cell value) must never be reported as a complete
     # worksheet; keep the reason separate from the unresolved audit counts.
     reason = next((section.get('projection_reason') for section in sections
                    if section.get('projection_complete') is False), None)
-    if reason is not None:
+    if reason is not None and not header_mapped:
         derived = {**derived, 'derived_complete': False, 'derived_reason': reason}
+    if header_mapped:
+        derived = {**derived, 'mapped_native_header_fields': 2}
     if form == 'l10-c' and any(section.get('projection_complete') is False for section in sections):
         # The populated row candidate has no approved destination for header
         # controls or the unproved radio. Count identities without inventing

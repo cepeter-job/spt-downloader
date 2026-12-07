@@ -116,6 +116,7 @@ def test_owned_l11b_populated_view_is_saved_and_held_replayed_without_dom_values
         finally: book.close()
         mapping = next(r for r in run['template_mapping'] if r['form'] == 'L11-B')
         assert mapping['complete'] is False and mapping['derived_reason'] == 'unprojected_l11b_header_question'
+        assert mapping['retained_evidence_tables'] == 1 and mapping['retained_evidence_rows'] > 0
         assert fixture.unexpected == []
     finally: fixture.close()
 
@@ -229,6 +230,7 @@ def test_l11b_actual_hybrid_json_complete_source_both_held_readers_and_partial_a
         assert saved['complete'] is False and saved['records'][0]['detail_source']['used'] == 'json'
         mapping, = [m for m in saved['template_mapping'] if m['form'] == 'L11-B']
         assert mapping['complete'] is False and mapping['derived_reason'] == 'unprojected_l11b_header_question'
+        assert mapping['retained_evidence_tables'] == 1 and mapping['retained_evidence_rows'] > 0
         resume = load_workbook(export / 'resume.xlsx')
         try:
             assert any('header/pertanyaan L11-B' in str(cell.value) for sheet in resume for row in sheet for cell in row)

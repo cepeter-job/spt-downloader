@@ -233,7 +233,7 @@ def test_l11a_original_packets_keep_five_tables_recap_and_compact_saved_form(tmp
         assert len(money) == 2 and all(c.value == 7 and 'Rp' in c.number_format and '0.00' not in c.number_format for c in money)
     finally: book.close()
     mapping, = [r for r in run['template_mapping'] if r['form'] == 'L11-A']
-    assert not mapping['complete'] and mapping['unmapped_fields'] == 12
+    assert mapping['complete'] and mapping['unmapped_fields'] == 0
     assert mapping['unmapped_tables'] == mapping['unmapped_rows'] == 0
     assert not next(r for r in run['template_mapping'] if r['form'] == 'Induk')['complete']
 

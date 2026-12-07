@@ -78,7 +78,7 @@ def test_owned_l11a_view_keeps_original_pages_catalogs_checkpoint_and_compact_sa
             assert 'A1:D1' in {str(area) for area in sheet.merged_cells.ranges}
         finally: book.close()
         mapping = next(r for r in run['template_mapping'] if r['form'] == 'L11-A')
-        assert not mapping['complete'] and mapping['unmapped_fields'] == 12
+        assert mapping['complete'] and mapping['unmapped_fields'] == 0
         assert mapping['unmapped_rows'] == mapping['unmapped_tables'] == 0
         assert fixture.unexpected == []
         for index, url in enumerate(GRIDS.values()): assert fixture.requests.count((url, 'POST')) == (2 if index == 0 else 1)
