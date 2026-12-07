@@ -180,7 +180,7 @@ def _refresh_asset_role(url):
 
 
 def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
-                             retry_loaded=False):
+                             retry_loaded=False, preserve_pins=None):
     """Re-measure every pinned asset from the live page and record it locally.
 
     The Coretax frontend redeploys without notice; each redeploy used to break
@@ -257,6 +257,12 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
         return None
     if usable and measured[measured_cit] != expected_digest:
         # A positive mismatch must never be persisted or retried.
+        return None
+    if preserve_pins is not None and (
+            not preserve_pins or len(measured) <= len(preserve_pins)
+            or any(measured.get(url) != value for url, value in preserve_pins.items())):
+        # An optional recovery is not authority to retire a known provider
+        # or renew the age of an unchanged partial overlay.
         return None
     _check_cancel(check_cancel)
     if not record_local_pins(measured):
@@ -2032,6 +2038,27 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             _check_cancel(check_cancel)
             diagnostics.record('build.auto_admitted' if admitted else 'build.contract_drift',
                                level='WARNING', build_source='corporate')
+        elif digest == pins.get(cit_url):
+            # A healthy CIT can coexist with an unresolved L1 (or another
+            # reviewed role). Offer bounded repair without forcing a drift
+            # event or replacing the established proof if no progress is made.
+            from coretax_build_pins import claim_partial_refresh
+            _check_cancel(check_cancel)
+            previous = claim_partial_refresh()
+            if previous:
+                _check_cancel(check_cancel)
+                refreshed = _auto_refresh_build_pins(
+                    page, check_cancel, expected_digest=digest, preserve_pins=previous)
+                verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+                _check_corporate_route(page.url, selected)
+                _check_cancel(check_cancel)
+                if refreshed is not None:
+                    urls, pins = _current_pins()
+                    cit_url, main_url, vendor_url = urls
+                    if pins.get(cit_url) != digest or refreshed.get(cit_url) != digest:
+                        digest = None
+                    else:
+                        diagnostics.record('build.partial_refreshed', build_source='corporate')
         _advance('tabs')
         view, tabs = _tabs(page)
         if not tabs.count():

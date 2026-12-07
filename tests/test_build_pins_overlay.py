@@ -693,3 +693,95 @@ def test_discovery_cannot_fetch_outside_the_reviewed_role(isolated_overlay, repl
     assert coretax_corporate._auto_refresh_build_pins(
         SimpleNamespace(evaluate=evaluate), expected_digest=DIGEST_B)
     assert l1 in reads and replacement not in reads
+
+def _aged_partial_overlay(reviewed, isolated_overlay):
+    covered = {url: DIGEST_B for url in reviewed if pins_mod.role_for_url(url) != 'l1'}
+    now = int(pins_mod.time.time())
+    _write_overlay(isolated_overlay, {
+        pins_mod.role_for_url(url): {'url': url, 'digest': digest}
+        for url, digest in covered.items()}, base=pins_mod._base(reviewed),
+        measured_at=now - pins_mod._PARTIAL_RETRY_SECONDS)
+    return covered, now
+
+
+def test_partial_refresh_cooldown_survives_failed_attempt(reviewed, isolated_overlay):
+    covered, now = _aged_partial_overlay(reviewed, isolated_overlay)
+    before = isolated_overlay.read_bytes()
+    assert pins_mod.claim_partial_refresh(now=now) == covered
+    assert pins_mod.claim_partial_refresh(now=now + pins_mod._PARTIAL_RETRY_SECONDS - 1) == {}
+    assert isolated_overlay.read_bytes() == before
+    assert pins_mod.claim_partial_refresh(now=now + pins_mod._PARTIAL_RETRY_SECONDS) == covered
+
+
+@pytest.mark.parametrize('kind', ['complete', 'absent', 'expired', 'retired', 'young'])
+def test_partial_refresh_only_for_due_active_incomplete_overlay(reviewed, isolated_overlay, kind):
+    covered, now = _aged_partial_overlay(reviewed, isolated_overlay)
+    if kind == 'absent':
+        isolated_overlay.unlink()
+    else:
+        data = json.loads(isolated_overlay.read_text(encoding='utf-8'))
+        if kind == 'complete':
+            url = next(url for url in reviewed if pins_mod.role_for_url(url) == 'l1')
+            data['roles']['l1'] = {'url': url, 'digest': DIGEST_B}
+        elif kind == 'expired':
+            data['measured_at'] = now - pins_mod._OVERLAY_MAX_AGE_SECONDS - 1
+        elif kind == 'retired':
+            data['base'] = 'c' * 64
+        else:
+            data['measured_at'] = now - pins_mod._PARTIAL_RETRY_SECONDS + 1
+        isolated_overlay.write_text(json.dumps(data), encoding='utf-8')
+    assert pins_mod.claim_partial_refresh(now=now) == {}
+    assert not isolated_overlay.with_name(pins_mod._PARTIAL_RETRY_NAME).exists()
+    assert covered
+
+
+@pytest.mark.parametrize('outcome', ['recovered', 'still_missing', 'known_role_changed'])
+def test_healthy_cit_can_repair_l1_once_without_losing_existing_pins(
+        monkeypatch, tmp_path, reviewed, isolated_overlay, outcome):
+    import coretax_browser
+    import coretax_json
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    covered, _ = _aged_partial_overlay(reviewed, isolated_overlay)
+    old_bytes = isolated_overlay.read_bytes()
+    old_l1 = next(url for url in reviewed if pins_mod.role_for_url(url) == 'l1')
+    new_l1 = old_l1.rsplit('/', 1)[0] + '/803.abcdef0123456789.js'
+    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
+    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
+    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
+    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    monkeypatch.setattr(coretax_corporate, '_tabs',
+                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+    discoveries = []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._BUILD_HASH:
+            return DIGEST_B
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            discoveries.append(arg)
+            return {old_l1: new_l1}
+        if arg == new_l1 and outcome == 'still_missing':
+            return 'fallback_html'
+        if pins_mod.role_for_url(arg) == 'main' and outcome == 'known_role_changed':
+            return DIGEST_A
+        return DIGEST_B
+
+    page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
+    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
+    with diagnostics.session(tmp_path, 'worker') as log:
+        for _ in range(2):
+            assert coretax_corporate.observe_forms(
+                page, record, ('synthetic', 2025, 'period'), object(),
+                approved_digest=DIGEST_B) is None
+        assert log.flush()
+    assert len(discoveries) == 1
+    events = records(tmp_path)
+    assert not [e for e in events if e['event'] == 'build.contract_drift']
+    if outcome == 'recovered':
+        assert pins_mod.load_build_pins()[new_l1] == DIGEST_B
+        assert all(pins_mod.load_build_pins()[url] == value for url, value in covered.items())
+        assert sum(e['event'] == 'build.partial_refreshed' for e in events) == 1
+    else:
+        assert isolated_overlay.read_bytes() == old_bytes
+        assert not [e for e in events if e['event'] == 'build.partial_refreshed']

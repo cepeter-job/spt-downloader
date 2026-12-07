@@ -1957,6 +1957,11 @@ An unobservable or renumbered L1 chunk remains a named refusal; no guessed
 replacement or widened role allowlist. Keep the seven-day overlay lifetime,
 Stop, route/identity, original response custody, structural/projection and
 completeness gates; a retry is not permission to mark the job COMPLETE.
-Corporate consumers and reference providers resolve the same current roles
+A healthy CIT with a due incomplete active overlay may attempt optional repair
+once per 30 minutes across cooperating workers. The separate local cooldown
+marker is not pin evidence; unsuccessful attempts neither replace existing
+pins nor renew their lifetime. Optional repair must add a reviewed role and
+re-measure every existing overlay pin unchanged. Mandatory CIT drift recovery
+is not throttled. Corporate consumers and reference providers resolve the same current roles
 rather than retaining import-time rotated filenames. Hosted synthetic tests
 and separate exact-build live acceptance remain required.
