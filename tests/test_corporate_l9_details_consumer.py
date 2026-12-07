@@ -7,6 +7,7 @@ These tests are NOT evidence that the unintegrated production registry admits
 those classes. The integration blocker is recorded in the L9 report.
 """
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -502,4 +503,60 @@ def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_co
     repeated['sequence'] = sequence + 1
     result['provenance']['events'].append(repeated)
     pages[1]['sequence'] = repeated['sequence']
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('main_state', ['present', 'absent', 'null'])
+@pytest.mark.parametrize('flag', [False, corpus.Number('0')], ids=['boolean', 'number'])
+def test_l9_migration_flag_resolves_exact_original_container(shared_catalog_contract, main_state, flag):
+    urls = shared_catalog_contract
+    forms = bindings(urls)
+
+    def configure(form):
+        if main_state == 'present':
+            form['MainFormData']['IsMigrated'] = flag
+        elif main_state == 'absent':
+            form['MainFormData'].pop('IsMigrated')
+        else:
+            form['MainFormData']['IsMigrated'] = None
+
+    raw = packets(urls, mutate=configure)
+    envelope = json.loads(raw[0]['body'], parse_int=corpus.Number, parse_float=corpus.Number)
+    # Both locations may exist; a non-null main flag retains its reviewed
+    # precedence. Use a different non-migrated encoding on the outer copy.
+    envelope['Payload']['IsMigrated'] = (
+        (corpus.Number('0') if flag is False else False) if main_state == 'present' else flag)
+    raw[0] = corpus.packet(envelope)
+    raw[0]['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
+    before = deepcopy((raw, forms))
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert (raw, forms) == before
+    _, report, contract = completeness_parts(result)
+    entry, = [v for v in report['values'] if v.get('rule') == 'retained-original-nonmigrated-initialization']
+    if main_state == 'present':
+        container, path = ['Payload', 'CurrentFormData'], ['MainFormData', 'IsMigrated']
+    else:
+        container, path = ['Payload'], ['IsMigrated']
+    assert entry == {'path': path, 'container': container, 'response_sequence': 1,
+        'type': 'boolean' if flag is False else 'number',
+        'value': False if flag is False else str(flag),
+        'rule': 'retained-original-nonmigrated-initialization',
+        'destination': {'form': 'L9', 'control': 'IsMigrated'}}
+    # Resolve the ledger address against original packet bytes, independently
+    # of both the projection and the contract generator.
+    original = json.loads(raw[0]['body'], parse_int=corpus.Number, parse_float=corpus.Number)
+    for key in entry['container']:
+        original = original[key]
+        if key == 'CurrentFormData':
+            original = json.loads(original, parse_int=corpus.Number, parse_float=corpus.Number)
+    for key in entry['path']:
+        original = original[key]
+    assert type(original) is type(flag) and original == flag
+
+    # A self-consistent but wrongly addressed flag must still be refused,
+    # even if its mutated ledger digest/count are recomputed.
+    entry['container'] = ['Payload'] if main_state == 'present' else ['Payload', 'CurrentFormData']
+    contract['ledger_digest'] = projection._l3_stream_digest(report['values'])
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

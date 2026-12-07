@@ -4764,9 +4764,12 @@ def _l9_source_contract(form, *, flag, flag_path, pages, page_sources, event, ca
     for name in L9_TABLE_TOTALS:
         recap({**_evidence(form[name], [L9_ROOT, name]), 'rule': 'retained-original-recap-reduction-operand',
                'destination': {'form': 'L9', 'control': name}})
-    recap({'path': flag_path, 'type': 'boolean' if flag is False else 'number',
-           'value': False if flag is False else str(flag), 'rule': 'retained-original-nonmigrated-initialization',
-           'destination': {'form': 'L9', 'control': 'IsMigrated'}})
+    # The selected flag may be on the outer Payload, not CurrentFormData.
+    # Derive its complete address from the verified original selection.
+    add({'path': flag_path, 'type': 'boolean' if flag is False else 'number',
+         'value': False if flag is False else str(flag), 'rule': 'retained-original-nonmigrated-initialization',
+         'destination': {'form': 'L9', 'control': 'IsMigrated'}, 'response_sequence': primary,
+         'container': ['Payload'] if flag_path == ['IsMigrated'] else ['Payload', 'CurrentFormData']})
 
     groups = []
     for index, (name, _) in enumerate(L9_GRIDS):
@@ -4925,10 +4928,20 @@ def l9_projection_complete(section, report, contract, coverage, events, binding,
         # not another response with an identical query. The digest also fixes
         # every path, type, destination, reference, footer and ordering.
         envelope_controls = {(name, pi): set() for name, pages in by_name.items() for pi in range(len(pages))}
+        migration_controls = 0
         for entry in values:
             seq = entry.get('response_sequence')
             if type(seq) is not int or seq not in event_map:
                 return False
+            if entry.get('rule') == 'retained-original-nonmigrated-initialization':
+                migration_controls += 1
+                path, container = entry.get('path'), entry.get('container')
+                if (seq != primary_sequence
+                        or entry.get('destination') != {'form': 'L9', 'control': 'IsMigrated'}
+                        or not ((path == ['IsMigrated'] and container == ['Payload'])
+                                or (path == ['MainFormData', 'IsMigrated']
+                                    and container == ['Payload', 'CurrentFormData']))):
+                    return False
             if entry.get('source') == 'grid':
                 name, pi = entry['destination']['table'], entry['page_index']
                 pages = by_name[name]
@@ -4950,7 +4963,8 @@ def l9_projection_complete(section, report, contract, coverage, events, binding,
                 expected = {'TotalRecords', 'Index'} if page['rows'] else {'TotalRecords', 'Index', 'Data'}
                 if envelope_controls[name, pi] != expected:
                     return False
-        return (type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
+        return (migration_controls == 1
+                and type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
                 and _l3_stream_digest(values) == contract.get('ledger_digest'))
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         return False
@@ -5025,7 +5039,11 @@ def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
     section['projection_complete'] = False
     section['projection_reason'] = L9_UNPROJECTED_REASON
     for entry in result['provenance']:
-        entry.update(response_sequence=event['sequence'], container=['Payload', 'CurrentFormData'])
+        # Only the selected outer initialization control belongs directly to
+        # Payload; all recap/reduction operands remain in CurrentFormData.
+        container = (['Payload'] if entry['path'] == ['IsMigrated']
+                     else ['Payload', 'CurrentFormData'])
+        entry.update(response_sequence=event['sequence'], container=container)
     if details:
         _apply_l9_details(binding, section, result['provenance'], root=root, record=record, event=event,
             reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
