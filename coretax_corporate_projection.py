@@ -632,7 +632,73 @@ def project_l10c(form, *, headers, footer_spans, tax_type, locale, labels):
             'provenance': provenance}
 
 
-def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event, reference_packets):
+def _l10c_source_contract(root, payload, event, catalogs, sources, contributors):
+    form = root[L10C_ROOT]
+    body = form.get(L10C_BODY) or []
+    seq = event['sequence']
+    rows, values, selected = [], [], []
+    kinds = {'TypeOfTransaction': 'TRANSACTION_TYPE', 'CountryCode': 'COUNTRY_CODE'}
+
+    def add(entry, *, outer=False):
+        values.append({**entry, 'response_sequence': seq,
+                       'container': ['Payload'] if outer else ['Payload', 'CurrentFormData']})
+
+    for i, row in enumerate(body):
+        cells = [str(i + 1)]
+        for col, key in enumerate(_L10C_COLUMNS, 1):
+            value = row[key]
+            destination = {'table': 'L10-C', 'row': i, 'column': col}
+            kind = kinds.get(key)
+            if key == 'TransactionValue':
+                rendered = _l10c_number(value, 'id-ID')
+                rule = 'angular-number-default-1.0-3-id/number-to-string-round-half-up/null-blank'
+            elif kind is not None and value in catalogs[kind]['selected']:
+                rendered, rule = catalogs[kind]['lookups'][value], 'bound-original-reference-description'
+                selected.append({**catalogs[kind]['selected'][value], 'response_sequence': sources[kind]['sequence'],
+                                 'container': ['Payload'], 'destination': destination})
+            else:
+                rendered, rule = ('' if value is None else value), 'literal-string/null-blank'
+            cells.append(rendered)
+            add({**_evidence(value, [L10C_ROOT, L10C_BODY, i, key]), 'rule': rule, 'destination': destination})
+        rows.append(cells)
+    if not body:
+        original = form.get(L10C_BODY)
+        add({'path': [L10C_ROOT, L10C_BODY], 'type': 'null' if original is None else 'array',
+             'value': None if original is None else '[]', 'rule': 'retained-original-empty-body'})
+    add({**_evidence(form['TotalTransactionValue'], [L10C_ROOT, 'TotalTransactionValue']),
+         'rule': 'retained-nondisplayed-total/no-footer/no-sum'})
+    add({**_evidence(form['DeterminationOfTransactionQuestion'], [L10C_ROOT, 'DeterminationOfTransactionQuestion']),
+         'rule': 'retained-unresolved-radio/no-selection-inference'})
+    values.extend(selected)
+    for kind, catalog, source in contributors:
+        values.extend({**entry, 'response_sequence': source['sequence'], 'container': ['Payload'],
+                       'destination': {'table': 'L10-C', 'reference': kind}} for entry in catalog['provenance'])
+    for key in ('PeriodYear', 'TIN', 'ReturnSheetStatusCode', 'ReturnSheetModel',
+                'PreviousFormData', 'LastSubmittedFormData', 'IsTransactionWithRelated'):
+        if key in payload:
+            add({**_evidence(payload[key], [key]),
+                 'rule': 'retained-original-l10c-base-header-or-lifecycle-control'}, outer=True)
+    add({**_evidence(root['MainFormData']['IsTransactionWithRelated'], ['MainFormData', 'IsTransactionWithRelated']),
+         'rule': 'current-induk-callback/owned-enabled-l10c'})
+    table = {'name': 'L10-C', 'headers': list(L10C_HEADERS), 'rows': rows, 'footer': [], 'footer_spans': [],
+             'body_row_count': len(body), 'source_total': len(body), 'complete': True}
+    return _closed_form_expectation('corporate-l10c-v1', event, tables=[table], fields=[], values=values,
+        section_facts={'projection_complete': False, 'projection_reason': L10C_UNPROJECTED_REASON,
+            'projection_unresolved_fields': [
+                {'group': 'HEADER', 'field': 'PeriodYear', 'label': 'Tahun Pajak'},
+                {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'Nomor Identitas WP'},
+                {'group': '', 'field': 'Question', 'label': _L10C_QUESTION}]},
+        report_facts={'presence_facts': [{'response_sequence': seq, 'container': ['Payload'],
+            'path': ['IsTransactionWithRelated'], 'present': 'IsTransactionWithRelated' in payload,
+            'rule': 'outer-selection-presence/current-induk-enabled'}]})
+
+
+def l10c_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    return _closed_form_complete(section, report, contract, coverage, events, binding,
+        primary_sequence=primary_sequence, kinds=('corporate-l10c-v1',))
+
+
+def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event, reference_packets, contracts=None):
     """Consume shared original catalogs; caller labels can never be permission."""
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references', 'visibility_binding'}
@@ -736,6 +802,8 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     entry.update(response_sequence=event['sequence'], container=['Payload', 'CurrentFormData'],
                  rule='current-induk-callback/owned-enabled-l10c')
     result['provenance'].append(entry)
+    if contracts is not None:
+        contracts['L10-C'] = _l10c_source_contract(root, payload, event, catalogs, sources, contributors)
     return {'form': 'L10-C', 'kind': proof['kind'], 'builds': dict(proof['builds']),
         'route': proof['route'], 'values': result['provenance'], 'presence_facts': [{
             'response_sequence': event['sequence'], 'container': ['Payload'],
@@ -4985,7 +5053,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L10-C':
             projected.append(_apply_l10c(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, reference_packets=reference_packets or {}))
+                record=record, event=event, reference_packets=reference_packets or {}, contracts=contracts))
             continue
         proof = binding['projection']
         if (binding['name'] != 'L7' or not isinstance(proof, dict)
