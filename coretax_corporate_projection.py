@@ -2723,6 +2723,55 @@ def project_induk(main, *, tax_type):
     return {'fields': fields, 'provenance': provenance}
 
 
+INDUK_RATE_KIND = 'corporate-induk-submitted-rate-v4'
+INDUK_RATE_BUILDS = dict(L10C_CONTROL_BUILDS)
+_INDUK_RATE_FIELD = ('D. PENGHITUNGAN PPh', 'TaxRate', '11. Tarif Pajak *')
+_INDUK_RATE_CODES = frozenset(('TX01', 'TX02', 'TX03', 'TX04'))
+
+
+def induk_rate_reviewed(builds):
+    return isinstance(builds, dict) and builds == INDUK_RATE_BUILDS
+
+
+def _induk_rate_catalog(main, event, proof, packets):
+    """Passive exact singleton, no cache read, fetch, duplicate-code guess or rate arithmetic."""
+    code = main.get('TaxRate')
+    if type(code) is not str or code not in _INDUK_RATE_CODES:
+        return None
+    endpoint = CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']
+    sequences = sorted(n for n, packet in packets.items() if packet['event']['url'] == endpoint)
+    if not sequences:
+        return None
+    refs = [{'endpoint': endpoint, 'method': 'GET', 'sequences': sequences}]
+    try:
+        catalog = bind_corporate_reference_catalogs(refs, packets, kinds=('CIT_TAX_RATE',),
+            event=event, builds=proof['builds'])['CIT_TAX_RATE']
+    except _UnsupportedMetadata:
+        # Optional display permission only; transport/custody contradictions
+        # (JsonSafetyError) still propagate, never swallowed as a missing label.
+        return None
+    rows = catalog['raw_catalog']['Details']
+    # This child consumes the dropdown options themselves, not the active-
+    # version helper. Limit to the reviewed unique open-ended option profile.
+    if (not rows or len(rows) > 4 or catalog['requires_vendor']
+            or any(row['Code'] not in _INDUK_RATE_CODES or 'ValidFrom' not in row
+                   or row['ValidFrom'] is not None or 'ValidTo' not in row
+                   or row['ValidTo'] is not None for row in rows)):
+        return None
+    matches = [(i, row) for i, row in enumerate(rows) if row['Code'] == code]
+    if len(matches) != 1:
+        return None
+    index, row = matches[0]
+    desc = row['CodeDescription']
+    from coretax_json import _CIT_INVALID_XML
+    # Avoid already-prefixed cached descriptions, invalid XML, and unsafe
+    # strings; original catalogue description stays unmodified.
+    if (len(desc) > 32765 or desc != desc.strip() or re.match(r'^[0-9]+\.', desc)
+            or not re.match(r'^[A-Za-z]', desc) or _CIT_INVALID_XML.search(desc)):
+        return None
+    return catalog, index, row
+
+
 def _induk_submitted(binding, *, main, root, payload, record, event):
     """Only stable submitted controls; editing arithmetic is NOT executed here."""
     proof = binding['projection']
@@ -2735,14 +2784,17 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     # Disabled controls also describe a read-only submitted record, so v3 evidence
     # alone never selects the inactive projection: the original fixed point decides.
-    claimed_v3 = proof.get('kind') == 'corporate-induk-submitted-v3'
+    claimed_v3 = proof.get('kind') in ('corporate-induk-submitted-v3', INDUK_RATE_KIND)
     inactive = claimed_v3 and _induk_inactive_profile(main)
     expected_controls = [name for _, name, _ in INDUK_SUBMITTED_FIELDS]
     if claimed_v3:
         expected_controls.extend(name for _, name, _ in INDUK_INACTIVE_FIELDS)
+    if proof.get('kind') == INDUK_RATE_KIND:
+        expected_controls.append('TaxRate')
     if (set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'controls'}
             or proof.get('kind') not in ('corporate-induk-submitted-v2',
-                                         'corporate-induk-submitted-v3')
+                                         'corporate-induk-submitted-v3', INDUK_RATE_KIND)
+            or (proof.get('kind') == INDUK_RATE_KIND and not induk_rate_reviewed(proof.get('builds')))
             or not isinstance(proof.get('builds'), dict) or set(pins) != urls
             or set(proof['builds']) != urls
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
@@ -2849,12 +2901,12 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
 
 
 _INDUK_CONTRACT_KINDS = ('corporate-induk-v1', 'corporate-induk-submitted-v2',
-                         'corporate-induk-submitted-v3')
+                         'corporate-induk-submitted-v3', INDUK_RATE_KIND)
 _INDUK_BASE_IDENTITY = ('PeriodYear', 'PeriodMonthStart', 'PeriodMonthEnd', 'ReturnSheetModel',
                         'TIN', 'Name', 'Email', 'PhoneNumber')
 
 
-def _induk_source_contract(root, payload, event, kind):
+def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_packets=None):
     """Exact reviewed control requirements plus full original MainFormData custody.
 
     This checks the existing admitted projection, not the unresolved template
@@ -2880,7 +2932,7 @@ def _induk_source_contract(root, payload, event, kind):
             add({**entry, 'rule': 'literal-identity-control', 'destination': {'form': 'Induk', 'field': name}})
 
     submitted = kind != 'corporate-induk-v1'
-    inactive = kind == 'corporate-induk-submitted-v3' and _induk_inactive_profile(main)
+    inactive = kind in ('corporate-induk-submitted-v3', INDUK_RATE_KIND) and _induk_inactive_profile(main)
     if submitted:
         for group, name, caption in INDUK_SUBMITTED_FIELDS:
             value = main[name]
@@ -2914,10 +2966,33 @@ def _induk_source_contract(root, payload, event, kind):
                  'destination': {'form': 'Induk', 'control': 'submitted-profile'}}, outer=True)
         add({**_evidence(root['TaxType'], ['TaxType']), 'rule': 'retained-original-submitted-predicate',
              'destination': {'form': 'Induk', 'control': 'submitted-profile'}})
+    rate_facts = {}
+    if kind == INDUK_RATE_KIND:
+        bound = _induk_rate_catalog(main, event, proof, reference_packets or {})
+        rate_facts = {'rate_source': None}
+        if bound is not None:
+            catalog, index, row = bound
+            code = main['TaxRate']
+            # Independent expectation from the original unique option and
+            # original control; never consume the producer's field/ledger.
+            group, name, caption = _INDUK_RATE_FIELD
+            fields.append({'group': group, 'field': name, 'label': caption,
+                           'value': code[3] + '.' + row['CodeDescription']})
+            destination = {'form': 'Induk', 'field': 'TaxRate'}
+            add({**_evidence(code, [INDUK_ROOT, 'TaxRate']), 'rule': 'submitted-original-tax-rate-code',
+                 'destination': destination})
+            ref_seq = catalog['source']['sequence']
+            for key in ('Code', 'CodeDescription'):
+                values.append({**_evidence(row[key], [catalog['catalog_index'], 'Details', index, key]),
+                    'response_sequence': ref_seq, 'container': ['Payload'],
+                    'source': 'rate-catalog', 'rule': 'unique-cit-tax-rate-option',
+                    'destination': destination})
+            rate_facts['rate_source'] = {'sequence': ref_seq, 'sequences': catalog['sequences'],
+                                         'sha256': catalog['source']['sha256'], 'index': index}
     raw_rows = []
     _corporate_rows(main, (INDUK_ROOT,), raw_rows)
     raw_table = _corporate_table('/' + INDUK_ROOT, raw_rows)
-    return {'version': 1, 'kind': kind, 'primary_sequence': seq,
+    return {'version': 1, 'kind': kind, 'primary_sequence': seq, **rate_facts,
             'identity_states': identity_states, 'inactive_profile': inactive,
             'field_count': len(fields), 'fields_digest': _corporate_contract_digest(fields),
             'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
@@ -2937,7 +3012,7 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
             or type(contract.get('inactive_profile')) is not bool
             or report.get('inactive_profile') is not contract['inactive_profile']
-            or contract['inactive_profile'] and report['kind'] != 'corporate-induk-submitted-v3'
+            or contract['inactive_profile'] and report['kind'] not in ('corporate-induk-submitted-v3', INDUK_RATE_KIND)
             or not isinstance(coverage, dict) or coverage.get('complete') is not True
             or not isinstance(events, list) or not isinstance(binding, dict)):
         return False
@@ -2984,11 +3059,41 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             expected.extend((group, '', caption) for group, _, caption in INDUK_SUBMITTED_FIELDS)
         if contract['inactive_profile']:
             expected.extend((group, '', caption) for group, _, caption in INDUK_INACTIVE_FIELDS)
+        rate_source = None
+        if report['kind'] == INDUK_RATE_KIND:
+            if (not induk_rate_reviewed(proof.get('builds')) or 'rate_source' not in contract
+                    or 'rate_source' not in report or report['rate_source'] != contract['rate_source']):
+                return False
+            rate_source = contract['rate_source']
+            if rate_source is not None:
+                if (not isinstance(rate_source, dict) or set(rate_source) != {'sequence', 'sequences', 'sha256', 'index'}
+                        or type(rate_source['sequence']) is not int or type(rate_source['index']) is not int
+                        or rate_source['index'] < 0 or not isinstance(rate_source['sequences'], list)
+                        or not rate_source['sequences'] or any(type(n) is not int for n in rate_source['sequences'])
+                        or rate_source['sequences'] != sorted(set(rate_source['sequences']))
+                        or rate_source['sequence'] != rate_source['sequences'][0]):
+                    return False
+                candidates = [item for item in events if item.get('url') == CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']]
+                if (sorted(item['sequence'] for item in candidates) != rate_source['sequences']
+                        or any(item.get('method') != 'GET' or item.get('request_json') is not None
+                               or type(item.get('status')) is not int or not 200 <= item['status'] < 300
+                               or item.get('sha256') != rate_source['sha256'] for item in candidates)):
+                    return False
+                expected.append(_INDUK_RATE_FIELD)
+        elif 'rate_source' in report or 'rate_source' in contract:
+            return False
         if ([(field['group'], field['field'], field['label']) for field in fields] != expected
                 or type(contract.get('field_count')) is not int or contract['field_count'] != len(fields)
                 or _corporate_contract_digest(fields) != contract.get('fields_digest')):
             return False
         for entry in values:
+            if entry.get('source') == 'rate-catalog':
+                if (rate_source is None or type(entry.get('response_sequence')) is not int
+                        or entry['response_sequence'] != rate_source['sequence'] or entry.get('container') != ['Payload']
+                        or entry.get('path') not in ([0, 'Details', rate_source['index'], 'Code'],
+                                                    [0, 'Details', rate_source['index'], 'CodeDescription'])):
+                    return False
+                continue
             container = ['Payload'] if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']
             if (type(entry.get('response_sequence')) is not int or entry['response_sequence'] != primary_sequence
                     or entry.get('container') != container):
@@ -2999,9 +3104,10 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
         return False
 
 
-def _apply_induk(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
+def _apply_induk(binding, section, observed_forms, *, root, payload, record, event,
+                 reference_packets=None, contracts=None):
     proof = binding['projection']
-    if isinstance(proof, dict) and proof.get('kind') in ('corporate-induk-submitted-v2', 'corporate-induk-submitted-v3'):
+    if isinstance(proof, dict) and proof.get('kind') in _INDUK_CONTRACT_KINDS[1:]:
         result = _induk_submitted(binding, main=root.get(INDUK_ROOT), root=root,
             payload=payload, record=record, event=event)
     else:
@@ -3025,7 +3131,8 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
             raise _UnsupportedMetadata('unverified_corporate_induk_submitted_lifecycle')
         result = project_induk(root.get(INDUK_ROOT), tax_type=record.get('source_fields', {}).get('TaxTypeCode'))
     if contracts is not None:
-        contracts['Induk'] = _induk_source_contract(root, payload, event, proof['kind'])
+        contracts['Induk'] = _induk_source_contract(root, payload, event, proof['kind'],
+                                                    proof=proof, reference_packets=reference_packets)
     section['fields'] = result['fields']
     # Eight more amounts are proven; nine declarations are still unresolved.
     section['projection_complete'] = False
@@ -3033,11 +3140,32 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
     for entry in result['provenance']:
         entry.update(response_sequence=event['sequence'], container=(['Payload']
             if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']))
+    rate_facts = {}
+    if proof['kind'] == INDUK_RATE_KIND:
+        rate_facts = {'rate_source': None}
+        bound = _induk_rate_catalog(root[INDUK_ROOT], event, proof, reference_packets or {})
+        if bound is not None:
+            catalog, index, row = bound
+            code = root[INDUK_ROOT]['TaxRate']
+            group, name, caption = _INDUK_RATE_FIELD
+            section['fields'].append({'group': group, 'field': name, 'label': caption,
+                                      'value': f"{code[3]}.{row['CodeDescription']}"})
+            destination = {'form': 'Induk', 'field': 'TaxRate'}
+            result['provenance'].append({**_evidence(code, [INDUK_ROOT, 'TaxRate']),
+                'response_sequence': event['sequence'], 'container': ['Payload', 'CurrentFormData'],
+                'rule': 'submitted-original-tax-rate-code', 'destination': destination})
+            ref_seq = catalog['source']['sequence']
+            for key in ('Code', 'CodeDescription'):
+                result['provenance'].append({**_evidence(row[key], [catalog['catalog_index'], 'Details', index, key]),
+                    'response_sequence': ref_seq, 'container': ['Payload'], 'source': 'rate-catalog',
+                    'rule': 'unique-cit-tax-rate-option', 'destination': destination})
+            rate_facts['rate_source'] = {'sequence': ref_seq, 'sequences': catalog['sequences'],
+                                         'sha256': catalog['source']['sha256'], 'index': index}
     return {'form': 'Induk', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'inactive_profile': result.get('inactive_profile', False),
-            'values': result['provenance'],
+            'values': result['provenance'], **rate_facts,
             **({key: deepcopy(proof[key]) for key in ('locale', 'timezone', 'controls')}
-               if proof['kind'] in ('corporate-induk-submitted-v2', 'corporate-induk-submitted-v3') else {})}
+               if proof['kind'] in _INDUK_CONTRACT_KINDS[1:] else {})}
 
 
 def _l4_source_contract(form, *, pages, page_sources, footers, event, catalogs, sources, labels, kind):
@@ -5550,7 +5678,8 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'Induk':
             if binding.get('paths') == [[INDUK_ROOT]]:
                 projected.append(_apply_induk(binding, section, observed_forms, root=root,
-                    payload=payload, record=record, event=event, contracts=contracts))
+                    payload=payload, record=record, event=event, reference_packets=reference_packets or {},
+                    contracts=contracts))
             continue
         if binding['name'] == 'L10-A':
             projected.append(_apply_l10a(binding, section, observed_forms, root=root,

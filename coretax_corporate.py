@@ -1791,7 +1791,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS)
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_RATE_KIND, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
@@ -1874,6 +1874,22 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     if extra is True and lifetime(check_cancel=check_cancel) is not None:
         proof['kind'] = 'corporate-induk-submitted-v3'
         proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
+        if induk_rate_reviewed(pins):
+            # Structure-only; never read selected label/value, open the
+            # dropdown or request a catalog. All passive packets bind later.
+            rate_owner = form.evaluate('''form => {
+                const nodes = [...form.querySelectorAll('ui-dropdown')].filter(e=>e.id==='TaxRate');
+                if(nodes.length!==1 || nodes[0].closest('rshshr-citr-main-form')!==form ||
+                    nodes[0].getAttribute('name')!=='TaxRate' || !nodes[0].getClientRects().length)return false;
+                const dropdowns=nodes[0].querySelectorAll('p-dropdown');
+                return dropdowns.length===1 && dropdowns[0].closest('ui-dropdown')===nodes[0];
+            }''')
+            _check_cancel(check_cancel)
+            if rate_owner is True and lifetime(check_cancel=check_cancel) is not None:
+                provider = getattr(capture, 'observe_corporate_reference_providers', None)
+                if callable(provider) and provider(check_cancel=check_cancel) == pins:
+                    proof['kind'] = INDUK_RATE_KIND
+                    proof['controls'].append('TaxRate')
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""

@@ -2092,5 +2092,16 @@ IsDocumentListForm projected independently in producer and source contract.
 Generate the two header rows before constructing DER references, so those
 references follow the same captured footer amounts; append the question and
 the exact conditional instruction only for Ya. Keep legacy facts, raw tables,
-DER precision, and all previous gates unchanged. Induk captions still require
-separate source display proof.
+DER precision, and all previous gates unchanged. Induk D11 uses an additive
+corporate-induk-submitted-rate-v4 descriptor only after the existing v3
+structure and loaded exact reviewed providers, owned rate dropdown and
+capture-owned reference provider checks. Bind the passive CIT_TAX_RATE
+singleton originals from the same attempt, never request a catalogue or
+read browser cache/selected values. The frontend sorts by code and prefixes
+its option description; admit only unique TX01?TX04 options with explicit
+open-ended null validity, safe unprefixed descriptions and exact original
+code. Preserve original code, option path, sequences, snapshot hash and
+independent field/ledger contract. Missing or unsupported catalog evidence
+retains the old partial display; custody contradictions still fail closed.
+No tax computation or rate percentage inference. Other Induk captions
+still require separate source display proof.
