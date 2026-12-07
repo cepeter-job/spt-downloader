@@ -643,12 +643,13 @@ def test_missing_retired_cit_retries_once_before_form_observation(
             page, record, ('synthetic', 2025, 'period'), object(),
             approved_digest=DIGEST_A) is None  # structural refusal still applies
         assert log.flush()
-    assert hashes == ([old, new] if write_ok else [old])
-    assert observed == ([new] if write_ok else [old])
+    persisted = write_ok and loaded != DIGEST_A
+    assert hashes == [old, new]  # replacement proof precedes any overlay write
+    assert observed == ([new] if persisted else [old])
     events = records(tmp_path)
     assert sum(e['event'] == 'build.auto_admitted' for e in events) == int(admitted)
     assert sum(e['event'] == 'build.contract_drift' for e in events) == int(not admitted)
-    if write_ok:
+    if persisted:
         assert json.loads(isolated_overlay.read_text(encoding='utf-8'))['roles']['l1']['url'] == new_l1
     else:
         assert not isolated_overlay.exists()
@@ -785,3 +786,68 @@ def test_healthy_cit_can_repair_l1_once_without_losing_existing_pins(
     else:
         assert isolated_overlay.read_bytes() == old_bytes
         assert not [e for e in events if e['event'] == 'build.partial_refreshed']
+
+@pytest.mark.parametrize('expected', [None, DIGEST_B])
+def test_positive_replacement_contradiction_preserves_existing_overlay(
+        isolated_overlay, reviewed, expected):
+    old = coretax_corporate.CIT_SOURCE_URL
+    new = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
+    assert pins_mod.record_local_pins({old: DIGEST_A})
+    before = isolated_overlay.read_bytes()
+    reads = []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {old: new}
+        if script is coretax_corporate._BUILD_HASH:
+            reads.append(arg)
+            return DIGEST_A
+        return DIGEST_B
+
+    assert coretax_corporate._auto_refresh_build_pins(
+        SimpleNamespace(evaluate=evaluate), expected_digest=expected, retry_loaded=True) is None
+    assert reads == [new]
+    assert isolated_overlay.read_bytes() == before
+
+
+def test_missing_replacement_proof_records_only_for_next_job(isolated_overlay):
+    old = coretax_corporate.CIT_SOURCE_URL
+    new = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {old: new}
+        if script is coretax_corporate._BUILD_HASH:
+            return None
+        return DIGEST_B
+
+    assert coretax_corporate._auto_refresh_build_pins(
+        SimpleNamespace(evaluate=evaluate), expected_digest=DIGEST_B, retry_loaded=True) is None
+    assert pins_mod.load_build_pins()[new] == DIGEST_B
+
+
+def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
+    from coretax_browser import CaptureCancelled
+
+    old = coretax_corporate.CIT_SOURCE_URL
+    new = old.rsplit('/', 1)[0] + '/525.abcdef0123456789.js'
+    assert pins_mod.record_local_pins({old: DIGEST_A})
+    before = isolated_overlay.read_bytes()
+    checked = []
+
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {old: new}
+        if script is coretax_corporate._BUILD_HASH:
+            checked.append(arg)
+        return DIGEST_B
+
+    def stop():
+        if checked:
+            raise CaptureCancelled()
+
+    with pytest.raises(CaptureCancelled):
+        coretax_corporate._auto_refresh_build_pins(
+            SimpleNamespace(evaluate=evaluate), stop, expected_digest=None, retry_loaded=True)
+    assert checked == [new]
+    assert isolated_overlay.read_bytes() == before

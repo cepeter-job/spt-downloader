@@ -1947,8 +1947,11 @@ recovery notices, disabled/invalid limits and GUI persistence.
 ## Corporate build-pin rotation recovery
 
 When the original CIT filename is retired, a positively measured same-role
-overlay may be atomically recorded and its replacement loaded-script digest
-rechecked once within the existing owned Document, before form observation.
+overlay candidate has its replacement loaded-script digest rechecked once
+within the existing owned Document before atomic persistence and form
+observation. A positive contradiction preserves the previous overlay unchanged;
+missing loaded evidence permits recording only for a future job. Admission
+requires the positive loaded digest, measurement and persisted pin to agree.
 A fetch-only resource entry is not loaded-script evidence. Never reload or
 replay a taxpayer request to manufacture a proof. Discovery is restricted to
 unambiguous same-origin, same-directory filenames of the reviewed roles, from

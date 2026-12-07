@@ -199,8 +199,10 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
     page loaded, or None when it loaded nothing (a renamed chunk the document
     never referenced). A usable expectation must equal the re-measured CIT asset
     before the build is admitted; when the expectation is missing the verified
-    assets are still recorded. The observer may retry the renamed, loaded asset
-    once on the same document; no fetch-only proof is admitted. Returns
+    assets are still recorded unless the renamed loaded asset contradicts the
+    measurement. The observer checks that replacement once on the same document
+    before persisting and verifies the written pin; fetch-only proof is not
+    admitted. Returns
     the verified mapping when the build is admitted, otherwise None, and the
     caller then keeps the fail-closed DOM fallback.
     """
@@ -264,22 +266,28 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
         # An optional recovery is not authority to retire a known provider
         # or renew the age of an unchanged partial overlay.
         return None
+    renamed = measured_cit != cit_url
+    retry_digest = None
+    if retry_loaded and renamed:
+        # Check the successor's loaded-script evidence before touching the
+        # overlay. Missing evidence can still be recorded for the next job,
+        # but a positive contradiction must leave the previous overlay intact.
+        _check_cancel(check_cancel)
+        retry_digest = page.evaluate(_BUILD_HASH, measured_cit)
+        _check_cancel(check_cancel)
+        if (isinstance(retry_digest, str) and re.fullmatch(r'[0-9a-f]{64}', retry_digest)
+                and retry_digest != measured[measured_cit]):
+            return None
     _check_cancel(check_cancel)
     if not record_local_pins(measured):
         return None
-    if not usable:
-        # A retired name may not have been loaded, even though its successor
-        # already was. Retry the loaded-asset proof once, on the same document,
-        # only after an atomic, positively measured overlay write.
-        if not retry_loaded or measured_cit == cit_url:
-            return None
-        _check_cancel(check_cancel)
-        digest = page.evaluate(_BUILD_HASH, measured_cit)
-        _check_cancel(check_cancel)
+    if retry_loaded and renamed:
         urls, current = _current_pins()
-        if (urls[0] != measured_cit or digest != measured[measured_cit]
-                or current.get(measured_cit) != digest):
+        if (urls[0] != measured_cit or retry_digest != measured[measured_cit]
+                or current.get(measured_cit) != retry_digest):
             return None
+    elif not usable:
+        return None
     return measured
 
 
@@ -2010,7 +2018,6 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # requires the re-measured CIT asset to equal a positive 64-hex
             # digest this page loaded, and structural validation below remains
             # the real gate on the build.
-            original_digest = digest
             original_cit_url = cit_url
             refreshed = _auto_refresh_build_pins(page, check_cancel,
                                                  expected_digest=digest,
@@ -2022,14 +2029,11 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     # No positively verified retry: keep the existing structural
                     # refusal/fallback behavior; do not promote a fetch-only pin.
                     digest = None
-                elif not isinstance(original_digest, str) or not re.fullmatch(
-                        r'[0-9a-f]{64}', original_digest):
-                    # The missing-digest retry has already measured this loaded URL.
+                else:
+                    # The replacement was checked exactly once before the write;
+                    # never re-measure it a second time or infer it from a fetch.
                     digest = (refreshed.get(cit_url)
                               if refreshed.get(cit_url) == pins.get(cit_url) else None)
-                else:
-                    digest = page.evaluate(_BUILD_HASH, cit_url)
-                    _check_cancel(check_cancel)
             admitted = (refreshed is not None and isinstance(digest, str)
                         and re.fullmatch(r'[0-9a-f]{64}', digest)
                         and digest == refreshed.get(cit_url) == pins.get(cit_url))
