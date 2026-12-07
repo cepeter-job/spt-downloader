@@ -2137,8 +2137,281 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                if proof['kind'] in ('corporate-induk-submitted-v2', 'corporate-induk-submitted-v3') else {})}
 
 
+def _l4_source_contract(form, *, pages, page_sources, footers, event, catalogs, sources, labels, kind):
+    """Independent L4 required rows and ordered ledger from admitted originals.
+
+    Source shape, arithmetic and catalog authorization have already passed the
+    existing projector and adapter. Enumerate required slots independently of
+    the resulting DTO. No additional source access or full ledger copy.
+    """
+    excluded = form['ListOfIncomeExcludedFromIncomeTax']
+    strong = labels is not None
+    primary = event['sequence']
+    ledger = sha256()
+    count = 0
+
+    def add(entry, source, sequence, *, page_index=None):
+        nonlocal count
+        item = {**entry, 'source': source, 'response_sequence': sequence,
+                'container': ['Payload', 'CurrentFormData'] if source == 'current' else ['Payload']}
+        if page_index is not None:
+            item['page_index'] = page_index
+        _l3_digest_add(ledger, item)
+        count += 1
+        ref_kind = item.get('reference_kind')
+        if ref_kind is not None:
+            _l3_digest_add(ledger, {**catalogs[ref_kind]['selected'][item['value']],
+                'response_sequence': sources[ref_kind]['sequence'], 'container': ['Payload'],
+                'destination': item['destination']})
+            count += 1
+
+    def number(value, digits=0):
+        return '' if value is None else _number(value, digits, locale='id-ID')
+
+    page_contracts = []
+    # Envelope operands occur before all projected cells, including empty Data.
+    for page, packet in zip(pages, page_sources, strict=True):
+        seq = packet['event']['sequence']
+        original = packet['payload']
+        for field in ('TotalRecords', 'Index'):
+            add({**_evidence(original[field], [field]), 'rule': 'original-grid-envelope'}, 'grid', seq)
+        if not original['Data']:
+            add({'path': ['Data'], 'type': 'array', 'value': [], 'rule': 'original-empty-grid-body'}, 'grid', seq)
+    for pi, (page, packet) in enumerate(zip(pages, page_sources, strict=True)):
+        seq = packet['event']['sequence']
+        body = sha256()
+        for index, row in enumerate(page['data']):
+            absolute = page['offset'] + index
+            _l3_digest_add(body, [_l4_text(row['TIN']), _l4_text(row['Name']), row['TaxObjectCode'],
+                _l4_label(row['TaxObjectCode'], L4_CATALOG_KINDS[0], labels),
+                number(row['TaxBase']), number(row['TaxRate'], 2), number(row['IncomeTax'])])
+            columns = {'TIN': 0, 'Name': 1, 'TaxObjectCode': 2, 'TaxBase': 4, 'TaxRate': 5, 'IncomeTax': 6}
+            for key, value in row.items():
+                path = ['Data', index, key]
+                entry = {**_evidence(value, path), 'rule': 'original-unused-row-metadata'}
+                if key in columns:
+                    column = columns[key]
+                    entry.update(destination={'table': L4_FINAL_TABLE, 'row': absolute, 'column': column},
+                                 rule='literal-text' if column < 3 else 'submitted-number-null-blank'
+                                 if value is None else 'angular-number-1.2-2-id' if key == 'TaxRate'
+                                 else 'angular-number-1.0-0-id')
+                add(entry, 'grid', seq, page_index=pi)
+                if key == 'TaxObjectCode':
+                    add({**_evidence(value, path), 'rule': 'bound-reference-label',
+                        'reference_kind': L4_CATALOG_KINDS[0],
+                        'destination': {'table': L4_FINAL_TABLE, 'row': absolute, 'column': 3}},
+                        'grid', seq, page_index=pi)
+        page_contracts.append({'sequence': seq, 'offset': page['offset'], 'rows': len(page['data']),
+            'total': page['total'], 'page_size': page['rows'],
+            'query_digest': _corporate_contract_digest(packet['event']['request_json']),
+            'body_digest': body.hexdigest()})
+
+    bbody = sha256()
+    gross = None
+    for index, row in enumerate(excluded or []):
+        amount = _l4_numeric(row['GrossIncome'], 2, nullable=True, exact_sum=True)
+        gross = amount if index == 0 else (gross or 0) + (amount or 0)
+        _l3_digest_add(bbody, [str(index + 1), _l4_text(row['TaxObjectCode']),
+            _l4_label(row['TypeOfIncome'], L4_CATALOG_KINDS[1], labels),
+            _l4_text(row['IncomeSource']), number(row['GrossIncome'], 2)])
+        for column, key in enumerate(_L4_B_COLUMNS, 1):
+            entry = {**_evidence(row[key], [L4_ROOT, 'ListOfIncomeExcludedFromIncomeTax', index, key]),
+                'destination': {'table': L4_EXCLUDED_TABLE, 'row': index, 'column': column},
+                'rule': 'literal-text'}
+            if key == 'TypeOfIncome':
+                entry.update(rule='bound-reference-label', reference_kind=L4_CATALOG_KINDS[1])
+            elif key == 'GrossIncome':
+                entry['rule'] = 'angular-number-null-blank' if amount is None else 'angular-number-1.2-2-id'
+            add(entry, 'current', primary)
+    for key in sorted(set(form) - {'ListOfIncomeExcludedFromIncomeTax'}):
+        entry = {**_evidence(form[key], [L4_ROOT, key]), 'rule': 'original-stored-total'
+                 if strong else 'original-empty-block-zero-total'}
+        if strong and key == 'TotalGrossIncome':
+            entry.update(destination={'table': L4_EXCLUDED_TABLE, 'footer': 0, 'column': 4},
+                rule='null-singleton-stored-zero/display-blank' if excluded and gross is None
+                else 'exact-ordered-reduce/angular-number-1.0-3-id')
+        add(entry, 'current', primary)
+    if strong and 'TotalTaxBaseUsd' not in form:
+        add({'path': [L4_ROOT, 'TotalTaxBaseUsd'], 'type': 'missing', 'value': None,
+             'rule': 'absent-unused-usd-root-total'}, 'current', primary)
+    if not excluded:
+        add({'path': [L4_ROOT, 'ListOfIncomeExcludedFromIncomeTax'],
+             'type': 'null' if excluded is None else 'array', 'value': excluded,
+             'rule': 'original-inert-empty-block-b'}, 'current', primary)
+
+    footer_contracts = []
+    for packet in footers:
+        seq, amounts = packet['event']['sequence'], packet['payload']
+        for key in sorted(amounts):
+            entry = {**_evidence(amounts[key], [key]), 'rule': 'original-reconciled-grid-footer'
+                     if strong else 'original-reconciled-empty-grid-footer'}
+            if strong and key in ('TaxBase', 'IncomeTax'):
+                entry['destination'] = {'table': L4_FINAL_TABLE, 'footer': 0,
+                                        'column': 4 if key == 'TaxBase' else 6}
+            add(entry, 'footer', seq)
+        footer_contracts.append({'sequence': seq,
+            'query_digest': _corporate_contract_digest(packet['event']['request_json'])})
+    for ref_kind, catalog in catalogs.items():
+        for entry in catalog['provenance']:
+            _l3_digest_add(ledger, {**entry, 'response_sequence': sources[ref_kind]['sequence'],
+                'container': ['Payload'], 'destination': {'form': 'L4', 'reference': ref_kind}})
+            count += 1
+    amounts = footers[-1]['payload']
+    render_footer = number if strong else _l4_zero
+    afooter = [['TOTAL', render_footer(amounts['TaxBase']), '', render_footer(amounts['IncomeTax'])]]
+    bfooter = [['', 'JUMLAH', ('' if excluded and gross is None else
+               _number(str(gross or 0), 3, locale='id-ID', trim=True)) if strong
+               else _l4_zero(form['TotalGrossIncome'])]]
+    return {'version': 1, 'kind': kind, 'primary_sequence': primary, 'pages': page_contracts,
+            'footers': footer_contracts, 'excluded': {'state': 'null' if excluded is None else 'array',
+                'rows': len(excluded or []), 'body_digest': bbody.hexdigest()},
+            'footer_digest': _corporate_contract_digest([afooter, bfooter]),
+            'ledger_count': count, 'ledger_digest': ledger.hexdigest()}
+
+
+def l4_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    """Require both reviewed L4 blocks and exact source-derived evidence."""
+    if (not isinstance(section, dict) or section.get('name') != 'L4'
+            or not isinstance(report, dict) or report.get('form') != 'L4'
+            or report.get('kind') not in ('corporate-l4-v1', 'corporate-l4-populated-v2', L4_REACQUIRED_KIND)
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind']
+            or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    tables, values = section.get('tables'), report.get('values')
+    pages, footers, excluded = contract.get('pages'), contract.get('footers'), contract.get('excluded')
+    if (not isinstance(tables, list) or len(tables) != 2 or section.get('fields') != []
+            or not isinstance(values, list) or not isinstance(pages, list) or not 1 <= len(pages) <= 1000
+            or not isinstance(footers, list) or not 1 <= len(footers) <= 2
+            or not isinstance(excluded, dict) or excluded.get('state') not in ('null', 'array')):
+        return False
+    try:
+        totals, actual_footers = [], []
+        for table, name, headers, spans in zip(tables, (L4_FINAL_TABLE, L4_EXCLUDED_TABLE),
+                (L4_A_HEADERS, L4_B_HEADERS), (L4_A_SPANS, L4_B_SPANS), strict=True):
+            rows, footer, count = table['rows'], table['footer'], table['body_row_count']
+            if (table.get('name') != name or table.get('headers') != headers or table.get('footer_spans') != spans
+                    or table.get('complete') is not True or type(count) is not int or not 0 <= count <= 10000
+                    or type(table.get('source_total')) is not int or table['source_total'] != count
+                    or not isinstance(rows, list) or not isinstance(footer, list) or len(footer) != 1
+                    or len(rows) != count + 1 or _corporate_contract_digest(rows[count:]) != _corporate_contract_digest(footer)):
+                return False
+            totals.append(count)
+            actual_footers.append(footer)
+        if (type(excluded.get('rows')) is not int or excluded['rows'] != totals[1]
+                or excluded['state'] == 'null' and totals[1] != 0
+                or report['kind'] == 'corporate-l4-v1' and totals != [0, 0]
+                or _l3_stream_digest(islice(tables[1]['rows'], totals[1])) != excluded.get('body_digest')
+                or _corporate_contract_digest(actual_footers) != contract.get('footer_digest')):
+            return False
+        matched = [g for g in coverage['grids'] if isinstance(g, dict) and g.get('name') == L4_GRID_NAME]
+        if (len(matched) != 1 or matched[0].get('complete') is not True
+                or any(type(matched[0].get(k)) is not int or matched[0][k] != totals[0] for k in ('total', 'received'))):
+            return False
+        expected_scope = ('empty-both-blocks-only' if report['kind'] == 'corporate-l4-v1'
+                          else 'source-bound-populated-both-blocks')
+        if (binding.get('projection', {}).get('kind') != report['kind']
+                or report.get('scope') != expected_scope):
+            return False
+        declared, dependencies = binding['grids'], binding['dependencies']
+        if (len(declared) != 1 or declared[0]['name'] != L4_GRID_NAME
+                or declared[0]['endpoint'] != CORPORATE_L4_GRID_URL or len(dependencies) != len(footers)):
+            return False
+        requests = sorted(declared[0]['pages'], key=lambda item: item['offset'])
+        if len(requests) != len(pages):
+            return False
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        if primary_sequence not in event_map:
+            return False
+        seen = {primary_sequence}
+        def bound(item, url, query):
+            sequence = item['sequence']
+            if type(sequence) is not int or sequence <= 0 or sequence in seen:
+                return False
+            source = event_map.get(sequence, {})
+            digest = item['query_digest']
+            if (source.get('url') != url or source.get('method') != 'POST'
+                    or type(source.get('status')) is not int or not 200 <= source['status'] < 300
+                    or _corporate_contract_digest(query) != digest
+                    or _corporate_contract_digest(source.get('request_json')) != digest):
+                return False
+            seen.add(sequence)
+            return True
+        cursor = 0
+        for page, request in zip(pages, requests, strict=True):
+            query = request['request_json']
+            count, offset, total, size = (page[k] for k in ('rows', 'offset', 'total', 'page_size'))
+            if (any(type(v) is not int for v in (count, offset, total, size))
+                    or offset != cursor or total != totals[0] or size not in (10, 25, 50, 100, 250, 500)
+                    or type(query.get('First')) is not int or query['First'] != cursor
+                    or type(request.get('offset')) is not int or request['offset'] != cursor
+                    or type(query.get('Rows')) is not int or query['Rows'] != size
+                    or not 0 <= count == min(size, total - cursor)
+                    or count == 0 and (total != 0 or len(pages) != 1)
+                    or not bound(page, CORPORATE_L4_GRID_URL, query)
+                    or _l3_stream_digest(tables[0]['rows'][cursor:cursor + count]) != page.get('body_digest')):
+                return False
+            cursor += count
+        if cursor != totals[0] or any(dep['endpoint'] != CORPORATE_L4_FOOTER_URL
+                or not bound(foot, CORPORATE_L4_FOOTER_URL, dep['request_json'])
+                for foot, dep in zip(footers, dependencies, strict=True)):
+            return False
+        # Cross-bind selected page/footer sequences to the direct ledger even
+        # if another identical request was captured. Envelope controls precede
+        # rows; the independent digest fixes their exact order and operands.
+        page_sequences = {page['sequence'] for page in pages}
+        footer_sequences = {foot['sequence'] for foot in footers}
+        envelopes = {sequence: set() for sequence in page_sequences}
+        footer_fields = {sequence: set() for sequence in footer_sequences}
+        for entry in values:
+            source = entry.get('source')
+            sequence = entry.get('response_sequence')
+            if type(sequence) is not int:
+                return False
+            if source == 'current':
+                if sequence != primary_sequence:
+                    return False
+            elif source == 'grid':
+                if sequence not in page_sequences:
+                    return False
+                if 'page_index' in entry:
+                    pi = entry['page_index']
+                    if type(pi) is not int or not 0 <= pi < len(pages) or pages[pi]['sequence'] != sequence:
+                        return False
+                else:
+                    path = entry['path']
+                    if len(path) != 1 or path[0] not in ('TotalRecords', 'Index', 'Data'):
+                        return False
+                    envelopes[sequence].add(path[0])
+            elif source == 'footer':
+                if sequence not in footer_sequences or len(entry['path']) != 1:
+                    return False
+                footer_fields[sequence].add(entry['path'][0])
+            elif source is not None:
+                return False
+        if any(envelopes[page['sequence']] != ({'TotalRecords', 'Index'} if page['rows']
+                else {'TotalRecords', 'Index', 'Data'}) for page in pages):
+            return False
+        if any(fields != L4_FOOTER_FIELDS for fields in footer_fields.values()):
+            return False
+        # Exact independent ledger digest includes sequence, original lexeme,
+        # required destinations, selected catalog descriptions and inventories.
+        if type(contract.get('ledger_count')) is not int or contract['ledger_count'] != len(values):
+            return False
+        return _l3_stream_digest(values) == contract.get('ledger_digest')
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
 def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
-              auxiliary_packets, reference_packets=None):
+              auxiliary_packets, reference_packets=None, contracts=None):
     proof = binding['projection']
     reacquired = isinstance(proof, dict) and proof.get('kind') == L4_REACQUIRED_KIND
     strong = reacquired or (isinstance(proof, dict) and proof.get('kind') == 'corporate-l4-populated-v2')
@@ -2277,6 +2550,11 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
             'container': ['Payload'], 'destination': {'form': 'L4', 'reference': kind}}
             for entry in catalog['provenance'])
     # All validation precedes replacement, including every declared footer.
+    if contracts is not None:
+        contracts['L4'] = _l4_source_contract(root[L4_ROOT], pages=pages,
+            page_sources=[auxiliary_packets[key] for key in grid_keys],
+            footers=[auxiliary_packets[key] for key in footer_keys], event=event,
+            catalogs=catalogs, sources=sources, labels=labels, kind=proof['kind'])
     section['tables'], section['fields'] = result['tables'], result['fields']
     return {'form': 'L4', 'kind': proof['kind'], 'builds': dict(builds),
             'route': proof['route'], 'scope': ('source-bound-populated-both-blocks' if strong else
@@ -4061,7 +4339,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'L4':
             projected.append(_apply_l4(binding, section, observed_forms, root=root, payload=payload,
                 record=record, event=event, auxiliary_packets=auxiliary_packets or {},
-                reference_packets=reference_packets or {}))
+                reference_packets=reference_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L9':
             projected.append(_apply_l9(binding, section, observed_forms, root=root, payload=payload,

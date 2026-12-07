@@ -201,6 +201,18 @@ date/number semantics, optional absent refund policy and source/mapping
 boundaries. The DTO check is not independent source admission, historical
 checkpoint migration or DOM acceptance. Both source modes must retain
 their existing whole-record fallback/PARTIAL behavior.
+For enabled Corporate L4, require one reviewed empty/populated/reacquired
+report and both ordered A/B tables. Bind exact original paginated A totals
+and query/sequence, positive empty Data and Index controls, every displayed
+cell and retained row metadata, original B null/array state and count,
+stored totals and all declared authoritative footer callbacks. Independently
+enumerate and incrementally hash the complete ordered original operand and
+catalog evidence; bind every direct operand to the selected primary/page/
+footer sequence. Preserve fractional USD evidence and existing exact gross
+income reduce, null/signed-zero, catalog acquisition, and absent-form policies.
+Do not certify a missing B body from an empty rendered table alone or replace
+a callback with a body sum. This slice does not establish new source authority
+or Excel mapping acceptance.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
