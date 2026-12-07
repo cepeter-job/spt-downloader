@@ -2129,3 +2129,16 @@ field/ledger digest. Validate the submitted thousand truncation and
 zero floor, including negative income; never replace a conflicting saved
 value. Active L13-A/B, unsupported L7 profiles and other Induk captions
 remain unresolved. Preserve v1?v5 checkpoints and source completeness.
+The additive corporate-induk-submitted-amendment-v7 descriptor requires
+the two owned disabled F18 amounts plus structural absence of the
+replacement checkbox/label on the exact reviewed submitted template.
+Explicit original false ReplacementPrevious and IsShowReplacementPrevious
+are an intentional blank/omission, not a rendered unchecked answer.
+Preserve signed exact whole-Rupiah F18a original prior amount, with
+Normal restricted to explicit zero. F18b requires original exact
+current minus previous on Amendment; Normal requires explicit null,
+never numeric zero. Preserve the legacy inactive null slot once, retain
+all typed originals and independent field/ledger checks. Unsupported
+flags, lifecycle, hidden true values and conflicts remain unresolved.
+Do not request previous returns or infer amounts; preserve v1?v6
+checkpoint descriptors. Final retained-evidence classification separate.

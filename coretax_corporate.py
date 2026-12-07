@@ -1792,7 +1792,8 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
         INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_DEPENDENT_KIND,
-        INDUK_FISCAL_KIND, INDUK_FISCAL_FIELDS, induk_rate_reviewed)
+        INDUK_FISCAL_KIND, INDUK_FISCAL_FIELDS, INDUK_AMENDMENT_KIND,
+        INDUK_AMENDMENT_CONTROLS, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
@@ -1908,6 +1909,28 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
                     if fiscal_owner is True and lifetime(check_cancel=check_cancel) is not None:
                         proof['kind'] = INDUK_FISCAL_KIND
                         proof['controls'].extend(names)
+                        amendment_owner = form.evaluate('''(form, names) => {
+                            // Ownership and absence only; never read checked or input values.
+                            const amounts=names.every(name=>{
+                                const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                                    e.getAttribute('formcontrolname')===name);
+                                if(nodes.length!==1||nodes[0].id!==name||
+                                    nodes[0].closest('rshshr-citr-main-form')!==form||
+                                    nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+                                const inputs=nodes[0].querySelectorAll('input');
+                                return inputs.length===1&&inputs[0].disabled===true;
+                            });
+                            const replacement=form.querySelectorAll(
+                                '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
+                                '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],.checkbox-up');
+                            const label=[...form.querySelectorAll('label')].some(e=>
+                                e.textContent.trim()==='Ganti SPT sebelumnya');
+                            return amounts&&replacement.length===0&&!label;
+                        }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
+                        _check_cancel(check_cancel)
+                        if amendment_owner is True and lifetime(check_cancel=check_cancel) is not None:
+                            proof['kind'] = INDUK_AMENDMENT_KIND
+                            proof['controls'].extend(INDUK_AMENDMENT_CONTROLS)
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""

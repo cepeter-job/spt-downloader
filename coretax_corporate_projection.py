@@ -2726,7 +2726,17 @@ def project_induk(main, *, tax_type):
 INDUK_RATE_KIND = 'corporate-induk-submitted-rate-v4'
 INDUK_DEPENDENT_KIND = 'corporate-induk-submitted-dependent-v5'
 INDUK_FISCAL_KIND = 'corporate-induk-submitted-fiscal-v6'
-_INDUK_DEPENDENT_KINDS = (INDUK_DEPENDENT_KIND, INDUK_FISCAL_KIND)
+INDUK_AMENDMENT_KIND = 'corporate-induk-submitted-amendment-v7'
+_INDUK_FISCAL_KINDS = (INDUK_FISCAL_KIND, INDUK_AMENDMENT_KIND)
+_INDUK_DEPENDENT_KINDS = (INDUK_DEPENDENT_KIND, *_INDUK_FISCAL_KINDS)
+INDUK_AMENDMENT_FIELDS = (
+    ('F. PPh KURANG/LEBIH BAYAR', 'ReplacementPrevious', 'Ganti SPT sebelumnya'),
+    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeInAmended',
+     '18.a. PPh yang kurang atau lebih bayar pada SPT yang dibetulkan / Ganti SPT sebelumnya'),
+    INDUK_INACTIVE_FIELDS[-1],
+)
+INDUK_AMENDMENT_CONTROLS = ('UnderpaymentIncomeInAmended', 'UnderpaymentIncomeDueAmended',
+                            'ReplacementPrevious:absent')
 _INDUK_RATE_KINDS = (INDUK_RATE_KIND, *_INDUK_DEPENDENT_KINDS)
 INDUK_FISCAL_FIELDS = (
     ('D. PENGHITUNGAN PPh', 'FiscalNetIncomeAfterTax', '7. Penghasilan Neto Fiskal Setelah Fasilitas Pajak'),
@@ -2965,6 +2975,55 @@ def _induk_fiscal_operands(root, payload, event, observed_forms):
     return result
 
 
+def _induk_amendment_operands(main, payload, *, inactive):
+    """Submitted display fixed points; never invent a checkbox or prior return."""
+    model = payload.get('ReturnSheetModel')
+    if (model not in ('NORMAL', 'AMENDMENT') or main.get('Status') != model
+            or payload.get('ReturnSheetStatusCode') != 'SUBMITTED'
+            or any(key not in payload or payload[key] is not None
+                   for key in ('PreviousFormData', 'LastSubmittedFormData'))):
+        return {}
+    base = [{**_evidence(payload[key], [key]), 'source': 'primary'} for key in (
+        'ReturnSheetModel', 'ReturnSheetStatusCode', 'PreviousFormData', 'LastSubmittedFormData')]
+    base.append(_evidence(main['Status'], [INDUK_ROOT, 'Status']))
+    result = {}
+    # The reviewed current template has no instantiated replacement checkbox.
+    # Only explicitly false original flags qualify for intentional omission.
+    # Blank is an omission receipt, not a rendered unchecked/No selection.
+    if payload.get('IsShowReplacementPrevious') is False and main.get('ReplacementPrevious') is False:
+        result['ReplacementPrevious'] = ('', [*base,
+            {**_evidence(False, ['IsShowReplacementPrevious']), 'source': 'primary'},
+            _evidence(False, [INDUK_ROOT, 'ReplacementPrevious'])])
+    try:
+        previous = _l8_integer(main.get('UnderpaymentIncomeInAmended'))
+    except (_UnsupportedMetadata, DecimalException):
+        return result
+    if model == 'NORMAL' and previous != 0:
+        return result
+    previous_evidence = _evidence(main['UnderpaymentIncomeInAmended'],
+                                 [INDUK_ROOT, 'UnderpaymentIncomeInAmended'])
+    result['UnderpaymentIncomeInAmended'] = (previous, [*base, previous_evidence])
+    # V3 already emitted its historical explicit null F18b slot. Preserve
+    # its exact field/ledger order rather than producing a duplicate.
+    if inactive:
+        return result
+    if model == 'NORMAL':
+        if 'UnderpaymentIncomeDueAmended' in main and main['UnderpaymentIncomeDueAmended'] is None:
+            result['UnderpaymentIncomeDueAmended'] = ('', [*base, previous_evidence,
+                _evidence(None, [INDUK_ROOT, 'UnderpaymentIncomeDueAmended'])])
+        return result
+    try:
+        current = _l8_integer(main.get('UnderpaymentIncomeTax'))
+        due = _l8_integer(main.get('UnderpaymentIncomeDueAmended'))
+    except (_UnsupportedMetadata, DecimalException):
+        return result
+    if abs(current - previous) <= _MAX_INTEGER and due == current - previous:
+        result['UnderpaymentIncomeDueAmended'] = (due, [*base, previous_evidence,
+            _evidence(main['UnderpaymentIncomeTax'], [INDUK_ROOT, 'UnderpaymentIncomeTax']),
+            _evidence(main['UnderpaymentIncomeDueAmended'], [INDUK_ROOT, 'UnderpaymentIncomeDueAmended'])])
+    return result
+
+
 def _induk_submitted(binding, *, main, root, payload, record, event):
     """Only stable submitted controls; editing arithmetic is NOT executed here."""
     proof = binding['projection']
@@ -2984,8 +3043,10 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
         expected_controls.extend(name for _, name, _ in INDUK_INACTIVE_FIELDS)
     if proof.get('kind') in _INDUK_RATE_KINDS:
         expected_controls.append('TaxRate')
-    if proof.get('kind') == INDUK_FISCAL_KIND:
+    if proof.get('kind') in _INDUK_FISCAL_KINDS:
         expected_controls.extend(name for _, name, _ in INDUK_FISCAL_FIELDS)
+    if proof.get('kind') == INDUK_AMENDMENT_KIND:
+        expected_controls.extend(INDUK_AMENDMENT_CONTROLS)
     if (set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'controls'}
             or proof.get('kind') not in ('corporate-induk-submitted-v2',
                                          'corporate-induk-submitted-v3', *_INDUK_RATE_KINDS)
@@ -3200,7 +3261,7 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
                 values.extend({**entry, 'rule': 'submitted-dependent-fixed-point',
                     'destination': {'form': 'Induk', 'field': '', 'label': caption}} for entry in originals)
                 rate_facts['dependent_sources'].append({'field': name, 'footers': footers})
-    if kind == INDUK_FISCAL_KIND:
+    if kind in _INDUK_FISCAL_KINDS:
         operands = _induk_fiscal_operands(root, payload, event, observed_forms)
         rate_facts['fiscal_sources'] = []
         for group, name, caption in INDUK_FISCAL_FIELDS:
@@ -3214,6 +3275,21 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
                      'destination': {'form': 'Induk', 'field': '', 'label': caption}},
                     outer=entry.get('source') == 'primary')
             rate_facts['fiscal_sources'].append(name)
+    if kind == INDUK_AMENDMENT_KIND:
+        operands = _induk_amendment_operands(main, payload, inactive=inactive)
+        rate_facts['amendment_sources'] = []
+        for group, name, caption in INDUK_AMENDMENT_FIELDS:
+            if name not in operands:
+                continue
+            amount, originals = operands[name]
+            fields.append({'group': group, 'field': '', 'label': caption,
+                           'value': '' if amount == '' else format(amount, ',d').replace(',', '.')})
+            for entry in originals:
+                add({**entry, 'rule': 'submitted-hidden-replacement' if name == 'ReplacementPrevious'
+                     else 'submitted-amendment-fixed-point',
+                     'destination': {'form': 'Induk', 'field': '', 'label': caption}},
+                    outer=entry.get('source') == 'primary')
+            rate_facts['amendment_sources'].append(name)
     raw_rows = []
     _corporate_rows(main, (INDUK_ROOT,), raw_rows)
     raw_table = _corporate_table('/' + INDUK_ROOT, raw_rows)
@@ -3338,16 +3414,31 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                     dependent_footers.add(footer['sequence'])
         elif 'dependent_sources' in report or 'dependent_sources' in contract:
             return False
-        if report['kind'] == INDUK_FISCAL_KIND:
+        if report['kind'] in _INDUK_FISCAL_KINDS:
             fiscal_sources = contract.get('fiscal_sources')
+            fiscal_controls = proof.get('controls', [])
+            if report['kind'] == INDUK_AMENDMENT_KIND:
+                fiscal_controls = fiscal_controls[:-len(INDUK_AMENDMENT_CONTROLS)]
             if (fiscal_sources not in ([], ['FiscalNetIncomeAfterTax'],
                                        ['FiscalNetIncomeAfterTax', 'TaxableIncome'])
                     or fiscal_sources != report.get('fiscal_sources')
-                    or proof.get('controls', [])[-2:] != [name for _, name, _ in INDUK_FISCAL_FIELDS]):
+                    or fiscal_controls[-2:] != [name for _, name, _ in INDUK_FISCAL_FIELDS]):
                 return False
             expected.extend((group, '', caption) for group, name, caption in INDUK_FISCAL_FIELDS
                             if name in fiscal_sources)
         elif 'fiscal_sources' in report or 'fiscal_sources' in contract:
+            return False
+        if report['kind'] == INDUK_AMENDMENT_KIND:
+            names = contract.get('amendment_sources')
+            if (not isinstance(names, list) or names != report.get('amendment_sources')
+                    or names != [name for _, name, _ in INDUK_AMENDMENT_FIELDS if name in names]
+                    or ('UnderpaymentIncomeDueAmended' in names and (
+                        contract['inactive_profile'] or 'UnderpaymentIncomeInAmended' not in names))
+                    or proof.get('controls', [])[-3:] != list(INDUK_AMENDMENT_CONTROLS)):
+                return False
+            expected.extend((group, '', caption) for group, name, caption in INDUK_AMENDMENT_FIELDS
+                            if name in names)
+        elif 'amendment_sources' in report or 'amendment_sources' in contract:
             return False
         if ([(field['group'], field['field'], field['label']) for field in fields] != expected
                 or type(contract.get('field_count')) is not int or contract['field_count'] != len(fields)
@@ -3449,7 +3540,7 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                     result['provenance'].append({**entry, 'rule': 'submitted-dependent-fixed-point',
                         'destination': {'form': 'Induk', 'field': '', 'label': caption}})
                 rate_facts['dependent_sources'].append({'field': name, 'footers': footers})
-    if proof['kind'] == INDUK_FISCAL_KIND:
+    if proof['kind'] in _INDUK_FISCAL_KINDS:
         rate_facts['fiscal_sources'] = []
         operands = _induk_fiscal_operands(root, payload, event, observed_forms)
         for group, name, caption in INDUK_FISCAL_FIELDS:
@@ -3464,6 +3555,23 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                     'rule': 'submitted-fiscal-fixed-point',
                     'destination': {'form': 'Induk', 'field': '', 'label': caption}})
             rate_facts['fiscal_sources'].append(name)
+    if proof['kind'] == INDUK_AMENDMENT_KIND:
+        operands = _induk_amendment_operands(root[INDUK_ROOT], payload,
+                                             inactive=result.get('inactive_profile', False))
+        rate_facts['amendment_sources'] = []
+        for group, name, caption in INDUK_AMENDMENT_FIELDS:
+            if name not in operands:
+                continue
+            amount, originals = operands[name]
+            section['fields'].append({'group': group, 'field': '', 'label': caption,
+                'value': '' if amount == '' else _number(root[INDUK_ROOT][name], 0, locale='id-ID')})
+            for entry in originals:
+                result['provenance'].append({**entry, 'response_sequence': event['sequence'],
+                    'container': ['Payload'] if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData'],
+                    'rule': 'submitted-hidden-replacement' if name == 'ReplacementPrevious'
+                    else 'submitted-amendment-fixed-point',
+                    'destination': {'form': 'Induk', 'field': '', 'label': caption}})
+            rate_facts['amendment_sources'].append(name)
     return {'form': 'Induk', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'inactive_profile': result.get('inactive_profile', False),
             'values': result['provenance'], **rate_facts,
