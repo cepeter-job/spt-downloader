@@ -4548,7 +4548,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         if binding['name'] == 'L11-A':
             projected.append(_apply_l11a(binding, section, observed_forms, root=root, payload=payload,
                 record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}))
+                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L3':
             projected.append(_apply_l3(binding, section, observed_forms, root=root, payload=payload,
@@ -5790,8 +5790,264 @@ _L11A_GROUPS = [
     ['V. DAFTAR DEBITUR NON-PERFORMING LOAN']]
 
 
+def _l11a_source_contract(form, *, pages, page_sources, index_present, event, catalogs,
+                          sources, contributors, kind, previous_state):
+    """Independent expectations for all five reviewed L11-A source tables."""
+    facilities = form['Facilities']
+    primary = event['sequence']
+    direct, references, inventory, indices = (sha256() for _ in range(4))
+    counts = [0, 0, 0, 0]
+
+    def add(value, path, destination, *, endpoint=None, pi=None, rule='literal-source'):
+        source = event if endpoint is None else page_sources[endpoint][pi]
+        entry = {**_evidence(value, path), 'source': 'current' if endpoint is None else 'grid',
+            'destination': destination, 'rule': rule, 'response_sequence': source['sequence'],
+            'container': ['Payload', 'CurrentFormData'] if endpoint is None else ['Payload']}
+        if endpoint is not None:
+            entry.update(endpoint=endpoint, page_index=pi)
+        _l3_digest_add(direct, entry)
+        counts[0] += 1
+        ref_kind = _L11A_LABELS.get(path[-1]) if rule == 'bound-reference-description' else None
+        if ref_kind is not None and value in catalogs[ref_kind]['selected']:
+            _l3_digest_add(references, {**catalogs[ref_kind]['selected'][value],
+                'response_sequence': sources[ref_kind]['sequence'], 'container': ['Payload'],
+                'destination': destination})
+            counts[1] += 1
+
+    def number(value, fraction=0):
+        return '' if value is None else _number(value, fraction, locale='id-ID')
+
+    def text(value):
+        return '' if value is None else value
+
+    def render(value, key):
+        if key in _L11A_LABELS:
+            return catalogs[_L11A_LABELS[key]]['lookups'][value], 'bound-reference-description'
+        if key in _L11A_MONEY:
+            return number(value), 'source-number-id/null-blank'
+        if key in ('RecipientDate', 'EntertainmentDate'):
+            return _l3_date(value, domestic_jakarta_midnight=True), 'validated-iso/jakarta-dd-MM-yyyy'
+        if key == 'PartnerName' and type(value) is _CorporateNumber:
+            return number(value, 2), 'source-number-id-1.2-2'
+        return text(value), 'literal-string/null-blank'
+
+    groups = []
+    for ti, keys in enumerate(_L11A_FIELDS):
+        name = f'L11-A/grid{ti + 1}'
+        endpoint = _L11A_ENDPOINTS.get(ti)
+        cursor, body, page_contracts = 0, sha256(), []
+        declarations = pages[endpoint] if endpoint is not None else [{'data': facilities or []}]
+        for pi, page in enumerate(declarations):
+            data, page_body = page['data'], sha256()
+            for ri, row in enumerate(data):
+                absolute = cursor + ri
+                path = ['Data', ri] if endpoint is not None else [_L11A_ROOT, 'Facilities', ri]
+                if endpoint is not None:
+                    add(row['RecordId'], [*path, 'RecordId'], {'table': name, 'row': absolute, 'key': 'RecordId'},
+                        endpoint=endpoint, pi=pi)
+                rendered = [] if endpoint is not None else [str(ri + 1)]
+                for column, key in enumerate(keys, 0 if endpoint is not None else 1):
+                    value, rule = render(row[key], key)
+                    rendered.append(value)
+                    add(row[key], [*path, key], {'table': name, 'row': absolute, 'column': column},
+                        endpoint=endpoint, pi=pi, rule=rule)
+                _l3_digest_add(page_body if endpoint is not None else body, rendered)
+            if endpoint is not None:
+                source = page_sources[endpoint][pi]
+                page_contracts.append({'sequence': source['sequence'], 'offset': cursor, 'rows': len(data),
+                    'total': page['total'], 'has_index': index_present[endpoint][pi],
+                    'query_digest': _corporate_contract_digest(source['request_json']),
+                    'body_digest': page_body.hexdigest()})
+            cursor += len(data)
+        groups.append({'name': name, 'rows': cursor, **({'endpoint': endpoint, 'pages': page_contracts}
+            if endpoint is not None else {'state': 'null' if facilities is None else 'array',
+                                          'body_digest': body.hexdigest()})})
+    recap, fields = form['Recapitulation'], []
+    absent_total = 'TotalAmountofCosts' not in recap
+    for key, caption in zip(_L11A_RECAP, _L11A_CAPTIONS):
+        value = recap.get(key)
+        if key in _L11A_COSTS or key == 'TotalAmountofCosts':
+            display, rule = number(value), 'input-number-id/null-blank'
+            if key == 'TotalAmountofCosts':
+                rule = ('absent-inert-zero-total' if absent_total
+                        else 'reconciled-six-cost-ordered-sum/final-nonnegative-clamp')
+        elif key.startswith('DateOfDecree'):
+            decree = re.fullmatch(r'([0-9]{4})-([0-9]{2})-([0-9]{2})T07:00:00\+07:00', value)
+            if decree:
+                display, rule = (f'{decree.group(3)}-{decree.group(2)}-{decree.group(1)}',
+                                 'literal-date-jakarta-0700-offset')
+            else:
+                display, rule = _l3_date(value), 'validated-new-Date/jakarta-dd-MM-yyyy'
+        else:
+            display, rule = text(value), 'literal-input/null-blank'
+        fields.append({'group': _L11A_GROUP, 'field': key, 'label': caption, 'value': display})
+        add(value, [_L11A_ROOT, 'Recapitulation', key], {'field': key}, rule=rule)
+    for ref_kind, catalog, source in contributors:
+        for entry in catalog['provenance']:
+            _l3_digest_add(inventory, {**entry, 'response_sequence': source['sequence'],
+                'container': ['Payload'], 'destination': {'table': 'L11-A', 'reference': ref_kind}})
+            counts[2] += 1
+    # The optional null envelope Index is retained in declaration order, which
+    # can differ from the five semantic table positions.
+    index_order = []
+    for endpoint, present in index_present.items():
+        for pi, has_index in enumerate(present):
+            if has_index:
+                seq = page_sources[endpoint][pi]['sequence']
+                index_order.append(seq)
+                _l3_digest_add(indices, {**_evidence(None, ['Index']), 'response_sequence': seq,
+                    'container': ['Payload'], 'rule': 'unused-null-envelope-index',
+                    'destination': {'table': 'L11-A', 'metadata': 'Index'}})
+                counts[3] += 1
+    return {'version': 1, 'kind': kind, 'primary_sequence': primary, 'previous_state': previous_state,
+            'groups': groups, 'fields_digest': _corporate_contract_digest(fields),
+            'absent_total': absent_total, 'index_order': index_order,
+            'ledger': [{'count': count, 'digest': digest.hexdigest()}
+                       for count, digest in zip(counts, (direct, references, inventory, indices), strict=True)]}
+
+
+def l11a_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    if (not isinstance(section, dict) or section.get('name') != 'L11-A'
+            or not isinstance(report, dict) or report.get('form') != 'L11-A'
+            or report.get('kind') not in ('corporate-l11a-v1', _L11A_ENTERTAINMENT_ONLY)
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or contract.get('previous_state') not in ('null', 'encoded-null', 'absent-root', 'null-root')
+            or type(contract.get('absent_total')) is not bool
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    tables, fields, values = section.get('tables'), section.get('fields'), report.get('values')
+    groups, ledger = contract.get('groups'), contract.get('ledger')
+    if (not isinstance(tables, list) or len(tables) != 5 or not isinstance(groups, list) or len(groups) != 5
+            or not isinstance(fields, list) or len(fields) != len(_L11A_RECAP) or not isinstance(values, list)
+            or not isinstance(ledger, list) or len(ledger) != 4):
+        return False
+    try:
+        if (_corporate_contract_digest(fields) != contract.get('fields_digest')
+                or binding.get('projection', {}).get('kind') != report['kind']):
+            return False
+        event_map, selected_pages = {}, {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+            if (item.get('url') in CORPORATE_L11A_GRID_URLS and item.get('method') == 'POST'
+                    and type(item.get('status')) is int and 200 <= item['status'] < 300):
+                # Adapter selects the first successful occurrence in iterator
+                # order. This also binds empty pages with no direct row evidence
+                # and no optional null Index control.
+                selected_pages.setdefault((item['url'], _corporate_contract_digest(item.get('request_json'))),
+                                          item['sequence'])
+        if primary_sequence not in event_map:
+            return False
+        responses = binding['responses']
+        if not isinstance(responses, list) or len(responses) != 4:
+            return False
+        declared = {r['name']: r for r in responses}
+        seen, by_endpoint, index_sequences = {primary_sequence}, {}, set()
+        for ti, (table, group) in enumerate(zip(tables, groups, strict=True)):
+            name, endpoint = f'L11-A/grid{ti + 1}', _L11A_ENDPOINTS.get(ti)
+            rows, count = table['rows'], group['rows']
+            if (group['name'] != name or table['name'] != name or table.get('headers') != _L11A_HEADERS[ti]
+                    or table.get('footer') != [] or table.get('footer_spans') != []
+                    or table.get('source_structure') != {'form': 'L11-A', 'component': _L11A_OWNERS[ti],
+                                                          'groups': _L11A_GROUPS[ti]}
+                    or table.get('complete') is not True or type(count) is not int or not 0 <= count <= 100000
+                    or any(type(table.get(k)) is not int or table[k] != count for k in ('body_row_count', 'source_total'))
+                    or not isinstance(rows, list) or len(rows) != count
+                    or report['kind'] == _L11A_ENTERTAINMENT_ONLY and bool(count) != (ti == 1)):
+                return False
+            if endpoint is None:
+                if (count > 10000 or group['state'] not in ('null', 'array')
+                        or group['state'] == 'null' and count != 0
+                        or report['kind'] == _L11A_ENTERTAINMENT_ONLY and group['state'] != 'null'
+                        or contract['absent_total'] and group['state'] != 'null'
+                        or _l3_stream_digest(rows) != group['body_digest']):
+                    return False
+                continue
+            response = declared['L11-A/' + endpoint]
+            url = response['endpoint']
+            pages, requests = group['pages'], response['requests']
+            if (group['endpoint'] != endpoint or url not in CORPORATE_L11A_GRID_URLS
+                    or url.rsplit('/', 1)[-1] != endpoint or not isinstance(pages, list)
+                    or not 1 <= len(pages) <= 1000 or not isinstance(requests, list) or len(requests) != len(pages)):
+                return False
+            cursor = 0
+            for page, query in zip(pages, sorted(requests, key=lambda req: req['First']), strict=True):
+                seq, n, offset, total = (page[k] for k in ('sequence', 'rows', 'offset', 'total'))
+                source = event_map.get(seq, {})
+                if (any(type(v) is not int for v in (seq, n, offset, total))
+                        or seq <= 0 or seq in seen or offset != cursor or total != count
+                        or type(page.get('has_index')) is not bool or not 0 <= n == min(10, count - cursor)
+                        or n == 0 and (count != 0 or len(pages) != 1)
+                        or type(query.get('First')) is not int or query['First'] != cursor
+                        or type(query.get('Rows')) is not int or query['Rows'] != 10
+                        or source.get('url') != url or source.get('method') != 'POST'
+                        or type(source.get('status')) is not int or not 200 <= source['status'] < 300
+                        or _corporate_contract_digest(query) != page['query_digest']
+                        or _corporate_contract_digest(source.get('request_json')) != page['query_digest']
+                        or selected_pages.get((url, page['query_digest'])) != seq
+                        or _l3_stream_digest(rows[cursor:cursor+n]) != page['body_digest']):
+                    return False
+                seen.add(seq)
+                if page['has_index']:
+                    index_sequences.add(seq)
+                cursor += n
+            if cursor != count:
+                return False
+            by_endpoint[endpoint] = pages
+
+        iterator, consumed = iter(values), 0
+        def direct_entries(entries):
+            for entry in entries:
+                source = entry['source']
+                if source == 'current':
+                    seq = primary_sequence
+                elif source == 'grid':
+                    pages, pi = by_endpoint[entry['endpoint']], entry['page_index']
+                    if type(pi) is not int or not 0 <= pi < len(pages):
+                        raise ValueError('Invalid L11-A page')
+                    seq = pages[pi]['sequence']
+                else:
+                    raise ValueError('Invalid L11-A evidence source')
+                if type(entry.get('response_sequence')) is not int or entry['response_sequence'] != seq:
+                    raise ValueError('Invalid L11-A evidence sequence')
+                if entry.get('path') == [_L11A_ROOT, 'Recapitulation', 'TotalAmountofCosts']:
+                    if (entry.get('rule') == 'absent-inert-zero-total') != contract['absent_total']:
+                        raise ValueError('Invalid L11-A total presence')
+                yield entry
+
+        index_order = contract['index_order']
+        if (not isinstance(index_order, list) or any(type(seq) is not int for seq in index_order)
+                or len(index_order) != len(index_sequences) or set(index_order) != index_sequences):
+            return False
+        for index, part in enumerate(ledger):
+            if not isinstance(part, dict) or type(part.get('count')) is not int:
+                return False
+            count = part['count']
+            if not 0 <= count <= len(values) - consumed:
+                return False
+            entries = islice(iterator, count)
+            if index == 0:
+                entries = direct_entries(entries)
+            if index == 3:
+                expected_indices = ({**_evidence(None, ['Index']), 'response_sequence': seq,
+                    'container': ['Payload'], 'rule': 'unused-null-envelope-index',
+                    'destination': {'table': 'L11-A', 'metadata': 'Index'}} for seq in index_order)
+                if count != len(index_order) or _l3_stream_digest(expected_indices) != part.get('digest'):
+                    return False
+            if _l3_stream_digest(entries) != part.get('digest'):
+                return False
+            consumed += count
+        return consumed == len(values)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
+
+
 def _apply_l11a(binding, section, observed_forms, *, root, payload, record, event,
-                 reference_packets, auxiliary_packets):
+                 reference_packets, auxiliary_packets, contracts=None):
     proof = binding['projection']
     approved = _corporate_pins(_current_urls())
     if (not isinstance(proof, dict)
@@ -5827,6 +6083,8 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
         if previous is not None and not isinstance(previous, dict):
             raise _UnsupportedMetadata('unsupported_corporate_l11a_previous_shape')
     previous_form = previous.get(_L11A_ROOT) if previous is not None else None
+    previous_state = ('null' if payload['PreviousFormData'] is None else 'encoded-null'
+                      if previous is None else 'absent-root' if _L11A_ROOT not in previous else 'null-root')
     tables = proof['tables']
     if not isinstance(tables, list) or len(tables) != 5:
         raise _UnsupportedMetadata('unverified_corporate_l11a_table_catalog')
@@ -5840,7 +6098,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
     if not isinstance(responses, list) or len(responses) != 4:
         raise _UnsupportedMetadata('unverified_corporate_l11a_auxiliary_binding')
     page_sources, pages, expected = {}, {}, set()
-    index_provenance = []
+    index_provenance, index_present = [], {}
     for response in responses:
         if (not isinstance(response, dict) or set(response) != {'name', 'endpoint', 'requests'}
                 or response['endpoint'] not in CORPORATE_L11A_GRID_URLS):
@@ -5860,7 +6118,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
                     or request['SortField'] != '' or type(request['SortOrder']) is not int
                     or request['SortOrder'] != 1 or request['Filters'] != []):
                 raise _UnsupportedMetadata('unsupported_corporate_l11a_page_request')
-        pages[endpoint], page_sources[endpoint] = [], []
+        pages[endpoint], page_sources[endpoint], index_present[endpoint] = [], [], []
         for request in sorted(requests, key=lambda value: value['First']):
             key = (response['endpoint'], _corporate_request_key(request))
             expected.add(key)
@@ -5872,6 +6130,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
                 'total': _corporate_integer(source['TotalRecords']), 'data': source['Data']})
             page_sources[endpoint].append(packet['event'])
             index_provenance.extend(_unused_grid_index(source, packet['event'], 'L11-A'))
+            index_present[endpoint].append('Index' in source)
     if expected != {key for key in auxiliary_packets if key[0] in CORPORATE_L11A_GRID_URLS}:
         raise _UnsupportedMetadata('incomplete_corporate_l11a_auxiliary_packets')
     entertainment_only = proof['kind'] == _L11A_ENTERTAINMENT_ONLY
@@ -5917,6 +6176,10 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'],
         labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()}, entertainment_only=entertainment_only)
+    if contracts is not None:
+        contracts['L11-A'] = _l11a_source_contract(root[_L11A_ROOT], pages=pages, page_sources=page_sources,
+            index_present=index_present, event=event, catalogs=catalogs, sources=sources,
+            contributors=contributors, kind=proof['kind'], previous_state=previous_state)
     for index, table in enumerate(result['tables']):
         table['source_structure'] = deepcopy(tables[index]['source_structure'])
     section['tables'], section['fields'] = result['tables'], result['fields']

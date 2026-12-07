@@ -224,6 +224,19 @@ ledger/body digests from originals; preserve existing cents/remainder
 reconciliation and initial stored footer semantics, never sum displayed
 detail rows to fabricate a total. Bind page, primary, response hash and
 attempt metadata; keep unresolved grids and recap-only refusal intact.
+For enabled Corporate L11-A, require one reviewed full or
+entertainment-only report, all five ordered tables and twelve recap slots.
+Verify original four auxiliary page inventories, selected response/query
+bindings even for zero pages without Index, exact ordered cell/row ID
+evidence, and original Facilities null/array state/count. Require the
+current-only previous-state proof and explicit inert missing-cost-total rule;
+preserve the existing six-cost calculation, date rendering and catalog
+authority (including overlapping contributor inventories). Hash required
+rows and evidence incrementally, keep optional original envelope Index
+controls in declaration order. Entertainment-only requires the positive
+nonempty entertainment table and null/empty other source inventories with
+no catalog acquisition. Do not invent footer rows, promote omitted
+non-display metadata into display requirements, or change mapping policy.
 Other forms still require separately reviewed field/table contracts; these
 slices are not global per-field completeness or Excel mapping acceptance.
 
