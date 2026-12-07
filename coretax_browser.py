@@ -23,6 +23,7 @@ from time import perf_counter as _diagnostic_clock
 import re
 import json
 import os
+import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from uuid import uuid4
@@ -4125,9 +4126,11 @@ def _close_detail_resources(observer, group_routes, *, active_error):
     for close in callbacks:
         try:
             close()
-        except BaseException as error:
-            # Cleanup containment only: record sanitized secondary failures
-            # and attempt the other resource even when teardown is interrupted.
+        except (Exception, KeyboardInterrupt) as error:
+            # Contain ordinary teardown failures and explicit Stop only.
+            # Process-exit and generator termination are not intercepted.
+            # Preserve sanitized secondary diagnostics and attempt the other
+            # resource for the supported browser/interrupt failure classes.
             diagnostics.record('operation.failed', level='WARNING', phase='details', error=error)
             if (failure is None
                     or isinstance(error, security) and not isinstance(failure, security)
@@ -4163,7 +4166,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     scope = [run['npwp'], run['year'], run['year_basis']]
     run['complete'] = False
     attempted = 0
-    active_error = None
+    body_completed = False
     try:
         observer = ListObserver(page, check_cancel=check_cancel)
         for ordinal, record in enumerate(run['records'], 1):
@@ -4322,13 +4325,12 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))
-    except BaseException as error:
-        # Preserve the actual body exception, not an unrelated exception
-        # active in the caller; the finalizer must not replace it with an
-        # ordinary Playwright listener/unroute error.
-        active_error = error
-        raise
+        body_completed = True
     finally:
+        # sys.exception() is the unwinding body exception, if any. Ignore
+        # an exception being handled by the caller after normal completion.
+        # No catch-all is needed to preserve fatal errors through teardown.
+        active_error = None if body_completed else sys.exception()
         _close_detail_resources(observer, group_routes, active_error=active_error)
     # Baca ulang checkpoint tersimpan dan agregasikan sebelum menetapkan COMPLETE.
     for ordinal, record in enumerate(run['records'], 1):

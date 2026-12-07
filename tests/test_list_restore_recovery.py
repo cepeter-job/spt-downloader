@@ -311,7 +311,7 @@ def test_interrupted_second_restore_preserves_primary_and_completed_checkpoint(
     assert collector == []
 
 
-@pytest.mark.parametrize('primary_type', [driver.JsonSafetyError, OSError, RuntimeError])
+@pytest.mark.parametrize('primary_type', [driver.JsonSafetyError, OSError, RuntimeError, SystemExit, GeneratorExit])
 def test_fatal_checkpoint_read_is_not_masked_by_cleanup(tmp_path, monkeypatch, collector, primary_type):
     run = run_fixture()
     write_checkpoint(tmp_path, run['records'][0])
@@ -344,7 +344,9 @@ def test_fatal_checkpoint_read_is_not_masked_by_cleanup(tmp_path, monkeypatch, c
 
 
 @pytest.mark.parametrize('broken', ['observer', 'route'])
-def test_cleanup_failure_prevents_completion_after_successful_capture(tmp_path, monkeypatch, collector, broken):
+@pytest.mark.parametrize('caller_handling_error', [False, True])
+def test_cleanup_failure_prevents_completion_after_successful_capture(
+        tmp_path, monkeypatch, collector, broken, caller_handling_error):
     run = run_fixture()
     primary = driver.PlaywrightError('SYNTHETIC TEARDOWN FAILURE')
     closed = []
@@ -366,8 +368,16 @@ def test_cleanup_failure_prevents_completion_after_successful_capture(tmp_path, 
 
     monkeypatch.setattr(driver.ListObserver, 'close', close)
     monkeypatch.setattr(driver, 'ExitStack', Stack)
+    def collect():
+        if caller_handling_error:
+            try:
+                raise RuntimeError('SYNTHETIC UNRELATED CALLER FAILURE')
+            except RuntimeError:
+                return driver.collect_details(SourcePage(), run, tmp_path)
+        return driver.collect_details(SourcePage(), run, tmp_path)
+
     with pytest.raises(driver.PlaywrightError) as raised:
-        driver.collect_details(SourcePage(), run, tmp_path)
+        collect()
     assert raised.value is primary
     assert closed == ['route', 'observer', 'route']
     assert collector == [DETAIL_URL]
