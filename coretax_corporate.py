@@ -1791,7 +1791,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_RATE_KIND, induk_rate_reviewed)
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_DEPENDENT_KIND, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
@@ -1888,7 +1888,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
             if rate_owner is True and lifetime(check_cancel=check_cancel) is not None:
                 provider = getattr(capture, 'observe_corporate_reference_providers', None)
                 if callable(provider) and provider(check_cancel=check_cancel) == pins:
-                    proof['kind'] = INDUK_RATE_KIND
+                    proof['kind'] = INDUK_DEPENDENT_KIND
                     proof['controls'].append('TaxRate')
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):

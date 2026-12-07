@@ -2103,5 +2103,17 @@ open-ended null validity, safe unprefixed descriptions and exact original
 code. Preserve original code, option path, sequences, snapshot hash and
 independent field/ledger contract. Missing or unsupported catalog evidence
 retains the old partial display; custody contradictions still fail closed.
-No tax computation or rate percentage inference. Other Induk captions
-still require separate source display proof.
+No tax computation or rate percentage inference. The additive corporate-induk-submitted-dependent-v5 descriptor preserves
+the v4 tariff and v3 fixed-point contracts. Under the same exact reviewed
+structure and provider tuple, separately admit C2/C3/E16 only when original
+typed selectors and nonnegative whole-Rupiah amounts agree with all reviewed
+callback operands. An exact zero numeric token (including 0.0) with an
+absent/null corresponding attachment and no owner is stable; never infer a
+zero from a missing amount. Active C2 requires the strong L4 owner, original
+stored total and both admitted footer request profiles where present,
+including the unfiltered original Induk callback. Active C3 requires its
+nonempty original L4 body and equal saved TotalGrossIncome. Active E16 is
+not admitted without a reviewed L13-C owner. No new requests, no calculation
+or source completeness relaxation. Preserve v3 inactive profile, original
+operand lexemes, absence/null, footer hashes and independent digest checks.
+Other Induk captions still require separate source display proof.
