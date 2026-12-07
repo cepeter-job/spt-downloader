@@ -102,7 +102,7 @@ def test_owned_populated_induk_replays_original_bytes_and_saves_amounts_with_par
         try:
             texts = [str(c.value) for sheet in audit for row in sheet for c in row if c.value is not None]
             assert any('PARTIAL' in text for text in texts)
-            assert any('Induk diproyeksikan sebagian: masih ada slot deklarasi yang belum terbukti.' in text
+            assert any('Induk masih PARTIAL: cakupan slot template dan bukti JSON' in text
                        for text in texts)
             assert not any('hanya slot identitas' in text for text in texts)
         finally:

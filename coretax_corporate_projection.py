@@ -685,7 +685,7 @@ def project_l10c(form, *, headers, footer_spans, tax_type, locale, labels):
             'provenance': provenance}
 
 
-def _l10c_source_contract(root, payload, event, catalogs, sources, contributors, *, kind='corporate-l10c-v1'):
+def _l10c_source_contract(root, payload, event, catalogs, sources, contributors, *, projection_kind='corporate-l10c-v1'):
     form = root[L10C_ROOT]
     body = form.get(L10C_BODY) or []
     seq = event['sequence']
@@ -743,7 +743,7 @@ def _l10c_source_contract(root, payload, event, catalogs, sources, contributors,
                  {'group': 'HEADER', 'field': 'PeriodYear', 'label': 'Tahun Pajak'},
                  {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'Nomor Identitas WP'},
                  {'group': '', 'field': 'Question', 'label': _L10C_QUESTION}]}
-    if kind == L10C_CONTROL_KIND:
+    if projection_kind == L10C_CONTROL_KIND:
         from coretax_json import _CIT_INVALID_XML
         q = form['DeterminationOfTransactionQuestion']
         year, tin = payload['PeriodYear'], payload['TIN']
@@ -771,7 +771,7 @@ def _l10c_source_contract(root, payload, event, catalogs, sources, contributors,
                         and entry['path'] == [L10C_ROOT, 'DeterminationOfTransactionQuestion']):
                     entry.update(rule='submitted-nullish-zero/vendor-radio-loose-equality',
                                  destination={'form': 'L10-C', 'field': 'Question'})
-    return _closed_form_expectation(kind, event, tables=[table], fields=fields, values=values,
+    return _closed_form_expectation(projection_kind, event, tables=[table], fields=fields, values=values,
         section_facts=facts,
         report_facts={'presence_facts': [{'response_sequence': seq, 'container': ['Payload'],
             'path': ['IsTransactionWithRelated'], 'present': 'IsTransactionWithRelated' in payload,
@@ -909,7 +909,7 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
                                  destination={'form': 'L10-C', 'field': 'Question'})
     if contracts is not None:
         contracts['L10-C'] = _l10c_source_contract(root, payload, event, catalogs, sources, contributors,
-                                                   kind=proof['kind'])
+                                                   projection_kind=proof['kind'])
     return {'form': 'L10-C', 'kind': proof['kind'], 'builds': dict(proof['builds']),
         'route': proof['route'], 'values': result['provenance'], 'presence_facts': [{
             'response_sequence': event['sequence'], 'container': ['Payload'],

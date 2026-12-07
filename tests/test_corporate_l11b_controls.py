@@ -118,6 +118,8 @@ def test_saved_controls_preserve_amounts_and_der_formula_references(tmp_path, mo
     assert not mapping['complete']  # Raw evidence is still counted; not a blanket waiver.
     if part_ii and not exact:
         assert mapping['derived_reason'] == 'unprojected_l11b_der_precision'
+        assert mapping['der_formula_available'] is True
+        assert 'der_formula_reason' not in mapping
     elif not part_ii:
         assert mapping['derived_reason'] == 'missing_average'
 

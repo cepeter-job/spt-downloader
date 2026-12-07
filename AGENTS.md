@@ -2142,3 +2142,21 @@ all typed originals and independent field/ledger checks. Unsupported
 flags, lifecycle, hidden true values and conflicts remain unresolved.
 Do not request previous returns or infer amounts; preserve v1?v6
 checkpoint descriptors. Final retained-evidence classification separate.
+
+
+## #385 final audit disposition
+
+Do not conflate retained JSON custody with worksheet mapping. Exact raw
+Induk/L11-B tables may be classified only when one complete original
+typed table matches one pending table (apart from its unresolved complete
+flag); reject malformed number tokens, duplicate paths/tables, changed
+metadata and unexpected footers. Keep historic unmapped counts and
+COMPLETE/PARTIAL gates; report the retained subset and other pending
+tables/rows separately. For the 27 approved Induk reference slots, record
+identity-only rendered, bound_blank, unbound, ambiguous or rejected
+dispositions after actual exporter writes. Bound blank does not invent a
+choice, unbound optional identity is not automatically a defect, and all
+27 bound slots are not certification of every portal control. D11 missing
+catalog remains unresolved. Distinguish DER formula availability from
+unproved exact DER presentation. Audit only; no source/pin/checkpoint or
+financial behavior relaxation. Final live acceptance still required.

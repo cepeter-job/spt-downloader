@@ -99,9 +99,12 @@ def _retained_evidence(form, unresolved, source_tables):
         return {}
     table = matches[0]
     rows = table.get('rows')
+    pending = [t for t in unresolved if t.get('name') == root]
     if (table.get('complete') is not True or table.get('headers') != ['JSON path', 'JSON type', 'Source value']
             or not isinstance(rows, list) or not rows
-            or table.get('footer') or not any(t.get('name') == root and t.get('rows') == rows for t in unresolved)):
+            or table.get('footer') or table.get('footer_spans') or len(pending) != 1
+            or {k: v for k, v in pending[0].items() if k != 'complete'}
+               != {k: v for k, v in table.items() if k != 'complete'}):
         return {}
     paths = set()
     for row in rows:
@@ -112,6 +115,7 @@ def _retained_evidence(form, unresolved, source_tables):
                 or path in paths or kind not in ('number', 'string', 'boolean', 'null', 'array', 'object')):
             return {}
         if (kind in ('number', 'string') and type(value) is not str
+                or kind == 'number' and not re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', value)
                 or kind == 'boolean' and type(value) is not bool
                 or kind == 'null' and value is not None
                 or kind == 'array' and value != '[]' or kind == 'object' and value != '{}'):
@@ -124,12 +128,18 @@ def _retained_evidence(form, unresolved, source_tables):
 
 def _clean_report(fields, tables, *, form=None, source_tables=(), **derived):
     unresolved = [table for table in tables if table.get('rows') or not table.get('complete', True)]
+    retained = _retained_evidence(form, unresolved, source_tables)
+    # The existing totals/COMPLETE contract remain conservative. Separately
+    # show which pending rows are custody-only candidates; no blanket waiver.
+    other = ({'other_unmapped_tables': len(unresolved) - retained['retained_evidence_tables'],
+              'other_unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved)
+                                     - retained['retained_evidence_rows']} if retained else {})
     return {'complete': not fields and not unresolved and derived.get('derived_complete', True),
             'unmapped_fields': len(fields), 'unmapped_tables': len(unresolved),
             'unmapped_rows': sum(len(table.get('rows', [])) for table in unresolved),
             **_unmapped_identities(fields, unresolved),
             **_reviewed_omissions(form, fields, source_tables),
-            **_retained_evidence(form, unresolved, source_tables), **derived}
+            **retained, **other, **derived}
 
 
 # Approved clean Induk captions. Match the observed owner, field and caption
@@ -189,6 +199,42 @@ def _thin_grid(sheet, first, last, width):
         for cell in cells:
             if not isinstance(cell, MergedCell):
                 cell.border = border
+
+
+def _induk_slot_dispositions(fields, used):
+    """Approved worksheet slots only; not a census of every portal control.
+
+    An exact consumed blank is bound but not populated. The source contract
+    owns the meaning of a blank (e.g. absent replacement or Normal F18b).
+    Missing identities are separate from captured-but-rejected values;
+    optional identity slots are not automatically production defects.
+    """
+    identities = {}
+    for index, field in enumerate(fields):
+        identity = (field.get('group'), field.get('field', ''), field.get('label'))
+        identities.setdefault(identity, []).append(index)
+    dispositions = []
+    for group, name, caption in (*_INDUK_IDENTITY, *_INDUK_INCOME, *_INDUK_CALCULATIONS):
+        matches = identities.get((group, name, caption), [])
+        if not matches:
+            status = 'unbound'
+        elif len(matches) != 1:
+            status = 'ambiguous'
+        elif matches[0] not in used:
+            status = 'rejected'
+        elif _present(fields[matches[0]].get('value')):
+            status = 'rendered'
+        else:
+            status = 'bound_blank'
+        dispositions.append({'group': group, 'field': name, 'label': caption, 'status': status})
+    counts = {status: sum(item['status'] == status for item in dispositions)
+              for status in ('rendered', 'bound_blank', 'unbound', 'ambiguous', 'rejected')}
+    return {'reviewed_slot_count': len(dispositions),
+            'resolved_slot_count': counts['rendered'] + counts['bound_blank'],
+            'rendered_slot_count': counts['rendered'],
+            'bound_blank_slot_count': counts['bound_blank'],
+            'unresolved_slot_count': counts['unbound'] + counts['ambiguous'] + counts['rejected'],
+            'reviewed_slot_dispositions': dispositions}
 
 
 def _induk(sheet, sections):
@@ -272,6 +318,8 @@ def _induk(sheet, sections):
         # A projected section that is still partial must never be reported as a
         # complete worksheet; keep the derivation signal separate from counts.
         derived = {'derived_complete': False, 'derived_reason': reason}
+        if reason == 'unprojected_induk_captions':
+            derived.update(_induk_slot_dispositions(fields, used))
     source_tables = [table for section in sections for table in section.get('tables', [])]
     return _clean_report([field for index, field in enumerate(fields) if index not in used],
                          [{**table, 'complete': False} for table in source_tables],
@@ -1276,6 +1324,10 @@ def render_template_form(sheet, form, sections, *, period=None):
     reason = next((section.get('projection_reason') for section in sections
                    if section.get('projection_complete') is False), None)
     if reason is not None and not header_mapped:
+        if form == 'l11-b':
+            derived['der_formula_available'] = derived.get('derived_complete') is True
+            if derived.get('derived_reason'):
+                derived['der_formula_reason'] = derived['derived_reason']
         derived = {**derived, 'derived_complete': False, 'derived_reason': reason}
     if header_mapped:
         derived = {**derived, 'mapped_native_header_fields': 2}

@@ -181,7 +181,9 @@ def test_original_contract_rejects_amendment_mutations(monkeypatch, defect):
     elif defect == 'receipt':
         report['amendment_sources'].pop()
     else:
-        operand = next(e for e in report['values'] if e.get('rule') == 'submitted-hidden-replacement')
+        operand = next(e for e in report['values'] if e.get('rule') == 'submitted-hidden-replacement'
+                       and e.get('path') == ['MainFormData', 'ReplacementPrevious'])
+        assert operand['type'] == 'boolean' and operand['value'] is False
         if defect == 'type':
             operand['type'] = 'string'
         elif defect == 'path':
