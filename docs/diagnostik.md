@@ -989,13 +989,55 @@ Ketika observer Masa menolak native coverage (`forms_unavailable`), `masa.observ
 
 Ketika digest build live tidak ada di allowlist terreview `resources/build-pins.json`, `build.unfamiliar_build` mencatat `build_source` (`main`, `article`, `ppn_chunk`, `unifikasi_chunk`) tanpa URL/digest/nilai. Pins adalah data terreview berversi; file hilang/rusak membuat allowlist kosong (fail-closed ke DOM). Update pin = perubahan satu JSON dalam PR terreview dengan bukti pengukuran live, bukan edit konstanta tersebar.
 
-Sejak auto-refresh build pin, gate Corporate yang melihat drift **menemukan** lebih dulu apa yang benar-benar dilayani portal (`<base>` + tag `<script src>` dari shell, lalu peta webpack `id -> hash` di chunk `runtime.*`), lalu mengukur ulang setiap aset yang sudah dipin oleh bundle terreview dari halaman terautentikasi. Rotasi portal mengganti nama file ber-hash tetapi mempertahankan id chunk numerik, sehingga URL terreview yang sudah dipensiunkan tetap mengarah ke file baru dan rename diikuti, bukan ditolak. Setiap aset diukur **independen**: aset yang masih terverifikasi dicatat, dan aset yang gagal tidak membatalkan pengukuran seluruh bundle. Overlay hasil pengukuran ditulis ke `%LOCALAPPDATA%\SPTDownloader\build-pins.local.json` (path pengguna, bukan bundle terreview) dan dikunci **per peran** (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`), bukan per URL, sehingga rename chunk dapat diikuti tanpa rilis baru; hanya peran yang sudah didefinisikan bundle terreview yang boleh tercatat, jadi allowlist tetap tidak melebar. Overlay hanya ditulis setelah aset CIT hasil ukur ulang sama dengan yang dimuat halaman; build yang tidak dapat diverifikasi tetap ditolak. Setiap penulisan menyertakan `base` (identitas bundle terreview saat pengukuran), sehingga rilis terreview baru otomatis memakai bundle baru dan mengabaikan overlay lama. Setiap penulisan juga menyertakan `measured_at` (detik Unix) dan overlay kedaluwarsa setelah 7 hari: pengukuran yang tidak pernah diulang bukan bukti, jadi pin terreview kembali berwibawa pada kadens tetap, bukan satu overlay dari satu redeploy yang berlaku untuk semua run berikutnya. Overlay tanpa `measured_at` yang sah dianggap kedaluwarsa. Kedaluwarsanya tidak mengurangi ketersediaan -- drift berikutnya mengukur ulang dan mencatat overlay baru -- dan inilah satu-satunya cara pembaruan pin terreview yang tidak mengubah bundle (nilai hasil ukur ulang untuk build yang sama) dapat berlaku. Bila build diterima lewat overlay, `build.auto_admitted` level `WARNING` mencatat `build_source=corporate` (enum tetap, tanpa digest/URL/byte) sebagai jejak audit bahwa bundle terreview tidak lagi cocok.
+Gate Corporate yang mendeteksi drift mencari kandidat filename dari referensi
+script yang dimuat, tag script shell, dan peta webpack `id -> hash` pada
+runtime. Pembacaan shell/runtime dibatasi ukuran dan waktu; kandidat harus
+unik, satu origin, satu direktori, dan tetap dalam peran bundle terreview.
+ID chunk yang berubah atau tidak dapat ditemukan tidak ditebak. Setiap aset
+diukur secara independen. Overlay hasil pengukuran disimpan secara atomik
+di `%LOCALAPPDATA%\SPTDownloader\build-pins.local.json` (versi 3), per peran
+`cit`, `main`, `vendor`, `l1`, `l2`, `l3`. Allowlist peran tidak diperluas.
+Overlay terikat identitas bundle terreview (`base`) dan waktu pengukuran
+(`measured_at`, detik Unix); overlay yang tidak sah, sudah pensiun, atau
+berumur lebih dari tujuh hari tidak digunakan.
 
-Setiap aset yang gagal diverifikasi dicatat sebagai `build.refresh_refused` level `WARNING` dengan dua enum tetap: `refresh_asset` (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`, `other`) dan `refresh_asset_state` (`missing` untuk non-2xx, `fallback_html` untuk 2xx yang bukan JavaScript — cangkang SPA ~8 KB yang dilayani nama chunk yang sudah dipensiunkan, `too_large` untuk melewati batas byte). Tidak ada URL, digest, jumlah byte atau nilai yang masuk ke rekaman. State `fallback_html` pada aset non-CIT berarti nama chunk berubah tanpa id yang dapat diikuti (portal menambah/menghapus chunk), sehingga bundle terreview perlu diperbarui lewat PR dengan bukti pengukuran live.
+Setiap aset yang gagal diverifikasi dicatat sebagai `build.refresh_refused` level `WARNING` dengan dua enum tetap: `refresh_asset` (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`, `other`) dan `refresh_asset_state` (`missing` untuk non-2xx, `fallback_html` untuk 2xx yang bukan JavaScript — cangkang SPA ~8 KB yang dilayani nama chunk yang sudah dipensiunkan, `too_large` untuk melewati batas byte). Tidak ada URL, digest, jumlah byte atau nilai yang masuk ke rekaman. State `fallback_html` pada aset non-CIT menunjukkan respons bukan JavaScript, bukan bukti pasti bahwa ID chunk berubah. Jika kandidat peran yang sama tidak dapat ditemukan, pertahankan penolakan; perubahan ID memerlukan PR terreview dengan bukti live.
 
-Pengukuran dan admisi adalah dua hal terpisah. Ketika aset CIT yang dipin sudah tidak dirujuk dokumen (nama chunk berpindah), digest yang dimuat halaman kosong; pengukuran ulang **tetap dijalankan** dan aset yang terverifikasi dicatat untuk run berikutnya, tetapi build **tidak** diadmitkan pada run itu dan tetap jatuh ke DOM. Build hanya diadmitkan bila aset CIT hasil ukur ulang sama dengan digest 64-hex positif yang benar-benar dimuat halaman; ketidakcocokan positif tidak pernah dicatat ke overlay.
+Pengukuran dan admisi adalah dua hal terpisah. Saat filename CIT berubah,
+digest pengganti yang dirujuk sebagai script pada Document yang sama diperiksa
+sekali sebelum overlay ditulis. Entri resource hasil fetch saja bukan bukti
+script dimuat. Ketidakcocokan digest positif menolak penulisan dan
+mempertahankan overlay sebelumnya. Bukti loaded yang tidak tersedia hanya
+mengizinkan pencatatan pengukuran untuk job berikutnya, bukan admisi.
+Jika digest loaded, digest hasil pengukuran, dan pin yang tersimpan cocok,
+job yang sama dapat melanjutkan observasi native tanpa reload atau replay
+request wajib pajak. Seluruh gate identitas, Stop, custody, struktur,
+proyeksi, kelengkapan, dan publikasi tetap berlaku.
 
-Overlay dapat dihapus dengan `--reset-build-pins`; menghapus overlay mengembalikan perilaku fail-closed ke DOM sampai pengukuran berikutnya.
+Jika CIT sehat dan overlay aktif masih belum mencakup seluruh peran,
+perbaikan opsional dapat dicoba setelah 30 menit, dengan cooldown bersama
+antar-worker melalui marker lokal terpisah `build-pins.retry`. Marker bukan
+bukti pin. Perbaikan hanya ditulis jika menambahkan peran yang terverifikasi
+dan seluruh URL serta digest pin overlay yang lama terukur ulang tanpa
+perubahan. Jika peran yang sudah dikenal berubah filename (misalnya MAIN)
+atau digest, perbaikan opsional menolak seluruh kandidat walaupun CIT sehat;
+jalur drift CIT atau pengukuran setelah overlay kedaluwarsa tetap diperlukan.
+Percobaan gagal tidak memperbarui umur overlay. Drift CIT tidak dibatasi
+cooldown.
+
+Event pemulihan Corporate (seluruhnya hanya memakai enum tetap, tanpa
+URL, digest, byte, atau nilai wajib pajak):
+
+- `build.auto_admitted` (WARNING, `build_source=corporate`): pemeriksaan pin
+  setelah drift berhasil; bukan jaminan hasil job COMPLETE.
+- `build.contract_drift` (WARNING, `build_source=corporate`): drift tidak
+  memperoleh admisi pin; gate struktur dan fallback yang ada tetap berlaku.
+- `build.partial_refreshed` (INFO, `build_source=corporate`): satu peristiwa
+  ketika perbaikan opsional menambah peran yang hilang dan pin CIT tersimpan
+  tetap cocok dengan bukti job. Bukan bukti seluruh peran sudah pulih atau
+  seluruh form lengkap.
+
+Overlay dapat dihapus dengan `--reset-build-pins`; pin terreview kembali menjadi acuan. Jika build tidak cocok, gate pemulihan dan fallback yang ada tetap berlaku.
 
 Fase `return_detail` adalah waktu inklusif per record (termasuk restore list, buka View, observer/projection, DOM/PDF dan checkpoint). `list_restore`, `open_detail`, `json_observe`, dan `json_project` memisahkan pekerjaan tersebut; fase `detail` yang lama tetap khusus capture DOM. Fase anak berada di dalam waktu induk: jangan menjumlahkannya lagi. Context ordinal direset sebelum berpindah record/keluar karena error atau Stop.
 

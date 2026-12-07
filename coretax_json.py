@@ -56,10 +56,17 @@ CORPORATE_L11A_GRID_URLS = tuple(ORIGIN + f'/returnsheet/api/loadcit/l11a-table-
                                   for index in (1, 2, 3, 5))
 REFERENCE_ORDER_SOURCE = resolve_role_url('vendor', ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js')
 REFERENCE_ORDER_SHA256 = load_build_pins().get(REFERENCE_ORDER_SOURCE)
-CORPORATE_REFERENCE_SOURCES = (
-    resolve_role_url('cit', ORIGIN + '/returnsheets/id-ID/525.4e63a9d496f5561d.js'),
-    resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'),
-    REFERENCE_ORDER_SOURCE)
+_CORPORATE_REFERENCE_DEFAULTS = tuple(ORIGIN + '/returnsheets/id-ID/' + name
+    for name in ('525.4e63a9d496f5561d.js', 'main.cc3b47ac53bd3440.js',
+                 'vendor.c32c4ee39d966e30.js'))
+
+
+def _current_corporate_reference_sources():
+    """Use reviewed defaults after overlay retirement, not import-time URLs."""
+    return tuple(resolve_role_url(role, default) for role, default in
+                 zip(('cit', 'main', 'vendor'), _CORPORATE_REFERENCE_DEFAULTS))
+
+
 SUBMITTED_ENDPOINT = '/returnsheet/api/returnsheetssubmitted'
 LOOKUP_HEADERS = {
     'TaxTypeCode': 'Jenis Pajak',
@@ -254,10 +261,11 @@ def _capture_l8_lifetime(value, *, attempt, record_id, source_url, detail_url):
 def _corporate_reference_builds(value):
     """Positive configured loaded pins, never missing==missing or SHA shape alone."""
     pins = load_build_pins()
-    return (isinstance(value, dict) and set(value) == set(CORPORATE_REFERENCE_SOURCES)
+    sources = _current_corporate_reference_sources()
+    return (isinstance(value, dict) and set(value) == set(sources)
             and all(type(value[url]) is str and re.fullmatch(r'[0-9a-f]{64}', value[url])
                     and type(pins.get(url)) is str and re.fullmatch(r'[0-9a-f]{64}', pins[url])
-                    and value[url] == pins[url] for url in CORPORATE_REFERENCE_SOURCES))
+                    and value[url] == pins[url] for url in sources))
 
 
 def _capture_corporate_reference_providers(value, *, attempt, record_id, source_url, detail_url):

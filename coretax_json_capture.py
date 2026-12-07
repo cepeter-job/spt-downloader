@@ -24,7 +24,7 @@ from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFER
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
                           CORPORATE_REFERENCE_REQUESTS,
-                          CORPORATE_REFERENCE_SOURCES, ORIGIN,
+                          _current_corporate_reference_sources, ORIGIN,
                           _capture_clock_interval, _capture_component_lifetime, _capture_l8_lifetime,
                           _capture_l7_lifetime, _capture_corporate_reference_providers,
                           _corporate_reference_builds, _capture_l10b_lifetime, _capture_l10c_lifetime,
@@ -1273,7 +1273,8 @@ class DetailJsonCapture:
                     if self._reference_providers is not None else None)
         self._reference_providers_attempted = True
         configured = load_build_pins()
-        pins = {url: configured.get(url) for url in CORPORATE_REFERENCE_SOURCES}
+        sources = _current_corporate_reference_sources()
+        pins = {url: configured.get(url) for url in sources}
         if not _corporate_reference_builds(pins):
             return None
         try:
@@ -1282,11 +1283,11 @@ class DetailJsonCapture:
             loaded = self._bound.evaluate('''urls => urls.every(url =>
                 [...document.scripts].some(s => s.src === url) ||
                 performance.getEntriesByType('resource').some(e => e.name === url && e.initiatorType === 'script'))''',
-                list(CORPORATE_REFERENCE_SOURCES))
+                list(sources))
             self._cancel(check_cancel)
             observed = {}
             if loaded is True:
-                for url in CORPORATE_REFERENCE_SOURCES:
+                for url in sources:
                     reader = _PPN_MAIN_BUILD_HASH if '/main.' in url else _REFERENCE_ORDER_BUILD_HASH
                     observed[url] = self._bound.evaluate(reader, url)
                     self._cancel(check_cancel)

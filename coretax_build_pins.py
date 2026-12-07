@@ -8,7 +8,7 @@ file yields an empty allowlist, which fails closed to DOM capture.
 A redeploy needs no release. When the observer sees a build it does not
 recognise it discovers what the portal currently serves, re-measures those
 assets, and records them in a user-scoped overlay keyed by *role* rather than
-by URL (build-pins.local.json, version 2). Keying by role is what makes a
+by URL (build-pins.local.json, version 3). Keying by role is what makes a
 rename self-healing: the overlay can follow a chunk to its new filename,
 where a URL-keyed overlay could only ever override digests for URLs the
 reviewed file already listed.
@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -44,6 +45,8 @@ _OVERLAY_VERSION = 3
 # cycle. The portal has redeployed twice in one day, so this is not the
 # dominant term in how long an override lives.
 _OVERLAY_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+_PARTIAL_RETRY_SECONDS = 30 * 60
+_PARTIAL_RETRY_NAME = 'build-pins.retry'
 
 # The numeric chunk id is stable across rotations; only its hash changes. That
 # is what lets a role follow a rename. Ids are the ones the reviewed bundle
@@ -216,6 +219,76 @@ def load_build_pins(path=None):
             continue
         merged[url] = digest
     return merged
+
+
+def _claim_retry_marker(path, now):
+    """Reserve one optional refresh per cooldown across cooperating processes."""
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    try:
+        # Never write through a redirected/shared file.
+        opened, actual = os.fstat(fd), path.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(actual.st_mode)
+                or opened.st_nlink != 1 or actual.st_nlink != 1
+                or getattr(actual, 'st_file_attributes', 0) & 0x400
+                or (opened.st_dev, opened.st_ino) != (actual.st_dev, actual.st_ino)):
+            return False
+        # Nonblocking, local-only lock. Closing the descriptor releases it.
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        raw = os.read(fd, 32)
+        previous = int(raw) if raw.isdigit() else None
+        if previous is not None and 0 <= now - previous < _PARTIAL_RETRY_SECONDS:
+            return False
+        os.lseek(fd, 0, os.SEEK_SET)
+        stamp = str(int(now)).encode('ascii')
+        if os.write(fd, stamp) != len(stamp):
+            return False
+        os.ftruncate(fd, len(stamp))
+        return True
+    except (OSError, ValueError):
+        # Optional recovery must never block a normal verified capture.
+        return False
+    finally:
+        os.close(fd)
+
+
+def claim_partial_refresh(*, now=None):
+    """Return existing measured pins only for a due, incomplete active overlay.
+
+    A complete, absent, expired, malformed or retired overlay needs no optional
+    retry. Mandatory CIT drift recovery is independent of this cooldown.
+    """
+    current = time.time() if now is None else now
+    target = local_pins_path()
+    reviewed = _reviewed()
+    data = _overlay()
+    if (target is None or not reviewed or not data
+            or data.get('base') != _base(reviewed) or _expired(data, now=current)
+            or current - data['measured_at'] < _PARTIAL_RETRY_SECONDS):
+        return {}
+    known = {role_for_url(url) for url in reviewed}
+    covered = {}
+    for role, entry in data['roles'].items():
+        if role not in known or not isinstance(entry, dict):
+            return {}
+        url, digest = entry.get('url'), entry.get('digest')
+        if not isinstance(url, str) or role_for_url(url) != role or not _valid({url: digest}):
+            return {}
+        covered[url] = digest
+    roles = {role_for_url(url) for url in covered}
+    if 'cit' not in roles or roles == known:
+        return {}
+    if not _claim_retry_marker(target.with_name(_PARTIAL_RETRY_NAME), current):
+        return {}
+    return covered
 
 
 def record_local_pins(digests):

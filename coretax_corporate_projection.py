@@ -46,9 +46,8 @@ def _current_urls():
     the new filename, so a consumer holding import-time URLs would compare the
     fresh proof against a retired URL and refuse.
     """
-    return (resolve_role_url('cit', CIT_SOURCE),
-            resolve_role_url('main', MAIN_SOURCE),
-            resolve_role_url('vendor', VENDOR_SOURCE))
+    from coretax_json import _current_corporate_reference_sources
+    return _current_corporate_reference_sources()
 
 BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
@@ -635,12 +634,13 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     """Consume shared original catalogs; caller labels can never be permission."""
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references', 'visibility_binding'}
+    current_urls = _current_urls()
     if (not isinstance(proof, dict) or set(proof) != keys
             or proof['kind'] != 'corporate-l10c-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-            or set(_corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))) != {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+            or proof['builds'] != _corporate_pins(current_urls)
+            or set(_corporate_pins(current_urls)) != set(current_urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
-                   for value in _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE)).values())
+                   for value in _corporate_pins(current_urls).values())
             or proof['locale'] != 'id-ID' or proof['timezone'] != 'Asia/Jakarta'
             or proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L10C_ROOT]]
@@ -988,7 +988,7 @@ def _apply_l11c(binding, section, observed_forms, *, root, payload, record, even
     proof = binding['projection']
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or proof['kind'] != 'corporate-l11c-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L11C_ROOT]]
             or binding.get('grids', []) or binding.get('responses', []) or binding.get('dependencies', [])):
         raise _UnsupportedMetadata('unsupported_corporate_l11c_semantic_binding')
@@ -1339,9 +1339,10 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     # Call-time allowlist for both profiles: the hydrated observer resolves its
     # three roles per call, so an import-time snapshot would refuse a record the
     # observer just admitted after a mid-run rotation.
-    pins = (_corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE)) if hydrated
-            else _corporate_pins((CIT_SOURCE, MAIN_SOURCE)))
-    providers = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE} if hydrated else {CIT_SOURCE, MAIN_SOURCE}
+    current_urls = _current_urls()
+    pins = (_corporate_pins(current_urls) if hydrated
+            else _corporate_pins(current_urls[:2]))
+    providers = set(current_urls) if hydrated else set(current_urls[:2])
     if (not isinstance(proof, dict) or set(proof) != ({'kind', 'builds', 'route', 'tables', 'part_ii'}
                                                                   if hydrated else {'kind', 'builds', 'route'})
             or proof['kind'] not in ('corporate-l11b-v1', 'corporate-l11b-hydrated-v2')
@@ -1431,7 +1432,7 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
             or 'body_layout' in proof and (proof['body_layout'] != L1D_OMISSION_LAYOUT
                 or proof.get('visibility_binding') != 'current-induk-enabled-v1')
             or proof['kind'] != 'corporate-l1d-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or binding.get('paths') != [['L1dFormData']]
             or binding.get('grids', []) or binding.get('responses', []) or binding.get('dependencies', [])):
         raise _UnsupportedMetadata('unsupported_corporate_l1d_semantic_binding')
@@ -1508,7 +1509,7 @@ def _apply_l8(binding, section, observed_forms, *, root, payload, record, event)
     if (not isinstance(proof, dict)
             or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables'}
             or proof['kind'] != 'corporate-l8-v1'
-            or proof['builds'] != _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or proof['locale'] != 'id-ID'
             or proof['timezone'] != 'Asia/Jakarta' or binding.get('paths') != [[L8_ROOT]]
             or binding.get('grids', []) or binding.get('responses', []) or binding.get('dependencies', [])
@@ -1916,8 +1917,9 @@ def _l7_negative_profile(binding, *, root, payload, record, event, route, table)
     fields = record.get('source_fields', {})
     # Call-time allowlist: the observer resolves pins per call, so the consumer
     # must compare against the same snapshot rather than an import-time one.
-    pins = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-    urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+    current_urls = _current_urls()
+    pins = _corporate_pins(current_urls)
+    urls = set(current_urls)
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
              if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
@@ -1978,8 +1980,9 @@ def project_induk(main, *, tax_type):
 def _induk_submitted(binding, *, main, root, payload, record, event):
     """Only stable submitted controls; editing arithmetic is NOT executed here."""
     proof = binding['projection']
-    pins = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-    urls = {CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE}
+    current_urls = _current_urls()
+    pins = _corporate_pins(current_urls)
+    urls = set(current_urls)
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
         str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
@@ -2107,11 +2110,12 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
     else:
         builds = proof.get('builds') if isinstance(proof, dict) else None
         # Legacy identity-only proof; no new numeric/environment requirement.
+        cit_url = _current_urls()[0]
         if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}
                 or proof['kind'] != 'corporate-induk-v1'
-                or not isinstance(builds, dict) or set(builds) != {CIT_SOURCE}
-                or type(builds[CIT_SOURCE]) is not str or len(builds[CIT_SOURCE]) != 64
-                or any(character not in '0123456789abcdef' for character in builds[CIT_SOURCE])
+                or not isinstance(builds, dict) or set(builds) != {cit_url}
+                or type(builds[cit_url]) is not str or len(builds[cit_url]) != 64
+                or any(character not in '0123456789abcdef' for character in builds[cit_url])
                 or proof['route'] != event['frame_url']
                 or binding.get('paths') != [[INDUK_ROOT]] or 'primary' not in binding):
             raise _UnsupportedMetadata('unverified_corporate_induk_binding')
