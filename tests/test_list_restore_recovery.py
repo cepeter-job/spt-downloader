@@ -1,9 +1,12 @@
 """Bounded missing-list response recovery through the public detail collector."""
+from copy import deepcopy
+import json
+
 import pytest
 
 import coretax_browser as driver
 from support_browser_protocol import (
-    DETAIL_URL, LIST_URL, TAXPAYER, SourcePage, response, run_fixture, capture_failures,
+    DETAIL_URL, LIST_URL, TAXPAYER, SourcePage, response, run_fixture, capture_failures, write_checkpoint,
 )
 
 
@@ -244,3 +247,152 @@ def test_owned_error_envelope_without_rows_does_not_retry(tmp_path, collector, k
     assert not result['complete'] and collector == []
     assert result['errors'][0]['message'] == 'capture_failed'
     assert any('unsuccessful' in str(error) for error in observed_failures)
+
+
+@pytest.mark.parametrize('failure_type', [KeyboardInterrupt, driver.CaptureCancelled, driver.PortalAccessBlocked])
+@pytest.mark.parametrize('broken', ['observer', 'route', 'both'])
+def test_interrupted_second_restore_preserves_primary_and_completed_checkpoint(
+        tmp_path, monkeypatch, collector, failure_type, broken):
+    run = run_fixture()
+    second = deepcopy(run['records'][0])
+    second.update(key='fixture-key-two', record_id='fixture-record-two', list_filter={'synthetic': True})
+    run['records'].append(second)
+    write_checkpoint(tmp_path, run['records'][0])
+    first = tmp_path / 'returns' / '0001.json'
+    before = first.read_bytes()
+    primary = failure_type('SYNTHETIC PRIMARY FAILURE')
+    closed, warnings = [], []
+    original_close = driver.ListObserver.close
+    original_record = driver.diagnostics.record
+
+    class Route:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            closed.append('route')
+            if broken in ('route', 'both'):
+                raise driver.PlaywrightError('SYNTHETIC ROUTE TEARDOWN')
+
+    def close(observer):
+        closed.append('observer')
+        original_close(observer)
+        if broken in ('observer', 'both'):
+            raise driver.PlaywrightError('SYNTHETIC LISTENER TEARDOWN')
+
+    def restore(*args, **kwargs):
+        raise primary
+
+    def record(event, **fields):
+        if event == 'operation.failed' and fields.get('level') == 'WARNING':
+            warnings.append(fields['error'])
+        return original_record(event, **fields)
+
+    monkeypatch.setattr(driver, 'InventoryFilterRoute', Route)
+    monkeypatch.setattr(driver, '_restore_inventory_page', restore)
+    monkeypatch.setattr(driver.ListObserver, 'close', close)
+    monkeypatch.setattr(driver.diagnostics, 'record', record)
+    page = SourcePage()
+    with pytest.raises(failure_type) as raised:
+        driver.collect_details(page, run, tmp_path)
+    assert raised.value is primary
+    assert closed == ['observer', 'route']
+    assert len(warnings) == (2 if broken == 'both' else 1)
+    assert all(isinstance(error, driver.PlaywrightError) for error in warnings)
+    assert first.read_bytes() == before
+    assert run['records'][0]['capture_complete'] is True
+    assert not run['complete'] and not run['records'][1]['capture_complete']
+    saved = json.loads((tmp_path / 'run.json').read_bytes())
+    assert not saved['complete'] and not saved['records'][1]['capture_complete']
+    assert not any(page.listeners.values())
+    assert collector == []
+
+
+@pytest.mark.parametrize('primary_type', [driver.JsonSafetyError, OSError, RuntimeError])
+def test_fatal_checkpoint_read_is_not_masked_by_cleanup(tmp_path, monkeypatch, collector, primary_type):
+    run = run_fixture()
+    write_checkpoint(tmp_path, run['records'][0])
+    path = tmp_path / 'returns' / '0001.json'
+    before = path.read_bytes()
+    primary = primary_type('SYNTHETIC FATAL CHECKPOINT FAILURE')
+    closed = []
+
+    def reject(*args, **kwargs):
+        raise primary
+
+    def close(observer):
+        closed.append('observer')
+        raise driver.PlaywrightError('SYNTHETIC LISTENER TEARDOWN')
+
+    class Stack(driver.ExitStack):
+        def close(self):
+            closed.append('route')
+            raise driver.PlaywrightError('SYNTHETIC ROUTE TEARDOWN')
+
+    monkeypatch.setattr(driver, 'read_detail_checkpoint', reject)
+    monkeypatch.setattr(driver.ListObserver, 'close', close)
+    monkeypatch.setattr(driver, 'ExitStack', Stack)
+    with pytest.raises(primary_type) as raised:
+        driver.collect_details(SourcePage(), run, tmp_path)
+    assert raised.value is primary
+    assert closed == ['observer', 'route']
+    assert path.read_bytes() == before and not run['complete']
+    assert collector == []
+
+
+@pytest.mark.parametrize('broken', ['observer', 'route'])
+def test_cleanup_failure_prevents_completion_after_successful_capture(tmp_path, monkeypatch, collector, broken):
+    run = run_fixture()
+    primary = driver.PlaywrightError('SYNTHETIC TEARDOWN FAILURE')
+    closed = []
+    original_close = driver.ListObserver.close
+
+    def close(observer):
+        closed.append('observer')
+        original_close(observer)
+        if broken == 'observer':
+            raise primary
+
+    class Stack(driver.ExitStack):
+        def close(self):
+            closed.append('route')
+            super().close()
+            # First close switches inventory groups; only fail the final close.
+            if broken == 'route' and closed.count('route') == 2:
+                raise primary
+
+    monkeypatch.setattr(driver.ListObserver, 'close', close)
+    monkeypatch.setattr(driver, 'ExitStack', Stack)
+    with pytest.raises(driver.PlaywrightError) as raised:
+        driver.collect_details(SourcePage(), run, tmp_path)
+    assert raised.value is primary
+    assert closed == ['route', 'observer', 'route']
+    assert collector == [DETAIL_URL]
+    assert not run['complete']
+
+
+@pytest.mark.parametrize('refusal_type', [driver.PortalAccessBlocked, driver.JsonSafetyError])
+@pytest.mark.parametrize('active_type', [None, KeyboardInterrupt, RuntimeError])
+def test_security_refusal_during_cleanup_remains_fatal(refusal_type, active_type):
+    from types import SimpleNamespace
+    refusal = refusal_type('SYNTHETIC SECURITY REFUSAL')
+    closed = []
+
+    def observer_close():
+        closed.append('observer')
+        raise refusal
+
+    def route_close():
+        closed.append('route')
+        raise driver.PlaywrightError('SYNTHETIC ROUTE TEARDOWN')
+
+    observer = SimpleNamespace(request_filter=object(), close=observer_close)
+    route = SimpleNamespace(close=route_close)
+    primary = active_type('SYNTHETIC PRIMARY') if active_type else None
+    with pytest.raises(refusal_type) as raised:
+        driver._close_detail_resources(observer, route, active_error=primary)
+    assert raised.value is refusal
+    assert observer.request_filter is None and closed == ['observer', 'route']

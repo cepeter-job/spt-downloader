@@ -281,3 +281,47 @@ def test_safe_diagnostics_keep_original_failure_type_without_exception_content(c
     raw = ''.join(path.read_text(encoding='utf-8') for path in logs.rglob('*.jsonl'))
     assert 'RuntimeError' in raw and 'PermissionError' in raw
     assert PRIVATE not in raw + capsys.readouterr().err
+
+
+@pytest.mark.parametrize(('failure_type', 'expected'), [
+    ('interrupt', 130), ('portal', 3), ('safety', 1),
+])
+def test_collector_cleanup_failure_preserves_cli_terminal_outcome(cli, monkeypatch, tmp_path, failure_type, expected):
+    import coretax
+    import coretax_browser as driver
+    from support_browser_protocol import SourcePage, run_fixture, write_checkpoint
+
+    folder = tmp_path / 'collector'
+    folder.mkdir()
+    run = run_fixture()
+    primary = {'interrupt': KeyboardInterrupt, 'portal': driver.PortalAccessBlocked,
+               'safety': driver.JsonSafetyError}[failure_type](PRIVATE)
+    write_checkpoint(folder, run['records'][0])
+    checkpoint = folder / 'returns' / '0001.json'
+    before = checkpoint.read_bytes()
+    closed = []
+    original_close = driver.ListObserver.close
+
+    def reject(*args, **kwargs):
+        raise primary
+
+    def close(observer):
+        closed.append('observer')
+        original_close(observer)
+        raise driver.PlaywrightError(PRIVATE)
+
+    class Stack(driver.ExitStack):
+        def close(self):
+            closed.append('route')
+            raise driver.PlaywrightError(PRIVATE)
+
+    monkeypatch.setattr(driver, 'read_detail_checkpoint', reject)
+    monkeypatch.setattr(driver.ListObserver, 'close', close)
+    monkeypatch.setattr(driver, 'ExitStack', Stack)
+    monkeypatch.setattr(coretax, 'collect_details', lambda *a, **k:
+                        driver.collect_details(SourcePage(), run, folder))
+    assert cli.invoke() == expected
+    assert checkpoint.read_bytes() == before
+    assert closed == ['observer', 'route']
+    assert cli.closed == ['page', 'context', 'driver'] and cli.exports == 0
+    assert json.loads((cli.folder / 'run.json').read_bytes())['complete'] is False

@@ -4109,6 +4109,35 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
     return current_response
 
 
+def _close_detail_resources(observer, group_routes, *, active_error):
+    """Attempt every owned teardown without masking the collector outcome.
+
+    Security refusals remain fatal even if raised by cleanup. Otherwise an
+    active capture error (including Stop) owns the outcome; a cleanup error
+    on a successful body must itself fail the collection.
+    """
+    failure = active_error
+    security = (PortalAccessBlocked, JsonSafetyError)
+    callbacks = [group_routes.close]
+    if observer is not None:
+        observer.request_filter = None
+        callbacks.insert(0, observer.close)
+    for close in callbacks:
+        try:
+            close()
+        except BaseException as error:
+            # Cleanup containment only: record sanitized secondary failures
+            # and attempt the other resource even when teardown is interrupted.
+            diagnostics.record('operation.failed', level='WARNING', phase='details', error=error)
+            if (failure is None
+                    or isinstance(error, security) and not isinstance(failure, security)
+                    or active_error is None and isinstance(error, KeyboardInterrupt)
+                    and isinstance(failure, Exception) and not isinstance(failure, security)):
+                failure = error
+    if failure is not None and failure is not active_error:
+        raise failure
+
+
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
                     check_cancel=None, *, detail_source='dom', on_view=None):
@@ -4134,6 +4163,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     scope = [run['npwp'], run['year'], run['year_basis']]
     run['complete'] = False
     attempted = 0
+    active_error = None
     try:
         observer = ListObserver(page, check_cancel=check_cancel)
         for ordinal, record in enumerate(run['records'], 1):
@@ -4292,11 +4322,14 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))
+    except BaseException as error:
+        # Preserve the actual body exception, not an unrelated exception
+        # active in the caller; the finalizer must not replace it with an
+        # ordinary Playwright listener/unroute error.
+        active_error = error
+        raise
     finally:
-        if observer is not None:
-            observer.request_filter = None
-            observer.close()
-        group_routes.close()
+        _close_detail_resources(observer, group_routes, active_error=active_error)
     # Baca ulang checkpoint tersimpan dan agregasikan sebelum menetapkan COMPLETE.
     for ordinal, record in enumerate(run['records'], 1):
         _check_cancel(check_cancel)
