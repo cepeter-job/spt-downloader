@@ -274,6 +274,22 @@ def test_populated_observer_capture_held_replay_and_both_saved_workbook_blocks(b
             assert result['eligible'] and result['coverage']['complete'], result['reason']
             section, = [s for s in result['sections'] if s['name'] == 'L2']
             assert not has_audit_dump_tables([section])
+            assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+            for defect in ('missing-contract', 'missing-table', 'missing-row', 'missing-field', 'missing-ledger'):
+                changed = deepcopy(result)
+                item = next(s for s in changed['sections'] if s['name'] == 'L2')
+                report = next(p for p in changed['provenance']['projections'] if p['form'] == 'L2')
+                if defect == 'missing-contract':
+                    changed['provenance']['field_contracts'].pop('L2')
+                elif defect == 'missing-table':
+                    item['tables'].pop()
+                elif defect == 'missing-row':
+                    item['tables'][1]['rows'].pop(0)
+                elif defect == 'missing-field':
+                    item['fields'].pop()
+                else:
+                    report['values'].pop()
+                assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=changed)
             assert len(section['tables']) == 2
             assert section['tables'][0]['rows'][0][3] == 'SYNTHETIC COUNTRY LABEL'
             assert section['tables'][1]['rows'][0][2] == 'SYNTHETIC COUNTRY LABEL'

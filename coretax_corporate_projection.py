@@ -3976,7 +3976,106 @@ def project_l2(form, *, tax_type, locale):
     return {'tables': tables, 'provenance': provenance}
 
 
-def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, event, reference_packets):
+def _l2_owner_source_contract(form, payload, event, catalogs, sources):
+    seq = event['sequence']
+    tables, values, references, fields = [], [], [], []
+    columns = (
+        ('Name', 'Address', 'CountryCode', 'TIN', 'Position', 'PaidInCapital', 'PaidInCapitalPercentage', 'Dividend'),
+        ('Name', 'CountryCode', 'TIN', 'Investment', 'InvestmentPercentage', 'Debt', 'DebtYear',
+         'DebtInterest', 'Receivable', 'ReceivableYear', 'ReceivableInterest'))
+    sums = {}
+
+    def add(entry, *, outer=False):
+        values.append({**entry, 'response_sequence': seq,
+                       'container': ['Payload'] if outer else ['Payload', 'CurrentFormData']})
+
+    for block, (key, name, headers, spans) in enumerate((
+            (L2_SHAREHOLDERS, 'L2/shareholder', L2_SHAREHOLDER_HEADERS, L2_SHAREHOLDER_SPANS),
+            (L2_AFFILIATES, 'L2/affiliate', L2_AFFILIATE_HEADERS, L2_AFFILIATE_SPANS))):
+        body, rows, operands = form.get(key) or [], [], {}
+        money = ({'PaidInCapital', 'Dividend'} if block == 0 else
+                 {'Investment', 'Debt', 'DebtInterest', 'Receivable', 'ReceivableInterest'})
+        percentages = {'PaidInCapitalPercentage', 'InvestmentPercentage'}
+        for i, row in enumerate(body):
+            cells = [str(i + 1)]
+            for col, field in enumerate(columns[block], 1):
+                value = row[field]
+                dest = {'table': name, 'row': i, 'column': col}
+                if field in money or field in percentages:
+                    percentage = field in percentages
+                    amount = _l2_exact(value, 4 if percentage else 3)
+                    if block == 0 and amount is None:
+                        amount = 0.0
+                    operands.setdefault(field, []).append(amount)
+                    rendered = _l2_format(amount, percentage=percentage)
+                    rule = ('nullish-zero/' if block == 0 and value is None else '') + (
+                        'offline-Number4-1.4-4-id' if percentage else 'offline-Number-1.0-3-id')
+                elif field in ('CountryCode', 'Position'):
+                    kind = 'COUNTRY_CODE' if field == 'CountryCode' else 'RELATED_PERSON_TYPE'
+                    rule = 'country-active-description' if field == 'CountryCode' else 'position-first-description'
+                    rendered = '' if value in (None, '') else catalogs[kind]['lookups'][value]
+                    if kind in catalogs and value in catalogs[kind]['selected']:
+                        references.append({**catalogs[kind]['selected'][value],
+                            'response_sequence': sources[kind]['sequence'], 'container': ['Payload'],
+                            'destination': dest})
+                elif field in ('DebtYear', 'ReceivableYear') and type(value) is _CorporateNumber:
+                    rendered, rule = str(int(_l2_exact(value, 0))), 'integral-year/JS-String'
+                else:
+                    rendered, rule = ('' if value is None else value), 'literal-string/nullish-blank'
+                cells.append(rendered)
+                add({**_evidence(value, [L2_ROOT, key, i, field]), 'destination': dest, 'rule': rule})
+            for field, value in row.items():
+                if field not in columns[block]:
+                    add({**_evidence(value, [L2_ROOT, key, i, field]),
+                         'rule': 'unused-subposition' if field == 'SubPosition' else 'unused-row-metadata'})
+            rows.append(cells)
+        for field in (('PaidInCapital', 'PaidInCapitalPercentage', 'Dividend') if block == 0
+                      else ('Debt', 'Receivable')):
+            sums[field] = _l2_reduce(operands.get(field, []))
+        if block == 0:
+            footer = ['', 'JUMLAH', _l2_format(sums['PaidInCapital']),
+                      format(sums['PaidInCapitalPercentage'], '.4f').replace('.', ','), _l2_format(sums['Dividend'])]
+        else:
+            footer = ['', 'JUMLAH', _l2_format(sums['Debt']), '', _l2_format(sums['Receivable']), '']
+        tables.append({'name': name, 'headers': list(headers), 'rows': rows + [footer], 'footer': [footer],
+                       'footer_spans': deepcopy(spans), 'body_row_count': len(body), 'source_total': len(body),
+                       'complete': True, 'source_structure': {'form': 'L2', 'component': L2_COMPONENTS[block],
+                                                              'groups': [L2_GROUPS[block]]}})
+    for key in L2_TOTALS:
+        add({**_evidence(form[key], [L2_ROOT, key]), 'rule': 'saved-percentage-alias-not-rendered'
+             if key == 'TotalPaidInCapitalPercentage' else 'overwritten-saved-total/ordered-model-getter'})
+    values.extend(references)
+    for kind, catalog in catalogs.items():
+        values.extend({**entry, 'response_sequence': sources[kind]['sequence'], 'container': ['Payload'],
+                       'destination': {'form': 'L2', 'reference': kind}} for entry in catalog['provenance'])
+    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+                                ('TIN', 'CollectorTin', 'Nomor Identitas WP')):
+        fields.append({'group': 'HEADER', 'field': field, 'label': caption, 'value': str(payload[key])})
+        add({**_evidence(payload[key], [key]), 'destination': {'form': 'L2', 'field': field},
+             'rule': 'outer-primary-header-control'}, outer=True)
+    contract = _closed_form_expectation('corporate-l2-owner-v2', event, tables=tables, fields=fields,
+        values=values, section_facts={'projection_complete': False, 'projection_reason': 'unmapped_l2_header_controls'})
+    contract['body_states'] = [('missing' if key not in form else 'null' if form[key] is None else 'array')
+                               for key in (L2_SHAREHOLDERS, L2_AFFILIATES)]
+    return contract
+
+
+def l2_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    # Legacy v1 remains quarantined: its affiliate-only result and raw dump
+    # cannot certify the complete owner, even when both original bodies are empty.
+    if not isinstance(contract, dict) or not isinstance(contract.get('body_states'), list):
+        return False
+    states = contract['body_states']
+    if len(states) != 2 or states[0] not in ('null', 'array') or states[1] not in ('missing', 'null', 'array'):
+        return False
+    if not _closed_form_complete(section, report, contract, coverage, events, binding,
+            primary_sequence=primary_sequence, kinds=('corporate-l2-owner-v2',)):
+        return False
+    return len(section['tables']) == 2 and all(state == 'array' or table['body_row_count'] == 0
+               for state, table in zip(states, section['tables'], strict=True))
+
+
+def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, event, reference_packets, contracts=None):
     proof = binding['projection']
     # Call-time allowlist, matching the observer's per-call resolution.
     cit_url, main_url, vendor_url = _current_urls()
@@ -4087,15 +4186,17 @@ def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, 
     section['tables'] = result['tables']
     section['projection_complete'] = False
     section['projection_reason'] = 'unmapped_l2_header_controls'
+    if contracts is not None:
+        contracts['L2'] = _l2_owner_source_contract(root[L2_ROOT], payload, event, catalogs, sources)
     return {'form': 'L2', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance']}
 
 
-def _apply_l2(binding, section, observed_forms, *, root, payload, record, event, reference_packets=None):
+def _apply_l2(binding, section, observed_forms, *, root, payload, record, event, reference_packets=None, contracts=None):
     proof = binding['projection']
     if isinstance(proof, dict) and proof.get('kind') == 'corporate-l2-owner-v2':
         return _apply_l2_owner(binding, section, observed_forms, root=root, payload=payload,
-            record=record, event=event, reference_packets=reference_packets or {})
+            record=record, event=event, reference_packets=reference_packets or {}, contracts=contracts)
     builds = proof.get('builds') if isinstance(proof, dict) else None
     cit_url, main_url, vendor_url = _current_urls()
     approved = _corporate_pins((cit_url,)).get(cit_url)
@@ -5009,7 +5110,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L2':
             projected.append(_apply_l2(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event, reference_packets=reference_packets or {}))
+                payload=payload, record=record, event=event, reference_packets=reference_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L10-B':
             projected.append(_apply_l10b(binding, section, observed_forms, root=root,
