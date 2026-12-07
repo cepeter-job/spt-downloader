@@ -65,8 +65,32 @@ def test_actual_spa_negative_observer_held_replay_and_reopened_workbook(
             'used': 'json', 'reason': 'native_verified', 'capture': saved}
         checkpoint = tmp_path / 'returns' / '0001.json'
         driver._atomic_checkpoint(checkpoint, fixture.record)
-        reusable = driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
-        assert reusable['detail_source']['capture'] == saved
+        # An isolated L7 export is not a complete corporate checkpoint.
+        # Keep original custody/replay and offline workbook coverage below,
+        # but never grandfather this old descriptor into native admission.
+        original = checkpoint.read_bytes()
+        with pytest.raises(JsonSafetyError, match='lacks current reviewed binding evidence'):
+            driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
+        assert checkpoint.read_bytes() == original
+
+        # Even attaching the actual observed bindings and replay evidence
+        # cannot upgrade this deliberately incomplete record to COMPLETE.
+        assert not driver._corporate_registry_complete(forms=forms, decoded=result)
+        claimed = deepcopy(fixture.record)
+        claimed['detail_source'].update(
+            corporate_registry={'version': 1, 'forms': forms,
+                                'manifest_sha256': saved['manifest_sha256']},
+            projection={'complete': True}, coverage=result['coverage'], json=result['provenance'])
+        driver._atomic_checkpoint(checkpoint, claimed)
+        claimed_bytes = checkpoint.read_bytes()
+        with pytest.raises(JsonSafetyError, match='no longer satisfies reviewed completeness'):
+            driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
+        assert checkpoint.read_bytes() == claimed_bytes
+
+        # Restore the original isolated-export fixture, not a fabricated
+        # complete production checkpoint. Offline export is a separate seam.
+        driver._atomic_checkpoint(checkpoint, fixture.record)
+        assert checkpoint.read_bytes() == original
         run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
                'complete': True, 'errors': [], 'records': [fixture.record]}
         folder = tmp_path / 'export'
