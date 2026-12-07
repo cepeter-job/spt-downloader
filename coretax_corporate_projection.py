@@ -1632,7 +1632,61 @@ def l7_projection_complete(section, report, contract, coverage, events, binding,
         primary_sequence=primary_sequence, kinds=('corporate-l7-v1', 'corporate-l7-stable-negative-v1'))
 
 
-def _apply_l8(binding, section, observed_forms, *, root, payload, record, event):
+def _l8_source_contract(root, payload, event):
+    form, main = root[L8_ROOT], root['MainFormData']
+    seq, values = event['sequence'], []
+    amounts = [_number(form[key], 0, locale='id-ID') for key in _L8_KEYS]
+    body = [['1.', _L8_CAPTIONS[0]], ['', _L8_CAPTIONS[0], amounts[0]],
+            ['2.', _L8_CAPTIONS[1]], ['', _L8_CAPTIONS[2], amounts[1]], ['', _L8_CAPTIONS[3], amounts[2]],
+            ['3.', _L8_CAPTIONS[4]], ['', _L8_CAPTIONS[5], amounts[3]], ['', _L8_CAPTIONS[6], amounts[4]]]
+    footer = ['', 'Jumlah PPh Terutang', amounts[-1]]
+    destinations = [{'table': 'L8', 'row': row, 'column': 2} for row in (1, 3, 4, 6, 7)]
+    destinations.append({'table': 'L8', 'footer': 0, 'column': 2})
+
+    def add(value, path, rule, *, source='current', **facts):
+        values.append({**_evidence(value, path), 'source': source, 'rule': rule, **facts,
+                       'response_sequence': seq, 'container': ['Payload'] if source == 'primary'
+                       else ['Payload', 'CurrentFormData']})
+
+    for i, key in enumerate(_L8_KEYS):
+        add(form[key], [L8_ROOT, key], 'reconciled-captured/input-number-integer-id',
+            destination=destinations[i], **({'also_supports': [destinations[-1]]} if i in (3, 4) else {}))
+    for key in ('TaxableIncome', 'TotalGrossIncomeResearch'):
+        add(main[key], ['MainFormData', key], 'reconciled-original-main-input', destinations=destinations[1:])
+    add(main['TaxYear'], ['MainFormData', 'TaxYear'], 'matched-original-rate-and-header-years',
+        destination={'table': 'L8', 'control': 'rate-year'})
+    add(payload['PeriodYear'], ['PeriodYear'], 'matched-original-rate-and-header-years',
+        source='primary', destination={'table': 'L8', 'control': 'header-year'})
+    if 'ExchangeRateValue' in form:
+        add(form['ExchangeRateValue'], [L8_ROOT, 'ExchangeRateValue'], 'retained-unused-rupiah-source-control',
+            destination={'table': 'L8', 'control': 'unused-rupiah-exchange-rate'})
+    flags = ('IsCarriedForward', 'IsNetIncomeReduction', 'IsInvestmentOtherIncome',
+             'IsGrossIncomeVocational', 'IsGrossIncomeResearch')
+    for source, original, prefix, keys in (
+            ('current', main, ['MainFormData'], ('NetIncomeBeforeTax', 'FiscalNetIncomeAfterTax',
+                'TotalNetIncomeReduction', 'TotalGrossIncomeVocational', 'TotalCarriedForward',
+                *flags, 'AccountingPeriodStart', 'AccountingPeriodEnd', 'TaxRate')),
+            ('primary', payload, [], (*flags, 'PeriodMonthStart', 'PeriodMonthEnd', 'TaxRate',
+                                      'PreviousFormData', 'LastSubmittedFormData'))):
+        for key in keys:
+            if key in original:
+                add(original[key], prefix + [key], 'retained-original-submitted-fixed-point',
+                    source=source, destination={'table': 'L8', 'control': 'original-fixed-point'})
+    table = {'name': 'L8', 'group': _L8_GROUP, 'headers': list(L8_HEADERS),
+             'rows': body + [footer], 'footer': [footer], 'footer_spans': [[1, 1, 1]],
+             'body_spans': [list(spans) for spans in _L8_SPANS],
+             'body_rowspans': [[1] * len(row) for row in body],
+             'source_structure': {'form': 'L8', 'component': 'rsh-citr-l8-form-grid1', 'groups': [_L8_GROUP]},
+             'pages': 1, 'body_row_count': 8, 'source_total': 8, 'complete': True}
+    return _closed_form_expectation('corporate-l8-v1', event, tables=[table], fields=[], values=values)
+
+
+def l8_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    return _closed_form_complete(section, report, contract, coverage, events, binding,
+        primary_sequence=primary_sequence, kinds=('corporate-l8-v1',))
+
+
+def _apply_l8(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     if (not isinstance(proof, dict)
             or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables'}
@@ -1718,6 +1772,8 @@ def _apply_l8(binding, section, observed_forms, *, root, payload, record, event)
     for entry in result['provenance']:
         entry.update(response_sequence=event['sequence'],
                      container=['Payload'] if entry['source'] == 'primary' else ['Payload', 'CurrentFormData'])
+    if contracts is not None:
+        contracts['L8'] = _l8_source_contract(root, payload, event)
     return {'form': 'L8', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance']}
 
@@ -4843,7 +4899,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L8':
             projected.append(_apply_l8(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event))
+                record=record, event=event, contracts=contracts))
             continue
         if binding['name'] == 'L4':
             projected.append(_apply_l4(binding, section, observed_forms, root=root, payload=payload,
