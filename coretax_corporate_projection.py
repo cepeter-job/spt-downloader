@@ -985,7 +985,69 @@ def project_l11c(form, *, headers, footer_spans, tax_type, locale, timezone_name
         'source_total': len(body), 'complete': True}, 'provenance': evidence}
 
 
-def _apply_l11c(binding, section, observed_forms, *, root, payload, record, event, country_packets):
+def _l11c_source_contract(form, event, catalogs, catalog_source):
+    body = form[L11C_BODY] or []
+    rows, values = [], []
+    seq = event['sequence']
+    for i, row in enumerate(body):
+        cells = [str(i + 1)]
+        for col, key in enumerate(L11C_COLUMNS, 1):
+            value = row[key]
+            if key in L11C_AMOUNTS:
+                rendered = _number(str(0 if value is None else _l11c_integer(value)),
+                                   2 if key == 'DebtPrincipalEndOfYear' else 0, locale='id-ID')
+                rule = 'nullish-zero/angular-number-id' if value is None else 'angular-number-id'
+            elif key == 'InterestRate':
+                rendered = '' if value is None else _number(str(_decimal(value)), 2, locale='id-ID')
+                rule = 'angular-number-1.2-2-id'
+            elif key == 'EndOfYearRate' and type(value) is _CorporateNumber:
+                rendered, rule = _number(str(int(_decimal(value))), 2, locale='id-ID'), 'angular-number-1.2-2-id'
+            elif key in ('LoanStartDate', 'LoanDueDate'):
+                rendered, rule = _l11c_date(value), 'validated-date/normalized-sentinel/jakarta-dd-MM-yyyy'
+            elif key == 'CountryOfCreditor':
+                rendered, rule = ('' if not value else catalogs['lookups'][value]), 'country-code-to-description'
+            else:
+                rendered, rule = ('' if value is None else value), 'literal-string'
+            cells.append(rendered)
+            values.append({**_evidence(value, [L11C_ROOT, L11C_BODY, i, key]),
+                'destination': {'table': 'L11-C', 'row': i, 'column': col}, 'rule': rule,
+                'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
+        rows.append(cells)
+    amounts = [_number(form[key], 2 if i == 3 else 0, locale='id-ID') for i, key in enumerate(L11C_TOTALS)]
+    footer = ['', 'JUMLAH', *amounts[:4], '', '', '', *amounts[4:], '']
+    for col, key in zip((6, 7, 8, 9, 13, 14), L11C_TOTALS, strict=True):
+        values.append({**_evidence(form[key], [L11C_ROOT, key]), 'rule': 'reconciled-reported-total/angular-number-id',
+            'destination': {'table': 'L11-C', 'footer': 0, 'column': col},
+            'response_sequence': seq, 'container': ['Payload', 'CurrentFormData']})
+    if catalog_source is not None:
+        ref_seq = catalog_source['event']['sequence']
+        for entry in catalogs['provenance']:
+            values.append({**entry, 'response_sequence': ref_seq, 'container': ['Payload'],
+                           'destination': {'table': 'L11-C', 'reference': 'COUNTRY_CODE'}})
+        for i, row in enumerate(body):
+            if row['CountryOfCreditor'] in catalogs['selected']:
+                values.append({**catalogs['selected'][row['CountryOfCreditor']], 'response_sequence': ref_seq,
+                    'container': ['Payload'], 'destination': {'table': 'L11-C', 'row': i, 'column': 3}})
+    table = {'name': 'L11-C', 'headers': list(L11C_HEADERS), 'rows': rows + [footer],
+             'footer': [footer], 'footer_spans': deepcopy(L11C_SPANS), 'body_row_count': len(body),
+             'source_total': len(body), 'complete': True}
+    contract = _closed_form_expectation('corporate-l11c-v1', event, tables=[table], fields=[], values=values)
+    # Empty null/array is established by the admitted original plus its six
+    # reconciled zero totals, never by the rendered footer alone.
+    contract['body_state'] = 'null' if form[L11C_BODY] is None else 'array'
+    return contract
+
+
+def l11c_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
+    if not isinstance(contract, dict) or contract.get('body_state') not in ('null', 'array'):
+        return False
+    if not _closed_form_complete(section, report, contract, coverage, events, binding,
+            primary_sequence=primary_sequence, kinds=('corporate-l11c-v1',)):
+        return False
+    return contract['body_state'] != 'null' or section['tables'][0]['body_row_count'] == 0
+
+
+def _apply_l11c(binding, section, observed_forms, *, root, payload, record, event, country_packets, contracts=None):
     proof = binding['projection']
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or proof['kind'] != 'corporate-l11c-v1'
@@ -1054,6 +1116,8 @@ def _apply_l11c(binding, section, observed_forms, *, root, payload, record, even
                 result['provenance'].append({**deepcopy(catalogs['selected'][row['CountryOfCreditor']]),
                     'response_sequence': catalog_source['event']['sequence'], 'container': ['Payload'],
                     'destination': {'table': 'L11-C', 'row': index, 'column': 3}})
+    if contracts is not None:
+        contracts['L11-C'] = _l11c_source_contract(root[L11C_ROOT], event, catalogs, catalog_source)
     return {'form': 'L11-C', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'values': result['provenance']}
 
@@ -4913,7 +4977,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             continue
         if binding['name'] == 'L11-C':
             projected.append(_apply_l11c(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, country_packets=country_packets or {}))
+                record=record, event=event, country_packets=country_packets or {}, contracts=contracts))
             continue
         if binding['name'] == 'L11-B':
             projected.append(_apply_l11b(binding, section, observed_forms, root=root,
