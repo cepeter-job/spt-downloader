@@ -75,8 +75,11 @@ def test_real_capture_and_decoder_supply_json_sections_without_dom_value_capture
     monkeypatch.setattr(native, 'adapt_corporate_detail', adapt)
     monkeypatch.setattr(driver, 'adapt_corporate_detail', adapt, raising=False)
     result = case.collect()
-    assert len(streams) == 1 and len(adapted) == 1
+    # Final aggregation now replays the held source before reusing the checkpoint.
+    assert len(streams) == 1 and len(adapted) == 2
     assert adapted[0] == (case.record, corpus.SCOPE, case.forms)
+    assert adapted[1][0]['record_id'] == corpus.RECORD_ID
+    assert adapted[1][1:] == (corpus.SCOPE, case.forms)
     assert packets == [hashlib.sha256(case.page.exchanges[0]['raw']).hexdigest()]
     assert result['complete'] is True and result['errors'] == []
     assert case.dom_calls == []
@@ -227,6 +230,42 @@ def test_compatible_json_checkpoint_reuses_sections_without_new_browser_or_pdf(t
     assert second.dom_calls == second.pdf_calls == second.observation_calls == []
     assert resumed['records'][0]['sections'] == original_sections
     assert checkpoint.read_bytes() == saved_bytes
+
+
+@pytest.mark.parametrize('defect', [
+    'historical', 'version', 'manifest-binding', 'missing-observation',
+    'changed-projection', 'missing-contract', 'changed-evidence', 'claimed-complete',
+])
+def test_corporate_checkpoint_replays_current_contract_before_reuse(tmp_path, monkeypatch, defect):
+    case = Scenario(tmp_path, monkeypatch)
+    result = case.collect()
+    assert result['complete'] is True
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    audit = saved['detail_source']
+    registry = audit['corporate_registry']
+    if defect == 'historical':
+        audit.pop('corporate_registry')
+    elif defect == 'version':
+        registry['version'] = 0
+    elif defect == 'manifest-binding':
+        registry['manifest_sha256'] = '0' * 64
+    elif defect == 'missing-observation':
+        registry['forms'][0].pop('projection')
+    elif defect == 'changed-projection':
+        saved['sections'][0]['fields'].pop()
+    elif defect == 'missing-contract':
+        audit['json']['field_contracts'].pop('Induk')
+    elif defect == 'changed-evidence':
+        audit['json']['projections'][0]['values'].pop()
+    elif defect == 'claimed-complete':
+        audit['projection']['complete'] = False
+    checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+    original = checkpoint.read_bytes()
+    with pytest.raises(native.JsonSafetyError):
+        driver.read_detail_checkpoint(checkpoint, result['records'][0], corpus.SCOPE,
+                                      detail_source='json-first')
+    assert checkpoint.read_bytes() == original
 
 
 @pytest.mark.parametrize('mode', ['dom', 'json-first'])

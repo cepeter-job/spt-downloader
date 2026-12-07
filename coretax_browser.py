@@ -3827,6 +3827,11 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     audit['projection'] = {'complete': projection_complete}
     if eligible:
         if corporate:
+            # Preserve the exact observer bindings, not an inventory inferred
+            # from the resulting worksheet. Resume replays these against the
+            # held manifest and re-runs both completeness gates.
+            audit['corporate_registry'] = {'version': 1, 'forms': forms,
+                'manifest_sha256': manifest.get('manifest_sha256')}
             result = capture_financial_detail(page, record=record, folder=folder, check_cancel=check_cancel)
         else:
             result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
@@ -3876,6 +3881,51 @@ def _atomic_checkpoint(path, value):
                     temporary.unlink()
 
 
+def _revalidate_corporate_checkpoint(saved, record, scope, audit, packets):
+    """No historical native checkpoint is grandfathered into COMPLETE.
+
+    A binding inventory is a saved observation, not new source authority.
+    Rebuild the projection from held original packets under the current
+    adapter and registry, and compare all saved output and evidence. Do not
+    infer bindings from worksheet names or silently recapture in DOM mode.
+    """
+    from coretax_json import adapt_corporate_detail, has_audit_dump_tables
+    from itertools import zip_longest
+
+    registry = audit.get('corporate_registry')
+    if (not isinstance(registry, dict) or set(registry) != {'version', 'forms', 'manifest_sha256'}
+            or type(registry['version']) is not int or registry['version'] != 1
+            or not isinstance(registry['forms'], list)
+            or not isinstance(audit.get('capture'), dict)
+            or audit['capture'].get('complete') is not True
+            or not isinstance(registry['manifest_sha256'], str)
+            or registry['manifest_sha256'] != audit['capture'].get('manifest_sha256')
+            or audit.get('projection') != {'complete': True}):
+        raise JsonSafetyError('Corporate checkpoint lacks current reviewed binding evidence; use a new output folder')
+    forms = registry['forms']
+    # Keep the fresh inventory identity, never trust the checkpoint to
+    # substitute taxpayer/record source fields.
+    replay_record = {**record, 'detail_url': saved.get('detail_url')}
+    decoded = adapt_corporate_detail(iter(packets), record=replay_record, scope=scope,
+                                     observed_forms=forms)
+    if (not _corporate_registry_complete(forms=forms, decoded=decoded)
+            or has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance'])
+            or not _corporate_contract_complete(forms=forms, decoded=decoded)
+            or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
+        raise JsonSafetyError('Corporate checkpoint no longer satisfies reviewed completeness; use a new output folder')
+
+    # Compare exact JSON types without materializing another giant serialized
+    # copy of the ledger. Tuple/list representation in memory is normalized
+    # by the same JSON encoder used for a checkpoint.
+    encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    for original, held in ((decoded['sections'], saved.get('sections')),
+                           (decoded['coverage'], audit.get('coverage')),
+                           (decoded['provenance'], audit.get('json'))):
+        if not all(left == right for left, right in zip_longest(
+                encoder.iterencode(original), encoder.iterencode(held))):
+            raise JsonSafetyError('Corporate checkpoint projection differs from held source; use a new output folder')
+
+
 def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
     """Return only reusable detail fields bound to this inventory record/scope.
 
@@ -3921,7 +3971,9 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
-            checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+            packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+            if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],
