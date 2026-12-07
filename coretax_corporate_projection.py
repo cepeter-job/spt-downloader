@@ -1571,10 +1571,39 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
     return result
 
 
+# Same decoded provider tuple as the independently reviewed L10-C slice;
+# L11-B's setter, template, parent ownership and radio semantics were
+# independently inspected for this tuple, not inherited from L10-C.
+L11B_CONTROL_KIND = 'corporate-l11b-hydrated-controls-v3'
+L11B_CONTROL_BUILDS = dict(L10C_CONTROL_BUILDS)
+L11B_CONTROL_QUESTION = 'Apakah Anda mempunyai utang swasta luar negeri?'
+
+
+def l11b_controls_reviewed(builds):
+    return isinstance(builds, dict) and builds == L11B_CONTROL_BUILDS
+
+
+def _l11b_control_fields(form, payload):
+    from coretax_json import _CIT_INVALID_XML
+    year, tin = payload.get('PeriodYear'), payload.get('TIN')
+    answer = form['IsDocumentListForm']
+    if (type(year) is not _CorporateNumber or not re.fullmatch(r'[0-9]{4}', year)
+            or type(tin) is not str or not tin.strip() or len(tin) > 32767
+            or _CIT_INVALID_XML.search(tin) or type(answer) is not bool):
+        return []
+    return [
+        {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': 'Tahun Pajak/Bagian Tahun Pajak',
+         'value': str(year)},
+        {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'NPWP', 'value': tin},
+        {'group': '', 'field': 'IsDocumentListForm', 'label': L11B_CONTROL_QUESTION,
+         'value': 'Ya' if answer else 'Tidak'},
+    ]
+
+
 def _l11b_source_contract(form, payload, event, proof):
     """Original restricted/hydrated operands and conditional table inventory."""
     seq, fields, values = event['sequence'], [], []
-    hydrated = proof['kind'] == 'corporate-l11b-hydrated-v2'
+    hydrated = proof['kind'] in ('corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
     part_ii = hydrated and proof['part_ii']
 
     def add(entry, *, outer=False):
@@ -1689,10 +1718,35 @@ def _l11b_source_contract(form, payload, event, proof):
     raw_rows = []
     _corporate_rows(form, (L11B_ROOT,), raw_rows)
     tables.insert(0, _corporate_table('/' + L11B_ROOT, raw_rows))
+    facts = {'projection_complete': False, 'projection_reason': 'unprojected_l11b_header_question'
+             if hydrated else 'unprojected_l11b_lifecycle'}
+    if proof['kind'] == L11B_CONTROL_KIND:
+        # Independent original operand enumeration, never consume the
+        # producer's projected control fields or evidence destinations.
+        from coretax_json import _CIT_INVALID_XML
+        year, tin, choice = payload.get('PeriodYear'), payload.get('TIN'), form['IsDocumentListForm']
+        if (type(year) is _CorporateNumber and len(year) == 4 and year.isascii() and year.isdigit()
+                and type(tin) is str and tin.strip() and len(tin) <= 32767
+                and not _CIT_INVALID_XML.search(tin) and type(choice) is bool):
+            fields.extend([
+                {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': 'Tahun Pajak/Bagian Tahun Pajak',
+                 'value': str(year)},
+                {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'NPWP', 'value': tin},
+                {'group': '', 'field': 'IsDocumentListForm', 'label': L11B_CONTROL_QUESTION,
+                 'value': {True: 'Ya', False: 'Tidak'}[choice]},
+            ])
+            for source, target in (('PeriodYear', 'TaxPeriodYear'), ('TIN', 'CollectorTin')):
+                add({**_evidence(payload[source], [source]), 'rule': 'outer-baseFormData/input-text',
+                     'destination': {'form': 'L11-B', 'field': target}}, outer=True)
+            evidence(choice, ['IsDocumentListForm'], 'submitted-boolean-to-string-radio',
+                     {'form': 'L11-B', 'field': 'IsDocumentListForm'})
+            # A hidden Part II is not a non-exact visible ratio. Preserve
+            # the old der_exact fact and keep a visible non-exact DER partial.
+            incomplete_der = part_ii and not der_exact
+            facts = {'projection_complete': not incomplete_der,
+                     'projection_reason': 'unprojected_l11b_der_precision' if incomplete_der else None}
     contract = _closed_form_expectation(proof['kind'], event, tables=tables, fields=fields, values=values,
-        section_facts={'projection_complete': False, 'projection_reason': 'unprojected_l11b_header_question'
-                       if hydrated else 'unprojected_l11b_lifecycle'},
-        report_facts={'der_exact': der_exact})
+        section_facts=facts, report_facts={'der_exact': der_exact})
     contract['part_ii'] = part_ii
     return contract
 
@@ -1700,8 +1754,11 @@ def _l11b_source_contract(form, payload, event, proof):
 def l11b_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     if not isinstance(contract, dict) or type(contract.get('part_ii')) is not bool:
         return False
+    if (isinstance(report, dict) and report.get('kind') == L11B_CONTROL_KIND
+            and not l11b_controls_reviewed(report.get('builds'))):
+        return False
     if not _closed_form_complete(section, report, contract, coverage, events, binding,
-            primary_sequence=primary_sequence, kinds=('corporate-l11b-v1', 'corporate-l11b-hydrated-v2')):
+            primary_sequence=primary_sequence, kinds=('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)):
         return False
     return (contract['part_ii'] is binding['projection'].get('part_ii', False)
             and [table['name'] for table in section['tables']] ==
@@ -1711,7 +1768,7 @@ def l11b_projection_complete(section, report, contract, coverage, events, bindin
 def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
-    hydrated = isinstance(proof, dict) and proof.get('kind') == 'corporate-l11b-hydrated-v2'
+    hydrated = isinstance(proof, dict) and proof.get('kind') in ('corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
     # Call-time allowlist for both profiles: the hydrated observer resolves its
     # three roles per call, so an import-time snapshot would refuse a record the
     # observer just admitted after a mid-run rotation.
@@ -1721,7 +1778,8 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     providers = set(current_urls) if hydrated else set(current_urls[:2])
     if (not isinstance(proof, dict) or set(proof) != ({'kind', 'builds', 'route', 'tables', 'part_ii'}
                                                                   if hydrated else {'kind', 'builds', 'route'})
-            or proof['kind'] not in ('corporate-l11b-v1', 'corporate-l11b-hydrated-v2')
+            or proof['kind'] not in ('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
+            or (proof['kind'] == L11B_CONTROL_KIND and not l11b_controls_reviewed(builds))
             or not isinstance(builds, dict) or set(builds) != providers
             or set(pins) != providers
             or any(type(value) is not str or not re.fullmatch(r'[0-9a-f]{64}', value)
@@ -1790,6 +1848,20 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     section['projection_complete'] = False
     section['projection_reason'] = ('unprojected_l11b_header_question' if hydrated
                                     else 'unprojected_l11b_lifecycle')
+    if proof['kind'] == L11B_CONTROL_KIND:
+        controls = _l11b_control_fields(root[L11B_ROOT], payload)
+        if controls:
+            section['fields'].extend(controls)
+            incomplete_der = proof['part_ii'] and not result['der_exact']
+            section.update(projection_complete=not incomplete_der,
+                           projection_reason='unprojected_l11b_der_precision' if incomplete_der else None)
+            for source, target in (('PeriodYear', 'TaxPeriodYear'), ('TIN', 'CollectorTin')):
+                result['provenance'].append({**_evidence(payload[source], [source]),
+                    'container': ['Payload'], 'rule': 'outer-baseFormData/input-text',
+                    'destination': {'form': 'L11-B', 'field': target}})
+            result['provenance'].append({**_evidence(root[L11B_ROOT]['IsDocumentListForm'],
+                    [L11B_ROOT, 'IsDocumentListForm']), 'rule': 'submitted-boolean-to-string-radio',
+                    'destination': {'form': 'L11-B', 'field': 'IsDocumentListForm'}})
     for entry in result['provenance']:
         entry['response_sequence'] = event['sequence']
         entry.setdefault('container', ['Payload', 'CurrentFormData'])

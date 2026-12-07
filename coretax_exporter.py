@@ -769,6 +769,8 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
             if report.get('mapped_native_header_fields'):
                 reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
                     'dipetakan ke baris header tambahan.')
+            if report.get('mapped_native_question_fields'):
+                reviewed_note += ' Pertanyaan asli L11-B dipetakan ke baris tambahan.'
             derivation_note = {
                 'missing_average': ' DER belum dihitung: saldo rata-rata utang atau modal belum tersedia.',
                 'unsafe_average': ' DER belum dihitung: saldo rata-rata utang atau modal bukan angka Excel yang aman.',
@@ -780,6 +782,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 'unprojected_l9_grid_rows': ' L9 diproyeksikan sebagian: hanya total rekapitulasi yang terbukti dari payload; rincian dua belas grid belum dipetakan.',
                 'unprojected_l9_detail_grids': ' L9 diproyeksikan sebagian: masih ada grid rincian L9 yang belum terbukti; identitas tabel dan jumlah baris yang belum dipetakan tetap dicatat.',
                 'unprojected_l11b_lifecycle': ' L11-B diproyeksikan sebagian: EBITDA dan blok DER belum dibuktikan untuk siklus tampilan tersimpan.',
+                'unprojected_l11b_der_precision': ' DER L11-B belum terbukti tepat; operand asli tetap dipertahankan.',
                 'unprojected_l11b_header_question': ' Pemetaan header/pertanyaan L11-B belum disetujui; blok nilai terbukti tidak menjadikan seluruh formulir COMPLETE.',
                 'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
                 NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',

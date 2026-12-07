@@ -802,6 +802,55 @@ def _l10c_control_extension(sheet, fields, sections):
     return []
 
 
+_L11B_CONTROL_QUESTION = 'Apakah Anda mempunyai utang swasta luar negeri?'
+
+
+def _l11b_control_extension(sheet, fields, sections):
+    # The already bound scalar amounts and table geometry must survive
+    # header insertion. This runs BEFORE the DER references are generated.
+    if (len(sections) != 1 or sections[0].get('name') != 'L11-B'
+            or not (sections[0].get('projection_complete') is True
+                    and sections[0].get('projection_reason') is None
+                    or sections[0].get('projection_complete') is False
+                    and sections[0].get('projection_reason') == 'unprojected_l11b_der_precision')
+            or len(fields) != 3 or sheet.max_column != 16
+            or _label(sheet['A1'].value) != _label('I. PERHITUNGAN EBITDA')
+            or sheet['A2'].value != '1. PENGHASILAN NETO KOMERSIAL'
+            or sheet['A7'].value != '6. EBITDA (25%)'
+            or any(region.min_row == 1 for region in sheet.merged_cells.ranges)
+            or sum(_label(cell.value) == _label('III. PENGHITUNGAN BIAYA PINJAMAN')
+                   for cell in sheet['A']) != 1
+            or _label(sheet.cell(sheet.max_row, 1).value) != 'jumlah'):
+        return fields, False
+    bound = []
+    for group, name, caption in (
+            ('HEADER', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+            ('HEADER', 'CollectorTin', 'NPWP'), ('', 'IsDocumentListForm', _L11B_CONTROL_QUESTION)):
+        match = _exact_control(fields, group, name, caption)
+        if match is None:
+            return fields, False
+        _, value = match
+        safe, literal = _literal_control(value)
+        if (not safe or type(literal) is not str or not literal.strip()
+                or name == 'TaxPeriodYear' and not re.fullmatch(r'[0-9]{4}', literal)
+                or name == 'IsDocumentListForm' and literal not in ('Ya', 'Tidak')):
+            return fields, False
+        bound.append((caption, literal))
+    _grow(sheet, 1, 2, 3)
+    for row, (caption, value) in enumerate(bound[:2], 1):
+        _write_control_row(sheet, row, caption, value, width=5)
+    row = sheet.max_row + 2
+    _grow(sheet, row, 1, 3)
+    _write_control_row(sheet, row, *bound[2], width=5)
+    if bound[2][1] == 'Ya':
+        # Exact conditional presentation from the reviewed template. This
+        # is an instruction, never a claim that L11-C data exists.
+        _grow(sheet, row + 1, 1, 3)
+        sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=5)
+        _write(sheet, row + 1, 1, 'Ya, silakan mengisi lampiran 11C')
+    return [], True
+
+
 def _scalar_fields(sheet, form, fields):
     anchors = {
         'l1-d': [(2, 2), (3, 2)],
@@ -1204,7 +1253,18 @@ def render_template_form(sheet, form, sections, *, period=None):
     if form == 'l3':
         fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
     der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
+    l11b_controls_mapped = False
+    if form == 'l11-b':
+        fields, l11b_controls_mapped = _l11b_control_extension(sheet, fields, sections)
+        if l11b_controls_mapped:
+            # Shift actual captured footer coordinates BEFORE constructing
+            # formulas; never rely on openpyxl translating existing formulas.
+            der_row += 2
+            averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
+                        for index, address in averages.items()}
     derived = _l11b_der(sheet, der_row, averages) if form == 'l11-b' else {}
+    if l11b_controls_mapped:
+        derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
     if form == 'l11-a':
         fields = _l11a_recap_extension(sheet, fields)

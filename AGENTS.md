@@ -424,12 +424,15 @@ The legacy shape with no selector remains supported. Non-null selectors,
 selectors on equity or hidden debt rows, missing required fields and other
 extra keys remain unsupported.
 
-Still unprojected pending proof: the header/question controls, and the derived
-DER ratio whenever it is not exactly binary. Keep `projection_complete=False`
-with `unprojected_l11b_header_question` (hydrated) or
-`unprojected_l11b_lifecycle` (restricted), truthful unresolved counts and a
-visible Audit note; neither emitted-slot mapping nor green synthetic tests
-certifies a complete L11-B worksheet or live acceptance. See [L11-B restricted
+Legacy restricted and hydrated descriptors keep their historical unresolved
+header/question and lifecycle facts. The separately reviewed #385 v3 controls
+profile binds original parent headers and the literal boolean private foreign
+debt question only on its exact reviewed provider tuple; it preserves all
+original raw tables and source operands. A visible non-exact DER retains
+projection_complete=False and unprojected_l11b_der_precision; it does not
+change the existing EBITDA/DER arithmetic or der_exact fact. Keep truthful
+retained-evidence counts and Audit notes; neither emitted-slot mapping nor
+green synthetic tests certifies a complete worksheet or live acceptance. See [L11-B restricted
 boundary](docs/superpowers/reports/2026-11-17-corporate-l11b-projection.md).
 
 L10-B remains intentionally absent from new workbooks. The separate
@@ -2082,5 +2085,12 @@ unsupported control-value profiles remain PARTIAL. Bind all three control
 values to original typed parent/form evidence and independently require the
 same fields and ledger destinations. Emit only the proved Ya/Tidak choices,
 not arbitrary coercions, and never manufacture a transaction footer. A pin
-rotation is not new semantic proof. L11-B header/question and unprojected
-Induk captions still require separate source display proof.
+rotation is not new semantic proof. L11-B adds
+corporate-l11b-hydrated-controls-v3 on the same independently reviewed provider
+tuple, with original parent TaxPeriodYear/CollectorTin and boolean
+IsDocumentListForm projected independently in producer and source contract.
+Generate the two header rows before constructing DER references, so those
+references follow the same captured footer amounts; append the question and
+the exact conditional instruction only for Ya. Keep legacy facts, raw tables,
+DER precision, and all previous gates unchanged. Induk captions still require
+separate source display proof.
