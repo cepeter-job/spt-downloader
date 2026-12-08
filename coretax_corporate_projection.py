@@ -17,6 +17,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_L2_REFERENCE_URLS,
                           L10A_CATALOG_MAX_BYTES,
                           CORPORATE_L9_REFERENCE_URLS, CORPORATE_INDUK_REFERENCE_URLS,
+                          INDUK_RATE_CATALOG_MAX_BYTES,
                           CORPORATE_L10A_GRID_URL,
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
                           _corporate_request_key, _corporate_integer,
@@ -1607,8 +1608,11 @@ def _l11b_der_receipt(form, part_ii):
             return {'status': 'unproved'}
         if _number(str(total), 0, locale='id-ID') != _number(str(exact), 0, locale='id-ID'):
             return {'status': 'unproved'}
+        excel_operand = format(total, '.15g')
+        if _number(excel_operand, 0, locale='id-ID') != _number(str(total), 0, locale='id-ID'):
+            return {'status': 'unproved'}
         totals.append(total)
-        display.append(format(total, '.15g'))
+        display.append(excel_operand)
     debt, equity = totals
     excel_debt, excel_equity = map(float, display)
     if not debt or not equity:
@@ -1616,7 +1620,7 @@ def _l11b_der_receipt(form, part_ii):
     if not excel_debt or not excel_equity:
         return {'status': 'unproved'}
     ratio, excel_ratio = debt / equity, excel_debt / excel_equity
-    if (not math.isfinite(ratio) or abs(ratio * 100) > _MAX_INTEGER
+    if (not math.isfinite(ratio) or not math.isfinite(excel_ratio) or abs(ratio * 100) > _MAX_INTEGER
             or _number(str(ratio), 2, locale='id-ID') != _number(str(excel_ratio), 2, locale='id-ID')):
         return {'status': 'unproved'}
     return {'status': 'rendered', 'operands': display,
@@ -2873,7 +2877,7 @@ def _induk_solely_evidence(main, key):
 
 
 def _induk_rate_catalog(main, event, proof, packets):
-    """Passive exact singleton, no cache read, fetch, duplicate-code guess or rate arithmetic."""
+    """Exact captured singleton; active packets additionally require sealed acquisition custody."""
     code = main.get('TaxRate')
     if type(code) is not str or code not in _INDUK_RATE_CODES:
         return None
@@ -2885,7 +2889,8 @@ def _induk_rate_catalog(main, event, proof, packets):
     active = 'TaxRate:acquired' in proof['controls']
     if active:
         if (proof['kind'] != INDUK_LIVE_KIND or len(sequences) != 1
-                or acquired != {endpoint: sequences[0]}):
+                or acquired != {endpoint: sequences[0]}
+                or not 0 < packets[sequences[0]]['event']['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
             return None
     elif acquired:
         return None
@@ -3552,7 +3557,9 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                 if 'TaxRate:acquired' in proof['controls']:
                     if (report['kind'] != INDUK_LIVE_KIND or len(candidates) != 1
                             or acquired != {CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']:
-                                            rate_source['sequence']}):
+                                            rate_source['sequence']}
+                            or type(candidates[0].get('bytes')) is not int
+                            or not 0 < candidates[0]['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
                         return False
                 elif acquired:
                     return False

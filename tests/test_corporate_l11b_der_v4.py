@@ -59,6 +59,8 @@ def test_der_v4_source_contract_and_workbook(tmp_path, monkeypatch, debt, equity
     mapping, = [r for r in run['template_mapping'] if r['form'] == 'L11-B']
     assert mapping['der_disposition'] == status and mapping['derived_complete'] is True
     assert mapping['retained_evidence_tables'] == 1 and not mapping['complete']
+    assert mapping['reviewed_mapping_complete'] is True
+    assert mapping['reviewed_mapping_status'] == 'complete_with_retained_evidence'
 
 
 def test_hidden_part_ii_is_not_an_unmapped_der(monkeypatch):

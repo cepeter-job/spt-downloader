@@ -782,7 +782,18 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 if any(slot['label'] == 'Ganti SPT sebelumnya' and slot['status'] == 'bound_blank'
                        for slot in report['reviewed_slot_dispositions']):
                     reviewed_note += ' Ganti SPT sebelumnya: slot kosong, bukan jawaban Tidak.'
-            if 'der_formula_available' in report:
+            if 'reviewed_mapping_status' in report:
+                reviewed_note += (' Pemetaan kontrol yang ditinjau: lengkap dengan bukti asli dipertahankan.'
+                    if report['reviewed_mapping_complete'] else
+                    ' Pemetaan kontrol yang ditinjau: masih ada bagian belum terselesaikan.')
+            der_disposition = report.get('der_disposition')
+            if der_disposition == 'rendered':
+                reviewed_note += ' DER: rumus memakai saldo rata-rata sebelum pembulatan tampilan, dua desimal.'
+            elif der_disposition == 'not_applicable':
+                reviewed_note += ' DER: N/A sesuai tampilan sumber karena salah satu saldo rata-rata nol; bukan DER nol.'
+            elif der_disposition == 'hidden':
+                reviewed_note += ' DER: bagian II tidak ditampilkan pada sumber.'
+            elif 'der_formula_available' in report:
                 reviewed_note += (' Rumus DER tersedia; tidak menjamin presisi tampilan sumber.'
                     if report['der_formula_available'] else ' Rumus DER belum tersedia.')
             if report.get('mapped_native_header_fields'):

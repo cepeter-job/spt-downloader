@@ -331,6 +331,9 @@ def _induk(sheet, sections):
             report['unresolved_slot_count'] == 0 and report['unmapped_fields'] == 0
             and report.get('retained_evidence_tables') == 1
             and report.get('other_unmapped_tables') == report.get('other_unmapped_rows') == 0)
+        report['reviewed_mapping_complete'] = report['reviewed_slot_mapping_complete']
+        report['reviewed_mapping_status'] = ('complete_with_retained_evidence'
+            if report['reviewed_mapping_complete'] else 'unresolved')
     return report
 
 
@@ -1098,8 +1101,9 @@ def _l11b_der(sheet, row, averages, *, receipt=None):
         # New reviewed native descriptor only. Legacy DOM/v1-v3 retain their
         # original formula behavior. Never divide rounded footer cells here.
         status = receipt.get('status') if isinstance(receipt, dict) else None
-        if status == 'hidden' and not averages:
-            return {'derived_complete': True, 'der_disposition': 'hidden'}
+        if receipt == {'status': 'hidden'} and not averages:
+            return {'derived_complete': True, 'der_disposition': 'hidden',
+                    'der_formula_available': False}
         operands = receipt.get('operands') if isinstance(receipt, dict) else None
         if (status not in ('rendered', 'not_applicable') or set(averages) != {0, 1}
                 or not isinstance(operands, list) or len(operands) != 2
@@ -1117,6 +1121,16 @@ def _l11b_der(sheet, row, averages, *, receipt=None):
         from decimal import ROUND_HALF_UP
         if any(Decimal(str(n)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
                != Decimal(str(sheet[averages[i]].value)) for i, n in enumerate(nums)):
+            return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+        if status == 'rendered':
+            ratio = nums[0] / nums[1]
+            if not math.isfinite(ratio) or abs(ratio * 100) > 9007199254740991:
+                return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+            from coretax_masa_bindings import _number
+            if (set(receipt) != {'status', 'operands', 'display'}
+                    or receipt['display'] != _number(str(ratio), 2, locale='id-ID')):
+                return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+        elif set(receipt) != {'status', 'operands'}:
             return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
         for i, number in enumerate(nums):
             sheet.cell(row + i, 3).value = number
@@ -1370,7 +1384,8 @@ def render_template_form(sheet, form, sections, *, period=None):
                    if section.get('projection_complete') is False), None)
     if reason is not None and not header_mapped:
         if form == 'l11-b':
-            derived['der_formula_available'] = derived.get('derived_complete') is True
+            if 'der_formula_available' not in derived:
+                derived['der_formula_available'] = derived.get('derived_complete') is True
             if derived.get('derived_reason'):
                 derived['der_formula_reason'] = derived['derived_reason']
         derived = {**derived, 'derived_complete': False, 'derived_reason': reason}
@@ -1393,7 +1408,18 @@ def render_template_form(sheet, form, sections, *, period=None):
     if form in ('l1-d', 'l2', 'l3', 'l4', 'l6', 'l7', 'l9', 'l10-a', 'l10-c', 'l11-a', 'l11-b'):
         # Approved display-only omission. Keep unresolved audit counts and the
         # unchanged checkpoint; never promote an unmapped form to COMPLETE.
-        return _clean_report(fields, pending, form=form, source_tables=source_tables, **derived)
+        report = _clean_report(fields, pending, form=form, source_tables=source_tables, **derived)
+        if form == 'l11-b' and der_receipt is not None:
+            report['reviewed_mapping_complete'] = (
+                len(sections) == 1 and sections[0].get('projection_complete') is True
+                and l11b_controls_mapped and report.get('derived_complete') is True
+                and report.get('der_disposition') in ('rendered', 'not_applicable', 'hidden')
+                and report['unmapped_fields'] == 0
+                and report.get('retained_evidence_tables') == 1
+                and report.get('other_unmapped_tables') == report.get('other_unmapped_rows') == 0)
+            report['reviewed_mapping_status'] = ('complete_with_retained_evidence'
+                if report['reviewed_mapping_complete'] else 'unresolved')
+        return report
     if form == 'l11-c':
         report = _clean_report(fields, pending, form=form, source_tables=source_tables, **derived)
         # Suppress duplicated DOM page text only when the sole leftovers are
