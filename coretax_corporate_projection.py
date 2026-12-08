@@ -2832,10 +2832,18 @@ def _induk_rate_catalog(main, event, proof, packets):
     # This child consumes the dropdown options themselves, not the active-
     # version helper. Limit to the reviewed unique open-ended option profile.
     if (not rows or len(rows) > 4 or catalog['requires_vendor']
-            or any(row['Code'] not in _INDUK_RATE_CODES or 'ValidFrom' not in row
-                   or row['ValidFrom'] is not None or 'ValidTo' not in row
+            or any(row['Code'] not in _INDUK_RATE_CODES or 'ValidTo' not in row
                    or row['ValidTo'] is not None for row in rows)):
         return None
+    # Preserve the old explicit-null profile for every existing descriptor.
+    # Only v9's exact reviewed consumer admits the live four-option snapshot
+    # whose ValidFrom leaves are all absent. The dropdown sorts/prefixes
+    # Code and CodeDescription, never reads validity; no missing date default.
+    if not all('ValidFrom' in row and row['ValidFrom'] is None for row in rows):
+        if (proof['kind'] != INDUK_LIVE_KIND or len(rows) != len(_INDUK_RATE_CODES)
+                or {row['Code'] for row in rows} != _INDUK_RATE_CODES
+                or any('ValidFrom' in row for row in rows)):
+            return None
     matches = [(i, row) for i, row in enumerate(rows) if row['Code'] == code]
     if len(matches) != 1:
         return None
@@ -3308,6 +3316,14 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
                     'destination': destination})
             rate_facts['rate_source'] = {'sequence': ref_seq, 'sequences': catalog['sequences'],
                                          'sha256': catalog['source']['sha256'], 'index': index}
+            if 'ValidFrom' not in row:
+                rate_facts['rate_source']['valid_from_presence'] = 'missing'
+                for key in ('ValidFrom', 'ValidTo'):
+                    values.append({**_presence_evidence(row.get(key),
+                        [catalog['catalog_index'], 'Details', index, key], missing=key not in row),
+                        'response_sequence': ref_seq, 'container': ['Payload'],
+                        'source': 'rate-catalog', 'rule': 'reviewed-cit-tax-rate-validity-presence',
+                        'destination': destination})
     if dependent:
         # Independently enumerate the display/ledger requirements from
         # validated original operands; v3's existing fixed point is untouched.
@@ -3432,15 +3448,27 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             return False
         rate, dependent, fiscal, amendment = _induk_capabilities(report['kind'], proof)
         rate_source = None
+        missing_rate_start = False
         if rate:
             if (not induk_rate_reviewed(proof.get('builds')) or 'rate_source' not in contract
                     or 'rate_source' not in report or report['rate_source'] != contract['rate_source']):
                 return False
             rate_source = contract['rate_source']
             if rate_source is not None:
-                if (not isinstance(rate_source, dict) or set(rate_source) != {'sequence', 'sequences', 'sha256', 'index'}
+                if not isinstance(rate_source, dict):
+                    return False
+                expected_rate_keys = {'sequence', 'sequences', 'sha256', 'index'}
+                missing_rate_start = 'valid_from_presence' in rate_source
+                if missing_rate_start:
+                    if (report['kind'] != INDUK_LIVE_KIND
+                            or rate_source['valid_from_presence'] != 'missing'):
+                        return False
+                    expected_rate_keys.add('valid_from_presence')
+                if (set(rate_source) != expected_rate_keys
                         or type(rate_source['sequence']) is not int or type(rate_source['index']) is not int
-                        or rate_source['index'] < 0 or not isinstance(rate_source['sequences'], list)
+                        or rate_source['index'] < 0
+                        or (missing_rate_start and rate_source['index'] >= len(_INDUK_RATE_CODES))
+                        or not isinstance(rate_source['sequences'], list)
                         or not rate_source['sequences'] or any(type(n) is not int for n in rate_source['sequences'])
                         or rate_source['sequences'] != sorted(set(rate_source['sequences']))
                         or rate_source['sequence'] != rate_source['sequences'][0]):
@@ -3520,6 +3548,7 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                 or type(contract.get('field_count')) is not int or contract['field_count'] != len(fields)
                 or _corporate_contract_digest(fields) != contract.get('fields_digest')):
             return False
+        rate_catalog_keys = []
         for entry in values:
             if entry.get('source') == 'dependent-footer':
                 if (type(entry.get('response_sequence')) is not int
@@ -3529,16 +3558,31 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                 continue
             if entry.get('source') == 'rate-catalog':
                 if (rate_source is None or type(entry.get('response_sequence')) is not int
-                        or entry['response_sequence'] != rate_source['sequence'] or entry.get('container') != ['Payload']
-                        or entry.get('path') not in ([0, 'Details', rate_source['index'], 'Code'],
-                                                    [0, 'Details', rate_source['index'], 'CodeDescription'])):
+                        or entry['response_sequence'] != rate_source['sequence'] or entry.get('container') != ['Payload']):
                     return False
+                allowed = ('Code', 'CodeDescription', 'ValidFrom', 'ValidTo') if missing_rate_start else (
+                    'Code', 'CodeDescription')
+                key = next((key for key in allowed if entry.get('path') ==
+                            [0, 'Details', rate_source['index'], key]), None)
+                if key is None:
+                    return False
+                if key in ('ValidFrom', 'ValidTo') and (
+                        entry.get('type') != ('missing' if key == 'ValidFrom' else 'null')
+                        or 'value' not in entry or entry['value'] is not None
+                        or entry.get('rule') != 'reviewed-cit-tax-rate-validity-presence'
+                        or entry.get('destination') != {'form': 'Induk', 'field': 'TaxRate'}):
+                    return False
+                rate_catalog_keys.append(key)
                 continue
             container = ['Payload'] if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']
             if (type(entry.get('response_sequence')) is not int or entry['response_sequence'] != primary_sequence
                     or entry.get('container') != container):
                 return False
-        return (type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
+        expected_rate_entries = ([] if rate_source is None else
+                                 ['Code', 'CodeDescription', 'ValidFrom', 'ValidTo']
+                                 if missing_rate_start else ['Code', 'CodeDescription'])
+        return (rate_catalog_keys == expected_rate_entries
+                and type(contract.get('ledger_count')) is int and contract['ledger_count'] == len(values)
                 and _l3_stream_digest(values) == contract.get('ledger_digest'))
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         return False
@@ -3607,6 +3651,14 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                     'rule': 'unique-cit-tax-rate-option', 'destination': destination})
             rate_facts['rate_source'] = {'sequence': ref_seq, 'sequences': catalog['sequences'],
                                          'sha256': catalog['source']['sha256'], 'index': index}
+            if 'ValidFrom' not in row:
+                rate_facts['rate_source']['valid_from_presence'] = 'missing'
+                for key in ('ValidFrom', 'ValidTo'):
+                    result['provenance'].append({**_presence_evidence(row.get(key),
+                        [catalog['catalog_index'], 'Details', index, key], missing=key not in row),
+                        'response_sequence': ref_seq, 'container': ['Payload'],
+                        'source': 'rate-catalog', 'rule': 'reviewed-cit-tax-rate-validity-presence',
+                        'destination': destination})
     if dependent:
         rate_facts['dependent_sources'] = []
         if not result.get('inactive_profile', False):
