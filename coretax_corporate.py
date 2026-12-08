@@ -1791,10 +1791,15 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_DEPENDENT_KIND,
-        INDUK_FISCAL_KIND, INDUK_FISCAL_FIELDS, INDUK_AMENDMENT_KIND,
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_INDEPENDENT_KIND,
+        INDUK_FISCAL_FIELDS,
         INDUK_AMENDMENT_CONTROLS, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
+    from spt_desktop import diagnostics
+
+    def gate(reason):
+        diagnostics.record('corporate.induk_control_gate', corporate_induk_control_gate=reason)
+
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
     urls, pins = _current_pins()
@@ -1802,6 +1807,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     if (not callable(lifetime) or set(pins) != set(urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
                    for value in pins.values()) or digest != pins[cit_url]):
+        gate('base_pins')
         return None
     controls = [name for _, name, _ in INDUK_SUBMITTED_FIELDS]
     structure = form.evaluate('''(form, controls) => {
@@ -1825,7 +1831,11 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
         });
     }''', controls)
     _check_cancel(check_cancel)
-    if structure is not True or lifetime(check_cancel=check_cancel) is None:
+    if structure is not True:
+        gate('base_structure')
+        return None
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('base_lifetime')
         return None
     providers = page.evaluate('''urls => urls.every(url =>
         [...document.scripts].some(s => s.src === url) ||
@@ -1833,18 +1843,23 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
         list(urls))
     _check_cancel(check_cancel)
     if providers is not True:
+        gate('base_loaded_providers')
         return None
     main_digest = page.evaluate(_PPN_MAIN_BUILD_HASH, main_url)
     _check_cancel(check_cancel)
     vendor_digest = page.evaluate(_REFERENCE_ORDER_BUILD_HASH, vendor_url)
     _check_cancel(check_cancel)
     if main_digest != pins[main_url] or vendor_digest != pins[vendor_url]:
+        gate('base_provider_digests')
         return None
     environment = page.evaluate('''() => ({locale:navigator.language,
         timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})''')
     _check_cancel(check_cancel)
-    if (environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}
-            or lifetime(check_cancel=check_cancel) is None):
+    if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
+        gate('base_environment')
+        return None
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('base_lifetime')
         return None
     proof = {'kind': 'corporate-induk-submitted-v2', 'builds': dict(pins),
              'route': page.url, **environment, 'controls': controls}
@@ -1873,64 +1888,103 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     }''', {'selectors': list(INDUK_INACTIVE_SELECTORS),
            'amounts': [name for _, name, _ in INDUK_INACTIVE_FIELDS]})
     _check_cancel(check_cancel)
-    if extra is True and lifetime(check_cancel=check_cancel) is not None:
-        proof['kind'] = 'corporate-induk-submitted-v3'
-        proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
-        if induk_rate_reviewed(pins):
-            # Structure-only; never read selected label/value, open the
-            # dropdown or request a catalog. All passive packets bind later.
-            rate_owner = form.evaluate('''form => {
-                const nodes = [...form.querySelectorAll('ui-dropdown')].filter(e=>e.id==='TaxRate');
-                if(nodes.length!==1 || nodes[0].closest('rshshr-citr-main-form')!==form ||
-                    nodes[0].getAttribute('name')!=='TaxRate' || !nodes[0].getClientRects().length)return false;
-                const dropdowns=nodes[0].querySelectorAll('p-dropdown');
-                return dropdowns.length===1 && dropdowns[0].closest('ui-dropdown')===nodes[0];
-            }''')
-            _check_cancel(check_cancel)
-            if rate_owner is True and lifetime(check_cancel=check_cancel) is not None:
-                provider = getattr(capture, 'observe_corporate_reference_providers', None)
-                if callable(provider) and provider(check_cancel=check_cancel) == pins:
-                    proof['kind'] = INDUK_DEPENDENT_KIND
-                    proof['controls'].append('TaxRate')
-                    names = [name for _, name, _ in INDUK_FISCAL_FIELDS]
-                    fiscal_owner = form.evaluate('''(form, names) => {
-                        // Induk D7/D9 ownership only; no display values.
-                        return names.every(name=>{
-                            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
-                                e.getAttribute('formcontrolname')===name);
-                            if(nodes.length!==1||nodes[0].id!==name||
-                                nodes[0].closest('rshshr-citr-main-form')!==form||
-                                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
-                            const inputs=nodes[0].querySelectorAll('input');
-                            return inputs.length===1&&inputs[0].disabled===true;
-                        });
-                    }''', names)
-                    _check_cancel(check_cancel)
-                    if fiscal_owner is True and lifetime(check_cancel=check_cancel) is not None:
-                        proof['kind'] = INDUK_FISCAL_KIND
-                        proof['controls'].extend(names)
-                        amendment_owner = form.evaluate('''(form, names) => {
-                            // Ownership and absence only; never read checked or input values.
-                            const amounts=names.every(name=>{
-                                const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
-                                    e.getAttribute('formcontrolname')===name);
-                                if(nodes.length!==1||nodes[0].id!==name||
-                                    nodes[0].closest('rshshr-citr-main-form')!==form||
-                                    nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
-                                const inputs=nodes[0].querySelectorAll('input');
-                                return inputs.length===1&&inputs[0].disabled===true;
-                            });
-                            const replacement=form.querySelectorAll(
-                                '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
-                                '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],.checkbox-up');
-                            const label=[...form.querySelectorAll('label')].some(e=>
-                                e.textContent.trim()==='Ganti SPT sebelumnya');
-                            return amounts&&replacement.length===0&&!label;
-                        }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
-                        _check_cancel(check_cancel)
-                        if amendment_owner is True and lifetime(check_cancel=check_cancel) is not None:
-                            proof['kind'] = INDUK_AMENDMENT_KIND
-                            proof['controls'].extend(INDUK_AMENDMENT_CONTROLS)
+    if extra is not True:
+        gate('inactive_structure')
+        return proof
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('inactive_lifetime')
+        return proof
+    proof['kind'] = 'corporate-induk-submitted-v3'
+    proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
+    if not induk_rate_reviewed(pins):
+        gate('reviewed_tuple')
+        return proof
+
+    # Exact loaded providers and v3 ownership already prove C2/C3/E16's
+    # structural boundary. D11's additional receipt is independent.
+    independent = {**proof, 'kind': INDUK_INDEPENDENT_KIND,
+                   'controls': list(proof['controls'])}
+    gate('dependent_admitted')
+    rate_owner = form.evaluate('''form => {
+        const nodes = [...form.querySelectorAll('ui-dropdown')].filter(e=>e.id==='TaxRate');
+        if(nodes.length!==1)return 'rate_wrapper_count';
+        if(nodes[0].closest('rshshr-citr-main-form')!==form)return 'rate_wrapper_owner';
+        if(nodes[0].getAttribute('name')!=='TaxRate')return 'rate_wrapper_name';
+        if(!nodes[0].getClientRects().length)return 'rate_wrapper_visibility';
+        const dropdowns=nodes[0].querySelectorAll('p-dropdown');
+        if(dropdowns.length!==1)return 'rate_dropdown_count';
+        return dropdowns[0].closest('ui-dropdown')===nodes[0] ? 'rate_structure_ok' : 'rate_dropdown_owner';
+    }''')
+    _check_cancel(check_cancel)
+    if rate_owner == 'rate_structure_ok':
+        if lifetime(check_cancel=check_cancel) is None:
+            gate('rate_lifetime')
+        else:
+            provider = getattr(capture, 'observe_corporate_reference_providers', None)
+            if callable(provider) and provider(check_cancel=check_cancel) == pins:
+                independent['controls'].append('TaxRate')
+                gate('rate_admitted')
+            else:
+                gate('rate_provider_receipt')
+    else:
+        gate(rate_owner if rate_owner in ('rate_wrapper_count', 'rate_wrapper_owner',
+            'rate_wrapper_name', 'rate_wrapper_visibility', 'rate_dropdown_count',
+            'rate_dropdown_owner') else 'rate_structure_unknown')
+
+    names = [name for _, name, _ in INDUK_FISCAL_FIELDS]
+    fiscal_owner = form.evaluate('''(form, names) => {
+        // Induk D7/D9 ownership only; no display values.
+        return names.every(name=>{
+            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                e.getAttribute('formcontrolname')===name);
+            if(nodes.length!==1||nodes[0].id!==name||
+                nodes[0].closest('rshshr-citr-main-form')!==form||
+                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+            const inputs=nodes[0].querySelectorAll('input');
+            return inputs.length===1&&inputs[0].disabled===true;
+        });
+    }''', names)
+    _check_cancel(check_cancel)
+    if fiscal_owner is not True:
+        gate('fiscal_structure')
+    elif lifetime(check_cancel=check_cancel) is None:
+        gate('fiscal_lifetime')
+    else:
+        independent['controls'].extend(names)
+        gate('fiscal_admitted')
+
+    amendment_owner = form.evaluate('''(form, names) => {
+        // Ownership and absence only; never read checked or input values.
+        const amounts=names.every(name=>{
+            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                e.getAttribute('formcontrolname')===name);
+            if(nodes.length!==1||nodes[0].id!==name||
+                nodes[0].closest('rshshr-citr-main-form')!==form||
+                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+            const inputs=nodes[0].querySelectorAll('input');
+            return inputs.length===1&&inputs[0].disabled===true;
+        });
+        const replacement=form.querySelectorAll(
+            '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
+            '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],.checkbox-up');
+        const label=[...form.querySelectorAll('label')].some(e=>
+            e.textContent.trim()==='Ganti SPT sebelumnya');
+        return amounts&&replacement.length===0&&!label;
+    }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
+    _check_cancel(check_cancel)
+    if amendment_owner is not True:
+        gate('amendment_structure')
+    elif lifetime(check_cancel=check_cancel) is None:
+        gate('amendment_lifetime')
+    else:
+        independent['controls'].extend(INDUK_AMENDMENT_CONTROLS)
+        gate('amendment_admitted')
+
+    # A final lifetime failure must never authorize an enhanced descriptor.
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('final_lifetime')
+        return proof
+    proof = independent
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""

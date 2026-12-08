@@ -321,9 +321,17 @@ def _induk(sheet, sections):
         if reason == 'unprojected_induk_captions':
             derived.update(_induk_slot_dispositions(fields, used))
     source_tables = [table for section in sections for table in section.get('tables', [])]
-    return _clean_report([field for index, field in enumerate(fields) if index not in used],
-                         [{**table, 'complete': False} for table in source_tables],
-                         form='induk', source_tables=source_tables, **derived)
+    report = _clean_report([field for index, field in enumerate(fields) if index not in used],
+                           [{**table, 'complete': False} for table in source_tables],
+                           form='induk', source_tables=source_tables, **derived)
+    if 'reviewed_slot_count' in report:
+        # This is a distinct worksheet disposition metric, never a promotion
+        # of the historical source/derived/raw-custody completeness contract.
+        report['reviewed_slot_mapping_complete'] = (
+            report['unresolved_slot_count'] == 0 and report['unmapped_fields'] == 0
+            and report.get('retained_evidence_tables') == 1
+            and report.get('other_unmapped_tables') == report.get('other_unmapped_rows') == 0)
+    return report
 
 
 def _l8_body(table, count):

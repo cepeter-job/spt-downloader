@@ -773,6 +773,9 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                     f"{report['reviewed_slot_count']} terikat, termasuk "
                     f"{report['bound_blank_slot_count']} kosong; "
                     f"{report['unresolved_slot_count']} belum terikat/ditolak (termasuk identitas opsional).")
+                if report.get('reviewed_slot_mapping_complete') is True:
+                    reviewed_note += (' Semua slot template yang ditinjau terikat; '
+                                      'status historis PARTIAL dan bukti JSON tetap dipertahankan.')
                 if any(slot['field'] == 'TaxRate' and slot['status'] == 'unbound'
                        for slot in report['reviewed_slot_dispositions']):
                     reviewed_note += ' Tarif Pajak (D11) belum terikat; tidak menyimpulkan tarif dari kode.'
