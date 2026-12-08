@@ -1,5 +1,6 @@
 """D11 maps a unique passive rate option, never a guessed tax percentage."""
 from copy import deepcopy
+import json
 
 import pytest
 from openpyxl import load_workbook
@@ -27,7 +28,8 @@ ROWS = [
 ]
 
 
-def inputs(monkeypatch, *, code='TX03', defect=None, inactive=False, legacy=False):
+def inputs(monkeypatch, *, code='TX03', defect=None, inactive=False, legacy=False,
+           live_validity=False, snapshots=2):
     builds = dict(projection.INDUK_RATE_BUILDS)
     if defect == 'rotated':
         builds[next(iter(builds))] = 'a' * 64
@@ -45,6 +47,27 @@ def inputs(monkeypatch, *, code='TX03', defect=None, inactive=False, legacy=Fals
     raw = [packet((inactive_source if inactive else source)(TaxRate=code))]
     record = selected()
     rows = deepcopy(ROWS)
+    if live_validity:
+        # Synthetic copy of the observed shape and wire order, not live data.
+        rows = [rows[i] for i in (0, 2, 1, 3)]
+        for row in rows:
+            row.pop('ValidFrom')
+            row.update(ReferenceDataType='CIT_TAX_RATE', CodeName='SYNTHETIC',
+                       AppLanguageId='SYNTHETIC', ParameterDataList={})
+        if defect == 'mixed-from':
+            rows[0]['ValidFrom'] = None
+        elif defect == 'dated-from':
+            rows[0]['ValidFrom'] = '2025-01-01'
+        elif defect == 'empty-from':
+            rows[0]['ValidFrom'] = ''
+        elif defect == 'boolean-from':
+            rows[0]['ValidFrom'] = False
+        elif defect == 'missing-to':
+            rows[0].pop('ValidTo')
+        elif defect == 'empty-to':
+            rows[0]['ValidTo'] = ''
+        elif defect == 'short':
+            rows.pop()
     if defect == 'duplicate':
         rows.append(deepcopy(rows[0]))
     elif defect == 'dated':
@@ -57,8 +80,10 @@ def inputs(monkeypatch, *, code='TX03', defect=None, inactive=False, legacy=Fals
         rows[0]['CodeDescription'] = 123
     envelope = {'IsSuccessful': defect != 'failed',
                 'Payload': [{'ReferenceDataType': 'CIT_TAX_RATE', 'Details': rows}]}
+    if live_validity:
+        envelope['Payload'][0]['Checksum'] = 'SYNTHETIC'
     if defect != 'absent':
-        for seq in (2, 3):
+        for seq in range(2, 2 + snapshots):
             item = corpus.packet(envelope, seq, endpoint=ENDPOINT, request=None,
                                  status=500 if defect == 'failed' else 200)
             item['context'].update(frame_url=DETAIL, method='GET', request_json=None)
@@ -156,8 +181,12 @@ def test_legacy_descriptor_and_existing_fields_unchanged(monkeypatch, inactive):
     assert 'rate_source' not in old_report
 
 
-def test_workbook_renders_description_without_prefix_and_preserves_final_amounts(tmp_path, monkeypatch):
-    raw, record, forms = inputs(monkeypatch)
+@pytest.mark.parametrize('live_validity', [False, True])
+def test_workbook_renders_description_without_prefix_and_preserves_final_amounts(
+        tmp_path, monkeypatch, live_validity):
+    raw, record, forms = inputs(monkeypatch, live_validity=live_validity)
+    if live_validity:
+        forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
     _, section, _ = decode(raw, record, forms)
     record.update(capture_complete=True, sections=[section])
     run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
@@ -199,3 +228,96 @@ def test_independent_contract_rejects_mutated_rate_binding(monkeypatch, defect):
     else:
         report['rate_source']['sequences'].pop()
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize(('code', 'index', 'description', 'snapshots'), [
+    ('TX03', 0, 'SYNTHETIC FACILITY', 2),
+    ('TX01', 2, 'SYNTHETIC GENERAL', 1),
+    ('TX04', 1, 'SYNTHETIC OTHER', 1),
+    ('TX02', 3, 'SYNTHETIC SECOND', 2),
+])
+def test_v9_live_catalog_absent_start_explicit_null_end(
+        monkeypatch, code, index, description, snapshots):
+    raw, record, forms = inputs(monkeypatch, code=code, live_validity=True, snapshots=snapshots)
+    proof = forms[0]['projection']
+    proof['kind'] = projection.INDUK_INDEPENDENT_KIND
+    _, legacy_section, legacy_report = decode(raw, record, forms)
+    assert legacy_report['rate_source'] is None
+    proof['kind'] = projection.INDUK_LIVE_KIND
+    result, section, report = decode(raw, record, forms)
+    expected = {'sequence': 2, 'sequences': list(range(2, 2 + snapshots)),
+                'sha256': raw[1]['context']['sha256'], 'index': index,
+                'valid_from_presence': 'missing'}
+    assert report['rate_source'] == expected
+    assert result['provenance']['field_contracts']['Induk']['rate_source'] == expected
+    assert [f for f in section['fields'] if f['field'] != 'TaxRate'] == legacy_section['fields']
+    assert section['tables'] == legacy_section['tables']
+    assert [f for f in section['fields'] if f['field'] == 'TaxRate'] == [{
+        'group': 'D. PENGHITUNGAN PPh', 'field': 'TaxRate',
+        'label': '11. Tarif Pajak *', 'value': code[-1] + '.' + description}]
+    entries = [e for e in report['values'] if e.get('source') == 'rate-catalog']
+    assert [(e['path'], e['type'], e['value']) for e in entries] == [
+        ([0, 'Details', index, 'Code'], 'string', code),
+        ([0, 'Details', index, 'CodeDescription'], 'string', description),
+        ([0, 'Details', index, 'ValidFrom'], 'missing', None),
+        ([0, 'Details', index, 'ValidTo'], 'null', None),
+    ]
+    assert all(e['response_sequence'] == 2 and e['container'] == ['Payload'] for e in entries)
+    for item in raw[1:]:
+        rows = json.loads(item['body'])['Payload'][0]['Details']
+        assert len(rows) == 4 and all('ValidFrom' not in r and r['ValidTo'] is None for r in rows)
+
+
+@pytest.mark.parametrize('defect', [
+    'mixed-from', 'dated-from', 'empty-from', 'boolean-from', 'missing-to',
+    'empty-to', 'dated', 'short', 'missing-code', 'duplicate', 'prefixed',
+    'wrong-type', 'absent', 'failed', 'missing-provider',
+])
+def test_v9_missing_start_refuses_unreviewed_catalog_profiles(monkeypatch, defect):
+    raw, record, forms = inputs(monkeypatch, live_validity=True, defect=defect)
+    forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
+    _, section, report = decode(raw, record, forms)
+    assert report['rate_source'] is None
+    assert not any(f['field'] == 'TaxRate' for f in section['fields'])
+    assert not any(e.get('source') == 'rate-catalog' for e in report['values'])
+
+
+@pytest.mark.parametrize('kind', [
+    projection.INDUK_RATE_KIND, projection.INDUK_INDEPENDENT_KIND,
+])
+def test_missing_start_does_not_expand_legacy_rate_descriptors(monkeypatch, kind):
+    raw, record, forms = inputs(monkeypatch, live_validity=True)
+    forms[0]['projection']['kind'] = kind
+    _, section, report = decode(raw, record, forms)
+    assert report['rate_source'] is None
+    assert not any(f['field'] == 'TaxRate' for f in section['fields'])
+
+
+@pytest.mark.parametrize('defect', ['null-instead-of-missing', 'drop-validity', 'wrong-path',
+                                    'wrong-sequence', 'presence-marker', 'extra-validity'])
+def test_v9_independent_contract_rejects_changed_validity_receipt(monkeypatch, defect):
+    raw, record, forms = inputs(monkeypatch, live_validity=True)
+    forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
+    result, _, report = decode(raw, record, forms)
+    entry = next(e for e in report['values'] if e.get('source') == 'rate-catalog'
+                 and e['path'][-1] == 'ValidFrom')
+    if defect == 'null-instead-of-missing':
+        entry['type'] = 'null'
+    elif defect == 'drop-validity':
+        report['values'].remove(entry)
+    elif defect == 'wrong-path':
+        entry['path'][2] = (entry['path'][2] + 1) % 4
+    elif defect == 'wrong-sequence':
+        entry['response_sequence'] = 3
+    elif defect == 'presence-marker':
+        report['rate_source']['valid_from_presence'] = 'null'
+    else:
+        report['values'].append(deepcopy(entry))
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def test_v9_missing_start_changed_snapshot_is_still_fatal(monkeypatch):
+    raw, record, forms = inputs(monkeypatch, live_validity=True, defect='changed-snapshot')
+    forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
+    with pytest.raises(adapter.JsonSafetyError):
+        adapter.adapt_corporate_detail(iter(raw), record, corpus.SCOPE, forms)
