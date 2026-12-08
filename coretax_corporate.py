@@ -1791,7 +1791,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_INDEPENDENT_KIND,
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_LIVE_KIND,
         INDUK_FISCAL_FIELDS,
         INDUK_AMENDMENT_CONTROLS, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
@@ -1902,18 +1902,23 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
 
     # Exact loaded providers and v3 ownership already prove C2/C3/E16's
     # structural boundary. D11's additional receipt is independent.
-    independent = {**proof, 'kind': INDUK_INDEPENDENT_KIND,
+    independent = {**proof, 'kind': INDUK_LIVE_KIND,
                    'controls': list(proof['controls'])}
     gate('dependent_admitted')
     rate_owner = form.evaluate('''form => {
-        const nodes = [...form.querySelectorAll('ui-dropdown')].filter(e=>e.id==='TaxRate');
+        // The reviewed ordinary CIT template instantiates p-dropdown (220),
+        // not the ui-dropdown wrapper used for a different field.
+        const nodes = [...form.querySelectorAll('p-dropdown,ui-dropdown')].filter(
+            e=>e.id==='TaxRate'||e.getAttribute('name')==='TaxRate');
         if(nodes.length!==1)return 'rate_wrapper_count';
-        if(nodes[0].closest('rshshr-citr-main-form')!==form)return 'rate_wrapper_owner';
-        if(nodes[0].getAttribute('name')!=='TaxRate')return 'rate_wrapper_name';
-        if(!nodes[0].getClientRects().length)return 'rate_wrapper_visibility';
-        const dropdowns=nodes[0].querySelectorAll('p-dropdown');
-        if(dropdowns.length!==1)return 'rate_dropdown_count';
-        return dropdowns[0].closest('ui-dropdown')===nodes[0] ? 'rate_structure_ok' : 'rate_dropdown_owner';
+        const node=nodes[0];
+        if(node.localName!=='p-dropdown'||node.closest('rshshr-citr-main-form')!==form||
+           node.closest('ui-dropdown'))return 'rate_wrapper_owner';
+        if(node.id!=='TaxRate'||node.getAttribute('name')!=='TaxRate')return 'rate_wrapper_name';
+        if(!node.getClientRects().length)return 'rate_wrapper_visibility';
+        if(node.getAttribute('optionlabel')!=='CodeDescription'||
+           node.getAttribute('optionvalue')!=='Code')return 'rate_option_binding';
+        return 'rate_structure_ok';
     }''')
     _check_cancel(check_cancel)
     if rate_owner == 'rate_structure_ok':
@@ -1929,7 +1934,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     else:
         gate(rate_owner if rate_owner in ('rate_wrapper_count', 'rate_wrapper_owner',
             'rate_wrapper_name', 'rate_wrapper_visibility', 'rate_dropdown_count',
-            'rate_dropdown_owner') else 'rate_structure_unknown')
+            'rate_dropdown_owner', 'rate_option_binding') else 'rate_structure_unknown')
 
     names = [name for _, name, _ in INDUK_FISCAL_FIELDS]
     fiscal_owner = form.evaluate('''(form, names) => {
@@ -1954,30 +1959,47 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
         gate('fiscal_admitted')
 
     amendment_owner = form.evaluate('''(form, names) => {
-        // Ownership and absence only; never read checked or input values.
-        const amounts=names.every(name=>{
+        // Amount ownership is independent of the conditional replacement UI.
+        for(const name of names){
             const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
                 e.getAttribute('formcontrolname')===name);
-            if(nodes.length!==1||nodes[0].id!==name||
-                nodes[0].closest('rshshr-citr-main-form')!==form||
-                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+            if(nodes.length!==1)return 'amendment_amount_count';
+            if(nodes[0].id!==name||nodes[0].closest('rshshr-citr-main-form')!==form||
+               nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)
+                return 'amendment_amount_owner';
             const inputs=nodes[0].querySelectorAll('input');
-            return inputs.length===1&&inputs[0].disabled===true;
-        });
-        const replacement=form.querySelectorAll(
+            if(inputs.length!==1||inputs[0].disabled!==true)return 'amendment_amount_disabled';
+        }
+        const candidates=[...form.querySelectorAll(
             '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
-            '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],.checkbox-up');
-        const label=[...form.querySelectorAll('label')].some(e=>
+            '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],'+
+            '[arialabel="Replace Previous Tax Return"],.checkbox-up')];
+        const labels=[...form.querySelectorAll('label')].filter(e=>
             e.textContent.trim()==='Ganti SPT sebelumnya');
-        return amounts&&replacement.length===0&&!label;
+        if(candidates.length===0&&labels.length===0)return 'amendment_replacement_absent';
+        const boxes=candidates.filter(e=>e.localName==='p-checkbox'&&e.classList.contains('checkbox-up'));
+        if(boxes.length!==1||labels.length!==1)return 'amendment_replacement_unknown';
+        const box=boxes[0],label=labels[0],inputs=box.querySelectorAll('input[type=checkbox]');
+        if(box.closest('rshshr-citr-main-form')!==form||label.closest('rshshr-citr-main-form')!==form||
+           label.parentElement!==box.parentElement||candidates.some(e=>e!==box&&!box.contains(e)&&e!==label)||
+           !box.getClientRects().length||!label.getClientRects().length||
+           inputs.length!==1||inputs[0].disabled!==true)return 'amendment_replacement_unknown';
+        return 'amendment_replacement_visible';
     }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
     _check_cancel(check_cancel)
-    if amendment_owner is not True:
-        gate('amendment_structure')
+    if amendment_owner not in ('amendment_replacement_absent', 'amendment_replacement_visible',
+                                'amendment_replacement_unknown'):
+        gate(amendment_owner if amendment_owner in ('amendment_amount_count',
+            'amendment_amount_owner', 'amendment_amount_disabled') else 'amendment_structure')
     elif lifetime(check_cancel=check_cancel) is None:
         gate('amendment_lifetime')
     else:
-        independent['controls'].extend(INDUK_AMENDMENT_CONTROLS)
+        independent['controls'].extend(INDUK_AMENDMENT_CONTROLS[:2])
+        if amendment_owner == 'amendment_replacement_absent':
+            independent['controls'].append('ReplacementPrevious:absent')
+        elif amendment_owner == 'amendment_replacement_visible':
+            independent['controls'].append('ReplacementPrevious:visible')
+        gate(amendment_owner)
         gate('amendment_admitted')
 
     # A final lifetime failure must never authorize an enhanced descriptor.
