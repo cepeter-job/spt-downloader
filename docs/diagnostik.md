@@ -256,6 +256,40 @@ dan hanya dipetakan ke enum; teks bebas, node, atribut, dan nilai DOM tidak
 pernah dicatat. Gate ini tidak melonggarkan aturan admission native JSON:
 penolakan tetap memilih DOM fallback dan tidak mengubah hasil workbook.
 
+### Gate kontrol Induk Corporate
+
+`corporate.induk_control_gate` mencatat `corporate_induk_control_gate` —
+kategori tetap untuk hasil pemeriksaan kemampuan proyeksi Induk. Berbeda
+dengan gate yang hanya mencatat penolakan pertama, beberapa event dapat
+muncul untuk satu record karena kelompok kontrol diperiksa secara independen.
+
+| Kelompok | Alasan tetap | Arti |
+| --- | --- | --- |
+| Prasyarat dasar | `base_pins`, `base_structure`, `base_lifetime`, `base_loaded_providers`, `base_provider_digests`, `base_environment` | Bukti submitted v2 tidak tersedia: pin, struktur, lifetime, provider script yang dimuat, digest, atau lingkungan tidak memenuhi syarat. |
+| Struktur v3 | `inactive_structure`, `inactive_lifetime` | Bukti kontrol tambahan v3 ditolak; descriptor v2 dipertahankan. |
+| Tuple provider | `reviewed_tuple` | Tuple pin tidak sama dengan tuple yang telah ditinjau; descriptor v3 dipertahankan. |
+| C2/C3/E16 | `dependent_admitted` | Prasyarat struktur untuk kelompok dependent v8 terpenuhi; binding nilai asli masih harus divalidasi. |
+| D11: wrapper | `rate_wrapper_count`, `rate_wrapper_owner`, `rate_wrapper_name`, `rate_wrapper_visibility` | Jumlah wrapper TaxRate, kepemilikan, nama, atau visibilitas tidak memenuhi syarat. |
+| D11: dropdown | `rate_dropdown_count`, `rate_dropdown_owner`, `rate_structure_unknown` | Jumlah dropdown, kepemilikan dropdown, atau hasil pemeriksaan struktur tidak memenuhi syarat. |
+| D11: bukti tambahan | `rate_lifetime`, `rate_provider_receipt`, `rate_admitted` | Lifetime atau receipt provider tidak tersedia/tidak cocok, atau bukti struktur dan receipt D11 diterima. |
+| D7/D9 | `fiscal_structure`, `fiscal_lifetime`, `fiscal_admitted` | Penolakan struktur/lifetime atau penerimaan bukti kelompok fiskal. |
+| F18 dan penggantian | `amendment_structure`, `amendment_lifetime`, `amendment_admitted` | Penolakan struktur/lifetime atau penerimaan bukti kelompok pembetulan, termasuk syarat absennya kontrol penggantian. |
+| Pemeriksaan akhir | `final_lifetime` | Lifetime akhir tidak terbukti; seluruh descriptor v8 ditolak dan v3 dipertahankan. |
+
+D11 tetap memerlukan dropdown milik form, receipt provider, dan binding
+katalog pasif terhadap kode asli. Penolakan D11 tidak otomatis menolak
+C2/C3/E16, D7/D9, atau kontrol pembetulan. Masing-masing kelompok tetap
+memerlukan bukti struktur dan validasi operand asli yang berlaku.
+Event `*_admitted` hanya menandai penerimaan bukti pada tahap observer,
+bukan bukti nilai telah dipetakan atau workbook COMPLETE; pemeriksaan
+lifetime akhir dan kontrak sumber masih berlaku. Periksa descriptor akhir
+`corporate-induk-submitted-capabilities-v8` pada checkpoint serta
+disposisi slot Induk di Audit untuk menilai hasil ekspor.
+Event ini tidak mencatat identitas, nilai bisnis, teks/atribut DOM mentah,
+URL, atau digest; tidak meminta katalog baru, membaca cache, atau
+melonggarkan aturan admission. Status historis PARTIAL dan bukti JSON
+tetap dipertahankan.
+
 `native.paginator_timing` (Stage 0b untuk #161/#208) merekam *agregat per satu
 pemanggilan* paginator native yang sudah ada, bukan satu event per halaman.
 Field `native_paginator_step` dibatasi ke `reset_probe`,
