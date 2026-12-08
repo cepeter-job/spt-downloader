@@ -23,7 +23,8 @@ from uuid import uuid4
 from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
-                          CORPORATE_REFERENCE_REQUESTS,
+                          CORPORATE_REFERENCE_REQUESTS, CORPORATE_INDUK_REFERENCE_URLS,
+                          INDUK_RATE_CATALOG_MAX_BYTES,
                           _current_corporate_reference_sources, ORIGIN,
                           _capture_clock_interval, _capture_component_lifetime, _capture_l8_lifetime,
                           _capture_l7_lifetime, _capture_corporate_reference_providers,
@@ -612,6 +613,23 @@ def _valid_l10a_receipt(receipt, descriptors, successful, route):
     return True
 
 
+def _valid_induk_rate_receipt(receipt, descriptors, successful, route):
+    url = CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']
+    if not isinstance(receipt, dict) or set(receipt) != {url}:
+        return False
+    sequence = receipt[url]
+    matches = [item for item in descriptors if item.get('url') == url
+               or item.get('sequence') == sequence]
+    return (type(sequence) is int and sequence > 0 and len(matches) == 1
+            and matches[0].get('url') == url and matches[0].get('sequence') == sequence
+            and matches[0].get('method') == 'GET' and 'request_json' in matches[0]
+            and matches[0]['request_json'] is None and type(matches[0].get('status')) is int
+            and matches[0]['status'] == 200 and matches[0].get('frame_url') == route
+            and type(matches[0].get('bytes')) is int
+            and 0 < matches[0]['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES
+            and (url, sequence) in successful)
+
+
 class DetailJsonCapture:
     """Enter before inspected View; bind only its verified page, then drain."""
 
@@ -677,6 +695,8 @@ class DetailJsonCapture:
         self._l4_successful_envelopes = set()
         self._l10a_dispatch_boundaries = {}
         self._l10a_successful_envelopes = set()
+        self._induk_rate_dispatch_boundaries = {}
+        self._induk_rate_successful_envelopes = set()
         self._corporate = corporate
         self._view_called = False
         self._component_document = None
@@ -1325,6 +1345,16 @@ class DetailJsonCapture:
             owned={'original': original_form, 'tab': tab, 'originalGrid': grid,
                    'originalTable': table, 'columns': columns})
 
+    def acquire_induk_rate_catalog(self, form, *, check_cancel=None):
+        from coretax_corporate_projection import induk_rate_reviewed
+        if not induk_rate_reviewed((self._reference_providers or {}).get('builds')):
+            return None
+        return self._acquire_corporate_catalogs(form, owner='rshshr-citr-main-form',
+            urls=(CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE'],), passive_url=None,
+            maximum=INDUK_RATE_CATALOG_MAX_BYTES, timeout_ms=5000,
+            receipt='induk_rate_acquisition', event='corporate.induk_rate_acquisition',
+            check_cancel=check_cancel)
+
     def l10a_catalog_attempts(self):
         return frozenset(self._l10a_dispatch_boundaries)
 
@@ -1382,7 +1412,8 @@ class DetailJsonCapture:
         self._verify_binding()
         self._catalog_acquisition_attempts.add(receipt)
         before = self._seen
-        boundaries = self._l4_dispatch_boundaries if owned is None else self._l10a_dispatch_boundaries
+        boundaries = (self._induk_rate_dispatch_boundaries if receipt == 'induk_rate_acquisition'
+                      else self._l4_dispatch_boundaries if owned is None else self._l10a_dispatch_boundaries)
         boundaries.update(dict.fromkeys(missing, before))
         diagnostics.record(event, count=len(missing))
         # Keep the network promise in an owned renderer task so Stop and the
@@ -1397,6 +1428,19 @@ class DetailJsonCapture:
                   getComputedStyle(form).visibility !== 'visible' ||
                   location.href !== route || urls.some(url => new URL(url).origin !== location.origin))
                 return {result:'not-dispatched', stop:()=>{}};
+              if (owner === 'rshshr-citr-main-form') {
+                const nodes = [...form.querySelectorAll('p-dropdown,ui-dropdown')].filter(e =>
+                    e.id === 'TaxRate' || e.getAttribute('name') === 'TaxRate');
+                const node = nodes[0];
+                if (document.querySelectorAll('rshshr-citr-main-form').length !== 1 ||
+                    nodes.length !== 1 || node.localName !== 'p-dropdown' ||
+                    node.closest('rshshr-citr-main-form') !== form || node.closest('ui-dropdown') ||
+                    node.id !== 'TaxRate' || node.getAttribute('name') !== 'TaxRate' ||
+                    !node.getClientRects().length || getComputedStyle(node).visibility !== 'visible' ||
+                    node.getAttribute('optionlabel') !== 'CodeDescription' ||
+                    node.getAttribute('optionvalue') !== 'Code')
+                  return {result:'not-dispatched', stop:()=>{}};
+              }
               if (owned !== null) {
                 const {original, tab, originalGrid, originalTable, columns} = owned;
                 const view = form.closest('.p-tabview'), panel = form.closest('.p-tabview-panel');
@@ -1697,6 +1741,10 @@ class DetailJsonCapture:
             maximum = min(maximum, L4_CATALOG_MAX_BYTES)
         if l10a_dispatch is not None and entry['sequence'] > l10a_dispatch:
             maximum = min(maximum, L10A_CATALOG_MAX_BYTES)
+        rate_dispatch = self._induk_rate_dispatch_boundaries.get(entry['url'])
+        active_rate = rate_dispatch is not None and entry['sequence'] > rate_dispatch
+        if active_rate:
+            maximum = min(maximum, INDUK_RATE_CATALOG_MAX_BYTES)
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
                                      or int(declared) > maximum):
             self._reason('body-size-limit')
@@ -1749,6 +1797,8 @@ class DetailJsonCapture:
         self._counts['accepted'] += 1
         if active_l4 and successful:
             self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
+        if active_rate and successful:
+            self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
 
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
@@ -1858,6 +1908,12 @@ class DetailJsonCapture:
                     or any(sum(item['url'] == url for item in self._observations) != 1
                            for url in receipt['responses'])):
                 providers.pop('l10a_acquisition')
+            rate_receipt = providers.get('induk_rate_acquisition')
+            if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
+                    self._induk_rate_successful_envelopes, self._bound_url)
+                    or any(sum(item['url'] == url for item in self._observations) != 1
+                           for url in rate_receipt)):
+                providers.pop('induk_rate_acquisition')
             result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
@@ -2204,6 +2260,12 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                     and isinstance(item['payload'], dict) and item['payload'].get('IsSuccessful') is True}
                 if not _valid_l10a_receipt(receipt, descriptors, successful, record.get('detail_url')):
                     raise JsonSafetyError('Corporate L10-A acquired response contradicts original custody')
+            rate_receipt = (providers or {}).get('induk_rate_acquisition')
+            if rate_receipt:
+                successful = {(item['context']['url'], item['context']['sequence']) for item in packets
+                    if isinstance(item['payload'], dict) and item['payload'].get('IsSuccessful') is True}
+                if not _valid_induk_rate_receipt(rate_receipt, descriptors, successful, record.get('detail_url')):
+                    raise JsonSafetyError('Corporate D11 acquired response contradicts original custody')
             return packets
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         raise JsonSafetyError('Private checkpoint custody cannot be safely verified') from None

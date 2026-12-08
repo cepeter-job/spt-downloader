@@ -2824,7 +2824,8 @@ def _induk_capabilities(kind, proof):
     # Inspect only the extension, so that base control cannot imply F18.
     prefix_length = len(INDUK_SUBMITTED_FIELDS) + len(INDUK_INACTIVE_FIELDS)
     controls = controls[prefix_length:] if isinstance(controls, list) else []
-    return ('TaxRate' in controls, True,
+    return (('TaxRate' in controls or kind == INDUK_LIVE_KIND
+             and 'TaxRate:acquired' in controls), True,
             any(name in controls for _, name, _ in INDUK_FISCAL_FIELDS),
             any(name in controls for name in (*INDUK_AMENDMENT_CONTROLS, 'ReplacementPrevious:visible')))
 
@@ -2835,7 +2836,8 @@ def _induk_expected_controls(kind, proof):
     if kind in ('corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS):
         controls.extend(name for _, name, _ in INDUK_INACTIVE_FIELDS)
     if rate:
-        controls.append('TaxRate')
+        controls.append('TaxRate:acquired' if kind == INDUK_LIVE_KIND
+                        and 'TaxRate:acquired' in proof['controls'] else 'TaxRate')
     if fiscal:
         controls.extend(name for _, name, _ in INDUK_FISCAL_FIELDS)
     if amendment:
@@ -2878,6 +2880,14 @@ def _induk_rate_catalog(main, event, proof, packets):
     endpoint = CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']
     sequences = sorted(n for n, packet in packets.items() if packet['event']['url'] == endpoint)
     if not sequences:
+        return None
+    acquired = (event.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
+    active = 'TaxRate:acquired' in proof['controls']
+    if active:
+        if (proof['kind'] != INDUK_LIVE_KIND or len(sequences) != 1
+                or acquired != {endpoint: sequences[0]}):
+            return None
+    elif acquired:
         return None
     refs = [{'endpoint': endpoint, 'method': 'GET', 'sequences': sequences}]
     try:
@@ -3537,6 +3547,14 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                         or any(item.get('method') != 'GET' or item.get('request_json') is not None
                                or type(item.get('status')) is not int or not 200 <= item['status'] < 300
                                or item.get('sha256') != rate_source['sha256'] for item in candidates)):
+                    return False
+                acquired = (source.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
+                if 'TaxRate:acquired' in proof['controls']:
+                    if (report['kind'] != INDUK_LIVE_KIND or len(candidates) != 1
+                            or acquired != {CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']:
+                                            rate_source['sequence']}):
+                        return False
+                elif acquired:
                     return False
                 expected.append(_INDUK_RATE_FIELD)
         elif 'rate_source' in report or 'rate_source' in contract:

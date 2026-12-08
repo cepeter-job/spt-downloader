@@ -2270,6 +2270,18 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 submitted = _observe_induk_submitted(page, form, capture, digest, check_cancel)
                 if submitted is not None:
                     binding['projection'] = submitted
+                    # Only the reviewed v9-owned dropdown can authorize this
+                    # optional singleton request. Any observed passive request
+                    # suppresses dispatch, including an unfinished one.
+                    acquire_rate = getattr(capture, 'acquire_induk_rate_catalog', None)
+                    if (submitted.get('kind') == 'corporate-induk-submitted-controls-v9'
+                            and 'TaxRate' in submitted['controls'] and callable(acquire_rate)):
+                        acquired = acquire_rate(form, check_cancel=check_cancel)
+                        if acquired is None:
+                            submitted['controls'].remove('TaxRate')
+                        elif acquired:
+                            index = submitted['controls'].index('TaxRate')
+                            submitted['controls'][index] = 'TaxRate:acquired'
             if name == 'L4':
                 # Only the reconciled empty two-block subset can project until
                 # both runtime catalogs have independent original-byte custody.

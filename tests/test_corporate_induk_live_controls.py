@@ -159,3 +159,72 @@ def test_reviewed_direct_dropdown_and_conditional_checkbox(
             assert page.evaluate('window.forbiddenClicks') == 0
     finally:
         fixture.close()
+
+
+@pytest.mark.parametrize('mode', ['acquire', 'passive', 'wrong-owner', 'http-error'])
+def test_d11_optional_catalog_request_uses_original_owned_capture(browser, tmp_path, monkeypatch, mode):
+    from test_corporate_induk_rate import ENDPOINT, ROWS
+    fixture = InactiveFixture(browser, monkeypatch)
+    try:
+        monkeypatch.setattr(projection, 'INDUK_RATE_BUILDS', dict(fixture.pins))
+        monkeypatch.setattr(adapter, 'load_build_pins', lambda: dict(fixture.pins))
+        rows = deepcopy(ROWS)
+        for row in rows:
+            row.pop('ValidFrom')
+        envelope = {'IsSuccessful': mode != 'http-error',
+                    'Payload': [{'ReferenceDataType': 'CIT_TAX_RATE', 'Details': rows}]}
+        requests = []
+
+        def rate_route(route):
+            requests.append((route.request.url, route.request.method))
+            route.fulfill(status=500 if mode == 'http-error' else 200,
+                          content_type='application/json', body=corpus.wire(envelope))
+
+        fixture.context.route(ENDPOINT, rate_route)
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            page.evaluate("""bad => {
+                const form = document.querySelector('rshshr-citr-main-form');
+                form.insertAdjacentHTML('beforeend',
+                    '<p-dropdown id="TaxRate" name="TaxRate" style="display:block" ' +
+                    'optionlabel="CodeDescription" optionvalue="' + (bad?'Wrong':'Code') +
+                    '"><span>SYNTHETIC</span></p-dropdown>');
+            }""", mode == 'wrong-owner')
+            assert capture.observe_corporate_reference_providers() == fixture.pins
+            if mode == 'passive':
+                page.evaluate('async url => { await (await fetch(url)).arrayBuffer(); }', ENDPOINT)
+            form = page.locator('rshshr-citr-main-form')
+            acquired = capture.acquire_induk_rate_catalog(form)
+            if mode == 'acquire':
+                assert set(acquired) == {ENDPOINT}
+            elif mode == 'passive':
+                assert acquired == {}
+            else:
+                assert acquired is None
+            if mode == 'acquire':
+                assert capture.acquire_induk_rate_catalog(form) is None
+            manifest = capture.drain()
+            receipt = manifest.get('corporate_reference_providers', {}).get('induk_rate_acquisition')
+            assert receipt == (acquired if mode == 'acquire' else None)
+            assert len(requests) == (0 if mode == 'wrong-owner' else 1)
+            assert all(method == 'GET' for _, method in requests)
+            assert page.evaluate('window.businessReads') == 0
+            assert page.evaluate('window.forbiddenClicks') == 0
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode', ['valid', 'missing-receipt', 'wrong-sequence', 'passive-marker'])
+def test_acquired_rate_requires_exact_receipt(monkeypatch, mode):
+    from test_corporate_induk_rate import ENDPOINT
+    raw, record, forms = rate_inputs(monkeypatch, live_validity=True, snapshots=1)
+    proof = live(forms, rate=True, fiscal=False, replacement='unproved')
+    if mode != 'passive-marker':
+        proof['controls'][proof['controls'].index('TaxRate')] = 'TaxRate:acquired'
+    if mode != 'missing-receipt':
+        for item in raw:
+            item['context']['corporate_reference_providers']['induk_rate_acquisition'] = {
+                ENDPOINT: 3 if mode == 'wrong-sequence' else 2}
+    _, section, report = decode(raw, record, forms)
+    assert (report['rate_source'] is not None) is (mode == 'valid')
+    assert any(f['field'] == 'TaxRate' for f in section['fields']) is (mode == 'valid')
