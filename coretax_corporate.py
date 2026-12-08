@@ -811,7 +811,7 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
 def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_cancel):
     """Optional eager-child submitted profile; structure only, no business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import l11b_tables, L11B_CONTROL_KIND, l11b_controls_reviewed
+    from coretax_corporate_projection import l11b_tables, L11B_DER_KIND, l11b_controls_reviewed
     from coretax_masa_observer import TABLE, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -881,7 +881,7 @@ def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_
             return None
         _check_cancel(check_cancel)
         builds = {cit_url: digest, main_url: main_digest, vendor_url: vendor_digest}
-        kind = L11B_CONTROL_KIND if l11b_controls_reviewed(builds) else 'corporate-l11b-hydrated-v2'
+        kind = L11B_DER_KIND if l11b_controls_reviewed(builds) else 'corporate-l11b-hydrated-v2'
         return {'kind': kind, 'builds': builds,
             'route': page.url, 'part_ii': len(samples[0]) == 3, 'tables': samples[0]}
     finally:

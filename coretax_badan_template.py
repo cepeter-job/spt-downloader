@@ -1093,7 +1093,43 @@ def _accounting_format(sheet, form):
             sheet[address].number_format = ACCOUNTING_LITERAL
 
 
-def _l11b_der(sheet, row, averages):
+def _l11b_der(sheet, row, averages, *, receipt=None):
+    if receipt is not None:
+        # New reviewed native descriptor only. Legacy DOM/v1-v3 retain their
+        # original formula behavior. Never divide rounded footer cells here.
+        status = receipt.get('status') if isinstance(receipt, dict) else None
+        if status == 'hidden' and not averages:
+            return {'derived_complete': True, 'der_disposition': 'hidden'}
+        operands = receipt.get('operands') if isinstance(receipt, dict) else None
+        if (status not in ('rendered', 'not_applicable') or set(averages) != {0, 1}
+                or not isinstance(operands, list) or len(operands) != 2
+                or any(type(v) is not str or not re.fullmatch(
+                    r'-?[0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?', v) for v in operands)):
+            return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+        nums = list(map(float, operands))
+        if (any(not math.isfinite(n) or abs(n) > 9007199254740991 for n in nums)
+                or (status == 'not_applicable') != (0 in nums)
+                or any(type(sheet[averages[i]].value) not in (int, float)
+                       for i in (0, 1))):
+            return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+        # Reconcile both exact-precision operands with the already mapped
+        # whole-Rupiah footers before writing any DER cells.
+        from decimal import ROUND_HALF_UP
+        if any(Decimal(str(n)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+               != Decimal(str(sheet[averages[i]].value)) for i, n in enumerate(nums)):
+            return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
+        for i, number in enumerate(nums):
+            sheet.cell(row + i, 3).value = number
+            sheet.cell(row + i, 3).number_format = ACCOUNTING
+        if status == 'not_applicable':
+            _write(sheet, row, 4, 'N/A')
+            return {'derived_complete': True, 'der_disposition': 'not_applicable',
+                    'der_formula_available': False}
+        sheet.cell(row, 4).value = f'=C{row}/C{row + 1}'
+        sheet.cell(row, 4).number_format = '0.00'
+        return {'derived_complete': True, 'der_disposition': 'rendered',
+                'der_formula_available': True}
+
     cells = [sheet[averages[index]] if index in averages else None for index in (0, 1)]
     values = [cell.value if cell is not None else None for cell in cells]
     if any(value in (None, '') for value in values):
@@ -1318,7 +1354,8 @@ def render_template_form(sheet, form, sections, *, period=None):
             der_row += 2
             averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
                         for index, address in averages.items()}
-    derived = _l11b_der(sheet, der_row, averages) if form == 'l11-b' else {}
+    der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None
+    derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
     if l11b_controls_mapped:
         derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
