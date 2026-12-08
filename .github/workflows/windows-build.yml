@@ -94,8 +94,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
-          checksum: 'bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c'
+          version: '0.13.13'
+          checksum: 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -226,8 +226,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
-          checksum: '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
+          version: '0.13.13'
+          checksum: 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -343,8 +343,8 @@ jobs:
       - name: Set up pinned uv and audit dependency cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
-          checksum: '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
+          version: '0.13.13'
+          checksum: 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a'
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
           cache-python: true
@@ -424,8 +424,8 @@ jobs:
       - name: Set up pinned uv, build wheel cache and managed Python cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.10'
-          checksum: '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
+          version: '0.13.13'
+          checksum: 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true

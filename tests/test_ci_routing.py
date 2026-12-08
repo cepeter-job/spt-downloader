@@ -344,21 +344,45 @@ def test_documentation_push_cannot_cancel_or_replace_an_unfinished_main_code_bui
     assert _expression(concurrency['cancel-in-progress']) == "github.event_name=='pull_request'"
 
 
+def _runtime_uv_pin():
+    # Inspect the literal without importing platform-specific product modules.
+    import ast
+
+    tree = ast.parse((ROOT / 'spt_desktop/runtime.py').read_text(encoding='utf-8'))
+    pins = [node.value for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'UV_VERSION'
+                    for target in node.targets)]
+    assert len(pins) == 1 and isinstance(pins[0], ast.Constant)
+    assert isinstance(pins[0].value, str)
+    return pins[0].value
+
+
+def test_build_uv_pin_matches_runtime_and_hashed_lock():
+    expected = 'uv==' + _runtime_uv_pin()
+    for relative in ('requirements-build.txt', 'locks/build.txt'):
+        lines = (ROOT / relative).read_text(encoding='utf-8').splitlines()
+        pins = [line.split()[0] for line in lines if line.startswith('uv==')]
+        assert pins == [expected], f'{relative} must match the application uv pin'
+
+
 def test_every_uv_bootstrap_checks_the_reviewed_platform_archive_bytes():
     from support_workflows import load_workflow
 
-    # Official uv 0.13.10 release asset digests, recorded independently of the
-    # setup action's remotely resolved release manifest.
+    # Official uv 0.13.13 release asset digests, recorded independently of the
+    # setup action's remotely resolved release manifest:
+    # https://github.com/astral-sh/uv/releases/tag/0.13.13
+    assert _runtime_uv_pin() == '0.13.13'
     reviewed = {
-        'ubuntu-24.04': 'bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c',
-        'windows-2022': '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683',
+        'ubuntu-24.04': 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9',
+        'windows-2022': 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a',
     }
     checked = 0
     for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
         for job in load_workflow(path)['jobs'].values():
             for step in job.get('steps', []):
                 if step.get('uses', '').startswith('astral-sh/setup-uv@'):
-                    assert step['with']['version'] == '0.13.10'
+                    assert step['with']['version'] == _runtime_uv_pin()
                     assert step['with'].get('checksum') == reviewed[job['runs-on']], (
                         'Bootstrap uv must fail if its reviewed archive bytes change')
                     checked += 1
