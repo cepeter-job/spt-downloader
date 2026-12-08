@@ -276,6 +276,16 @@ muncul untuk satu record karena kelompok kontrol diperiksa secara independen.
 | F18 dan penggantian | `amendment_structure`, `amendment_lifetime`, `amendment_admitted` | Penolakan struktur/lifetime atau penerimaan bukti kelompok pembetulan, termasuk syarat absennya kontrol penggantian. |
 | Pemeriksaan akhir | `final_lifetime` | Lifetime akhir tidak terbukti; seluruh descriptor v8 ditolak dan v3 dipertahankan. |
 
+Pada descriptor v9, D11 memakai `p-dropdown` langsung dengan ID/nama dan
+binding opsi yang ditinjau, bukan wrapper `ui-dropdown`.
+`rate_option_binding` menandai atribut opsi yang tidak cocok.
+`amendment_amount_count`, `amendment_amount_owner`, dan
+`amendment_amount_disabled` memisahkan penolakan kontrol jumlah F18.
+`amendment_replacement_absent`, `amendment_replacement_visible`, dan
+`amendment_replacement_unknown` membedakan bukti checkbox yang absen,
+tampil/disabled, atau tidak terbukti. Jika checkbox tidak terbukti, kedua
+jumlah F18 masih dapat diterima secara independen.
+
 D11 tetap memerlukan dropdown milik form, receipt provider, dan binding
 katalog pasif terhadap kode asli. Penolakan D11 tidak otomatis menolak
 C2/C3/E16, D7/D9, atau kontrol pembetulan. Masing-masing kelompok tetap
@@ -283,7 +293,7 @@ memerlukan bukti struktur dan validasi operand asli yang berlaku.
 Event `*_admitted` hanya menandai penerimaan bukti pada tahap observer,
 bukan bukti nilai telah dipetakan atau workbook COMPLETE; pemeriksaan
 lifetime akhir dan kontrak sumber masih berlaku. Periksa descriptor akhir
-`corporate-induk-submitted-capabilities-v8` pada checkpoint serta
+`corporate-induk-submitted-controls-v9` (atau v8 pada checkpoint lama) serta
 disposisi slot Induk di Audit untuk menilai hasil ekspor.
 Event ini tidak mencatat identitas, nilai bisnis, teks/atribut DOM mentah,
 URL, atau digest; tidak meminta katalog baru, membaca cache, atau

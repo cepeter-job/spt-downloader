@@ -122,10 +122,9 @@ def test_independent_consumer_rejects_unclaimed_group(monkeypatch):
 
 @pytest.mark.parametrize(('rate_markup', 'rate_gate'), [
     ('', 'rate_wrapper_count'),
-    ('<ui-dropdown id="TaxRate" name="Wrong"><p-dropdown></p-dropdown></ui-dropdown>',
-     'rate_wrapper_name'),
-    ('<ui-dropdown id="TaxRate" name="TaxRate" style="display:block"><span>synthetic</span></ui-dropdown>',
-     'rate_dropdown_count'),
+    ('<p-dropdown id="TaxRate" name="Wrong"></p-dropdown>', 'rate_wrapper_name'),
+    ('<p-dropdown id="TaxRate" name="TaxRate" style="display:block"><span>synthetic</span></p-dropdown>',
+     'rate_option_binding'),
 ])
 @pytest.mark.parametrize('fiscal', [False, True])
 def test_browser_independent_amount_gates_and_value_free_diagnostics(
@@ -158,7 +157,7 @@ def test_browser_independent_amount_gates_and_value_free_diagnostics(
             }''', {'names': names, 'rate': rate_markup})
             proof = observer._observe_induk_submitted(page, page.locator('rshshr-citr-main-form'),
                 capture, fixture.pins[ASSET], None)
-            assert proof['kind'] == projection.INDUK_INDEPENDENT_KIND
+            assert proof['kind'] == projection.INDUK_LIVE_KIND
             assert 'TaxRate' not in proof['controls']
             assert ('FiscalNetIncomeAfterTax' in proof['controls']) is fiscal
             assert 'ReplacementPrevious:absent' in proof['controls']
