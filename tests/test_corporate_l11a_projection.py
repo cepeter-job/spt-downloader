@@ -398,9 +398,15 @@ def test_l11a_final_saved_compact_export_keeps_five_tables_and_truthful_recap_au
         entertainment = [row[4] for row in sheet if len(row) >= 6 and row[5].value == 'SYNTHETIC PERSON']
         assert len(entertainment) == 2 and all(cell.value == 7 and 'Rp' in cell.number_format
                                              and '0.00' not in cell.number_format for cell in entertainment)
+        recap_rows = {row[0].value: row[9] for row in sheet if row[0].value in CAPTIONS}
+        assert set(recap_rows) == set(CAPTIONS)
+        assert [recap_rows[label].value for label in CAPTIONS] == [
+            'SYNTHETIC LOCATION', '0001', '02-12-2025', '0002', '02-12-2025', 1, 2, 3, 4, 5, 6, 21]
+        assert recap_rows[CAPTIONS[1]].data_type == 's'
+        assert recap_rows[CAPTIONS[-1]].data_type == 'n'
         assert sheet.max_row < 60  # Final compaction remains active.
     finally:
         book.close()
     report, = [r for r in run['template_mapping'] if r['form'] == 'L11-A']
-    assert not report['complete'] and report['unmapped_fields'] == 12
+    assert report['complete'] and report['unmapped_fields'] == 0
     assert report['unmapped_tables'] == report['unmapped_rows'] == 0

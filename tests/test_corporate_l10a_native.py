@@ -388,27 +388,29 @@ def test_real_populated_observer_capture_held_replay_and_reopened_workbook(brows
         book = load_workbook(tmp_path / 'export' / name)
         try:
             sheet = book['L10-A']
-            assert sheet.max_row == 14
-            assert sheet['A3'].value == sheet['A13'].value == 'SYNTHETIC RELATED PARTY'
-            assert sheet['B3'].value == '0000000000000002'
-            assert [sheet.cell(3, c).value for c in (3, 4, 6, 8)] == [
+            assert sheet.max_row == 16
+            assert sheet['A5'].value == sheet['A15'].value == 'SYNTHETIC RELATED PARTY'
+            assert sheet['B5'].value == '0000000000000002'
+            assert [sheet.cell(5, c).value for c in (3, 4, 6, 8)] == [
                 'A SYNTHETIC COUNTRY_CODE', None, 'A SYNTHETIC TRANSACTION_TYPE',
                 'A SYNTHETIC PRICING_METHOD']
-            assert sheet['G3'].value == 1235 and sheet['G4'].value is None
-            assert sheet['G5'].value == sheet['G6'].value == 0 and sheet['G7'].value == -1235
-            assert sheet['G8'].value == ('1234.50' if literal_string else 1235)
-            assert 'Rp' in sheet['G3'].number_format and '0.00' not in sheet['G3'].number_format
-            assert all(sheet.cell(14, c).value is None for c in (3, 4, 6, 7, 8))
+            assert sheet['G5'].value == 1235 and sheet['G6'].value is None
+            assert sheet['G7'].value == sheet['G8'].value == 0 and sheet['G9'].value == -1235
+            assert sheet['G10'].value == ('1234.50' if literal_string else 1235)
+            assert 'Rp' in sheet['G5'].number_format and '0.00' not in sheet['G5'].number_format
+            assert all(sheet.cell(16, c).value is None for c in (3, 4, 6, 7, 8))
+            assert sheet['A1'].value == 'Tahun Pajak' and sheet['I1'].value == '2025'
+            assert sheet['A2'].value == 'Nomor Identitas WP' and sheet['I2'].data_type == 's'
         finally:
             book.close()
         mapping = next(r for r in run['template_mapping'] if r['form'] == 'L10-A')
-        assert mapping['complete'] is False
-        assert mapping['unmapped_fields'] == mapping['reviewed_redundant_fields'] == 2
-        assert mapping['derived_complete'] is False and mapping['derived_reason'] == 'l10a_header_slots_omitted'
+        assert mapping['complete'] is (not literal_string)
+        assert mapping['unmapped_fields'] == 0 and mapping['mapped_native_header_fields'] == 2
+        assert 'derived_reason' not in mapping
         assert mapping['unmapped_tables'] == mapping['unmapped_rows'] == (1 if literal_string else 0)
         resume = load_workbook(tmp_path / 'export' / 'resume.xlsx')
         try:
-            assert any('L10-A diproyeksikan sebagian' in str(cell.value)
+            assert not any('L10-A diproyeksikan sebagian' in str(cell.value)
                        for values in resume['Audit'] for cell in values)
         finally:
             resume.close()

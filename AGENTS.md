@@ -424,12 +424,15 @@ The legacy shape with no selector remains supported. Non-null selectors,
 selectors on equity or hidden debt rows, missing required fields and other
 extra keys remain unsupported.
 
-Still unprojected pending proof: the header/question controls, and the derived
-DER ratio whenever it is not exactly binary. Keep `projection_complete=False`
-with `unprojected_l11b_header_question` (hydrated) or
-`unprojected_l11b_lifecycle` (restricted), truthful unresolved counts and a
-visible Audit note; neither emitted-slot mapping nor green synthetic tests
-certifies a complete L11-B worksheet or live acceptance. See [L11-B restricted
+Legacy restricted and hydrated descriptors keep their historical unresolved
+header/question and lifecycle facts. The separately reviewed #385 v3 controls
+profile binds original parent headers and the literal boolean private foreign
+debt question only on its exact reviewed provider tuple; it preserves all
+original raw tables and source operands. A visible non-exact DER retains
+projection_complete=False and unprojected_l11b_der_precision; it does not
+change the existing EBITDA/DER arithmetic or der_exact fact. Keep truthful
+retained-evidence counts and Audit notes; neither emitted-slot mapping nor
+green synthetic tests certifies a complete worksheet or live acceptance. See [L11-B restricted
 boundary](docs/superpowers/reports/2026-11-17-corporate-l11b-projection.md).
 
 L10-B remains intentionally absent from new workbooks. The separate
@@ -775,8 +778,10 @@ only the final sum before reconciling the reported total.
 Negative-zero cost operands remain unsupported across their numeric lexemes;
 the input control's signed-zero display has not been projected by this helper.
 Preserve ordinary PartnerName text despite its source numeric annotation. Keep all twelve IV.B
-controls canonical and unresolved because the approved template has no slots;
-do not alter facility text or approved accounting ranges to manufacture mapping.
+controls canonical. Under #385 generate their exact identity-bound rows between
+the reviewed IV.A and V anchors, using literal text/date and safe whole-Rupiah
+values; blank remains blank, no inferred total, no facility or source changes.
+Keep unresolved identities and unsafe values in the mapping audit.
 Native observation, catalog/packet custody, predecessors, Induk/PDF and live
 acceptance retain independent gates.
 
@@ -788,7 +793,12 @@ WithholdingSlipsNumber/Date fields, page-local row numbers, exact A/B footer spa
 and safe ordered integral arithmetic. Final B footers use captured footer data
 and model overseas-credit operands, never a sum of B rows or stale saved totals.
 Preserve original numeric lexemes, overwritten/unused control provenance and the
-two standalone field values even though their template mappings remain unresolved.
+two standalone field values. Issue #385 maps only the exact reviewed group,
+field name and caption of these controls into generated rows below the L3-A
+footer and before the existing spacer, with merged A:I captions and J whole-
+Rupiah numeric cells. Preserve blank versus zero; reject duplicate/unknown
+identities, unsafe values or changed reference anchors. The bundled resource,
+source contracts, original body/footer values and audit custody stay unchanged.
 Offline A admits an empty date as blank under its explicit null conversion;
 active B admits null as blank but refuses empty-string dates in the bounded subset.
 The approved resource and independent native/Induk/PDF gates remain unchanged.
@@ -1861,7 +1871,8 @@ values. Recheck the structure on both observer passes. Persist only optional
 standalone_layout=overseas-controls-v1 in the existing L3 projection proof;
 unknown explicit markers are unsupported and absent markers keep legacy
 two-table replay. Other extras remain whole-record fallback. Scalar projection,
-unresolved template fields and independent native/capture/PDF gates are intact.
+template mapping remains separately verified under #385; independent
+native/capture/PDF gates are intact.
 
 Only the existing 250-cap DOM cursor combines global loading-overlay readiness
 and the existing180ms settling interval with its same-owner atomic snapshot.
@@ -2055,3 +2066,97 @@ is not throttled. Corporate consumers and reference providers resolve the same
 current roles
 rather than retaining import-time rotated filenames. Hosted synthetic tests
 and separate exact-build live acceptance remain required.
+
+
+# Issue #385 consolidated mapping boundary
+
+L2/L10-A native header extensions consume only the existing exact two projected
+header controls (unique names, owner and captions, literal year/identity).
+Generate rows before the unchanged form heading; resolve only their exact
+historical display-only reason at export, never change saved section facts,
+independent source contracts or DOM omissions. Other unresolved tables/fields
+continue to block complete mapping. L11-A IV.B uses existing projected scalar
+values only. Raw Induk/L11-B evidence table counts may be annotated separately
+after exact root/header/typed-row validation; these remain in unresolved
+counts and cannot clear unproved semantic controls. L10-C controls use an
+additive corporate-l10c-controls-v2 descriptor only on the exact independently
+reviewed 2026-12-07 provider tuple; the original v1 descriptor/ledger and
+unsupported control-value profiles remain PARTIAL. Bind all three control
+values to original typed parent/form evidence and independently require the
+same fields and ledger destinations. Emit only the proved Ya/Tidak choices,
+not arbitrary coercions, and never manufacture a transaction footer. A pin
+rotation is not new semantic proof. L11-B adds
+corporate-l11b-hydrated-controls-v3 on the same independently reviewed provider
+tuple, with original parent TaxPeriodYear/CollectorTin and boolean
+IsDocumentListForm projected independently in producer and source contract.
+Generate the two header rows before constructing DER references, so those
+references follow the same captured footer amounts; append the question and
+the exact conditional instruction only for Ya. Keep legacy facts, raw tables,
+DER precision, and all previous gates unchanged. Induk D11 uses an additive
+corporate-induk-submitted-rate-v4 descriptor only after the existing v3
+structure and loaded exact reviewed providers, owned rate dropdown and
+capture-owned reference provider checks. Bind the passive CIT_TAX_RATE
+singleton originals from the same attempt, never request a catalogue or
+read browser cache/selected values. The frontend sorts by code and prefixes
+its option description; admit only unique TX01?TX04 options with explicit
+open-ended null validity, safe unprefixed descriptions and exact original
+code. Preserve original code, option path, sequences, snapshot hash and
+independent field/ledger contract. Missing or unsupported catalog evidence
+retains the old partial display; custody contradictions still fail closed.
+No tax computation or rate percentage inference. The additive corporate-induk-submitted-dependent-v5 descriptor preserves
+the v4 tariff and v3 fixed-point contracts. Under the same exact reviewed
+structure and provider tuple, separately admit C2/C3/E16 only when original
+typed selectors and nonnegative whole-Rupiah amounts agree with all reviewed
+callback operands. An exact zero numeric token (including 0.0) with an
+absent/null corresponding attachment and no owner is stable; never infer a
+zero from a missing amount. Active C2 requires the strong L4 owner, original
+stored total and both admitted footer request profiles where present,
+including the unfiltered original Induk callback. Active C3 requires its
+nonempty original L4 body and equal saved TotalGrossIncome. Active E16 is
+not admitted without a reviewed L13-C owner. No new requests, no calculation
+or source completeness relaxation. Preserve v3 inactive profile, original
+operand lexemes, absence/null, footer hashes and independent digest checks.
+The additive corporate-induk-submitted-fiscal-v6 descriptor requires owned
+disabled D7/D9 controls as well as v5 structure. Use the original exact
+whole-Rupiah amounts, not newly computed output. D7 requires inactive
+L13-A/B selectors, absent/null corresponding roots and zero amounts,
+no solely reset, and saved fiscal income equal to before-tax income
+less those deductions. D9 additionally requires either inactive absent
+L7/zero carried loss or the independently admitted current stable-negative
+L7 owner and matching original current-year carried-loss total. Retain
+original typed predicates, missing/null roots, operands and independent
+field/ledger digest. Validate the submitted thousand truncation and
+zero floor, including negative income; never replace a conflicting saved
+value. Active L13-A/B, unsupported L7 profiles and other Induk captions
+remain unresolved. Preserve v1?v5 checkpoints and source completeness.
+The additive corporate-induk-submitted-amendment-v7 descriptor requires
+the two owned disabled F18 amounts plus structural absence of the
+replacement checkbox/label on the exact reviewed submitted template.
+Explicit original false ReplacementPrevious and IsShowReplacementPrevious
+are an intentional blank/omission, not a rendered unchecked answer.
+Preserve signed exact whole-Rupiah F18a original prior amount, with
+Normal restricted to explicit zero. F18b requires original exact
+current minus previous on Amendment; Normal requires explicit null,
+never numeric zero. Preserve the legacy inactive null slot once, retain
+all typed originals and independent field/ledger checks. Unsupported
+flags, lifecycle, hidden true values and conflicts remain unresolved.
+Do not request previous returns or infer amounts; preserve v1?v6
+checkpoint descriptors. Final retained-evidence classification separate.
+
+
+## #385 final audit disposition
+
+Do not conflate retained JSON custody with worksheet mapping. Exact raw
+Induk/L11-B tables may be classified only when one complete original
+typed table matches one pending table (apart from its unresolved complete
+flag); reject malformed number tokens, duplicate paths/tables, changed
+metadata and unexpected footers. Keep historic unmapped counts and
+COMPLETE/PARTIAL gates; report the retained subset and other pending
+tables/rows separately. For the 27 approved Induk reference slots, record
+identity-only rendered, bound_blank, unbound, ambiguous or rejected
+dispositions after actual exporter writes. Bound blank does not invent a
+choice, unbound optional identity is not automatically a defect, and all
+27 bound slots are not certification of every portal control. D11 missing
+catalog remains unresolved. Distinguish DER formula availability from
+unproved exact DER presentation. Audit only; no source/pin/checkpoint or
+financial behavior relaxation. Final live acceptance still required.

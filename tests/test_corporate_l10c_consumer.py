@@ -197,12 +197,15 @@ def test_l10c_history_subreason_matrix(tmp_path, defect, expected):
     assert gates == [expected]
 
 
-def test_l10c_history_success_emits_no_gate(tmp_path):
+@pytest.mark.parametrize('reviewed_controls', [False, True])
+def test_l10c_history_success_emits_no_gate(tmp_path, monkeypatch, reviewed_controls):
     """A clean history offers the proof and records no gate diagnostic."""
     import coretax_corporate as observer
     from spt_desktop import diagnostics
     inspect = getattr(observer, '_observe_l10c_projection', None)
     assert callable(inspect)
+    builds = dict(projection.L10C_CONTROL_BUILDS if reviewed_controls else projection.L10C_BUILD_DIGESTS)
+    monkeypatch.setattr(observer, '_current_pins', lambda: (tuple(builds), builds))
 
     class Node:
         def __init__(self, selector=''): self.selector = selector
@@ -217,7 +220,7 @@ def test_l10c_history_success_emits_no_gate(tmp_path):
             if 'AbortController' in script:
                 return None
             if url is not None:
-                return projection.L10C_BUILD_DIGESTS[url]
+                return builds[url]
             return {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}
 
     class Capture:
@@ -230,7 +233,7 @@ def test_l10c_history_success_emits_no_gate(tmp_path):
     with diagnostics.session(tmp_path, 'worker') as log:
         result = inspect(Page(), Node(), Node(), Node(), Capture(), None)
         assert log.flush()
-    assert result is not None and result['kind'] == 'corporate-l10c-v1'
+    assert result is not None and result['kind'] == (projection.L10C_CONTROL_KIND if reviewed_controls else 'corporate-l10c-v1')
     rows = [json.loads(line) for f in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
             for line in f.read_text(encoding='utf-8').splitlines()]
     assert not [r for r in rows if r.get('event') == 'corporate.l10c_detail_gate']

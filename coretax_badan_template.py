@@ -90,13 +90,56 @@ def _reviewed_omissions(form, fields, source_tables):
             if reviewed_fields or reviewed_tables else {})
 
 
+def _retained_evidence(form, unresolved, source_tables):
+    root = {'induk': '/MainFormData', 'l11-b': '/L11BFormData'}.get(form)
+    if root is None:
+        return {}
+    matches = [table for table in source_tables if table.get('name') == root]
+    if len(matches) != 1:
+        return {}
+    table = matches[0]
+    rows = table.get('rows')
+    pending = [t for t in unresolved if t.get('name') == root]
+    if (table.get('complete') is not True or table.get('headers') != ['JSON path', 'JSON type', 'Source value']
+            or not isinstance(rows, list) or not rows
+            or table.get('footer') or table.get('footer_spans') or len(pending) != 1
+            or {k: v for k, v in pending[0].items() if k != 'complete'}
+               != {k: v for k, v in table.items() if k != 'complete'}):
+        return {}
+    paths = set()
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 3:
+            return {}
+        path, kind, value = row
+        if (not isinstance(path, str) or not (path == root or path.startswith(root + '/'))
+                or path in paths or kind not in ('number', 'string', 'boolean', 'null', 'array', 'object')):
+            return {}
+        if (kind in ('number', 'string') and type(value) is not str
+                or kind == 'number' and not re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', value)
+                or kind == 'boolean' and type(value) is not bool
+                or kind == 'null' and value is not None
+                or kind == 'array' and value != '[]' or kind == 'object' and value != '{}'):
+            return {}
+        paths.add(path)
+    # This count is a subset of unresolved tables/rows, not a certification
+    # that every raw leaf is redundant or has a proved display interpretation.
+    return {'retained_evidence_tables': 1, 'retained_evidence_rows': len(rows)}
+
+
 def _clean_report(fields, tables, *, form=None, source_tables=(), **derived):
     unresolved = [table for table in tables if table.get('rows') or not table.get('complete', True)]
+    retained = _retained_evidence(form, unresolved, source_tables)
+    # The existing totals/COMPLETE contract remain conservative. Separately
+    # show which pending rows are custody-only candidates; no blanket waiver.
+    other = ({'other_unmapped_tables': len(unresolved) - retained['retained_evidence_tables'],
+              'other_unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved)
+                                     - retained['retained_evidence_rows']} if retained else {})
     return {'complete': not fields and not unresolved and derived.get('derived_complete', True),
             'unmapped_fields': len(fields), 'unmapped_tables': len(unresolved),
             'unmapped_rows': sum(len(table.get('rows', [])) for table in unresolved),
             **_unmapped_identities(fields, unresolved),
-            **_reviewed_omissions(form, fields, source_tables), **derived}
+            **_reviewed_omissions(form, fields, source_tables),
+            **retained, **other, **derived}
 
 
 # Approved clean Induk captions. Match the observed owner, field and caption
@@ -156,6 +199,42 @@ def _thin_grid(sheet, first, last, width):
         for cell in cells:
             if not isinstance(cell, MergedCell):
                 cell.border = border
+
+
+def _induk_slot_dispositions(fields, used):
+    """Approved worksheet slots only; not a census of every portal control.
+
+    An exact consumed blank is bound but not populated. The source contract
+    owns the meaning of a blank (e.g. absent replacement or Normal F18b).
+    Missing identities are separate from captured-but-rejected values;
+    optional identity slots are not automatically production defects.
+    """
+    identities = {}
+    for index, field in enumerate(fields):
+        identity = (field.get('group'), field.get('field', ''), field.get('label'))
+        identities.setdefault(identity, []).append(index)
+    dispositions = []
+    for group, name, caption in (*_INDUK_IDENTITY, *_INDUK_INCOME, *_INDUK_CALCULATIONS):
+        matches = identities.get((group, name, caption), [])
+        if not matches:
+            status = 'unbound'
+        elif len(matches) != 1:
+            status = 'ambiguous'
+        elif matches[0] not in used:
+            status = 'rejected'
+        elif _present(fields[matches[0]].get('value')):
+            status = 'rendered'
+        else:
+            status = 'bound_blank'
+        dispositions.append({'group': group, 'field': name, 'label': caption, 'status': status})
+    counts = {status: sum(item['status'] == status for item in dispositions)
+              for status in ('rendered', 'bound_blank', 'unbound', 'ambiguous', 'rejected')}
+    return {'reviewed_slot_count': len(dispositions),
+            'resolved_slot_count': counts['rendered'] + counts['bound_blank'],
+            'rendered_slot_count': counts['rendered'],
+            'bound_blank_slot_count': counts['bound_blank'],
+            'unresolved_slot_count': counts['unbound'] + counts['ambiguous'] + counts['rejected'],
+            'reviewed_slot_dispositions': dispositions}
 
 
 def _induk(sheet, sections):
@@ -239,9 +318,12 @@ def _induk(sheet, sections):
         # A projected section that is still partial must never be reported as a
         # complete worksheet; keep the derivation signal separate from counts.
         derived = {'derived_complete': False, 'derived_reason': reason}
+        if reason == 'unprojected_induk_captions':
+            derived.update(_induk_slot_dispositions(fields, used))
+    source_tables = [table for section in sections for table in section.get('tables', [])]
     return _clean_report([field for index, field in enumerate(fields) if index not in used],
-                         [{**table, 'complete': False} for section in sections
-                          for table in section.get('tables', [])], **derived)
+                         [{**table, 'complete': False} for table in source_tables],
+                         form='induk', source_tables=source_tables, **derived)
 
 
 def _l8_body(table, count):
@@ -502,6 +584,319 @@ def _l9_role(table):
                 and structure.get('groups') in inspected_groups):
             return index
     return -1
+
+
+# The sanitized L3 reference has no standalone overseas-control value cells.
+# The approved #385 presentation extension inserts only these two exact
+# source-bound controls beneath the overseas total, ahead of the blank spacer.
+_L3_OVERSEAS_GROUP = 'A. PENGHASILAN DARI LUAR NEGERI'
+_L3_OVERSEAS_CONTROLS = (
+    ('OverseasRefundPreviousYear',
+     'PENGEMBALIAN/PENGURANGAN PAJAK PENGHASILAN LUAR NEGERI (PASAL 24) YANG TELAH DIKREDITKAN UNTUK TAHUN SEBELUMNYA'),
+    ('OverseasTotalCalculatedCurrentYear',
+     'JUMLAH PAJAK PENGHASILAN YANG DIBAYAR DI LUAR NEGERI YANG DAPAT DIPERHITUNGKAN DALAM TAHUN BERJALAN'),
+)
+
+
+def _l3_control_amount(value):
+    # The native controls are whole Rupiah. Blank is distinct from zero;
+    # no recomputation from the overseas total or domestic credit footer.
+    if value is None or value == '':
+        return True, None
+    if type(value) is str:
+        if len(value) > 20 or not re.fullmatch(
+                r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)', value):
+            return False, None
+        value = int(value.replace('.', ''))
+    if type(value) is not int or abs(value) > 999_999_999_999_999:
+        return False, None
+    return True, value
+
+
+def _l3_overseas_controls(sheet, fields, boundary, deleted):
+    # Bind all three identity components, never a similarly worded footer,
+    # ordinal, or numeric value. Duplicate controls remain unresolved.
+    bound = []
+    for name, caption in _L3_OVERSEAS_CONTROLS:
+        matches = [(index, field) for index, field in enumerate(fields)
+                   if field.get('field') == name]
+        if len(matches) != 1:
+            continue
+        index, field = matches[0]
+        if (field.get('group') != _L3_OVERSEAS_GROUP or field.get('label') != caption
+                or 'value' not in field
+                or sum(f.get('group') == _L3_OVERSEAS_GROUP and f.get('label') == caption
+                       for f in fields) != 1):
+            continue
+        valid, amount = _l3_control_amount(field['value'])
+        if valid:
+            bound.append((index, caption, amount))
+    if not bound:
+        return fields, deleted
+
+    # Require the inspected reference anchors, including the existing overseas
+    # footer merge, its numeric column, the spacer and the domestic heading.
+    # The boundary already follows any growth of the overseas body.
+    footer = boundary - 1
+    if (sheet['A1'].value != _L3_OVERSEAS_GROUP
+            or sheet.cell(footer, 1).value != 'JUMLAH'
+            or f'A{footer}:E{footer}' not in sheet.merged_cells
+            or isinstance(sheet.cell(footer, 10), MergedCell)
+            or any(cell.value not in ('', None) for cell in sheet[boundary])
+            or sheet.cell(boundary + 1, 1).value != 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN'
+            or sheet.cell(boundary + 2, 1).value != 'NO.'
+            or any(region.min_row <= boundary <= region.max_row for region in sheet.merged_cells.ranges)):
+        return fields, deleted
+
+    # Grow after body/footer binding, but before compaction, shifting the
+    # deletion plan with the original domestic rows. Keep the bundled resource
+    # unchanged; other forms and L3 without these controls retain their layout.
+    count = len(bound)
+    _grow(sheet, boundary, count, footer)
+    for row, (_, caption, amount) in enumerate(bound, boundary):
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
+        _write(sheet, row, 1, caption)
+        alignment = copy(sheet.cell(row, 1).alignment)
+        alignment.wrap_text = True
+        alignment.horizontal = 'left'
+        sheet.cell(row, 1).alignment = alignment
+        sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, 36)
+        # Numeric conversion was checked before any layout changes.
+        _write(sheet, row, 10, amount)
+        sheet.cell(row, 10).number_format = ACCOUNTING_LITERAL
+    used = {index for index, _, _ in bound}
+    return ([field for index, field in enumerate(fields) if index not in used],
+            {row + count if row >= boundary else row for row in deleted})
+
+
+# Only these native header shortfalls have an already reviewed projection.
+# Keep DOM omissions and the historical checkpoint projection facts unchanged.
+_HEADER_EXTENSIONS = {
+    'l2': ('unmapped_l2_header_controls', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak',
+           'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
+           'NO.'),
+    'l10-a': ('l10a_header_slots_omitted', 'PeriodYear', 'Tahun Pajak',
+              'Daftar Transaksi Yang Dipengaruhi Hubungan Istimewa', 'Nama'),
+}
+
+
+def _exact_control(fields, group, name, caption):
+    matches = [(i, f) for i, f in enumerate(fields) if f.get('field') == name]
+    if len(matches) != 1:
+        return None
+    index, field = matches[0]
+    if (field.get('group') != group or field.get('label') != caption or 'value' not in field
+            or sum(f.get('group') == group and f.get('label') == caption for f in fields) != 1):
+        return None
+    return index, field['value']
+
+
+def _literal_control(value):
+    if value is None:
+        return True, None
+    if type(value) is not str or len(value) > 32767 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', value):
+        return False, None
+    return True, value
+
+
+def _write_control_row(sheet, row, caption, value, *, money=False, width=10):
+    sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=width - 1)
+    _write(sheet, row, 1, caption)
+    _write(sheet, row, width, value)
+    for column in (1, width):
+        cell = sheet.cell(row, column)
+        alignment = copy(cell.alignment)
+        alignment.wrap_text = True
+        alignment.horizontal = 'right' if money and column == width else 'left'
+        cell.alignment = alignment
+    sheet.cell(row, width).number_format = ACCOUNTING_LITERAL if money else '@'
+    sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, 36)
+
+
+def _native_header_extension(sheet, form, fields, sections):
+    config = _HEADER_EXTENSIONS.get(form)
+    if config is None or len(sections) != 1:
+        return fields, False
+    reason, year_name, year_caption, title, first_header = config
+    section = sections[0]
+    if (section.get('projection_complete') is not False or section.get('projection_reason') != reason
+            or section.get('projection_unresolved_fields') or section.get('unprojected_grids')
+            or sheet.max_column != (12 if form == 'l2' else 9)
+            or _label(sheet['A1'].value) != _label(title) or sheet['A2'].value != first_header
+            or any(region.min_row == 1 for region in sheet.merged_cells.ranges)):
+        return fields, False
+    bound = []
+    for name, caption in ((year_name, year_caption), ('CollectorTin', 'Nomor Identitas WP')):
+        match = _exact_control(fields, 'HEADER', name, caption)
+        if match is None:
+            return fields, False
+        index, value = match
+        valid, literal = _literal_control(value)
+        if not valid or not isinstance(literal, str) or not literal.strip() or (
+                name == year_name and not re.fullmatch(r'[0-9]{4}', literal)):
+            return fields, False
+        bound.append((index, caption, literal))
+    # Both owner controls are required before the historical display-only
+    # reason can be resolved. Existing table errors still determine PARTIAL.
+    _grow(sheet, 1, 2, 1 + 2)
+    # _grow copies from the shifted original heading (row 3).
+    for row, (_, caption, value) in enumerate(bound, 1):
+        _write_control_row(sheet, row, caption, value, width=sheet.max_column)
+    used = {index for index, _, _ in bound}
+    return [field for index, field in enumerate(fields) if index not in used], True
+
+
+_L11A_RECAP_GROUP = ('IV.B RINCIAN PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '
+                     'YANG DIBERIKAN BERKENAAN DENGAN PELAKSANAAN PEKERJAAN DI DAERAH TERTENTU')
+_L11A_RECAP_CONTROLS = (
+    ('LocationAddress', 'Alamat Lokasi'),
+    ('NumberOfDecreeOfSpecificAreasDetermination', 'Nomor Surat Keputusan Penetapan Daerah Tertentu'),
+    ('DateOfDecreeOfSpecificAreasDetermination', 'Tanggal Surat Keputusan Penetapan Daerah Tertentu'),
+    ('NumberOfDecreeOfExtensificationOfSpecificAreasDetermination', 'Nomor Surat Keputusan Perpanjangan Penetapan Daerah Tertentu'),
+    ('DateOfDecreeOfExtensificationOfSpecificAreasDetermination', 'Tanggal Surat Keputusan Perpanjangan Penetapan Daerah Tertentu'),
+    ('ResidencyCost', 'Biaya yang dikeluarkan untuk tempat tinggal, termasuk perumahan untuk pegawai dan keluarganya'),
+    ('HealthServiceCost', 'Biaya yang dikeluarkan untuk pelayanan kesehatan'),
+    ('EducationCost', 'Biaya yang dikeluarkan untuk pendidikan bagi pegawai dan keluarganya'),
+    ('WorshipCost', 'Biaya yang dikeluarkan untuk peribadatan'),
+    ('TransportationCost', 'Biaya yang dikeluarkan untuk pengangkutan bagi pegawai dan keluarganya'),
+    ('SportsCost', 'Biaya yang dikeluarkan untuk olahraga bagi pegawai dan keluarganya, tidak termasuk golf, power boating, pacuan kuda, dan terbang layang'),
+    ('TotalAmountofCosts', 'Jumlah Biaya yang dikeluarkan'),
+)
+
+
+def _l11a_recap_extension(sheet, fields):
+    bound = []
+    for ordinal, (name, caption) in enumerate(_L11A_RECAP_CONTROLS):
+        match = _exact_control(fields, _L11A_RECAP_GROUP, name, caption)
+        if match is None:
+            continue
+        index, value = match
+        money = ordinal >= 5
+        valid, amount = (_l3_control_amount(value) if money else _literal_control(value))
+        if (not valid or (name.startswith('DateOfDecree') and amount not in ('', None)
+                          and not re.fullmatch(r'[0-9]{2}-[0-9]{2}-[0-9]{4}', amount))):
+            continue
+        bound.append((index, caption, amount, money))
+    if not bound:
+        return fields
+    # Reference IV.A and V titles must occur exactly once and in order.
+    iv = [cell.row for cell in sheet['A'] if _label(cell.value) == _label(
+        'IV. RINCIAN BAGI WAJIB PAJAK PEMBERI NATURA DAN/ATAU KENIKMATAN - DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA')]
+    v = [cell.row for cell in sheet['A'] if _label(cell.value) == _label('V. DAFTAR DEBITUR NON-PERFORMING LOAN')]
+    if (len(iv) != 1 or len(v) != 1 or iv[0] >= v[0] - 2 or sheet.cell(v[0] + 1, 1).value != 'No.'
+            or any(region.min_row < v[0] <= region.max_row for region in sheet.merged_cells.ranges)):
+        return fields
+    boundary = v[0]
+    count = len(bound) + 2
+    _grow(sheet, boundary, count, iv[0])
+    sheet.merge_cells(start_row=boundary, start_column=1, end_row=boundary, end_column=10)
+    _write(sheet, boundary, 1, _L11A_RECAP_GROUP)
+    alignment = copy(sheet.cell(boundary, 1).alignment)
+    alignment.wrap_text = True
+    sheet.cell(boundary, 1).alignment = alignment
+    sheet.row_dimensions[boundary].height = 36
+    for row, (_, caption, value, money) in enumerate(bound, boundary + 1):
+        _write_control_row(sheet, row, caption, value, money=money)
+    used = {index for index, _, _, _ in bound}
+    return [field for index, field in enumerate(fields) if index not in used]
+
+
+_L10C_CONTROL_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENGGUNAKAN '
+                          'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
+_L10C_CONTROL_HEADING = ('DALAM HAL WAJIB PAJAK DALAM TAHUN PAJAK INI MELAKUKAN TRANSAKSI DENGAN '
+                         'PIHAK-PIHAK YANG MERUPAKAN PENDUDUK TAX HAVEN COUNTRY')
+_L10C_CONTROL_HEADERS = ['NO.', 'NAMA MITRA TRANSAKSI', 'Jenis Transaksi', 'NEGARA', 'NILAI TRANSAKSI (RUPIAH)']
+
+
+def _l10c_control_extension(sheet, fields, sections):
+    # Legacy and DOM paths retain their existing presentation. Only the
+    # complete reviewed three-control DTO can extend the reference layout.
+    if (len(sections) != 1 or sections[0].get('name') != 'L10-C'
+            or sections[0].get('projection_complete') is not True
+            or sections[0].get('projection_reason') is not None
+            or sections[0].get('projection_unresolved_fields') != []
+            or len(fields) != 3 or sheet.max_column != 5
+            or sheet['A1'].value != _L10C_CONTROL_HEADING
+            or [sheet.cell(2, c).value for c in range(1, 6)] != _L10C_CONTROL_HEADERS
+            or sheet.merged_cells.ranges):
+        return fields
+    tables = sections[0].get('tables', [])
+    if (len(tables) != 1 or tables[0].get('name') != 'L10-C'
+            or tables[0].get('headers') != _L10C_CONTROL_HEADERS or tables[0].get('footer') != []
+            or tables[0].get('footer_spans') != []):
+        return fields
+    bound = []
+    for group, name, caption in (
+            ('HEADER', 'PeriodYear', 'Tahun Pajak'), ('HEADER', 'CollectorTin', 'Nomor Identitas WP'),
+            ('', 'Question', _L10C_CONTROL_QUESTION)):
+        match = _exact_control(fields, group, name, caption)
+        if match is None:
+            return fields
+        _, value = match
+        safe, literal = _literal_control(value)
+        if (not safe or type(literal) is not str or not literal.strip()
+                or name == 'PeriodYear' and not re.fullmatch(r'[0-9]{4}', literal)
+                or name == 'Question' and literal not in ('Ya', 'Tidak')):
+            return fields
+        bound.append((caption, literal))
+    # Shift the already bound/compacted transaction table intact; append the
+    # question after its last body row and one spacer. No transaction footer.
+    _grow(sheet, 1, 2, 3)
+    for row, (caption, value) in enumerate(bound[:2], 1):
+        _write_control_row(sheet, row, caption, value, width=5)
+    row = sheet.max_row + 2
+    _grow(sheet, row, 1, 3)
+    _write_control_row(sheet, row, *bound[2], width=5)
+    return []
+
+
+_L11B_CONTROL_QUESTION = 'Apakah Anda mempunyai utang swasta luar negeri?'
+
+
+def _l11b_control_extension(sheet, fields, sections):
+    # The already bound scalar amounts and table geometry must survive
+    # header insertion. This runs BEFORE the DER references are generated.
+    if (len(sections) != 1 or sections[0].get('name') != 'L11-B'
+            or not (sections[0].get('projection_complete') is True
+                    and sections[0].get('projection_reason') is None
+                    or sections[0].get('projection_complete') is False
+                    and sections[0].get('projection_reason') == 'unprojected_l11b_der_precision')
+            or len(fields) != 3 or sheet.max_column != 16
+            or _label(sheet['A1'].value) != _label('I. PERHITUNGAN EBITDA')
+            or sheet['A2'].value != '1. PENGHASILAN NETO KOMERSIAL'
+            or sheet['A7'].value != '6. EBITDA (25%)'
+            or any(region.min_row == 1 for region in sheet.merged_cells.ranges)
+            or sum(_label(cell.value) == _label('III. PENGHITUNGAN BIAYA PINJAMAN')
+                   for cell in sheet['A']) != 1
+            or _label(sheet.cell(sheet.max_row, 1).value) != 'jumlah'):
+        return fields, False
+    bound = []
+    for group, name, caption in (
+            ('HEADER', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+            ('HEADER', 'CollectorTin', 'NPWP'), ('', 'IsDocumentListForm', _L11B_CONTROL_QUESTION)):
+        match = _exact_control(fields, group, name, caption)
+        if match is None:
+            return fields, False
+        _, value = match
+        safe, literal = _literal_control(value)
+        if (not safe or type(literal) is not str or not literal.strip()
+                or name == 'TaxPeriodYear' and not re.fullmatch(r'[0-9]{4}', literal)
+                or name == 'IsDocumentListForm' and literal not in ('Ya', 'Tidak')):
+            return fields, False
+        bound.append((caption, literal))
+    _grow(sheet, 1, 2, 3)
+    for row, (caption, value) in enumerate(bound[:2], 1):
+        _write_control_row(sheet, row, caption, value, width=5)
+    row = sheet.max_row + 2
+    _grow(sheet, row, 1, 3)
+    _write_control_row(sheet, row, *bound[2], width=5)
+    if bound[2][1] == 'Ya':
+        # Exact conditional presentation from the reviewed template. This
+        # is an instruction, never a claim that L11-C data exists.
+        _grow(sheet, row + 1, 1, 3)
+        sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=5)
+        _write(sheet, row + 1, 1, 'Ya, silakan mengisi lampiran 11C')
+    return [], True
 
 
 def _scalar_fields(sheet, form, fields):
@@ -826,7 +1221,10 @@ def render_template_form(sheet, form, sections, *, period=None):
             index, columns = candidates[0]
             grouped[index].append((table, columns, rows[:count]))
     offset, deleted = 0, set()
+    l3_boundary = 5
     for block, ((header, first, last), items) in enumerate(zip(blocks, grouped)):
+        if (form, block) == ('l3', 1):
+            l3_boundary += offset
         header, first, last = header + offset, first + offset, last + offset
         if len(items) != 1:
             pending.extend({**table, 'complete': False} for table, _, _ in items)
@@ -900,15 +1298,39 @@ def render_template_form(sheet, form, sections, *, period=None):
                     if cell.value not in (None, ''):
                         cell.number_format = ACCOUNTING
         offset += extra
+    if form == 'l3':
+        fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
     der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
+    l11b_controls_mapped = False
+    if form == 'l11-b':
+        fields, l11b_controls_mapped = _l11b_control_extension(sheet, fields, sections)
+        if l11b_controls_mapped:
+            # Shift actual captured footer coordinates BEFORE constructing
+            # formulas; never rely on openpyxl translating existing formulas.
+            der_row += 2
+            averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
+                        for index, address in averages.items()}
     derived = _l11b_der(sheet, der_row, averages) if form == 'l11-b' else {}
+    if l11b_controls_mapped:
+        derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
+    fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
+    if form == 'l11-a':
+        fields = _l11a_recap_extension(sheet, fields)
+    if form == 'l10-c':
+        fields = _l10c_control_extension(sheet, fields, sections)
     # A projected section that is still partial (for example a form whose detail
     # grids have no provable cell value) must never be reported as a complete
     # worksheet; keep the reason separate from the unresolved audit counts.
     reason = next((section.get('projection_reason') for section in sections
                    if section.get('projection_complete') is False), None)
-    if reason is not None:
+    if reason is not None and not header_mapped:
+        if form == 'l11-b':
+            derived['der_formula_available'] = derived.get('derived_complete') is True
+            if derived.get('derived_reason'):
+                derived['der_formula_reason'] = derived['derived_reason']
         derived = {**derived, 'derived_complete': False, 'derived_reason': reason}
+    if header_mapped:
+        derived = {**derived, 'mapped_native_header_fields': 2}
     if form == 'l10-c' and any(section.get('projection_complete') is False for section in sections):
         # The populated row candidate has no approved destination for header
         # controls or the unproved radio. Count identities without inventing

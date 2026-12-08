@@ -762,17 +762,44 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 reviewed_note = (f" {report.get('reviewed_redundant_fields', 0)} field dan "
                     f"{report.get('reviewed_redundant_tables', 0)} tabel disetujui sebagai tampilan redundan; "
                     'hitungan belum dipetakan tetap mencakupnya.')
+            if report.get('retained_evidence_tables'):
+                reviewed_note += (f" {report['retained_evidence_tables']} tabel / "
+                    f"{report.get('retained_evidence_rows', 0)} baris merupakan bukti JSON asli pada checkpoint; "
+                    'termasuk dalam hitungan belum dipetakan, bukan bukti semua kontrol telah dipetakan. '
+                    f"Di luar bukti tersebut: {report.get('other_unmapped_tables', 0)} tabel / "
+                    f"{report.get('other_unmapped_rows', 0)} baris belum dipetakan.")
+            if 'reviewed_slot_count' in report:
+                reviewed_note += (f" Slot template Induk: {report['resolved_slot_count']}/"
+                    f"{report['reviewed_slot_count']} terikat, termasuk "
+                    f"{report['bound_blank_slot_count']} kosong; "
+                    f"{report['unresolved_slot_count']} belum terikat/ditolak (termasuk identitas opsional).")
+                if any(slot['field'] == 'TaxRate' and slot['status'] == 'unbound'
+                       for slot in report['reviewed_slot_dispositions']):
+                    reviewed_note += ' Tarif Pajak (D11) belum terikat; tidak menyimpulkan tarif dari kode.'
+                if any(slot['label'] == 'Ganti SPT sebelumnya' and slot['status'] == 'bound_blank'
+                       for slot in report['reviewed_slot_dispositions']):
+                    reviewed_note += ' Ganti SPT sebelumnya: slot kosong, bukan jawaban Tidak.'
+            if 'der_formula_available' in report:
+                reviewed_note += (' Rumus DER tersedia; tidak menjamin presisi tampilan sumber.'
+                    if report['der_formula_available'] else ' Rumus DER belum tersedia.')
+            if report.get('mapped_native_header_fields'):
+                reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
+                    'dipetakan ke baris header tambahan.')
+            if report.get('mapped_native_question_fields'):
+                reviewed_note += ' Pertanyaan asli L11-B dipetakan ke baris tambahan.'
             derivation_note = {
                 'missing_average': ' DER belum dihitung: saldo rata-rata utang atau modal belum tersedia.',
                 'unsafe_average': ' DER belum dihitung: saldo rata-rata utang atau modal bukan angka Excel yang aman.',
                 'zero_capital_average': ' DER belum dihitung: saldo rata-rata modal nol.',
-                'unprojected_induk_captions': ' Induk diproyeksikan sebagian: masih ada slot deklarasi yang belum terbukti.',
+                'unprojected_induk_captions': (' Induk masih PARTIAL: cakupan slot template dan bukti JSON '
+                    'dinilai terpisah; belum merupakan sertifikasi seluruh kontrol sumber.'),
                 'l10a_header_slots_omitted': ' L10-A diproyeksikan sebagian: dua kontrol HEADER asli tetap pada checkpoint dan belum mempunyai slot template.',
                 'unprojected_l2_owner_rendering': ' L2 belum setara dengan tampilan sumber; bukti lengkap dipertahankan dan native tetap ditolak.',
                 'unmapped_l2_header_controls': ' Dua kontrol header L2 belum memiliki slot template; kedua blok rincian tetap diproyeksikan lengkap.',
                 'unprojected_l9_grid_rows': ' L9 diproyeksikan sebagian: hanya total rekapitulasi yang terbukti dari payload; rincian dua belas grid belum dipetakan.',
                 'unprojected_l9_detail_grids': ' L9 diproyeksikan sebagian: masih ada grid rincian L9 yang belum terbukti; identitas tabel dan jumlah baris yang belum dipetakan tetap dicatat.',
                 'unprojected_l11b_lifecycle': ' L11-B diproyeksikan sebagian: EBITDA dan blok DER belum dibuktikan untuk siklus tampilan tersimpan.',
+                'unprojected_l11b_der_precision': ' DER L11-B belum terbukti tepat; operand asli tetap dipertahankan.',
                 'unprojected_l11b_header_question': ' Pemetaan header/pertanyaan L11-B belum disetujui; blok nilai terbukti tidak menjadikan seluruh formulir COMPLETE.',
                 'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
                 NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',

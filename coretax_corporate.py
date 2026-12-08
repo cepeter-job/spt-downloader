@@ -580,7 +580,7 @@ def _observe_l10c_history(form, tab, panel, capture, check_cancel):
 def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     """Offer only shared passive catalogs and positively loaded exact providers."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10C_HEADERS
+    from coretax_corporate_projection import L10C_HEADERS, L10C_CONTROL_KIND, l10c_controls_reviewed
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
     from spt_desktop import diagnostics
@@ -635,7 +635,8 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     if (kinds_seen != needed or page.url != route
             or capture.observe_l10c_lifetime(check_cancel=check_cancel) is None):
         return _refuse('references_or_lifetime')
-    return {'kind': 'corporate-l10c-v1', 'builds': builds, 'route': route, **environment,
+    kind = L10C_CONTROL_KIND if l10c_controls_reviewed(builds) else 'corporate-l10c-v1'
+    return {'kind': kind, 'builds': builds, 'route': route, **environment,
         'visibility_binding': 'current-induk-enabled-v1', 'references': references,
         'tables': [{'component': 'rsh-citr-l10c-grid1', 'headers': list(L10C_HEADERS), 'footer_spans': []}]}
 
@@ -810,7 +811,7 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
 def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_cancel):
     """Optional eager-child submitted profile; structure only, no business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import l11b_tables
+    from coretax_corporate_projection import l11b_tables, L11B_CONTROL_KIND, l11b_controls_reviewed
     from coretax_masa_observer import TABLE, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -879,8 +880,9 @@ def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_
                 or capture.observe_component_lifetime(check_cancel=check_cancel) is None):
             return None
         _check_cancel(check_cancel)
-        return {'kind': 'corporate-l11b-hydrated-v2', 'builds': {
-            cit_url: digest, main_url: main_digest, vendor_url: vendor_digest},
+        builds = {cit_url: digest, main_url: main_digest, vendor_url: vendor_digest}
+        kind = L11B_CONTROL_KIND if l11b_controls_reviewed(builds) else 'corporate-l11b-hydrated-v2'
+        return {'kind': kind, 'builds': builds,
             'route': page.url, 'part_ii': len(samples[0]) == 3, 'tables': samples[0]}
     finally:
         identity.dispose()
@@ -1789,7 +1791,9 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS)
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_DEPENDENT_KIND,
+        INDUK_FISCAL_KIND, INDUK_FISCAL_FIELDS, INDUK_AMENDMENT_KIND,
+        INDUK_AMENDMENT_CONTROLS, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
@@ -1872,6 +1876,61 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     if extra is True and lifetime(check_cancel=check_cancel) is not None:
         proof['kind'] = 'corporate-induk-submitted-v3'
         proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
+        if induk_rate_reviewed(pins):
+            # Structure-only; never read selected label/value, open the
+            # dropdown or request a catalog. All passive packets bind later.
+            rate_owner = form.evaluate('''form => {
+                const nodes = [...form.querySelectorAll('ui-dropdown')].filter(e=>e.id==='TaxRate');
+                if(nodes.length!==1 || nodes[0].closest('rshshr-citr-main-form')!==form ||
+                    nodes[0].getAttribute('name')!=='TaxRate' || !nodes[0].getClientRects().length)return false;
+                const dropdowns=nodes[0].querySelectorAll('p-dropdown');
+                return dropdowns.length===1 && dropdowns[0].closest('ui-dropdown')===nodes[0];
+            }''')
+            _check_cancel(check_cancel)
+            if rate_owner is True and lifetime(check_cancel=check_cancel) is not None:
+                provider = getattr(capture, 'observe_corporate_reference_providers', None)
+                if callable(provider) and provider(check_cancel=check_cancel) == pins:
+                    proof['kind'] = INDUK_DEPENDENT_KIND
+                    proof['controls'].append('TaxRate')
+                    names = [name for _, name, _ in INDUK_FISCAL_FIELDS]
+                    fiscal_owner = form.evaluate('''(form, names) => {
+                        // Induk D7/D9 ownership only; no display values.
+                        return names.every(name=>{
+                            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                                e.getAttribute('formcontrolname')===name);
+                            if(nodes.length!==1||nodes[0].id!==name||
+                                nodes[0].closest('rshshr-citr-main-form')!==form||
+                                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+                            const inputs=nodes[0].querySelectorAll('input');
+                            return inputs.length===1&&inputs[0].disabled===true;
+                        });
+                    }''', names)
+                    _check_cancel(check_cancel)
+                    if fiscal_owner is True and lifetime(check_cancel=check_cancel) is not None:
+                        proof['kind'] = INDUK_FISCAL_KIND
+                        proof['controls'].extend(names)
+                        amendment_owner = form.evaluate('''(form, names) => {
+                            // Ownership and absence only; never read checked or input values.
+                            const amounts=names.every(name=>{
+                                const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                                    e.getAttribute('formcontrolname')===name);
+                                if(nodes.length!==1||nodes[0].id!==name||
+                                    nodes[0].closest('rshshr-citr-main-form')!==form||
+                                    nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+                                const inputs=nodes[0].querySelectorAll('input');
+                                return inputs.length===1&&inputs[0].disabled===true;
+                            });
+                            const replacement=form.querySelectorAll(
+                                '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
+                                '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],.checkbox-up');
+                            const label=[...form.querySelectorAll('label')].some(e=>
+                                e.textContent.trim()==='Ganti SPT sebelumnya');
+                            return amounts&&replacement.length===0&&!label;
+                        }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
+                        _check_cancel(check_cancel)
+                        if amendment_owner is True and lifetime(check_cancel=check_cancel) is not None:
+                            proof['kind'] = INDUK_AMENDMENT_KIND
+                            proof['controls'].extend(INDUK_AMENDMENT_CONTROLS)
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""
