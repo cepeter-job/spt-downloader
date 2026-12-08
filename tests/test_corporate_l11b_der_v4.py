@@ -84,3 +84,45 @@ def test_der_receipt_mutation_refused(monkeypatch, target):
         entry = next(e for e in report['values'] if e['path'][-1] == 'Average')
         entry['value'] = '1'
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize(('operands', 'footers', 'display'), [
+    (['1000.125', '400.0625'], [1000, 400], '2,50'),
+    (['1.49', '0.51'], [1, 1], '2,92'),
+    (['1.25e-07', '1'], [0, 1], '0,00'),
+])
+def test_der_export_guard_accepts_decimal_and_scientific_operands(operands, footers, display):
+    from openpyxl import Workbook
+    from coretax_badan_template import _l11b_der
+
+    sheet = Workbook().active
+    sheet['P3'], sheet['N5'] = footers
+    receipt = {'status': 'rendered', 'operands': operands, 'display': display}
+    result = _l11b_der(sheet, 8, {0: 'P3', 1: 'N5'}, receipt=receipt)
+    assert result == {'derived_complete': True, 'der_disposition': 'rendered',
+                      'der_formula_available': True}
+    assert [sheet['C8'].value, sheet['C9'].value] == list(map(float, operands))
+    assert sheet['D8'].value == '=C8/C9'
+    assert sheet['D8'].number_format == '0.00'
+    assert [sheet['P3'].value, sheet['N5'].value] == footers
+
+
+@pytest.mark.parametrize(('operands', 'footers', 'display'), [
+    (['1x49', '0.51'], [1, 1], '2,92'),
+    (['1,49', '0.51'], [1, 1], '2,92'),
+    ([r'1\.49', '0.51'], [1, 1], '2,92'),
+    (['1.49', '0.51'], [2, 1], '2,92'),
+    (['1.49', '0.51'], [1, 1], '1,00'),
+])
+def test_der_export_guard_rejects_malformed_or_unreconciled_operands(operands, footers, display):
+    from openpyxl import Workbook
+    from coretax_badan_template import _l11b_der
+
+    sheet = Workbook().active
+    sheet['P3'], sheet['N5'] = footers
+    receipt = {'status': 'rendered', 'operands': operands, 'display': display}
+    result = _l11b_der(sheet, 8, {0: 'P3', 1: 'N5'}, receipt=receipt)
+    assert result == {'derived_complete': False,
+                      'derived_reason': 'unprojected_l11b_der_precision'}
+    assert all(sheet[address].value is None for address in ('C8', 'C9', 'D8'))
+    assert [sheet['P3'].value, sheet['N5'].value] == footers

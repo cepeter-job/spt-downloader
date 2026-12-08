@@ -1108,7 +1108,7 @@ def _l11b_der(sheet, row, averages, *, receipt=None):
         if (status not in ('rendered', 'not_applicable') or set(averages) != {0, 1}
                 or not isinstance(operands, list) or len(operands) != 2
                 or any(type(v) is not str or not re.fullmatch(
-                    r'-?[0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?', v) for v in operands)):
+                    r'-?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?', v) for v in operands)):
             return {'derived_complete': False, 'derived_reason': 'unprojected_l11b_der_precision'}
         nums = list(map(float, operands))
         if (any(not math.isfinite(n) or abs(n) > 9007199254740991 for n in nums)
