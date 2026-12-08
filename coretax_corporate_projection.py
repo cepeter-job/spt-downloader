@@ -6,6 +6,7 @@ from fractions import Fraction
 from hashlib import sha256
 from itertools import islice
 import json
+import math
 import re
 
 from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyError,
@@ -16,6 +17,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_L2_REFERENCE_URLS,
                           L10A_CATALOG_MAX_BYTES,
                           CORPORATE_L9_REFERENCE_URLS, CORPORATE_INDUK_REFERENCE_URLS,
+                          INDUK_RATE_CATALOG_MAX_BYTES,
                           CORPORATE_L10A_GRID_URL,
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
                           _corporate_request_key, _corporate_integer,
@@ -1461,7 +1463,7 @@ def _l11b_add(total, amount):
     return total
 
 
-def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
+def project_l11b_hydrated(form, *, tax_type, locale, part_ii, reviewed_der=False):
     """Fresh submitted eager-child hydration, never an edit-dialog mean.
 
     The caller proves the three loaded providers and fresh parent lifetime.
@@ -1550,9 +1552,9 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
     if part_ii:
         debt, equity = averages
         if equity == 0:
-            if debt != 0:
+            if debt != 0 and not reviewed_der:
                 raise _UnsupportedMetadata('unsupported_corporate_l11b_der_precision')
-            der_exact = True
+            der_exact = debt == 0
         else:
             ratio = Fraction(debt) / Fraction(equity)
             # A fractional saved Average can make the DER a non-binary
@@ -1575,12 +1577,54 @@ def project_l11b_hydrated(form, *, tax_type, locale, part_ii):
 # L11-B's setter, template, parent ownership and radio semantics were
 # independently inspected for this tuple, not inherited from L10-C.
 L11B_CONTROL_KIND = 'corporate-l11b-hydrated-controls-v3'
+L11B_DER_KIND = 'corporate-l11b-hydrated-der-v4'
+_L11B_CONTROL_KINDS = (L11B_CONTROL_KIND, L11B_DER_KIND)
 L11B_CONTROL_BUILDS = dict(L10C_CONTROL_BUILDS)
 L11B_CONTROL_QUESTION = 'Apakah Anda mempunyai utang swasta luar negeri?'
 
 
 def l11b_controls_reviewed(builds):
     return isinstance(builds, dict) and builds == L11B_CONTROL_BUILDS
+
+
+def _l11b_der_receipt(form, part_ii):
+    """Reviewed visible DER uses left-to-right binary64 Average sums, not footer rounding.
+
+    Keep original decimal leaves in the existing ledger/raw table. Excel's
+    15 significant digit operands must preserve the two-decimal portal display.
+    Unsupported boundaries remain partial; hidden and N/A are not numeric ratios.
+    """
+    if not part_ii:
+        return {'status': 'hidden'}
+    totals, display = [], []
+    for key in ('DebtBalanceAverage', 'EquityBalanceAverage'):
+        rows = form.get(key) or []
+        exact, total = 0, 0.0
+        for row in rows:
+            amount = _l11b_average(row['Average'])
+            exact = _l11b_add(exact, amount)
+            total += float(amount)
+        if not math.isfinite(total) or abs(total) > _MAX_INTEGER:
+            return {'status': 'unproved'}
+        if _number(str(total), 0, locale='id-ID') != _number(str(exact), 0, locale='id-ID'):
+            return {'status': 'unproved'}
+        excel_operand = format(total, '.15g')
+        if _number(excel_operand, 0, locale='id-ID') != _number(str(total), 0, locale='id-ID'):
+            return {'status': 'unproved'}
+        totals.append(total)
+        display.append(excel_operand)
+    debt, equity = totals
+    excel_debt, excel_equity = map(float, display)
+    if not debt or not equity:
+        return {'status': 'not_applicable', 'operands': display}
+    if not excel_debt or not excel_equity:
+        return {'status': 'unproved'}
+    ratio, excel_ratio = debt / equity, excel_debt / excel_equity
+    if (not math.isfinite(ratio) or not math.isfinite(excel_ratio) or abs(ratio * 100) > _MAX_INTEGER
+            or _number(str(ratio), 2, locale='id-ID') != _number(str(excel_ratio), 2, locale='id-ID')):
+        return {'status': 'unproved'}
+    return {'status': 'rendered', 'operands': display,
+            'display': _number(str(ratio), 2, locale='id-ID')}
 
 
 def _l11b_control_fields(form, payload):
@@ -1603,7 +1647,7 @@ def _l11b_control_fields(form, payload):
 def _l11b_source_contract(form, payload, event, proof):
     """Original restricted/hydrated operands and conditional table inventory."""
     seq, fields, values = event['sequence'], [], []
-    hydrated = proof['kind'] in ('corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
+    hydrated = proof['kind'] in ('corporate-l11b-hydrated-v2', *_L11B_CONTROL_KINDS)
     part_ii = hydrated and proof['part_ii']
 
     def add(entry, *, outer=False):
@@ -1720,7 +1764,7 @@ def _l11b_source_contract(form, payload, event, proof):
     tables.insert(0, _corporate_table('/' + L11B_ROOT, raw_rows))
     facts = {'projection_complete': False, 'projection_reason': 'unprojected_l11b_header_question'
              if hydrated else 'unprojected_l11b_lifecycle'}
-    if proof['kind'] == L11B_CONTROL_KIND:
+    if proof['kind'] in _L11B_CONTROL_KINDS:
         # Independent original operand enumeration, never consume the
         # producer's projected control fields or evidence destinations.
         from coretax_json import _CIT_INVALID_XML
@@ -1745,8 +1789,17 @@ def _l11b_source_contract(form, payload, event, proof):
             incomplete_der = part_ii and not der_exact
             facts = {'projection_complete': not incomplete_der,
                      'projection_reason': 'unprojected_l11b_der_precision' if incomplete_der else None}
+    report_facts = {'der_exact': der_exact}
+    if proof['kind'] == L11B_DER_KIND:
+        receipt = _l11b_der_receipt(form, part_ii)
+        report_facts['der_display'] = receipt
+        facts['l11b_der_display'] = receipt
+        if len(fields) == 9:
+            incomplete = receipt['status'] == 'unproved'
+            facts.update(projection_complete=not incomplete,
+                         projection_reason='unprojected_l11b_der_precision' if incomplete else None)
     contract = _closed_form_expectation(proof['kind'], event, tables=tables, fields=fields, values=values,
-        section_facts=facts, report_facts={'der_exact': der_exact})
+        section_facts=facts, report_facts=report_facts)
     contract['part_ii'] = part_ii
     return contract
 
@@ -1754,11 +1807,11 @@ def _l11b_source_contract(form, payload, event, proof):
 def l11b_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     if not isinstance(contract, dict) or type(contract.get('part_ii')) is not bool:
         return False
-    if (isinstance(report, dict) and report.get('kind') == L11B_CONTROL_KIND
+    if (isinstance(report, dict) and report.get('kind') in _L11B_CONTROL_KINDS
             and not l11b_controls_reviewed(report.get('builds'))):
         return False
     if not _closed_form_complete(section, report, contract, coverage, events, binding,
-            primary_sequence=primary_sequence, kinds=('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)):
+            primary_sequence=primary_sequence, kinds=('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', *_L11B_CONTROL_KINDS)):
         return False
     return (contract['part_ii'] is binding['projection'].get('part_ii', False)
             and [table['name'] for table in section['tables']] ==
@@ -1768,7 +1821,7 @@ def l11b_projection_complete(section, report, contract, coverage, events, bindin
 def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event, contracts=None):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
-    hydrated = isinstance(proof, dict) and proof.get('kind') in ('corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
+    hydrated = isinstance(proof, dict) and proof.get('kind') in ('corporate-l11b-hydrated-v2', *_L11B_CONTROL_KINDS)
     # Call-time allowlist for both profiles: the hydrated observer resolves its
     # three roles per call, so an import-time snapshot would refuse a record the
     # observer just admitted after a mid-run rotation.
@@ -1778,8 +1831,8 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     providers = set(current_urls) if hydrated else set(current_urls[:2])
     if (not isinstance(proof, dict) or set(proof) != ({'kind', 'builds', 'route', 'tables', 'part_ii'}
                                                                   if hydrated else {'kind', 'builds', 'route'})
-            or proof['kind'] not in ('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', L11B_CONTROL_KIND)
-            or (proof['kind'] == L11B_CONTROL_KIND and not l11b_controls_reviewed(builds))
+            or proof['kind'] not in ('corporate-l11b-v1', 'corporate-l11b-hydrated-v2', *_L11B_CONTROL_KINDS)
+            or (proof['kind'] in _L11B_CONTROL_KINDS and not l11b_controls_reviewed(builds))
             or not isinstance(builds, dict) or set(builds) != providers
             or set(pins) != providers
             or any(type(value) is not str or not re.fullmatch(r'[0-9a-f]{64}', value)
@@ -1828,7 +1881,8 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
                 or type(proof['part_ii']) is not bool or proof['tables'] != l11b_tables(proof['part_ii'])):
             raise _UnsupportedMetadata('unverified_corporate_l11b_hydrated_lifecycle')
         result = project_l11b_hydrated(root.get(L11B_ROOT), tax_type=fields.get('TaxTypeCode'),
-                                        locale='id-ID', part_ii=proof['part_ii'])
+                                        locale='id-ID', part_ii=proof['part_ii'],
+                                        reviewed_der=proof['kind'] == L11B_DER_KIND)
         result['provenance'].extend({**_evidence(payload[key], [key]), 'container': ['Payload'],
                                     'rule': 'submitted-hydration-predicate'} for key in
                                    ('ReturnSheetStatusCode', 'ReturnSheetModel', 'PreviousFormData'))
@@ -1848,7 +1902,7 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
     section['projection_complete'] = False
     section['projection_reason'] = ('unprojected_l11b_header_question' if hydrated
                                     else 'unprojected_l11b_lifecycle')
-    if proof['kind'] == L11B_CONTROL_KIND:
+    if proof['kind'] in _L11B_CONTROL_KINDS:
         controls = _l11b_control_fields(root[L11B_ROOT], payload)
         if controls:
             section['fields'].extend(controls)
@@ -1862,6 +1916,14 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
             result['provenance'].append({**_evidence(root[L11B_ROOT]['IsDocumentListForm'],
                     [L11B_ROOT, 'IsDocumentListForm']), 'rule': 'submitted-boolean-to-string-radio',
                     'destination': {'form': 'L11-B', 'field': 'IsDocumentListForm'}})
+    receipt = None
+    if proof['kind'] == L11B_DER_KIND:
+        receipt = _l11b_der_receipt(root[L11B_ROOT], proof['part_ii'])
+        section['l11b_der_display'] = receipt
+        if controls:
+            incomplete = receipt['status'] == 'unproved'
+            section.update(projection_complete=not incomplete,
+                           projection_reason='unprojected_l11b_der_precision' if incomplete else None)
     for entry in result['provenance']:
         entry['response_sequence'] = event['sequence']
         entry.setdefault('container', ['Payload', 'CurrentFormData'])
@@ -1871,7 +1933,8 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
             'route': proof['route'], 'values': result['provenance'],
             # A fractional saved Average makes the DER a non-binary fraction.
             # The exact raw operands stay in custody; the ratio stays partial.
-            'der_exact': result.get('der_exact', True)}
+            'der_exact': result.get('der_exact', True),
+            **({'der_display': receipt} if receipt is not None else {})}
 
 
 def _l1d_source_contract(root, payload, event, proof):
@@ -2121,7 +2184,7 @@ def _closed_form_complete(section, report, contract, coverage, events, binding, 
         # newly introduced facts cannot silently change the reviewed report.
         report_facts = {k: v for k, v in report.items() if k not in ('form', 'kind', 'builds', 'route', 'values')}
         section_facts = {k: section[k] for k in ('projection_complete', 'projection_reason',
-                          'projection_unresolved_fields') if k in section}
+                          'projection_unresolved_fields', 'l11b_der_display') if k in section}
         if (_corporate_contract_digest(report_facts) != _corporate_contract_digest(contract['report_facts'])
                 or _corporate_contract_digest(section_facts) != _corporate_contract_digest(contract['section_facts'])):
             return False
@@ -2765,7 +2828,8 @@ def _induk_capabilities(kind, proof):
     # Inspect only the extension, so that base control cannot imply F18.
     prefix_length = len(INDUK_SUBMITTED_FIELDS) + len(INDUK_INACTIVE_FIELDS)
     controls = controls[prefix_length:] if isinstance(controls, list) else []
-    return ('TaxRate' in controls, True,
+    return (('TaxRate' in controls or kind == INDUK_LIVE_KIND
+             and 'TaxRate:acquired' in controls), True,
             any(name in controls for _, name, _ in INDUK_FISCAL_FIELDS),
             any(name in controls for name in (*INDUK_AMENDMENT_CONTROLS, 'ReplacementPrevious:visible')))
 
@@ -2776,7 +2840,8 @@ def _induk_expected_controls(kind, proof):
     if kind in ('corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS):
         controls.extend(name for _, name, _ in INDUK_INACTIVE_FIELDS)
     if rate:
-        controls.append('TaxRate')
+        controls.append('TaxRate:acquired' if kind == INDUK_LIVE_KIND
+                        and 'TaxRate:acquired' in proof['controls'] else 'TaxRate')
     if fiscal:
         controls.extend(name for _, name, _ in INDUK_FISCAL_FIELDS)
     if amendment:
@@ -2812,13 +2877,22 @@ def _induk_solely_evidence(main, key):
 
 
 def _induk_rate_catalog(main, event, proof, packets):
-    """Passive exact singleton, no cache read, fetch, duplicate-code guess or rate arithmetic."""
+    """Exact captured singleton; active packets additionally require sealed acquisition custody."""
     code = main.get('TaxRate')
     if type(code) is not str or code not in _INDUK_RATE_CODES:
         return None
     endpoint = CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']
     sequences = sorted(n for n, packet in packets.items() if packet['event']['url'] == endpoint)
     if not sequences:
+        return None
+    acquired = (event.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
+    active = 'TaxRate:acquired' in proof['controls']
+    if active:
+        if (proof['kind'] != INDUK_LIVE_KIND or len(sequences) != 1
+                or acquired != {endpoint: sequences[0]}
+                or not 0 < packets[sequences[0]]['event']['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
+            return None
+    elif acquired:
         return None
     refs = [{'endpoint': endpoint, 'method': 'GET', 'sequences': sequences}]
     try:
@@ -3478,6 +3552,16 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                         or any(item.get('method') != 'GET' or item.get('request_json') is not None
                                or type(item.get('status')) is not int or not 200 <= item['status'] < 300
                                or item.get('sha256') != rate_source['sha256'] for item in candidates)):
+                    return False
+                acquired = (source.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
+                if 'TaxRate:acquired' in proof['controls']:
+                    if (report['kind'] != INDUK_LIVE_KIND or len(candidates) != 1
+                            or acquired != {CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']:
+                                            rate_source['sequence']}
+                            or type(candidates[0].get('bytes')) is not int
+                            or not 0 < candidates[0]['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
+                        return False
+                elif acquired:
                     return False
                 expected.append(_INDUK_RATE_FIELD)
         elif 'rate_source' in report or 'rate_source' in contract:

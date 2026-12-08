@@ -52,6 +52,9 @@ def test_slot_dispositions_do_not_promote_partial_or_expose_values(tmp_path, def
         assert report['reviewed_slot_count'] == 27
         assert report['resolved_slot_count'] == expected
         assert report['reviewed_slot_mapping_complete'] is (defect is None)
+        assert report['reviewed_mapping_complete'] is (defect is None)
+        assert report['reviewed_mapping_status'] == ('complete_with_retained_evidence'
+            if defect is None else 'unresolved')
         assert report['bound_blank_slot_count'] == 2
         assert report['rendered_slot_count'] == expected - 2
         assert report['unresolved_slot_count'] == 27 - expected

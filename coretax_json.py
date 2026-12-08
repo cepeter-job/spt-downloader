@@ -38,6 +38,7 @@ CORPORATE_L4_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferen
     for kind in ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')}
 L4_CATALOG_MAX_BYTES = 8 * 1024 * 1024
 L10A_CATALOG_MAX_BYTES = 8 * 1024 * 1024
+INDUK_RATE_CATALOG_MAX_BYTES = 128 * 1024
 CORPORATE_L2_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATED_PERSON_TYPE')}
 CORPORATE_L9_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
@@ -272,7 +273,8 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
     """Optional manifest-owned provider fact bound to the original owned Document."""
     keys = {'kind', 'attempt', 'record_id', 'source_url', 'detail_url', 'builds'}
     acquisitions = {'l4_acquisition': CORPORATE_L4_REFERENCE_URLS.values(),
-                    'l10a_acquisition': CORPORATE_L10A_ACQUISITION_URLS}
+                    'l10a_acquisition': CORPORATE_L10A_ACQUISITION_URLS,
+                    'induk_rate_acquisition': CORPORATE_INDUK_REFERENCE_URLS.values()}
     if (not isinstance(value, dict) or set(value) - acquisitions.keys() != keys
             or value.get('kind') != 'corporate-reference-providers-v1'
             or value.get('attempt') != attempt or value.get('record_id') != record_id
