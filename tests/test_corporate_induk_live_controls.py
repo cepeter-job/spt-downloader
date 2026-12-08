@@ -6,6 +6,7 @@ import pytest
 
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture
 from spt_desktop import diagnostics
 from l1d_observer_fixture import ASSET
@@ -100,12 +101,20 @@ def test_v9_rate_still_needs_exact_original_catalog(monkeypatch, defect):
 @pytest.mark.parametrize(('rate_defect', 'replacement_defect'), [
     (None, None), ('wrong-option', None), ('duplicate', None),
     ('wrapper', None), (None, 'enabled'), (None, 'missing-label'),
+    ('missing-provider-pin', None),
 ])
 def test_reviewed_direct_dropdown_and_conditional_checkbox(
         browser, tmp_path, monkeypatch, rate_defect, replacement_defect):
     fixture = InactiveFixture(browser, monkeypatch)
     try:
         monkeypatch.setattr(projection, 'INDUK_RATE_BUILDS', dict(fixture.pins))
+        # The capture module obtains pins from the call-time loader (already
+        # overridden by InactiveFixture). Its imported receipt validator uses
+        # coretax_json's separately imported loader. Keep both views aligned
+        # with the actual synthetic assets, without mocking receipt admission.
+        monkeypatch.setattr(adapter, 'load_build_pins', lambda: {
+            url: digest for url, digest in fixture.pins.items()
+            if rate_defect != 'missing-provider-pin' or url != ASSET})
         gates = []
         monkeypatch.setattr(diagnostics, 'record', lambda event, **fields: gates.append(
             fields['corporate_induk_control_gate']) if event == 'corporate.induk_control_gate' else None)
@@ -133,11 +142,20 @@ def test_reviewed_direct_dropdown_and_conditional_checkbox(
             proof = observer._observe_induk_submitted(page, page.locator('rshshr-citr-main-form'),
                 capture, fixture.pins[ASSET], None)
             assert proof['kind'] == projection.INDUK_LIVE_KIND
+            expected_rate_gate = {None: 'rate_admitted', 'wrong-option': 'rate_option_binding',
+                'duplicate': 'rate_wrapper_count', 'wrapper': 'rate_wrapper_owner',
+                'missing-provider-pin': 'rate_provider_receipt'}[rate_defect]
+            assert expected_rate_gate in gates, gates
             assert ('TaxRate' in proof['controls']) is (rate_defect is None)
+            if rate_defect is None:
+                assert capture.observe_corporate_reference_providers() == fixture.pins
+            elif rate_defect == 'missing-provider-pin':
+                assert capture.observe_corporate_reference_providers() is None
             assert 'UnderpaymentIncomeInAmended' in proof['controls']
             assert ('ReplacementPrevious:visible' in proof['controls']) is (replacement_defect is None)
             assert 'amendment_admitted' in gates
             assert ('amendment_replacement_visible' in gates) is (replacement_defect is None)
             assert page.evaluate('window.businessReads') == 0
+            assert page.evaluate('window.forbiddenClicks') == 0
     finally:
         fixture.close()
