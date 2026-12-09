@@ -323,3 +323,13 @@ def test_collector_cleanup_failure_preserves_cli_terminal_outcome(cli, monkeypat
     assert closed == ['observer', 'route']
     assert cli.closed == ['page', 'context', 'driver'] and cli.exports == 0
     assert json.loads((cli.folder / 'run.json').read_bytes())['complete'] is False
+
+
+def test_language_mismatch_before_inventory_is_blocked_without_replacing_checkpoint(cli, capsys):
+    cli.failures['inventory'] = driver.CoretaxLanguageMismatch()
+    assert cli.invoke() == 3
+    assert driver.CoretaxLanguageMismatch.public_message in capsys.readouterr().err
+    assert cli.exports == 0
+    assert (cli.folder / 'run.json').read_bytes() == cli.old
+    assert (cli.folder / 'resume.xlsx').read_bytes() == cli.workbook
+    assert cli.closed == ['page', 'context', 'driver']

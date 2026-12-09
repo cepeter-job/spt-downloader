@@ -214,3 +214,26 @@ def test_export_stop_observed_before_browser_and_checkpoint(monkeypatch, tmp_pat
     assert sum(row['event'] == 'worker.stop_observed' for row in events) == 1
     assert not (tmp_path / 'jobs').exists()
     assert emitted[-1]['status'] == 'CANCELLED'
+
+
+def test_session_language_mismatch_blocks_job_before_selection_or_export(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from spt_desktop import worker
+
+    emitted, closed = [], []
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def inventory(*args, **kwargs):
+        raise capture.CoretaxLanguageMismatch()
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    assert worker.run_job('0000000000000001', 2025, tmp_path, 'fixture-language',
+                          'msedge', True, emitted.append, lambda: False) == 3
+    assert closed == [True]
+    assert emitted[-1]['status'] == 'BLOCKED'
+    assert emitted[-1]['message'] == capture.CoretaxLanguageMismatch.public_message
+    assert emitted[-1]['percent'] < 100
+    assert not (tmp_path / 'jobs' / 'fixture-language' / 'run.json').exists()

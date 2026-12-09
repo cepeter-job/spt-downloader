@@ -2550,6 +2550,29 @@ def trusted_origin(url):
         return False
 
 
+class CoretaxLanguageMismatch(RuntimeError):
+    """The inspected Indonesian portal contract was not established."""
+    public_message = (
+        'Bahasa sesi Coretax tidak dapat diverifikasi. Buka Coretax dalam Bahasa Indonesia '
+        '(ID) dengan format angka Indonesia, lalu ulangi ekspor. '
+        'Pengaturan akun tidak diubah oleh aplikasi.'
+    )
+
+    def __init__(self):
+        super().__init__(self.public_message)
+
+
+def require_indonesian_search_route(page):
+    """Check the effective route, not just the configured browser locale."""
+    if not trusted_origin(page.url):
+        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
+    path = urlparse(page.url).path
+    if re.fullmatch(r'/returnsheets/(?!id-ID/)[a-z]{2}(?:-[A-Z]{2})?/taxpayer-search/?', path):
+        raise CoretaxLanguageMismatch()
+    if path != urlparse(SEARCH_URL).path:
+        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
+
+
 def list_taxpayer_id(url):
     if not trusted_origin(url):
         raise RuntimeError('Return list is outside the authorized Coretax HTTPS origin')
@@ -3271,20 +3294,39 @@ def _open_inventory_source(page, source, taxpayer_id, observer):
 
 
 def _open_taxpayer_search(page, npwp, check_cancel):
+    _check_cancel(check_cancel)
+    # Request the existing inspected Indonesian route, not an account-setting
+    # change. The portal may still redirect or render a different language.
     page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
-    if not trusted_origin(page.url) or urlparse(page.url).path != urlparse(SEARCH_URL).path:
-        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
-    return _find_taxpayer_row(page, npwp, check_cancel)
+    _check_cancel(check_cancel)
+    require_indonesian_search_route(page)
+    row, taxpayer_name = _find_taxpayer_row(page, npwp, check_cancel)
+    _check_cancel(check_cancel)
+    require_indonesian_search_route(page)
+    return row, taxpayer_name
 
 
 def _bind_submitted_taxpayer(page, row, observer, check_cancel):
     before = observer.sequence
     _check_cancel(check_cancel)
-    row.get_by_role('button', name='Pilih', exact=True).evaluate('(e)=>e.click()')
+    select = row.get_by_role('button', name='Pilih', exact=True)
+    count = select.count()
+    if count == 0:
+        raise CoretaxLanguageMismatch()
+    if count != 1 or not select.is_visible() or not select.is_enabled():
+        raise RuntimeError('No unique visible taxpayer selection control; refusing capture')
+    _check_cancel(check_cancel)
+    select.evaluate('(e)=>e.click()')
     observer.wait(before)
+    _check_cancel(check_cancel)
+    if (trusted_origin(page.url) and re.fullmatch(
+            r'/returnsheets/(?!id-ID/)[a-z]{2}(?:-[A-Z]{2})?/[^/]*returnsheets/[^/]+/?',
+            urlparse(page.url).path)):
+        raise CoretaxLanguageMismatch()
     taxpayer_id = list_taxpayer_id(page.url)
     links = page.locator('a[href]').evaluate_all('(els)=>els.map(e=>({href:e.getAttribute(\"href\"),label:e.innerText.trim()}))')
     sources = []
+    localized_link_mismatch = False
     for link in links:
         _check_cancel(check_cancel)
         # Fragment variants are one document, not independent status grids.
@@ -3293,10 +3335,15 @@ def _bind_submitted_taxpayer(page, row, observer, check_cancel):
             linked_taxpayer = list_taxpayer_id(url)
         except RuntimeError:
             continue
-        if (linked_taxpayer == taxpayer_id and link['label'] == 'SPT Dilaporkan'
+        if (linked_taxpayer == taxpayer_id
                 and urlparse(url).path.rstrip('/') == '/returnsheets/id-ID/submitted-returnsheets/' + taxpayer_id):
+            if link['label'] != 'SPT Dilaporkan':
+                localized_link_mismatch = True
+                continue
             if url not in [s['url'] for s in sources]:
                 sources.append({'url': url, 'label': link['label']})
+    if not sources and localized_link_mismatch:
+        raise CoretaxLanguageMismatch()
     if len(sources) != 1:
         raise RuntimeError('No unique inspected submitted SPT list; refusing inventory capture')
     return taxpayer_id, sources

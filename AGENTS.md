@@ -2185,3 +2185,20 @@ blank expense controls and explicit numeric zero; do not calculate totals.
 Reuse the reviewed recap placement and preserve native projection contracts,
 all unresolved fields, original tables and source evidence. No live source
 access, new admission, or capture behavior changes.
+
+
+## Coretax session language boundary
+
+Use the inspected read-only Indonesian taxpayer-search route for CLI and desktop
+(including localized home navigation), not a saved account language change.
+Check the effective trusted-origin search route before and after the exact NPWP
+search, the unique visible enabled Indonesian selection action, and the existing
+same-taxpayer submitted-list route and caption. A mismatched language contract
+must not certify an empty or complete inventory. Keep fixed privacy-safe
+diagnostics and the existing authentication, Stop, JSON catalogue/projection,
+checkpoint and Excel contracts. Browser locale is not proof of the portal's
+effective application language or number format. Do not guess a preference
+endpoint, mutate account settings, translate evidence or relax locale gates.
+Synthetic tests cover route redirects and localized controls; English-default
+account behavior and independent number-format settings require authorized
+live parity before claiming support.

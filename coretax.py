@@ -27,8 +27,8 @@ from coretax_exporter import (validate_scope, validate_export_run, export_split_
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
                              workbook_proof, read_workbook_proof, workbook_sheet_titles,
                              export_workbook)
-from coretax_browser import (SEARCH_URL, PortalAccessBlocked, collect_inventory, collect_details,
-                             _atomic_checkpoint)
+from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
+                             collect_details, require_indonesian_search_route, _atomic_checkpoint)
 from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
@@ -527,17 +527,20 @@ def validate_cdp_browser(browser, profile):
 def authenticate(page, noninteractive):
     page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
     if page.locator('#ObjectPermitNumber').is_visible():
+        require_indonesian_search_route(page)
         return
     page.bring_to_front()
     if noninteractive:
         # Tunggu render kontrol pencarian SPA; halaman login tidak pernah dilewati.
         page.locator('#ObjectPermitNumber').wait_for(state='visible', timeout=20000)
+        require_indonesian_search_route(page)
         return
     print('\nSign in directly in the browser window. Complete password, CAPTCHA and MFA there.')
     print('Do not enter any password or verification code into this script.')
     input('After sign-in, press Enter here to continue: ')
     page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
     page.locator('#ObjectPermitNumber').wait_for(state='visible', timeout=45000)
+    require_indonesian_search_route(page)
 
 
 class _DetailSource(argparse.Action):
@@ -702,7 +705,7 @@ def _catalog_timing(context, *, l4=False, l11a=False):
                 diagnostics.record('corporate.l11a_catalog_timing', l11a_catalog_stage='unavailable')
 
 
-def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
+def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, language_mismatch=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
     if run is not None:
         try:
@@ -710,7 +713,8 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
             run.setdefault('errors', []).append({'object': 'Run', 'phase': 'details',
                 'message': ('Interrupted. Resume this output folder to retry incomplete returns.'
                             if interrupted else 'Portal access blocked; checkpoints retained.'
-                            if portal_blocked else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
+                            if portal_blocked else 'Coretax session language unverified; checkpoints retained.'
+                            if language_mismatch else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
             validate_export_run(run)
             _check_output_scope(run, folder)
             _atomic_checkpoint(folder / 'run.json', run)
@@ -727,6 +731,9 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False):
         return 130
     if portal_blocked:
         print(PortalAccessBlocked.public_message, file=sys.stderr)
+        return 3
+    if language_mismatch:
+        print(CoretaxLanguageMismatch.public_message, file=sys.stderr)
         return 3
     print('BLOCKED: capture/export failed; inspect diagnostics and original checkpoints.', file=sys.stderr)
     return 1
@@ -860,6 +867,9 @@ def _main(argv=None):
             run['finished_at'] = datetime.now().astimezone().isoformat()
             run['duration_seconds'] = round(time.monotonic() - start, 2)
             output_path = save_output(run, folder)
+    except CoretaxLanguageMismatch as error:
+        diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
+        return _failed_cli_run(run, folder, language_mismatch=True)
     except PortalAccessBlocked as error:
         diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
         return _failed_cli_run(run, folder, portal_blocked=True)
