@@ -796,6 +796,9 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
             elif 'der_formula_available' in report:
                 reviewed_note += (' Rumus DER tersedia; tidak menjamin presisi tampilan sumber.'
                     if report['der_formula_available'] else ' Rumus DER belum tersedia.')
+            if report.get('mapped_dom_header_fields'):
+                reviewed_note += (f" {report['mapped_dom_header_fields']} kontrol header DOM "
+                    'dipetakan ke baris header tambahan.')
             if report.get('mapped_native_header_fields'):
                 reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
                     'dipetakan ke baris header tambahan.')

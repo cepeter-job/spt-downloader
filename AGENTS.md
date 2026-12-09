@@ -2160,3 +2160,13 @@ choice, unbound optional identity is not automatically a defect, and all
 catalog remains unresolved. Distinguish DER formula availability from
 unproved exact DER presentation. Audit only; no source/pin/checkpoint or
 financial behavior relaxation. Final live acceptance still required.
+
+## #426 reviewed DOM attachment headers
+
+For L2/L3/L4/L6/L7/L9/L10-A/L10-C/L11-A/L11-B/L11-C, bind the
+exact reviewed DOM section and two unique HEADER controls before rendering
+text year and 16-digit taxpayer identity above the existing heading. Refuse
+unknown source/owner/caption/value/layout or already mapped controls; preserve
+source evidence, unrelated unresolved identities and native projection gates.
+Shift original cells/merges intact and construct L11-B DER references after
+header insertion. No change to capture, excluded forms or source admission.
