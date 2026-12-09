@@ -13,9 +13,9 @@ def reject_noop_response_wait(monkeypatch):
     observe = driver.ListObserver.wait
     noop = False
 
-    def sized(page, container):
+    def sized(page, container, **kwargs):
         nonlocal noop
-        changed = resize(page, container)
+        changed = resize(page, container, **kwargs)
         noop = not changed
         return changed
 

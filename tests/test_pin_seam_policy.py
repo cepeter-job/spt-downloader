@@ -13,14 +13,16 @@ migration (#379). This guard makes it fail at collection instead.
 The check is AST-based and module-scoped on purpose:
 
 * A grep for ``BUILD_DIGESTS`` would also hit ``coretax_pph21_projection`` and
-  ``coretax_masa_bindings``, which are separate modules with their own
-  import-time consumers that this migration did not touch.
+  ``coretax_masa_bindings``. PPh21 now shares the call-time loader seam;
+  Masa bindings still have their separate import-time consumers.
 * ``setattr(module(), name, ...)`` with a computed name, an aliased
   ``monkeypatch``, or a ``setitem`` on a dict reached indirectly are all the
   same defect, and a text search misses every one of them.
 """
 import ast
 from pathlib import Path
+
+import pytest
 
 import coretax_corporate_projection as corporate_projection
 
@@ -196,3 +198,17 @@ def test_every_frozen_snapshot_is_still_defined():
     """The guard must not silently stop matching after a rename."""
     for name in sorted(FROZEN_NAMES):
         assert hasattr(corporate_projection, name), f'{name} vanished; update FROZEN_NAMES'
+@pytest.mark.parametrize('module', ['coretax_pph21_observer', 'coretax_pph21_projection'])
+def test_pph21_fixtures_use_call_time_pin_seam(monkeypatch, module):
+    monkeypatch.setitem(globals(), 'TARGET_MODULE', module)
+    monkeypatch.setitem(globals(), 'FROZEN_NAMES', frozenset({'BUILD_DIGESTS'}))
+    invalid = f"import {module} as target\nmonkeypatch.setattr(target, 'BUILD_DIGESTS', {{}})"
+    assert _offending_lines(ast.parse(invalid))
+    offenders = []
+    for path in sorted(ROOT.glob('test_*.py')):
+        if path.name == Path(__file__).name:
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for line, operation, detail in _offending_lines(tree):
+            offenders.append(f'{path.name}:{line} {operation}(..., {detail})')
+    assert not offenders, 'Use pin_override for PPh21 call-time build pins:\n' + '\n'.join(offenders)
