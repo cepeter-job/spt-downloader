@@ -21,7 +21,7 @@ ASYNC_LOGIN_TIMEOUT=10
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as p:
-        owned=p.chromium.launch(channel='msedge',headless=True)
+        owned=p.chromium.launch(channel='msedge',headless=True,args=['--disable-blink-features=AutomationControlled'])
         yield owned
         owned.close()
 

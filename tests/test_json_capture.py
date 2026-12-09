@@ -673,7 +673,8 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
     from playwright.sync_api import sync_playwright
     assert 'json_capture' in inspect.signature(driver.open_return_readonly).parameters
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel='msedge', headless=True)
+        browser = playwright.chromium.launch(channel='msedge', headless=True,
+                                             args=['--disable-blink-features=AutomationControlled'])
         context = browser.new_context()
         html = '<script>fetch("' + API_URL + '",{method:"POST"}).then(r=>r.json()).then(()=>document.body.dataset.ready="yes");</script><h1>Fixture detail</h1>'
         action = 'window.open("' + DETAIL_URL + '")' if popup else 'location.href="' + DETAIL_URL + '"'

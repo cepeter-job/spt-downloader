@@ -41,10 +41,11 @@ def owned_browser(monkeypatch):
     state = SimpleNamespace(page=object(), login_page=object(), existing_page=True, lifecycle=[],
                             launches=[], launch_error=None, close_error=None)
 
-    def launch(profile, *, channel, headless, accept_downloads, service_workers, locale, timezone_id):
+    def launch(profile, *, channel, headless, accept_downloads, service_workers, locale, timezone_id, args):
         state.profile = Path(profile)
         assert state.profile.is_dir()
         assert (channel, accept_downloads) == ('msedge', True)
+        assert args == ['--disable-blink-features=AutomationControlled']
         state.launches.append((state.profile, headless))
         if state.launch_error:
             raise state.launch_error
