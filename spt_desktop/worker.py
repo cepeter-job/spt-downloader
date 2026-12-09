@@ -10,7 +10,8 @@ import threading
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
-from coretax_browser import (CaptureCancelled, PortalAccessBlocked, TaxpayerSearchTimeout, bind_mpn_taxpayer,
+from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAccessBlocked, TaxpayerSearchTimeout,
+                             bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
 from coretax_transport import system_ca_manager
@@ -199,6 +200,10 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
     except AuthBlocked as error:
         diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
         progress.finished(False,None,status='BLOCKED',message=str(error))
+        return 3
+    except CoretaxLanguageMismatch as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
+        progress.finished(False,None,status='BLOCKED',message=error.public_message)
         return 3
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')

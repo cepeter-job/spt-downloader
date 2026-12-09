@@ -127,7 +127,10 @@ def try_saved_login(page,check_cancel,*,account=None):
 
 
 def _at_home(page):
-    return _origin(page.url)==CORETAX_ORIGIN and urlsplit(page.url).path==HOME_PATH
+    # Localized home is a navigation hint only, never proof of account identity.
+    # Use the same inspected Indonesian search URL from either landing page.
+    return (_origin(page.url)==CORETAX_ORIGIN
+            and urlsplit(page.url).path in (HOME_PATH, '/home/en-US/', '/home/en-GB/', '/home/en/'))
 
 
 def _open_search_from_home(page,check_cancel,timeout=30000,emit=None):

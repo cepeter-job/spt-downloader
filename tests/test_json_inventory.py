@@ -514,7 +514,8 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                               submitted_redirect=False, restored_period_label=False,
                               restored_catalog='valid', restored_metadata=None,
                               restored_api_period=None, page_sizes=None, initial_page_size=2,
-                              readiness_defect=None, listing_rows=None, listing_displays=None):
+                              readiness_defect=None, listing_rows=None, listing_displays=None,
+                              search_language='id-ID', search_redirect=False):
     """Return only synthetic pages; abort every unregistered network target."""
     from contextlib import contextmanager
     from urllib.parse import urlsplit
@@ -694,7 +695,11 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                     metrics['unregistered_requests'] += 1
                     route.abort()
                 elif url.path == '/returnsheets/id-ID/taxpayer-search':
-                    route.fulfill(body=search, content_type='text/html')
+                    if search_redirect:
+                        route.fulfill(body="<script>history.replaceState(null,'','/returnsheets/en-US/taxpayer-search')</script>" + search.replace('>Pilih<', '>Select<'), content_type='text/html')
+                    else:
+                        body = search if search_language == 'id-ID' else search.replace('>Pilih<', '>Select<')
+                        route.fulfill(body=body, content_type='text/html')
                 elif url.path == '/returnsheets/id-ID/not-submitted-returnsheets/fixture-taxpayer':
                     metrics['list_navigations'].append(url.path)
                     route.fulfill(body=listing(False), content_type='text/html')

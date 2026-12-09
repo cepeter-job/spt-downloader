@@ -2210,3 +2210,20 @@ PPh21 Branch ID Summary (9 December 2026): the optional sixth tab has a distinct
 
 Masa build-pin reachability: PPN (main/l2) and Unifikasi (main/l3) now resolve the role URL and digest at call time in observation and projection. One drift refresh uses the existing loaded-role verification and version-3 local overlay, including renamed chunks, without depending on prior CIT/PPh21 work. The reviewed resource still pins the older l2 digest; the exact b48dfd28 carry-forward fixed point only becomes reachable after a verified refresh to that digest (or a future reviewed bundle). A different digest does not gain the special rule. Missing or contradictory required loaded measurements refuse native coverage. The overlay is bundle-bound and expires after seven days. Existing PPh21 five/six-tab catalogs accept any tab order with exact unique form membership, and native output remains in canonical order. Optional history navigation failure may use fresh goto only from the original owned detail or exact owned list, never after contradictory request/document evidence.
 Masa checkpoint reuse and offline --from-json publication consume already projected sections and verify original byte/PDF custody, not the current build allowlist. Overlay expiry or rotation must not change an admitted PPh21 workbook on that path. A fresh raw-packet re-adaptation is a new admission and still checks the current verified pins; do not trust arbitrary checkpoint-supplied pin values to expand the allowlist. Corporate checkpoint re-adaptation is separate. Full real-data capture, serialization and publication acceptance remains required.
+
+
+## Coretax session language boundary
+
+Use the inspected read-only Indonesian taxpayer-search route for CLI and desktop
+(including localized home navigation), not a saved account language change.
+Check the effective trusted-origin search route before and after the exact NPWP
+search, the unique visible enabled Indonesian selection action, and the existing
+same-taxpayer submitted-list route and caption. A mismatched language contract
+must not certify an empty or complete inventory. Keep fixed privacy-safe
+diagnostics and the existing authentication, Stop, JSON catalogue/projection,
+checkpoint and Excel contracts. Browser locale is not proof of the portal's
+effective application language or number format. Do not guess a preference
+endpoint, mutate account settings, translate evidence or relax locale gates.
+Synthetic tests cover route redirects and localized controls; English-default
+account behavior and independent number-format settings require authorized
+live parity before claiming support.
