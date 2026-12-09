@@ -4153,6 +4153,11 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
                 raise RuntimeError('Restored list response has an unexpected page offset or size')
         if current_response['first'] != target:
             raise RuntimeError(f'List restore page limit {max_pages} reached')
+        if target == 0:
+            previous = _list_paginator(container, '.p-paginator-prev:not([disabled]):not(.p-disabled)')
+            if previous is not None:
+                previous.dispose()
+                raise RuntimeError('Enabled Previous contradicts verified first page')
         return current_response
     finally:
         container.dispose()
