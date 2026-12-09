@@ -17,7 +17,7 @@ def browser():
         yield None
         return
     with sync_playwright() as p:
-        b = p.chromium.launch(channel='msedge',headless=True)
+        b = p.chromium.launch(channel='msedge',headless=True,args=['--disable-blink-features=AutomationControlled'])
         yield b
         b.close()
 
