@@ -195,3 +195,23 @@ def test_worker_stop_receipt_is_logged_once_before_cooperative_check(monkeypatch
     events = [row for row in records(tmp_path) if row['event'] == 'worker.stop_received']
     assert len(events) == 1
     assert 'foreign' not in json.dumps(events)
+
+
+
+def test_export_stop_observed_before_browser_and_checkpoint(monkeypatch, tmp_path):
+    from spt_desktop import worker, diagnostics as d
+    from test_diagnostics import records
+
+    def no_browser():
+        pytest.fail('A cancelled job must not open a browser')
+
+    monkeypatch.setattr(worker, 'playwright_factory', no_browser)
+    emitted = []
+    with d.session(tmp_path, 'worker', job_id='synthetic-stop') as log:
+        assert worker.run_job('0000000000000001', 2025, tmp_path, 'synthetic-stop',
+                              'msedge', True, emitted.append, lambda: True) == 4
+        assert log.flush()
+    events = records(tmp_path)
+    assert sum(row['event'] == 'worker.stop_observed' for row in events) == 1
+    assert not (tmp_path / 'jobs').exists()
+    assert emitted[-1]['status'] == 'CANCELLED'

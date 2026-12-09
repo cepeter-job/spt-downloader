@@ -1114,10 +1114,13 @@ def _timed_existing_rpc(stage, ordinal, max_page_size, slots, host_cpu_slots=Non
     # forced-stop trace may end before its matching timing event is written.
     # This is a dispatch boundary, not proof that the renderer received it.
     rpc_sequence = slots[0] + 1
-    diagnostics.record('table.existing_rpc_started',
-                       table_existing_rpc_stage=stage,
-                       table_rpc_sequence=rpc_sequence,
-                       form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal)
+    try:
+        diagnostics.record('table.existing_rpc_started',
+                           table_existing_rpc_stage=stage,
+                           table_rpc_sequence=rpc_sequence,
+                           form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal)
+    except Exception:  # nosec B110 - Optional marker must not mask the RPC/Stop.
+        pass  # nosec B110 - Preserve original operation even if the logger fails.
     started = _diagnostic_clock()
     cpu_started = time.thread_time()
     observation = {}
