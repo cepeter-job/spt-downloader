@@ -799,6 +799,11 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
             if report.get('mapped_dom_header_fields'):
                 reviewed_note += (f" {report['mapped_dom_header_fields']} kontrol header DOM "
                     'dipetakan ke baris header tambahan.')
+            if report.get('mapped_dom_question_fields'):
+                reviewed_note += ' Pertanyaan DOM yang ditinjau dipetakan ke baris tambahan.'
+            if report.get('mapped_dom_recap_fields'):
+                reviewed_note += (f" {report['mapped_dom_recap_fields']} kontrol rekap DOM "
+                    'dipetakan ke bagian IV.B.')
             if report.get('mapped_native_header_fields'):
                 reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
                     'dipetakan ke baris header tambahan.')
