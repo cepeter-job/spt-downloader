@@ -191,7 +191,7 @@ def _refresh_asset_role(url):
 
 
 def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
-                             retry_loaded=False, preserve_pins=None):
+                             retry_loaded=False, preserve_pins=None, required_loaded_roles=()):
     """Re-measure every pinned asset from the live page and record it locally.
 
     The Coretax frontend redeploys without notice; each redeploy used to break
@@ -260,6 +260,25 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
         else:
             refused.append((url, result if result in _REFRESH_STATES else 'missing'))
     _record_refresh_refusals(refused)
+    if required_loaded_roles:
+        # PPh21 may be the only selected family. Do not require an unrelated
+        # CIT component to be loaded, but require both positively observed
+        # main and article bytes before recording a measurement.
+        for role in required_loaded_roles:
+            candidates = [url for url in measured if _refresh_asset_role(url) == role]
+            if len(candidates) != 1:
+                return None
+            url = candidates[0]
+            _check_cancel(check_cancel)
+            script = _BUILD_HASH.replace('4*1024*1024', '5*1024*1024') if role == 'main' else _BUILD_HASH
+            digest = page.evaluate(script, url)
+            _check_cancel(check_cancel)
+            if digest != measured[url]:
+                return None
+        if not record_local_pins(measured):
+            return None
+        current = load_build_pins()
+        return measured if all(current.get(url) == digest for url, digest in measured.items()) else None
     # A missing/unusable expectation means this page loaded nothing we can
     # compare against (a renamed chunk). Record what does verify so the next
     # run can use it, but never admit: None == None must not admit a build.

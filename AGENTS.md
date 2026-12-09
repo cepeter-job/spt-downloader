@@ -2191,3 +2191,6 @@ blank expense controls and explicit numeric zero; do not calculate totals.
 Reuse the reviewed recap placement and preserve native projection contracts,
 all unresolved fields, original tables and source evidence. No live source
 access, new admission, or capture behavior changes.
+
+
+PPh21 native build selection resolves the main and L1 pins at call time in both observer and projection. One drift refresh can remeasure the reviewed roles without a loaded CIT page, but persistence requires matching positively loaded main and L1 bytes. Missing/contradictory loaded evidence refuses native coverage; form, request and table validation still apply.

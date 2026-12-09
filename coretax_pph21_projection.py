@@ -5,7 +5,7 @@ import re
 from coretax_json import (ORIGIN, PPH21_REFERENCE_URL, PPH21_MODEL_REFERENCE_URL,
                           JsonSafetyError, _UnsupportedMetadata, _reference_order_proof)
 from coretax_masa_projection import _source, _evidence
-from coretax_pph21_observer import BUILD_DIGESTS, FORMS
+from coretax_pph21_observer import _pph21_pins, FORMS
 from coretax_pph21_json_bindings import (AMOUNT_CONTROLS, REFERENCE_TYPES, project_pph21_amount,
     project_pph21_footer, project_pph21_grid, project_pph21_header,
     project_pph21_references, project_pph21_model_references)
@@ -65,11 +65,14 @@ def _reference(binding, endpoint, packets):
 def _forms(observed):
     if not isinstance(observed, list) or [f.get('name') if isinstance(f, dict) else None for f in observed] != list(FORMS):
         raise _UnsupportedMetadata('incomplete_pph21_form_catalog')
+    pins = _pph21_pins()
+    if len(pins) != 2:
+        raise _UnsupportedMetadata('unverified_pph21_public_build')
     for form in observed:
         allowed = {'name', 'fields', 'tables', 'builds', 'locale', 'timezone'}
         if form['name'] == 'Induk':
             allowed |= {'primary', 'references', 'reference_order_build'}
-        if (set(form) - allowed or form.get('builds') != BUILD_DIGESTS or form.get('locale') != 'id-ID'
+        if (set(form) - allowed or form.get('builds') != pins or form.get('locale') != 'id-ID'
                 or form.get('timezone') != 'Asia/Jakarta' or not isinstance(form.get('fields'), list)
                 or not isinstance(form.get('tables'), list)):
             raise _UnsupportedMetadata('unverified_pph21_form_metadata')

@@ -15,8 +15,10 @@ def feature(monkeypatch):
     name = 'coretax_pph21_observer'
     assert importlib.util.find_spec(name) is not None, 'PPh21 observer is not implemented'
     module = importlib.import_module(name)
-    monkeypatch.setattr(module, 'BUILD_DIGESTS', {MAIN: hashlib.sha256(BUILD).hexdigest(),
-                                               ARTICLE: hashlib.sha256(BUILD).hexdigest()})
+    from conftest import pin_override
+    pin_override(monkeypatch, {MAIN: hashlib.sha256(BUILD).hexdigest(),
+                              ARTICLE: hashlib.sha256(BUILD).hexdigest()})
+    monkeypatch.setattr(module, '_auto_refresh_build_pins', lambda *a, **kw: None)
     return module.observe_pph21_forms
 
 

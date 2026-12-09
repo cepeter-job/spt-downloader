@@ -3,19 +3,45 @@ import re
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError
-from coretax_build_pins import load_build_pins, resolve_role_url
-from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel
-from coretax_masa_bindings import MAIN_SOURCE
+from coretax_build_pins import resolve_role_url
+from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
                                    _reference_order_build)
 
-ARTICLE_SOURCE = resolve_role_url('l1', ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js')
+MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
+ARTICLE_SOURCE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'
+
 
 def _pph21_pins():
+    from coretax_build_pins import load_build_pins
+    urls = (resolve_role_url('main', MAIN_SOURCE), resolve_role_url('l1', ARTICLE_SOURCE))
     pins = load_build_pins()
-    return {url: pins[url] for url in (MAIN_SOURCE, ARTICLE_SOURCE) if url in pins}
+    return {url: pins[url] for url in urls if url in pins}
 
-BUILD_DIGESTS = _pph21_pins()
+
+def _pph21_builds(page, check_cancel):
+    from coretax_browser import _check_cancel
+    pins = _pph21_pins()
+    for attempt in range(2):
+        builds = {}
+        urls = (resolve_role_url('main', MAIN_SOURCE), resolve_role_url('l1', ARTICLE_SOURCE))
+        for index, url in enumerate(urls):
+            _check_cancel(check_cancel)
+            digest = page.evaluate(_PPN_MAIN_BUILD_HASH if index == 0 else _BUILD_HASH, url)
+            _check_cancel(check_cancel)
+            if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or digest != pins.get(url):
+                diagnostics.record('build.unfamiliar_build', build_source='main' if index == 0 else 'article')
+                break
+            builds[url] = digest
+        else:
+            return builds
+        if attempt or not _auto_refresh_build_pins(page, check_cancel, expected_digest=None,
+                                                   required_loaded_roles=('main', 'l1')):
+            return None
+        pins = _pph21_pins()
+    return None
+
+
 FORMS = {
     'Induk': ('rshshr-art2126-main-form', None, ()),
     'L-IA': ('rshshr-art2126-l1a-form', 'rshshr-art2126-l1a-grid', (('l1a', 'LIST-IA'),)),
@@ -130,15 +156,10 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
             return _gate('unsupported_tax')
         taxpayer = list_taxpayer_id(record['list_url'])
         verify_detail_url(page.url, taxpayer, record['record_id'])
-        builds = {}
-        for url in (MAIN_SOURCE, ARTICLE_SOURCE):
-            _check_cancel(check_cancel)
-            digest = page.evaluate(_PPN_MAIN_BUILD_HASH if url == MAIN_SOURCE else _BUILD_HASH, url)
-            if digest != BUILD_DIGESTS.get(url):
-                diagnostics.record('build.unfamiliar_build',
-                                   build_source='main' if url == MAIN_SOURCE else 'article')
-                return _gate('build_digest')
-            builds[url] = digest
+        builds = _pph21_builds(page, check_cancel)
+        if builds is None:
+            return _gate('build_digest')
+        verify_detail_url(page.url, taxpayer, record['record_id'])
         reference_order = _reference_order_build(page, check_cancel)
         view, tabs = _tabs(page)
         canonical = {name.upper(): name for name in FORMS}
