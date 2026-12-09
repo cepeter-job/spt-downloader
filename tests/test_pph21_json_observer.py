@@ -137,3 +137,19 @@ def test_identity_and_authorization_failures_never_become_dom_fallback(browser, 
         with pytest.raises(JsonSafetyError):
             observe(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
         assert_no_values_or_actions(fixture)
+
+@pytest.mark.parametrize('defect', [None, 'branch-header'])
+def test_native_observer_binds_owned_branch_summary_without_reading_values(browser, tmp_path, monkeypatch, defect):
+    from coretax_pph21_json_bindings import BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_NAME
+    observe = feature(monkeypatch)
+    with observed(browser, tmp_path, native=True, branch_summary=True, defect=defect) as (fixture, capture):
+        forms = observe(fixture.page, fixture.record, SCOPE, capture)
+        assert_no_values_or_actions(fixture)
+        if defect:
+            assert forms is None
+        else:
+            assert forms[-1]['name'] == BRANCH_SUMMARY_NAME
+            table, = forms[-1]['tables']
+            assert table['endpoint'] == BRANCH_SUMMARY_ENDPOINT
+            assert table['source_total'] == 1
+            assert table['requests'][0]['request_json'] == {'ReturnSheetRecordId': fixture.record['record_id']}

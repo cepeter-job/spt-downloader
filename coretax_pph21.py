@@ -326,3 +326,91 @@ def render_template_form(sheet, form, sections):
             'unmapped_tables': len(unresolved),
             'unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved),
             **_unmapped_identities(fields, unresolved)}
+
+
+def branch_summary_template(sheet, reference):
+    """Use existing appendix styles, without decorative elements."""
+    from openpyxl.utils import get_column_letter
+    from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS
+    sheet.sheet_view.showGridLines = reference.sheet_view.showGridLines
+    sheet.sheet_format = copy(reference.sheet_format)
+    sheet.page_setup = copy(reference.page_setup)
+    sheet.sheet_properties.pageSetUpPr = copy(reference.sheet_properties.pageSetUpPr)
+    sheet.freeze_panes = 'C5'
+    sheet.merge_cells('A1:Q1')
+    sheet['A1']._style = copy(reference['A1']._style)
+    _write(sheet, 1, 1, 'Branch ID Summary')
+    for col, caption in enumerate(BRANCH_SUMMARY_HEADERS, 1):
+        count = col >= 3 and (col - 3) % 3 == 0
+        style_col = 1 if col == 1 or count else 2 if col == 2 else 7
+        for row in (3, 4):
+            sheet.cell(row, col)._style = copy(reference.cell(4, style_col)._style)
+        sheet.cell(5, col)._style = copy(reference.cell(5, style_col)._style)
+        sheet.column_dimensions[get_column_letter(col)].width = (
+            7 if col == 1 else 26 if col == 2 else 12 if count else 20)
+        if col == 2:
+            sheet.cell(5, col).number_format = '@'
+        elif col == 1 or count:
+            sheet.cell(5, col).number_format = '#,##0'
+        if col <= 2:
+            sheet.merge_cells(start_row=3, start_column=col, end_row=4, end_column=col)
+            _write(sheet, 3, col, caption)
+        else:
+            group, label = caption.split(' / ', 1)
+            if count:
+                sheet.merge_cells(start_row=3, start_column=col, end_row=3, end_column=col + 2)
+                _write(sheet, 3, col, group)
+            _write(sheet, 4, col, label)
+    sheet.row_dimensions[1].height = reference.row_dimensions[1].height
+    sheet.row_dimensions[3].height = 20
+    sheet.row_dimensions[4].height = 32
+
+
+def render_branch_summary(sheet, sections):
+    from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS
+    fields = [field for section in sections for field in section.get('fields', [])]
+    tables = [table for section in sections for table in section.get('tables', [])]
+    fields = [field for field in fields if not (
+        _display_only_field(field, 'l-ia') and field.get('field') in ('Tin', 'TaxPeriod')
+        and sum(f.get('field') == field.get('field') for f in fields) == 1)]
+    valid = len(tables) == 1
+    rows = []
+    if valid:
+        table = tables[0]
+        parts = _parts(table)
+        valid = (table.get('name') in ('Tabel 1', 'branchid-summary')
+                 and table.get('group') == 'HEADER' and table.get('headers') == BRANCH_SUMMARY_HEADERS
+                 and parts is not None and parts[1:] == ([], [])
+                 and type(table.get('source_total')) is int and table['source_total'] == len(parts[0]))
+        if valid:
+            rows = parts[0]
+            ids = set()
+            for index, row in enumerate(rows, 1):
+                if (row[0] != str(index) or type(row[1]) is not str
+                        or not re.fullmatch(r'[0-9]{22}', row[1]) or row[1] in ids):
+                    valid = False
+                    break
+                ids.add(row[1])
+                for col, value in enumerate(row[2:], 3):
+                    if (type(value) is not str or len(value) > 22 or
+                            not re.fullmatch(r'-?(?:0|[1-9][0-9]{0,2}(?:\.[0-9]{3})+|[1-9][0-9]*)', value)):
+                        valid = False
+                        break
+                    number = int(value.replace('.', ''))
+                    if (abs(number) >= 10**15 or (col - 3) % 3 == 0
+                            and (number < 0 or not re.fullmatch(r'0|[1-9][0-9]{0,14}', value))):
+                        valid = False
+                        break
+                if not valid:
+                    break
+    if valid:
+        _grow(sheet, 6, max(0, len(rows) - 1), 5)
+        for row_index, row in enumerate(rows, 5):
+            _write(sheet, row_index, 1, int(row[0]))
+            _write(sheet, row_index, 2, row[1])
+            for col, value in enumerate(row[2:], 3):
+                _write(sheet, row_index, col, int(value.replace('.', '')))
+    unresolved = [] if valid else [_unresolved(table) for table in tables]
+    return {'complete': valid and not fields, 'unmapped_fields': len(fields),
+            'unmapped_tables': len(unresolved), 'unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved),
+            **_unmapped_identities(fields, unresolved)}

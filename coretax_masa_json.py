@@ -384,7 +384,8 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
         for kind, forms in FORMS.items() for _, roles in forms.values() for _, suffix in roles
     }
     grid_paths.add('/returnsheet/api/loadndvat/lc-grid/footer')
-    from coretax_pph21_json_bindings import GRID_COLUMNS
+    from coretax_pph21_json_bindings import GRID_COLUMNS, BRANCH_SUMMARY_ENDPOINT
+    grid_paths.add(urlparse(BRANCH_SUMMARY_ENDPOINT).path)
     grid_paths.update('/returnsheet/api/loadarticle2126/' + suffix + '-grid' for suffix in GRID_COLUMNS)
     attempt, total_bytes = None, 0
     for item in bodies:

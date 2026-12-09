@@ -1,4 +1,4 @@
-"""Assemble the five approved PPh21 forms from custody-checked JSON only."""
+"""Assemble approved PPh21 forms from custody-checked JSON only."""
 from copy import deepcopy
 import re
 
@@ -8,7 +8,8 @@ from coretax_masa_projection import _source, _evidence
 from coretax_pph21_observer import _pph21_pins, FORMS
 from coretax_pph21_json_bindings import (AMOUNT_CONTROLS, REFERENCE_TYPES, project_pph21_amount,
     project_pph21_footer, project_pph21_grid, project_pph21_header,
-    project_pph21_references, project_pph21_model_references)
+    project_pph21_references, project_pph21_model_references,
+    BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, project_branch_summary)
 
 _HEADERS = ['NO.', 'URAIAN', 'KAP-KJS', 'JUMLAH (Rp)']
 _HEADER_CONTROLS = {'TaxPeriodMonth': ('Masa Pajak', 'INPUT'), 'TaxPeriodYear': ('Tahun Pajak', 'INPUT'),
@@ -63,7 +64,9 @@ def _reference(binding, endpoint, packets):
 
 
 def _forms(observed):
-    if not isinstance(observed, list) or [f.get('name') if isinstance(f, dict) else None for f in observed] != list(FORMS):
+    if (not isinstance(observed, list) or
+            [f.get('name') if isinstance(f, dict) else None for f in observed]
+            not in (list(FORMS), [*FORMS, BRANCH_SUMMARY_NAME])):
         raise _UnsupportedMetadata('incomplete_pph21_form_catalog')
     pins = _pph21_pins()
     if len(pins) != 2:
@@ -77,6 +80,7 @@ def _forms(observed):
                 or not isinstance(form.get('tables'), list)):
             raise _UnsupportedMetadata('unverified_pph21_form_metadata')
         expected = (['Tabel ' + str(i + 1) for i in range(4)] if form['name'] == 'Induk' else
+                    ['branchid-summary'] if form['name'] == BRANCH_SUMMARY_NAME else
                     [suffix for suffix, _ in FORMS[form['name']][2]])
         if [t.get('name') if isinstance(t, dict) else None for t in form['tables']] != expected:
             raise _UnsupportedMetadata('incomplete_pph21_table_catalog')
@@ -98,6 +102,10 @@ def _omission(name, field):
 def project_pph21_forms(packets, *, record, observed_forms):
     """Value catalogs and table geometry cross-reference; amounts are emitted once."""
     forms = _forms(observed_forms)
+    summary_sequences = {seq for seq, packet in packets.items()
+                         if packet['event']['url'] == BRANCH_SUMMARY_ENDPOINT}
+    if summary_sequences and BRANCH_SUMMARY_NAME not in forms:
+        raise _UnsupportedMetadata('unbound_pph21_branch_summary_response')
     primary = _source(forms['Induk'].get('primary'), ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126', packets)
     request = primary['event']['request_json']
     if set(request) != {'RecordId', 'onManualClick'} or request['onManualClick'] is not False:
@@ -123,6 +131,11 @@ def project_pph21_forms(packets, *, record, observed_forms):
     for name, observed in forms.items():
         section = {'name': name, 'fields': [], 'tables': []}
         seen, amounts = set(), {}
+        if name == BRANCH_SUMMARY_NAME:
+            fields = observed['fields']
+            if (len(fields) != 2 or any(not isinstance(field, dict) for field in fields)
+                    or {field.get('field') for field in fields} != {'Tin', 'TaxPeriod'}):
+                raise _UnsupportedMetadata('unverified_pph21_branch_summary_controls')
         for field in observed['fields']:
             if (not isinstance(field, dict) or set(field) != {'field', 'label', 'group', 'column_label', 'tag'}
                     or any(type(value) is not str for value in field.values())):
@@ -173,6 +186,27 @@ def project_pph21_forms(packets, *, record, observed_forms):
                         {'form': name, 'table': table['name'], 'field': control}, rule=projected['rule']))
                 section['tables'].append({'name': table['name'], 'group': caption, 'headers': list(_HEADERS),
                     'rows': rows, 'body_row_count': len(rows), 'footer': [], 'footer_spans': [], 'complete': True})
+        elif name == BRANCH_SUMMARY_NAME:
+            table, = observed['tables']
+            if (set(table) != {'name', 'headers', 'group', 'footer_spans', 'endpoint', 'requests', 'source_total'}
+                    or table['group'] != 'HEADER' or table['footer_spans'] != []):
+                raise _UnsupportedMetadata('unverified_pph21_branch_summary_metadata')
+            requests = table['requests']
+            if (not isinstance(requests, list) or len(requests) != 1 or not isinstance(requests[0], dict)
+                    or requests[0].get('request_json') != {'ReturnSheetRecordId': record['record_id']}):
+                raise _UnsupportedMetadata('unverified_pph21_branch_summary_request')
+            source = _source(table, BRANCH_SUMMARY_ENDPOINT, packets)
+            if (set(requests[0]['sequences']) != summary_sequences
+                    or any(packets[seq]['event']['method'] != 'POST' for seq in summary_sequences)):
+                raise JsonSafetyError('PPh21 branch summary response is not fully bound')
+            projected = project_branch_summary(source['payload'], headers=table['headers'],
+                                               observed_count=table['source_total'])
+            result = projected['table']
+            section['tables'].append(result)
+            bindings.extend(_evidence(projected['provenance'], source, ['Payload'],
+                                      {'form': name, 'table': table['name']}))
+            grids.append({'form': name, 'name': table['name'], 'source_total': result['source_total'],
+                          'complete': True, 'sequences': sorted(summary_sequences)})
         else:
             for table, (suffix, group) in zip(observed['tables'], FORMS[name][2]):
                 if (set(table) != {'name', 'headers', 'group', 'footer_spans', 'endpoint', 'pages', 'source_total'}

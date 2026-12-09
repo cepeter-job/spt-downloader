@@ -5,6 +5,7 @@ from spt_desktop import diagnostics
 from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError
 from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
+from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
                                    _reference_order_build)
 
@@ -162,9 +163,9 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
         verify_detail_url(page.url, taxpayer, record['record_id'])
         reference_order = _reference_order_build(page, check_cancel)
         view, tabs = _tabs(page)
-        canonical = {name.upper(): name for name in FORMS}
+        canonical = {name.upper(): name for name in (*FORMS, BRANCH_SUMMARY_NAME)}
         names = [canonical.get(tabs.nth(i).inner_text().strip().upper()) for i in range(tabs.count())]
-        if len(names) != len(set(names)) or set(names) != set(FORMS):
+        if names not in (list(FORMS), [*FORMS, BRANCH_SUMMARY_NAME]):
             return _gate('tab_set')
         environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
         if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
@@ -181,6 +182,37 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
             panel = _native_panel(page, view, tab, caption, record, check_cancel)
             if panel is None:
                 return _gate('panel')
+            if name == BRANCH_SUMMARY_NAME:
+                # The directly owned panel is the scope. Only structural
+                # metadata is read: the body cells remain JSON-only.
+                physical = panel.locator('table:visible')
+                if physical.count() != 1 or panel.locator('.p-tabview:visible').count():
+                    return _gate('grid_structure')
+                metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
+                if (metadata['headers'] != BRANCH_SUMMARY_HEADERS
+                        or metadata['group'] != 'HEADER' or metadata['footer_spans'] != []):
+                    return _gate('table_shape')
+                count = physical.evaluate('''table => {
+                    const rows=[...table.tBodies].flatMap(body=>[...body.rows]);
+                    if(rows.length===1 && rows[0].classList.contains('p-datatable-emptymessage'))return 0;
+                    if(rows.some(row=>row.cells.length!==17 ||
+                        [...row.cells].some(cell=>cell.colSpan!==1||cell.rowSpan!==1||cell.querySelector('table'))))return null;
+                    return rows.length;
+                }''')
+                if type(count) is not int:
+                    return _gate('table_shape')
+                fields = panel.evaluate(_FIELDS.replace('GROUP', GROUP_JS))
+                if fields is None:
+                    return _gate('fields')
+                requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
+                                     record['record_id'], identity='ReturnSheetRecordId')
+                if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
+                    return _gate('grid_structure')
+                forms.append({'name': name, 'fields': fields, 'builds': dict(builds), **environment,
+                              'tables': [{'name': 'branchid-summary', **metadata,
+                                          'endpoint': BRANCH_SUMMARY_ENDPOINT, 'requests': requests,
+                                          'source_total': count}]})
+                continue
             selector, container, roles = FORMS[name]
             root = panel.locator(selector)
             if root.count() != 1 or not root.is_visible():

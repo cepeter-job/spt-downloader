@@ -643,7 +643,21 @@ def _export_form_workbook(run, path):
                                 'derived_complete': False, 'derived_reason': NO_SECTIONS_REASON})
                 continue
             template = templates.get(canonical_form(tax, form))
-            if template is not None:
+            if tax == 'PPh Pasal 21/26' and form.casefold() == 'branch id summary':
+                from coretax_pph21 import branch_summary_template, render_branch_summary
+                detail = wb.create_sheet(title)
+                branch_summary_template(detail, templates['l-ia'])
+                report = render_branch_summary(detail, sections)
+                if not report['complete']:
+                    # Keep previously visible raw evidence for unsupported
+                    # summary layouts. Do not leave an empty clean worksheet.
+                    wb.remove(detail)
+                    detail = wb.create_sheet(title)
+                    setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A3')
+                    detail.oddFooter.center.text = None
+                    render_form(detail, sections, ordinal, form_index, start_row=1)
+                reports.append({'file': Path(path).name, 'form': form, **report})
+            elif template is not None:
                 detail = wb.copy_worksheet(template)
                 detail.title = title
                 if tax == 'PPh Pasal 21/26':
