@@ -134,6 +134,8 @@ Seluruh set ditulis ke staging dan diperiksa sebelum publikasi. Workbook SPT bar
 
 Penggantian desktop bekerja **per file SPT/PDF yang disetujui**. Workbook masa/model yang tercantum pada dialog diganti seluruhnya dengan hasil pilihan saat ini. File model atau masa lain yang tidak dipilih tetap utuh. `resume.xlsx` diperbarui otomatis hanya setelah pemeriksaan scope/fingerprint/race lolos, bukan izin untuk menimpa SPT/PDF lain. Pada publikasi desktop ke folder existing yang lolos verifikasi, resume baru mengindeks workbook sah yang dipertahankan bersama hasil baru. Indeks folder gabungan bukan bukti file lama diunduh ulang: status COMPLETE pekerjaan tetap untuk SPT yang dipilih pada proses ini.
 
+Hasil desktop baru di Downloads hanya berisi Excel dan PDF. JSON sumber tetap disimpan di job privat untuk verifikasi/resume, tidak disalin ke folder hasil. Jika folder hasil lama memiliki JSON, desktop membuat folder hasil baru tanpa menghapus bukti lama.
+
 Desktop memvalidasi scope hasil gabungan lama, lalu membuat **folder hasil baru** untuk format terpisah agar proof/PDF lama tidak menjadi kedaluwarsa. File lama tidak dihapus atau diganti saat migrasi ini. Untuk membuat ulang capture lama melalui CLI, pilih **folder output baru** melalui `--from-json ... --output ...`. Susunan lama tidak ditimpa atau dihapus secara otomatis ketika set nama berkasnya berbeda. Path output relatif maupun absolut didukung; pindahkan seluruh folder hasil bersama agar tautannya tetap utuh.
 
 ## Memakai CLI di Windows

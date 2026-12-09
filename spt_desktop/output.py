@@ -121,6 +121,34 @@ def _parent(run, downloads):
     return parent
 
 
+DESKTOP_OUTPUT_POLICY = 'workbooks-pdfs-v1'
+
+
+def _private_json(run):
+    # An absent marker belongs to the historical publication/recovery contract.
+    if 'desktop_output_policy' not in run:
+        return False
+    if run['desktop_output_policy'] != DESKTOP_OUTPUT_POLICY:
+        raise ValueError('Unsupported desktop output policy')
+    return True
+
+
+def _published_json_names(run):
+    names = verified_json_names(run)
+    return [] if _private_json(run) else names
+
+
+def _verify_published_outputs(run, folder, *, allow_extra=False):
+    if not _private_json(run):
+        return coretax.verify_outputs(run, folder, **({'allow_extra': True} if allow_extra else {}))
+    # Source JSON is held by publish_workbooks; only verify deliverable files here.
+    _case_component(Path(folder), 'json')
+    if (Path(folder) / 'json').exists():
+        raise ValueError('Desktop result must not contain a JSON folder')
+    with pdf_custody(run, folder):
+        coretax._verify_workbook_outputs(run, folder, allow_extra=allow_extra)
+
+
 def _selected(run):
     validate_export_run(run)
     groups = workbook_groups(run)
@@ -136,7 +164,7 @@ def _selected(run):
     identities = _group_identities(groups)
     if mpn_name is not None:
         identities[mpn_name] = _mpn_identity(run)
-    return [*pdf_names, *verified_json_names(run), *names], identities
+    return [*pdf_names, *_published_json_names(run), *names], identities
 
 
 def _mpn_identity(run):
@@ -408,7 +436,8 @@ def _inspect(run, downloads, target):
         _include_directories(directories, path.parent)
         json_states[name] = _fingerprint(path)
     # Existing selected paths are immutable evidence, even with overwrite consent.
-    verify_existing_json(run, target)
+    if not _private_json(run):
+        verify_existing_json(run, target)
     corporate_files = [name for name, (_, entries) in identities.items()
                        if any(tax == 'PPh Badan' for tax, period, model in entries)]
     flat_selected_pdfs = any('/' not in item['relative_path'] for item in verified_declarations(run))
@@ -448,6 +477,10 @@ def existing_outputs(run, downloads):
         raise ValueError('Existing output folder filename collision')
     snapshot = _inspect(run, downloads, max(candidates, key=lambda path: path.name))
     # Never leave an old combined workbook declaring PDFs we replace in-place.
+    # Do not mix new workbook-only output with old published JSON or delete
+    # the operator's historical evidence. Create a separate result instead.
+    if _private_json(run) and (Path(snapshot['target']) / 'json').exists():
+        return None
     return None if snapshot['legacy_layout'] or snapshot['period_identity_conflict'] else snapshot
 
 
@@ -785,7 +818,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
     entries = []
     pdf_locks = ExitStack()
     pdf_names = {item['relative_path'] for item in verified_declarations(run)}
-    json_names = set(verified_json_names(run))
+    json_names = set(_published_json_names(run))
     try:
         for name in names:
             _cancel(check_cancel)
@@ -825,7 +858,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
         _cancel(check_cancel)
         _check_directories(directories)
         _check_files(target, states)
-        coretax.verify_outputs(run, target, allow_extra=True)
+        _verify_published_outputs(run, target, allow_extra=True)
         _cancel(check_cancel)
         journal.finish('committed')
     except BaseException as failure:
@@ -870,7 +903,10 @@ def publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
     PDF and physical workbook proof. Return the final folder after readback;
     cancellation, changed evidence or replacement races raise and preserve the
     rollback/recovery contract. Never copy arbitrary private job files."""
-    with coretax.mpn_custody(run, source, check_cancel):
+    with ExitStack() as custody:
+        custody.enter_context(coretax.mpn_custody(run, source, check_cancel))
+        if _private_json(run):
+            custody.enter_context(json_custody(run, source, published=False, check_cancel=check_cancel))
         return _publish_workbooks(run, source, downloads, job_id, check_cancel,
                                   overwrite=overwrite, expected_outputs=expected_outputs)
 
@@ -931,7 +967,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
             guard.include(directories)
             attachments = verified_declarations(run)
             pdf_names = {item['relative_path'] for item in attachments}
-            json_names = set(verified_json_names(run))
+            json_names = set(_published_json_names(run))
             for item in attachments:
                 staged = coretax.output_path(staging, item['relative_path'])
                 _prepare_directory(staged.parent, guard, directories)
@@ -941,8 +977,9 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 copy_held_pdfs(items, streams, staging)
             for name in json_names:
                 _prepare_directory(coretax.output_path(staging, name).parent, guard, directories)
-            with json_custody(run, source, check_cancel=check_cancel) as (items, streams):
-                copy_held_json(items, streams, staging, check_cancel)
+            if not _private_json(run):
+                with json_custody(run, source, check_cancel=check_cancel) as (items, streams):
+                    copy_held_json(items, streams, staging, check_cancel)
             for name in names:
                 if name in pdf_names | json_names:
                     continue
@@ -952,7 +989,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 _prepare_directory(staged.parent, guard, directories)
                 _copy_verified(original, staged)
             with pdf_custody(run, staging):
-                coretax.verify_outputs(run, staging)
+                _verify_published_outputs(run, staging)
                 # A real staged-PDF cancellation barrier runs with native
                 # deny-write/delete readers held, not an unprotected checksum.
                 _cancel(check_cancel)
@@ -996,7 +1033,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                     for name, state in pdf_states.items():
                         if _fingerprint(coretax.output_path(final, name)) != state:
                             raise ValueError('Financial PDF changed across native directory publication')
-                    coretax.verify_outputs(run, final)
+                    _verify_published_outputs(run, final)
                     if attachments or json_names:
                         _cancel(check_cancel)
                 return final

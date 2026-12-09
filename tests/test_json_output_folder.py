@@ -209,13 +209,19 @@ def test_cancellation_after_json_install_rolls_back_all_outputs(tmp_path, monkey
     assert {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*') if p.is_file()} == before
 
 
-def test_restart_recovers_json_and_workbooks_after_process_death(tmp_path):
+@pytest.mark.parametrize('private_json', [False, True])
+def test_restart_recovers_json_and_workbooks_after_process_death(tmp_path, private_json):
     source = tmp_path / 'private-job'
     run = captured_run(source)
+    if private_json:
+        run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
     coretax.save_output(run, source)
     downloads = tmp_path / 'Downloads'
     final = output.publish_workbooks(run, source, downloads, 'initial-json')
-    assert_evidence(run, source, final)
+    if private_json:
+        assert not (final / 'json').exists()
+    else:
+        assert_evidence(run, source, final)
     before = {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*') if p.is_file()}
     child = r'''
 import json, os, sys
@@ -226,7 +232,9 @@ run = json.loads((source / 'run.json').read_text(encoding='utf-8'))
 real_move = output._move_no_replace
 def move(original, target):
     result = real_move(original, target)
-    if Path(target).is_relative_to(final / 'json') and Path(target).suffix == '.json':
+    if (run.get('desktop_output_policy') == output.DESKTOP_OUTPUT_POLICY
+            and Path(target).is_relative_to(final) and Path(target).suffix == '.xlsx'
+            or Path(target).is_relative_to(final / 'json') and Path(target).suffix == '.json'):
         os._exit(73)
     return result
 output._move_no_replace = move
@@ -238,3 +246,82 @@ output.publish_workbooks(run, source, downloads, 'crash-json', overwrite=True)
     from spt_desktop.publication_recovery import recover_publication
     assert recover_publication(source, downloads) == final
     assert {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*') if p.is_file()} == before
+
+
+@pytest.mark.parametrize('partial,fallback', [(False, False), (True, False), (False, True)])
+def test_new_desktop_publishes_only_workbooks_with_private_evidence(tmp_path, partial, fallback):
+    source = tmp_path / 'private-job'
+    run = captured_run(source, partial=partial, fallback=fallback)
+    run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
+    before = deepcopy(run['records'])
+    coretax.save_output(run, source)
+    saved = json.loads((source / 'run.json').read_text(encoding='utf-8'))
+    assert saved['desktop_output_policy'] == output.DESKTOP_OUTPUT_POLICY
+    private = evidence(run, source)
+    assert private
+    final = output.publish_workbooks(run, source, tmp_path / 'Downloads', 'private-json')
+    assert not (final / 'json').exists()
+    assert not (final / 'returns').exists()
+    assert not (final / 'run.json').exists()
+    assert set(output._selected(run)[0]) == set(run['output_files'])
+    assert {p.relative_to(final).as_posix() for p in final.rglob('*') if p.is_file()} == set(run['output_files'])
+    assert evidence(run, source) == private
+    assert run['records'] == before and run['complete'] is (not partial)
+    output._verify_published_outputs(run, final)
+    final2 = output.publish_workbooks(run, source, tmp_path / 'Downloads', 'repeat-json', overwrite=True)
+    assert final2 == final and not (final2 / 'json').exists()
+
+
+def test_new_desktop_refuses_modified_original_private_json(tmp_path):
+    source = tmp_path / 'private-job'
+    run = captured_run(source)
+    run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
+    coretax.save_output(run, source)
+    capture = run['records'][0]['detail_source']['capture']
+    (source / capture['responses'][0]['relative_path']).write_bytes(b'{}')
+    downloads = tmp_path / 'Downloads'
+    with pytest.raises((ValueError, RuntimeError)):
+        output.publish_workbooks(run, source, downloads, 'changed-private')
+    assert not list(downloads.rglob('*.xlsx'))
+
+
+def test_new_desktop_creates_fresh_result_without_removing_legacy_json(tmp_path):
+    source = tmp_path / 'private-job'
+    run = captured_run(source)
+    coretax.save_output(run, source)
+    downloads = tmp_path / 'Downloads'
+    old = output.publish_workbooks(run, source, downloads, 'legacy-json')
+    original = {p.relative_to(old).as_posix(): p.read_bytes()
+                for p in old.rglob('*') if p.is_file()}
+    run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
+    coretax.save_output(run, source)
+    assert output.existing_outputs(run, downloads) is None
+    new = output.publish_workbooks(run, source, downloads, 'private-json')
+    assert new != old and not (new / 'json').exists()
+    assert {p.relative_to(old).as_posix(): p.read_bytes()
+            for p in old.rglob('*') if p.is_file()} == original
+
+
+def test_unknown_desktop_publication_policy_fails_closed(tmp_path):
+    source = tmp_path / 'private-job'
+    run = captured_run(source)
+    coretax.save_output(run, source)
+    run['desktop_output_policy'] = 'unknown-policy'
+    with pytest.raises(ValueError, match='Unsupported desktop output policy'):
+        output.publish_workbooks(run, source, tmp_path / 'Downloads', 'invalid-policy')
+
+def test_new_desktop_seal_covers_only_deliverables_and_binds_private_tree(tmp_path, monkeypatch):
+    from spt_desktop import job_pruning as prune
+    root = tmp_path / 'workspace'
+    source = root / 'jobs' / ('a' * 32)
+    downloads = tmp_path / 'Downloads'
+    run = captured_run(source)
+    run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
+    coretax.save_output(run, source)
+    final = output.publish_workbooks(run, source, downloads, source.name)
+    monkeypatch.setattr(prune, '_windows', lambda: True)
+    monkeypatch.setattr('spt_desktop.paths.downloads_folder', lambda: downloads)
+    assert prune.seal_completed_job(root, source.name, run, final, downloads)
+    seal = json.loads((source / prune.SEAL).read_text(encoding='utf-8'))
+    assert set(seal['files']) == set(run['output_files'])
+    assert seal['tree_entries'] > len(seal['files'])
