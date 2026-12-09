@@ -237,6 +237,62 @@ def _induk_slot_dispositions(fields, used):
             'reviewed_slot_dispositions': dispositions}
 
 
+# DOM captures the selected radio separately from the blank-name composite
+# control (which can contain a monetary amount, not the selected radio).
+# Only the reviewed owner/name/question triples below are admitted.
+_DOM_INDUK_CHOICES = (
+    (_INDUK_INCOME_GROUP, 'IsIncomeSubject', _INDUK_INCOME[0][2]),
+    (_INDUK_INCOME_GROUP, 'IsIncomeExcluded', _INDUK_INCOME[1][2]),
+    ('D. PENGHITUNGAN PPh', 'IsNetIncomeReduction',
+     '5. Apakah Wajib Pajak memperoleh Fasilitas Perpajakan Dalam Rangka Penanaman Modal berupa pengurangan penghasilan neto? * / Tidak / Ya'),
+    ('D. PENGHITUNGAN PPh', 'IsGrossIncomeVocational',
+     '6. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan Penghasilan Bruto untuk Kegiatan Praktik Kerja, Pemagangan, dan/atau Pembelajaran Dalam Rangka Pembinaan dan Pengembangan Sumber daya Manusia Berbasis Kompetensi Tertentu? * / Tidak / Ya'),
+    ('D. PENGHITUNGAN PPh', 'IsCarriedForward',
+     '8. Apakah terdapat kerugian fiskal yang dapat dikompensasikan? * / Tidak / Ya'),
+    ('D. PENGHITUNGAN PPh', 'IsGrossIncomeResearch',
+     '10. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan Penghasilan Bruto untuk Kegiatan Penelitian dan Pengembangan Tertentu? * / Tidak / Ya'),
+    ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxOverseas', _INDUK_CALCULATIONS[4][2]),
+    ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxDeduction', _INDUK_CALCULATIONS[7][2]),
+    ('F. PPh KURANG/LEBIH BAYAR', 'IsApprovalInstallment', _INDUK_CALCULATIONS[9][2]),
+    ('G. PENGHITUNGAN ANGSURAN PPh PASAL 25 TAHUN BERJALAN', 'IsCriteriaObligatedSubmit',
+     '20. Apakah Wajib Pajak merupakan Wajib Pajak tertentu yang harus menyampaikan Laporan Penghitungan Angsuran PPh Pasal 25? * / Tidak / Ya'),
+)
+
+
+def _dom_induk_choices(fields, sections):
+    # Exact observed DOM section shape, plus the independent document grid
+    # structure. Do not reinterpret a native DTO or its original JSON ledger.
+    if len(sections) != 1:
+        return {}
+    section = sections[0]
+    tables = section.get('tables', [])
+    if (set(section) != {'name', 'fields', 'text', 'tables'}
+            or section['name'] != 'Induk' or type(section['text']) is not str
+            or not tables or any(
+                not re.fullmatch(r'Tabel [1-9][0-9]*', table.get('name', ''))
+                or table.get('group') != 'I. LAMPIRAN LAINNYA'
+                or table.get('headers') != ['NO.', 'NAMA DOKUMEN', 'TINDAKAN']
+                for table in tables)):
+        return {}
+    result = {}
+    for group, name, caption in _DOM_INDUK_CHOICES:
+        controls = [(i, field) for i, field in enumerate(fields) if field.get('field') == name]
+        companions = [field for field in fields
+                      if (field.get('group'), field.get('field'), field.get('label'))
+                      == (group, '', caption)]
+        if len(controls) != 1 or len(companions) != 1:
+            continue
+        index, field = controls[0]
+        if (field.get('group') != group or type(field.get('value')) is not str
+                or {'0': 'Tidak', '1': 'Ya'}.get(field['value']) != field.get('label')
+                or field.get('label') not in ('Ya', 'Tidak')):
+            continue
+        question = caption.removesuffix(' / Tidak / Ya').removesuffix(' *')
+        result.setdefault(group, []).append((index, question + ' (Jawaban)',
+                                             field['label'], 'choice'))
+    return result
+
+
 def _induk(sheet, sections):
     _clean_page(sheet, {'A': 110.7109375, 'B': 49.7109375, 'C': 36})
     sheet.column_dimensions['B'].bestFit = True
@@ -253,6 +309,9 @@ def _induk(sheet, sections):
         ('PENGURANG PPh TERUTANG ', _INDUK_CALCULATIONS[4:8]),
         ('PPh KURANG/LEBIH BAYAR ', _INDUK_CALCULATIONS[8:-1]),
         (None, _INDUK_CALCULATIONS[-1:])]
+    dom_choices = _dom_induk_choices(fields, sections)
+    if dom_choices.get(_DOM_INDUK_CHOICES[-1][0]):
+        declarations.insert(-1, (_DOM_INDUK_CHOICES[-1][0][3:], []))
     for heading, slots in declarations:
         strip_number = heading != ''
         output = []
@@ -273,6 +332,13 @@ def _induk(sheet, sections):
                 kind = ('money' if strip_number and name != 'TaxRate' and caption != 'Ganti SPT sebelumnya'
                         else 'tariff' if name == 'TaxRate' else 'choice' if strip_number else 'identity')
                 output.append((index, label, field['value'], kind))
+        # Add the independently captured answer without consuming or
+        # rewriting its monetary/composite companion. Keep tariff last.
+        group = slots[0][0] if slots and heading else (
+            _DOM_INDUK_CHOICES[-1][0] if heading == _DOM_INDUK_CHOICES[-1][0][3:] else None)
+        for item in dom_choices.get(group, []):
+            used.add(item[0])
+            output.append(item)
         blocks.append((heading, output))
     row = 2
     separated = False
@@ -959,6 +1025,7 @@ _DOM_TOTAL_FOOTER_SHAPES = {
     ('l2', 1, 0, 2, 5): ([1, 5, 1, 2, 1, 2], (1, 6)),
     ('l3', 0, 0, 2, 4): ([1, 4, 1, 1, 2, 1], (1, 5)),
     ('l3', 1, 0, 1, 4): ([4, 1, 1, 2], (1, 4)),
+    ('l4', 1, 0, 2, 3): ([1, 3, 1], (1, 4)),
     ('l11-b', 0, 0, 1, 3): ([3, *([1] * 13)], (1, 3)),
     ('l11-b', 1, 0, 1, 1): ([1] * 14, None),
     ('l11-b', 2, 0, 1, 1): ([1] * 5, None),
@@ -1028,6 +1095,12 @@ def _footer_plan(sheet, form, block, table, target, money, columns):
                     merges = [(region.min_col, region.max_col)
                               for region in sheet.merged_cells.ranges
                               if region.min_row <= row <= region.max_row]
+                    if (form == 'l4' and (
+                            table.get('name') != 'Tabel 2'
+                            or table.get('group') != 'B. PENGHASILAN YANG TIDAK TERMASUK OBJEK PAJAK'
+                            or table.get('headers') != ['NO.', 'KODE', 'JENIS PENGHASILAN',
+                                                        'SUMBER PENGHASILAN', 'PENGHASILAN BRUTO(Rp)'])):
+                        return None
                     if (widths != expected_spans
                             or (column > 1 and values[0] != '')
                             or sheet.cell(row, 1).value != 'JUMLAH'
