@@ -45,8 +45,14 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
     progress=Progress(job_id,emit)
     run=None
     folder=None
+    stop_observed = False
     def check_cancel():
-        if cancelled():raise CaptureCancelled('Stop requested')
+        nonlocal stop_observed
+        if cancelled():
+            if not stop_observed:
+                stop_observed = True
+                diagnostics.record('worker.stop_observed', job_id=job_id)
+            raise CaptureCancelled('Stop requested')
     def auth_event(kind,message):
         emit({'job_id':job_id,'type':kind,'stage':'authentication',
               'percent':progress.percent,'message':message})
@@ -355,7 +361,14 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':started.set()
-            elif item.get('command')=='stop':cancelled.set();started.set()
+            elif item.get('command')=='stop':
+                first_stop = not cancelled.is_set()
+                cancelled.set()
+                # Existing process-local logger is thread-safe. Do not create
+                # a session or a file for a pre-authorization Stop.
+                if first_stop:
+                    diagnostics.record('worker.stop_received', job_id=args.job_id)
+                started.set()
             elif (requests is not None and not cancelled.is_set()
                   and set(item)=={'job_id','command','request_id'}
                   and item['command'] in ('selection','overwrite')):

@@ -1073,7 +1073,8 @@ def _timed_rewind_operation(timings, stage):
 
 # Passive timing wraps existing Playwright RPCs only: it never sends its own
 # browser command, alters JS, sets a timeout or authorizes a capture result.
-# At most 48 fixed-category records per large table, regardless of page count.
+# At most 48 fixed-category timing records and 48 paired start markers per
+# large table, regardless of page count.
 # Python thread CPU excludes CPU on Playwright's Node/browser processes; a
 # tiny CPU time against large wall time proves waiting, not which process caused it.
 PASSIVE_RPC_MAX_EVENTS_PER_TABLE = 48
@@ -1109,6 +1110,17 @@ def _timed_existing_rpc(stage, ordinal, max_page_size, slots, host_cpu_slots=Non
     if cpu_selected:
         host_cpu_slots[stage] = host_cpu_slots.get(stage, 0) + 1
         cpu_before = _host_cpu_snapshot()
+    # Queue a bounded marker before the existing RPC wrapper yields. A
+    # forced-stop trace may end before its matching timing event is written.
+    # This is a dispatch boundary, not proof that the renderer received it.
+    rpc_sequence = slots[0] + 1
+    try:
+        diagnostics.record('table.existing_rpc_started',
+                           table_existing_rpc_stage=stage,
+                           table_rpc_sequence=rpc_sequence,
+                           form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal)
+    except Exception:  # nosec B110 - Optional marker must not mask the RPC/Stop.
+        pass  # nosec B110 - Preserve original operation even if the logger fails.
     started = _diagnostic_clock()
     cpu_started = time.thread_time()
     observation = {}
@@ -1126,6 +1138,7 @@ def _timed_existing_rpc(stage, ordinal, max_page_size, slots, host_cpu_slots=Non
         cpu_after = _host_cpu_snapshot() if cpu_selected else None
         slots[0] += 1
         fields = dict(table_existing_rpc_stage=stage,
+                      table_rpc_sequence=rpc_sequence,
                       table_existing_rpc_outcome='returned' if returned else 'raised',
                       form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal,
                       duration_ms=wall_ms, table_rpc_thread_cpu_ms=cpu_ms)
@@ -1210,6 +1223,9 @@ def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_pag
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
                                 max_page_size=max_page_size, resources=resources)
+    # Disposal is allowed during Stop, but must not authorize a successful
+    # return (or another capture probe) if cancellation arrived during it.
+    _check_cancel(check_cancel)
     if result.get('complete') is False:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details',
                                        point='table_failure', pages=result.get('pages'))
@@ -1469,6 +1485,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                                     {'owner': container_handle, 'selected': pilot_selected})
         else:
             result = table.evaluate(TABLE_JS)
+    # Like advanced snapshots, an initial snapshot returned after Stop is
+    # not accepted or logged as a verified page. No extra browser call.
+    _check_cancel(check_cancel)
     first_read_ms = (_diagnostic_clock() - first_read_started) * 1000
     diagnostics.record('table.page_timing', table_page_stage='initial',
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
