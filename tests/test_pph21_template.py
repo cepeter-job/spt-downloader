@@ -335,3 +335,35 @@ def test_other_tax_types_keep_the_existing_generic_form_output(tmp_path):
         assert cells_with(wb, 'SYNTHETIC CORPORATE')
     finally:
         wb.close()
+
+@pytest.mark.parametrize('tax,row_number', [(21, 16), (26, 30)])
+@pytest.mark.parametrize('approved', [True, False])
+def test_induk_exact_indonesian_amendment_tooltip(tmp_path, tax, row_number, approved):
+    caption = f'PPH PASAL {tax} YANG KURANG (LEBIH) DISETOR PADA SPT YANG DIBETULKAN'
+    label = caption + 'Kolom ini berisi total nilai pembayaran sebelum pembetulan.'
+    if not approved:
+        label += ' UNKNOWN'
+    grid = table(f'I. PAJAK PENGHASILAN PASAL {tax} YANG DIPOTONG',
+                 [['5.', label, '', '1.234,50']], headers=INDUK_HEADERS)
+    reports = []
+    book = export(run_for([section('Induk', tables=[grid])]), tmp_path, reports=reports)
+    try:
+        assert reports[0]['complete'] is approved
+        assert book['Induk'].cell(row_number, 4).value == (1234.5 if approved else None)
+        assert book['Induk'].cell(row_number, 2).value == caption
+    finally:
+        book.close()
+
+
+@pytest.mark.parametrize('form', FORMS[1:])
+@pytest.mark.parametrize('valid', [True, False])
+def test_appendix_exact_english_period_caption(tmp_path, form, valid):
+    field = {'field': 'TaxPeriod', 'group': 'HEADER', 'label': 'Tax Period (MM-YYYY)',
+             'value': '01-2025' if valid else '13-2025'}
+    reports = []
+    book = export(run_for([section(form, fields=[field])]), tmp_path, reports=reports)
+    try:
+        assert reports[0]['complete'] is valid
+        assert reports[0]['unmapped_fields'] == (0 if valid else 1)
+    finally:
+        book.close()

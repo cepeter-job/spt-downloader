@@ -23,7 +23,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .output import existing_outputs, publish_faktur, publish_workbooks
+from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_pruning import seal_completed_job
@@ -129,6 +129,7 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         # Browser dan driver sudah ditutup sebelum ekspor workbook dimulai;
         # COMPLETE/PARTIAL baru dikirim setelah publikasi selesai.
         check_cancel()
+        run['desktop_output_policy'] = DESKTOP_OUTPUT_POLICY
         coretax.save_output(run,folder)
         progress.exported()
         check_cancel()

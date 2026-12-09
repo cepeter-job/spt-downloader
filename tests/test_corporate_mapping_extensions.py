@@ -37,6 +37,9 @@ def test_native_headers_require_exact_two_controls(tmp_path, form, reason, year_
             assert sheet['A1'].value == year_label
             assert sheet[column+'1'].value == '2025' and sheet[column+'1'].data_type == 's'
             assert sheet[column+'2'].value == '0000000000000002'
+            assert sheet.row_dimensions[1].hidden is True
+            assert sheet.row_dimensions[2].hidden is True
+            assert not sheet.row_dimensions[3].hidden
             assert report['mapped_native_header_fields'] == 2
             assert report['complete'] is (defect is None)
             assert report['unmapped_fields'] == (1 if defect else 0)

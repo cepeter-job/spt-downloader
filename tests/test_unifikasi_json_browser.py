@@ -1,11 +1,8 @@
 """Real local synthetic Edge -> capture -> projection -> Excel; runner-only."""
-import hashlib
 import pytest
 import coretax_browser
-import coretax_masa_bindings
 import support_masa_native
 from masa_json_fixtures import SCOPE
-from masa_observer_fixture import BUILD, MAIN, ASSETS
 from support_masa_native import browser as browser, observed, exported
 from unifikasi_observer_fixture import NativeFixture
 
@@ -34,9 +31,6 @@ def test_reviewed_returnless_getter_cannot_patch_checkbox_true(browser, submitte
 
 def test_connected_native_unifikasi_never_reads_dom_business_values(browser, tmp_path, monkeypatch):
     monkeypatch.setattr(support_masa_native, 'Fixture', NativeFixture)
-    digest = hashlib.sha256(BUILD).hexdigest()
-    monkeypatch.setitem(coretax_masa_bindings.BUILD_DIGESTS, MAIN, digest)
-    monkeypatch.setitem(coretax_masa_bindings.BUILD_DIGESTS, ASSETS['PPh Unifikasi'], digest)
     def forbidden(*args, **kwargs):
         raise AssertionError('Connected native Unifikasi must not fall back to DOM')
     monkeypatch.setattr(coretax_browser, 'capture_detail', forbidden)

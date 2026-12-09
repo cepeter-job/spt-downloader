@@ -16,10 +16,19 @@ from masa_json_fixtures import SCOPE, TAXPAYER
 
 
 @pytest.mark.parametrize('occupied', [False, True], ids=['new-directory', 'reject-existing-file'])
+@pytest.mark.parametrize('rotate_pins', [False, True])
 @pytest.mark.parametrize('literal_period', [False, True], ids=['caption', 'literal-code'])
-def test_collect_attaches_original_listing_identity_and_replays_native_checkpoint(tmp_path, monkeypatch, occupied, literal_period):
+def test_collect_attaches_original_listing_identity_and_replays_native_checkpoint(tmp_path, monkeypatch, occupied, literal_period, rotate_pins):
     case = Scenario(tmp_path, monkeypatch, tax_kind='PPh Pasal 21/26')
     record, packets, forms = native_case()
+    from coretax_build_pins import record_local_pins, clear_local_pins
+    if rotate_pins:
+        from coretax_pph21_observer import MAIN_SOURCE, ARTICLE_SOURCE
+        rotated = {MAIN_SOURCE.rsplit('/', 1)[0] + '/main.' + 'a' * 16 + '.js': '1' * 64,
+                   ARTICLE_SOURCE.rsplit('/', 1)[0] + '/803.' + 'b' * 16 + '.js': '2' * 64}
+        assert record_local_pins(rotated)
+        for form in forms:
+            form['builds'] = dict(rotated)
     case.record.update(deepcopy(record))
     if literal_period:
         case.record['meta']['Masa Pajak'] = case.record['source_fields']['TaxPeriodCode']
@@ -75,9 +84,31 @@ def test_collect_attaches_original_listing_identity_and_replays_native_checkpoin
     assert captured['detail_source']['used'] == 'json'
     assert captured['source_fields'] == row
     assert [s['name'] for s in captured['sections']] == ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III']
+    if rotate_pins:
+        # Simulate expiry/retirement after a successful capture. A verified
+        # checkpoint is reused as stored sections, not re-admitted as a new capture.
+        clear_local_pins()
+        assert observer._pph21_pins() != rotated
     restored = driver.read_detail_checkpoint(tmp_path / 'returns' / '0001.json', captured,
                                              SCOPE, detail_source='json-first')
     assert restored is not None and restored['capture_complete']
     assert restored['detail_source']['used'] == 'json'
     assert restored['sections'] == captured['sections']
+    if rotate_pins:
+        import coretax
+        from openpyxl import load_workbook
+        from coretax_exporter import workbook_groups
+        # Offline --from-json delegates to save_output with the private
+        # original responses as its evidence source.
+        destination = tmp_path / 'offline'
+        saved = json.loads(json.dumps(result))
+        coretax.save_output(saved, destination, json_source=tmp_path)
+        coretax.verify_outputs(saved, destination)
+        name, = workbook_groups(saved)
+        workbook = load_workbook(destination / name)
+        try:
+            assert workbook.sheetnames == ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III']
+            assert workbook['Induk']['D12'].value == 39
+        finally:
+            workbook.close()
     case.assert_closed()

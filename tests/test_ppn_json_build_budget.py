@@ -54,7 +54,9 @@ def test_ppn_main_build_budget_is_bounded_and_scope_specific(
     with observed(browser, tmp_path, monkeypatch, tax) as (module, fixture, capture):
         reviewed_body = body if matching_digest else body + b'/* different review */'
         digest = hashlib.sha256(reviewed_body).hexdigest()
-        monkeypatch.setitem(module.BUILD_DIGESTS, asset, digest)
+        from conftest import pin_override
+        from coretax_build_pins import load_build_pins
+        pin_override(monkeypatch, {**load_build_pins(), asset: digest})
         forms = module.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
         if accepted:
             assert forms is not None

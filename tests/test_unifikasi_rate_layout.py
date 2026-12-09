@@ -158,3 +158,65 @@ def test_unknown_induk_field_stays_unresolved_without_redundant_display(tmp_path
         assert book['INDUK'].max_row == 25
     finally:
         book.close()
+
+@pytest.mark.parametrize('defect', [None, 'duplicate', 'wrong-group', 'bad-period', 'unknown'])
+def test_appendix_reviewed_omissions_keep_historical_partial(tmp_path, defect):
+    fields = [
+        {'field': 'TaxIdentificationNumber', 'label': 'NPWP',
+         'group': 'DAFTAR-I', 'value': '0000000000000001'},
+        {'field': 'TaxPeriodCode', 'label': 'Masa Pajak',
+         'group': 'DAFTAR-I', 'value': 'Januari 2025'},
+    ]
+    if defect == 'duplicate':
+        fields.append(deepcopy(fields[0]))
+    elif defect == 'wrong-group':
+        fields[0]['group'] = 'DAFTAR-II'
+    elif defect == 'bad-period':
+        fields[1]['value'] = 'UNKNOWN'
+    elif defect == 'unknown':
+        fields[0]['field'] = 'Unexpected'
+    book, reports = export(tmp_path, [section('DAFTAR-I', fields=fields)])
+    try:
+        report, = reports
+        assert report['complete'] is False and report['unmapped_fields'] == len(fields)
+        assert report['reviewed_redundant_fields'] == (2 if defect is None else 1)
+        assert report['other_unmapped_fields'] == len(fields) - report['reviewed_redundant_fields']
+    finally:
+        book.close()
+    audit = load_workbook(tmp_path / 'resume.xlsx')
+    try:
+        assert any('Di luar tampilan redundan:' in str(c.value) for row in audit['Audit'] for c in row)
+    finally:
+        audit.close()
+
+@pytest.mark.parametrize('defect', [None, 'wrong-group', 'duplicate', 'unsafe-tin'])
+def test_ppn_appendix_reviewed_identity_is_audit_only(defect):
+    from coretax_masa_templates import template_workbook, render_template_form
+    fields = [
+        {'field': 'TIN', 'label': 'Nomor Identitas WP / NORMAL/PEMBETULAN',
+         'group': 'HEADER', 'value': '0000000000000001'},
+        {'field': 'ReturnSheetModel', 'label': 'Nomor Identitas WP / NORMAL/PEMBETULAN',
+         'group': 'HEADER', 'value': 'Normal'},
+        {'field': 'TaxPeriodYear', 'label': 'NAMA PKP / MASA',
+         'group': 'HEADER', 'value': 'Januari 2025'},
+        {'field': 'TaxableEntrepreneurName', 'label': 'NAMA PKP / MASA',
+         'group': 'HEADER', 'value': 'SYNTHETIC OWNER'},
+    ]
+    if defect == 'wrong-group':
+        fields[0]['group'] = 'OTHER'
+    elif defect == 'duplicate':
+        fields.append(deepcopy(fields[0]))
+    elif defect == 'unsafe-tin':
+        fields[0]['value'] = 'not a TIN'
+    book, sheets = template_workbook('PPN', [])
+    try:
+        source = [section('A-1', fields=fields)]
+        before = deepcopy(source)
+        report = render_template_form(sheets['a1'], 'PPN', 'A-1', source)
+        assert source == before and not report['complete']
+        assert report['unmapped_fields'] == len(fields)
+        assert report['reviewed_redundant_fields'] == (4 if defect is None else 3)
+        assert report['other_unmapped_fields'] == len(fields) - report['reviewed_redundant_fields']
+        assert not any(c.value == 'SYNTHETIC OWNER' for row in sheets['a1'] for c in row)
+    finally:
+        book.close()

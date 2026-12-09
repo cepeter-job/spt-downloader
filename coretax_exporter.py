@@ -643,7 +643,21 @@ def _export_form_workbook(run, path):
                                 'derived_complete': False, 'derived_reason': NO_SECTIONS_REASON})
                 continue
             template = templates.get(canonical_form(tax, form))
-            if template is not None:
+            if tax == 'PPh Pasal 21/26' and form.casefold() == 'branch id summary':
+                from coretax_pph21 import branch_summary_template, render_branch_summary
+                detail = wb.create_sheet(title)
+                branch_summary_template(detail, templates['l-ia'])
+                report = render_branch_summary(detail, sections)
+                if not report['complete']:
+                    # Keep previously visible raw evidence for unsupported
+                    # summary layouts. Do not leave an empty clean worksheet.
+                    wb.remove(detail)
+                    detail = wb.create_sheet(title)
+                    setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A3')
+                    detail.oddFooter.center.text = None
+                    render_form(detail, sections, ordinal, form_index, start_row=1)
+                reports.append({'file': Path(path).name, 'form': form, **report})
+            elif template is not None:
                 detail = wb.copy_worksheet(template)
                 detail.title = title
                 if tax == 'PPh Pasal 21/26':
@@ -762,6 +776,8 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 reviewed_note = (f" {report.get('reviewed_redundant_fields', 0)} field dan "
                     f"{report.get('reviewed_redundant_tables', 0)} tabel disetujui sebagai tampilan redundan; "
                     'hitungan belum dipetakan tetap mencakupnya.')
+            if 'other_unmapped_fields' in report:
+                reviewed_note += f" Di luar tampilan redundan: {report['other_unmapped_fields']} field belum dipetakan."
             if report.get('retained_evidence_tables'):
                 reviewed_note += (f" {report['retained_evidence_tables']} tabel / "
                     f"{report.get('retained_evidence_rows', 0)} baris merupakan bukti JSON asli pada checkpoint; "

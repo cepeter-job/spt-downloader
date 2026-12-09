@@ -783,7 +783,7 @@ def _literal_control(value):
     return True, value
 
 
-def _write_control_row(sheet, row, caption, value, *, money=False, width=10):
+def _write_control_row(sheet, row, caption, value, *, money=False, width=10, hidden=False):
     if width > 2:
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=width - 1)
     _write(sheet, row, 1, caption)
@@ -796,6 +796,7 @@ def _write_control_row(sheet, row, caption, value, *, money=False, width=10):
         cell.alignment = alignment
     sheet.cell(row, width).number_format = ACCOUNTING_LITERAL if money else '@'
     sheet.row_dimensions[row].height = max(sheet.row_dimensions[row].height or 0, 36)
+    sheet.row_dimensions[row].hidden = hidden
 
 
 def _native_header_extension(sheet, form, fields, sections):
@@ -826,7 +827,7 @@ def _native_header_extension(sheet, form, fields, sections):
     _grow(sheet, 1, 2, 1 + 2)
     # _grow copies from the shifted original heading (row 3).
     for row, (_, caption, value) in enumerate(bound, 1):
-        _write_control_row(sheet, row, caption, value, width=sheet.max_column)
+        _write_control_row(sheet, row, caption, value, width=sheet.max_column, hidden=True)
     used = {index for index, _, _ in bound}
     return [field for index, field in enumerate(fields) if index not in used], True
 
@@ -905,7 +906,7 @@ def _dom_header_extension(sheet, form, fields, sections):
     _grow(sheet, 1, 2, 3)
     for row, (_, caption, value) in enumerate(bound, 1):
         _write_control_row(sheet, row, caption, value,
-                           width=5 if form == 'l11-b' else width)
+                           width=5 if form == 'l11-b' else width, hidden=True)
     used = {index for index, _, _ in bound}
     return [field for index, field in enumerate(fields) if index not in used], True
 
@@ -1065,7 +1066,7 @@ def _l10c_control_extension(sheet, fields, sections):
     # question after its last body row and one spacer. No transaction footer.
     _grow(sheet, 1, 2, 3)
     for row, (caption, value) in enumerate(bound[:2], 1):
-        _write_control_row(sheet, row, caption, value, width=5)
+        _write_control_row(sheet, row, caption, value, width=5, hidden=True)
     row = sheet.max_row + 2
     _grow(sheet, row, 1, 3)
     _write_control_row(sheet, row, *bound[2], width=5)
@@ -1155,7 +1156,7 @@ def _l11b_control_extension(sheet, fields, sections):
         bound.append((caption, literal))
     _grow(sheet, 1, 2, 3)
     for row, (caption, value) in enumerate(bound[:2], 1):
-        _write_control_row(sheet, row, caption, value, width=5)
+        _write_control_row(sheet, row, caption, value, width=5, hidden=True)
     row = sheet.max_row + 2
     _grow(sheet, row, 1, 3)
     _write_control_row(sheet, row, *bound[2], width=5)

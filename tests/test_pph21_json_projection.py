@@ -125,3 +125,16 @@ def test_reference_sequence_cannot_point_to_a_grid_response():
     forms[0]['references'][0]['sequences'] = [4]
     with pytest.raises(JsonSafetyError):
         adapt(record, bodies, forms)
+
+@pytest.mark.parametrize('summary', [False, True])
+def test_reordered_pph21_catalog_preserves_canonical_output_order(summary):
+    if summary:
+        from test_pph21_branch_summary import branch_case
+        record, bodies, forms = branch_case()
+    else:
+        record, bodies, forms = case()
+    baseline = adapt(record, bodies, forms)
+    assert baseline['eligible'], baseline['reason']
+    reordered = adapt(record, bodies, list(reversed(forms)))
+    assert reordered['eligible'], reordered['reason']
+    assert reordered == baseline

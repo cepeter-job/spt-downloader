@@ -65,7 +65,12 @@ dan belum ada hasil SPT, hanya audit PARTIAL yang dipublikasikan.
 
 Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang
 dideklarasikan record terpilih di `json/<nama SPT>/<ordinal>/<attempt>/` dalam folder hasil
-SPT, baik melalui CLI maupun publikasi desktop ke Downloads. Nama tetapnya adalah
+SPT untuk CLI dan penyimpanan job privat. Publikasi desktop baru ke Downloads
+hanya berisi Excel dan PDF; bukti JSON asli tetap diverifikasi dan disimpan di
+job privat. Jika hasil lama memiliki folder JSON, aplikasi membuat folder
+hasil baru tanpa menghapus bukti lama. Metadata job mencatat
+`desktop_output_policy=workbooks-pdfs-v1`; job lama tetap dapat dipulihkan.
+Nama tetap folder bukti privat adalah
 `PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, dan `PPN`; jenis lain memakai
 `SPT Lainnya`. Ordinal asli tetap memisahkan setiap record. Metadata run baru
 mendeklarasikan `json_output_layout=tax-kind-v1`; tanpa field ini pembaca memakai
