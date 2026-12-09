@@ -207,7 +207,8 @@ const attr=Element.prototype.getAttribute;Element.prototype.getAttribute=functio
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(channel='msedge', headless=True)
+        instance = playwright.chromium.launch(channel='msedge', headless=True,
+                                              args=['--disable-blink-features=AutomationControlled'])
         yield instance
         instance.close()
 

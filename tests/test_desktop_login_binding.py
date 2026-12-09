@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from spt_desktop import auth
+from spt_desktop import auth, worker
 from spt_desktop.credentials import Login
 
 
@@ -47,6 +47,27 @@ def test_owned_download_context_binds_native_display_environment(monkeypatch, tm
     assert options.get('timezone_id') == 'Asia/Jakarta'
     assert options['channel'] == browser and options['headless'] is headless
     assert options['service_workers'] == 'block'
+    assert '--disable-blink-features=AutomationControlled' in options['args']
+
+
+@pytest.mark.parametrize('browser', ['msedge', 'chrome'])
+@pytest.mark.parametrize('headless', [False, True])
+def test_faktur_browser_binds_automation_controlled_disabled(monkeypatch, tmp_path, browser, headless):
+    launches = []
+    page = SimpleNamespace(goto=lambda *args, **kwargs: None)
+    context = SimpleNamespace(pages=[page], close=lambda: None)
+    def launch(profile, **options):
+        launches.append(options)
+        return context
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+    with worker._faktur_browser(engine, tmp_path / 'faktur-profile', browser, headless, lambda: None) as (actual_context, actual_page):
+        assert actual_context is context and actual_page is page
+    options, = launches
+    assert options.get('locale') == 'id-ID'
+    assert options.get('timezone_id') == 'Asia/Jakarta'
+    assert options['channel'] == browser and options['headless'] is headless
+    assert options['service_workers'] == 'block'
+    assert options['accept_downloads'] is True
     assert '--disable-blink-features=AutomationControlled' in options['args']
 
 

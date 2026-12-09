@@ -17,7 +17,8 @@ def test_nested_primeng_tables_use_their_own_visible_heading():
           </div></div></div>'''
     html += '</div>'
     with sync_playwright() as engine:
-        browser = engine.chromium.launch(channel='msedge', headless=True)
+        browser = engine.chromium.launch(channel='msedge', headless=True,
+                                         args=['--disable-blink-features=AutomationControlled'])
         try:
             page = browser.new_page()
             page.set_content(html)

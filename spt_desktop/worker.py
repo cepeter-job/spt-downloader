@@ -213,7 +213,8 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
         with faktur_browser_step('browser_launch'):
             context = playwright.chromium.launch_persistent_context(
                 str(profile), channel=browser, headless=headless, accept_downloads=True,
-                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta',
+                args=['--disable-blink-features=AutomationControlled'])
             page = context.pages[0] if context.pages else context.new_page()
         yield context, page
     except BaseException:
