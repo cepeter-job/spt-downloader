@@ -53,7 +53,8 @@ __CONTROL__
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as engine:
-        owned = engine.chromium.launch(channel='msedge', headless=True)
+        owned = engine.chromium.launch(channel='msedge', headless=True,
+                                       args=['--disable-blink-features=AutomationControlled'])
         try:
             yield owned
         finally:

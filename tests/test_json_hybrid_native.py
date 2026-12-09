@@ -33,7 +33,8 @@ GROUPS = ((1, 'Group 1'), (1, 'Group 2'), (1, 'Group 3'), (1, 'Group 4'), (1, 'O
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(channel='msedge', headless=True)
+        instance = playwright.chromium.launch(channel='msedge', headless=True,
+                                              args=['--disable-blink-features=AutomationControlled'])
         yield instance
         instance.close()
 
