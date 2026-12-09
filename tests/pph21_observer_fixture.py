@@ -35,8 +35,9 @@ INDUK_CONTROLS = tuple(article + suffix for article in ('A21', 'A26') for suffix
 
 
 class Fixture:
-    def __init__(self, browser, *, defect=None, native=False, vendor=None):
+    def __init__(self, browser, *, defect=None, native=False, vendor=None, branch_summary=False):
         self.defect = defect
+        self.branch_summary = branch_summary
         self.native = native
         self.vendor = vendor
         self.vendor_requests = []
@@ -46,7 +47,11 @@ class Fixture:
         self.source_packets = {}
         if native:
             from pph21_projection_fixture import case
-            self.record, packets, _ = case()
+            if branch_summary:
+                from test_pph21_branch_summary import branch_case
+                self.record, packets, _ = branch_case(1)
+            else:
+                self.record, packets, _ = case()
             self.source_packets = {p['context']['url']: p['body'] for p in packets}
         self.unexpected = []
         self.context.route('**/*', self.route)
@@ -85,6 +90,8 @@ class Fixture:
             status = {'reference-401': 401, 'reference-403': 403}.get(self.defect, 200)
             body = self.source_packets.get(request.url, json.dumps({'IsSuccessful': True, 'Payload': catalogs}))
             route.fulfill(status=status, content_type='application/json', body=body)
+        elif self.branch_summary and request.method == 'POST' and request.url == GRID_API_URL + 'branchid-summary-grid':
+            route.fulfill(content_type='application/json', body=self.source_packets[request.url])
         elif request.method == 'POST' and (request.url == PRIMARY_URL or request.url in {
                 GRID_API_URL + name + '-grid' for name in GRIDS}):
             status = {'unauthorized': 401, 'forbidden': 403}.get(self.defect, 200)
@@ -127,6 +134,8 @@ class Fixture:
             forms.pop()
         if self.defect == 'extra-form':
             forms.append(('UNREVIEWED', 'rshshr-unreviewed', None, ()))
+        if self.branch_summary:
+            forms.append(('Branch ID Summary', 'synthetic-branch-summary', None, ()))
         tabs, panels = [], []
         for index, (name, selector, container, grids) in enumerate(forms):
             tabs.append(f'<li><a role="tab" href="#" aria-controls="p{index}" onclick="show({index});return false">{name}</a></li>')
@@ -157,6 +166,19 @@ class Fixture:
                                     '" value="DOM-AMOUNT-TRAP" readonly></p-inputnumber></td></tr>')
                     content += '</tbody></table>'
                 content += '<textarea hidden>DOM-BODY-TRAP</textarea><button onclick="forbidden()">Submit</button>'
+            elif name == 'Branch ID Summary':
+                from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS
+                headers = list(BRANCH_SUMMARY_HEADERS)
+                if self.defect == 'branch-header':
+                    headers[-1] = 'UNREVIEWED'
+                content = ('<p-panel><div class="p-panel-header"><span class="p-panel-title">HEADER</span></div>'
+                           '<div class="p-panel-content">'
+                           '<input formcontrolname="Tin" readonly value="DOM-IDENTITY-TRAP">'
+                           '<input formcontrolname="TaxPeriod" readonly value="DOM-PERIOD-TRAP">'
+                           '<table data-branch-summary><thead><tr>'
+                           + ''.join('<th>' + html.escape(h) + '</th>' for h in headers)
+                           + '</tr></thead><tbody><tr>' + '<td>DOM-ROW-TRAP</td>' * 17
+                           + '</tr></tbody></table></div></p-panel>')
             else:
                 content = ''
                 for suffix, group in grids:
@@ -189,7 +211,12 @@ function load(g){const c=JSON.parse(g.dataset.config);
  return send(c.endpoint,{ReturnSheetRecordId:cfg.record,First:c.first,Rows:10,Filters:[],SortField:'',SortOrder:1});}
 function turn(button,delta){const g=button.closest('p-table'),c=JSON.parse(g.dataset.config);c.first+=delta;g.dataset.config=JSON.stringify(c);load(g);}
 function show(i){document.querySelectorAll('[data-main-panel]').forEach((p,j)=>{
- p.style.display=i===j?'block':'none';if(i===j)p.querySelectorAll('p-table').forEach(g=>{if(!g.dataset.loaded){g.dataset.loaded='1';load(g);}});});}
+ p.style.display=i===j?'block':'none';if(i===j){
+ p.querySelectorAll('p-table').forEach(g=>{if(!g.dataset.loaded){g.dataset.loaded='1';load(g);}});
+ const summary=p.querySelector('[data-branch-summary]');
+ if(summary&&!summary.dataset.loaded){summary.dataset.loaded='1';
+ send(cfg.primary.replace('prefillreturnsheet/article-2126','loadarticle2126/branchid-summary-grid'),{ReturnSheetRecordId:cfg.record});}
+ }});}
 window.primaryDone=false;send(cfg.primary,{RecordId:cfg.record,onManualClick:false}).finally(()=>window.primaryDone=true);
 function valueTrap(){window.valueReads++;throw Error('DOM values forbidden');}
 for(const property of ['value','checked'])Object.defineProperty(HTMLInputElement.prototype,property,{get:valueTrap});
@@ -214,8 +241,8 @@ def browser():
 
 
 @contextmanager
-def observed(browser, tmp_path, *, defect=None, native=False, vendor=None):
-    fixture = Fixture(browser, defect=defect, native=native, vendor=vendor)
+def observed(browser, tmp_path, *, defect=None, native=False, vendor=None, branch_summary=False):
+    fixture = Fixture(browser, defect=defect, native=native, vendor=vendor, branch_summary=branch_summary)
     try:
         fixture.page.goto(fixture.record['list_url'])
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path) as capture:

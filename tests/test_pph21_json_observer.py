@@ -15,8 +15,10 @@ def feature(monkeypatch):
     name = 'coretax_pph21_observer'
     assert importlib.util.find_spec(name) is not None, 'PPh21 observer is not implemented'
     module = importlib.import_module(name)
-    monkeypatch.setattr(module, 'BUILD_DIGESTS', {MAIN: hashlib.sha256(BUILD).hexdigest(),
-                                               ARTICLE: hashlib.sha256(BUILD).hexdigest()})
+    from conftest import pin_override
+    pin_override(monkeypatch, {MAIN: hashlib.sha256(BUILD).hexdigest(),
+                              ARTICLE: hashlib.sha256(BUILD).hexdigest()})
+    monkeypatch.setattr(module, '_auto_refresh_build_pins', lambda *a, **kw: None)
     return module.observe_pph21_forms
 
 
@@ -134,4 +136,34 @@ def test_identity_and_authorization_failures_never_become_dom_fallback(browser, 
     with observed(browser, tmp_path, defect=defect) as (fixture, capture):
         with pytest.raises(JsonSafetyError):
             observe(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
+        assert_no_values_or_actions(fixture)
+
+@pytest.mark.parametrize('defect', [None, 'branch-header'])
+def test_native_observer_binds_owned_branch_summary_without_reading_values(browser, tmp_path, monkeypatch, defect):
+    from coretax_pph21_json_bindings import BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_NAME
+    observe = feature(monkeypatch)
+    with observed(browser, tmp_path, native=True, branch_summary=True, defect=defect) as (fixture, capture):
+        forms = observe(fixture.page, fixture.record, SCOPE, capture)
+        assert_no_values_or_actions(fixture)
+        if defect:
+            assert forms is None
+        else:
+            assert forms[-1]['name'] == BRANCH_SUMMARY_NAME
+            table, = forms[-1]['tables']
+            assert table['endpoint'] == BRANCH_SUMMARY_ENDPOINT
+            assert table['source_total'] == 1
+            assert table['requests'][0]['request_json'] == {'ReturnSheetRecordId': fixture.record['record_id']}
+
+@pytest.mark.parametrize('summary', [False, True])
+def test_observer_accepts_reordered_owned_tabs(browser, tmp_path, monkeypatch, summary):
+    observe = feature(monkeypatch)
+    with observed(browser, tmp_path, native=True, branch_summary=summary) as (fixture, capture):
+        fixture.page.evaluate("""() => {
+            const nav = document.querySelector('.p-tabview-nav');
+            for (const item of [...nav.children].reverse()) nav.appendChild(item);
+        }""")
+        forms = observe(fixture.page, fixture.record, SCOPE, capture)
+        assert forms is not None
+        assert [form['name'] for form in forms] == list(reversed(
+            ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III'] + (['Branch ID Summary'] if summary else [])))
         assert_no_values_or_actions(fixture)

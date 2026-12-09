@@ -19,7 +19,9 @@ DETAIL_URL = ORIGIN + '/returnsheets/id-ID/synthetic/' + TAXPAYER + '/' + '00000
 def module(monkeypatch):
     mod = importlib.import_module('coretax_pph21_observer')
     digest = LIVE_MAIN_DIGEST
-    monkeypatch.setattr(mod, 'BUILD_DIGESTS', {MAIN: digest, ARTICLE: digest})
+    from conftest import pin_override
+    pin_override(monkeypatch, {MAIN: digest, ARTICLE: digest})
+    monkeypatch.setattr(mod, '_auto_refresh_build_pins', lambda *a, **kw: None)
     return mod
 
 
@@ -324,11 +326,53 @@ def test_unfamiliar_build_records_source_category(monkeypatch, tmp_path):
     """A digest outside the reviewed allowlist records the source category."""
     mod = module(monkeypatch)
     page = FakePage(mod)
-    monkeypatch.setattr(mod, 'BUILD_DIGESTS', {mod.MAIN_SOURCE: '0' * 64,
-                                               mod.ARTICLE_SOURCE: '0' * 64})
+    from conftest import pin_override
+    pin_override(monkeypatch, {MAIN: '0' * 64, ARTICLE: '0' * 64})
     root = tmp_path / 'd'
     with diagnostics.session(root, 'worker') as log:
         assert run(mod, monkeypatch, page, selected('PPh Pasal 21/26')) is None
         assert log.flush()
     unfamiliar = [row for row in records(root) if row['event'] == 'build.unfamiliar_build']
     assert [row['build_source'] for row in unfamiliar] == ['main']
+
+def test_pph21_builds_follow_rotated_overlay_in_same_process(monkeypatch):
+    import coretax_build_pins as pins
+    import coretax_pph21_observer as mod
+    from coretax_pph21_projection import _forms
+    from pph21_projection_fixture import case
+
+    before = mod._pph21_pins()
+    rotated = {MAIN.rsplit('/', 1)[0] + '/main.' + 'a' * 16 + '.js': '1' * 64,
+               ARTICLE.rsplit('/', 1)[0] + '/803.' + 'b' * 16 + '.js': '2' * 64}
+    assert pins.record_local_pins(rotated)
+    assert mod._pph21_pins() == rotated and mod._pph21_pins() != before
+    _, _, forms = case()
+    for form in forms:
+        form['builds'] = dict(rotated)
+    assert set(_forms(forms)) == set(mod.FORMS)
+
+
+def test_pph21_refresh_needs_both_loaded_role_digests(monkeypatch):
+    import coretax_build_pins as pins
+    import coretax_corporate as corporate
+    import coretax_pph21_observer as mod
+
+    live = {MAIN: '1' * 64, ARTICLE: '2' * 64}
+    class Page:
+        def evaluate(self, script, arg):
+            if script == corporate._DISCOVER_PIN_JS:
+                return {}
+            if script in (corporate._MEASURE_PIN_JS, corporate._MEASURE_MAIN_PIN_JS):
+                return live.get(arg, 'missing')
+            return live.get(arg)
+    assert mod._pph21_builds(Page(), None) == live
+    assert mod._pph21_pins() == live
+    assert pins.clear_local_pins() is None
+    before = mod._pph21_pins()
+    class Contradictory(Page):
+        def evaluate(self, script, arg):
+            if arg == ARTICLE and script == corporate._BUILD_HASH:
+                return '3' * 64
+            return super().evaluate(script, arg)
+    assert mod._pph21_builds(Contradictory(), None) is None
+    assert mod._pph21_pins() == before

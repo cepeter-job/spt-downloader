@@ -2081,14 +2081,10 @@ def _ppn_catalog_ready(page, check_cancel=None):
         page.wait_for_timeout(100)
 
 
-# Fixed endpoint roles an informational (non-fatal) rejection may name.
-_INFORMATIONAL_ENDPOINTS = frozenset({'getinfotin'})
-
-
 def _informational_endpoint(url):
-    """Map an informational-failure URL to a fixed role, never the URL itself."""
-    name = urlparse(url).path.rsplit('/', 1)[-1] if isinstance(url, str) else ''
-    return name if name in _INFORMATIONAL_ENDPOINTS else 'other'
+    """Map only the exact reviewed lookup to its fixed diagnostic role."""
+    from coretax_json import CORPORATE_TIN_LOOKUP_URL
+    return 'getinfotin' if url == CORPORATE_TIN_LOOKUP_URL else 'other'
 
 
 def _record_informational_failures(decoded):
@@ -2876,7 +2872,7 @@ class ListObserver:
         self._release_document()
 
 
-def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel=None):
+def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel=None, *, history=None):
     """Retry one absent response, never a changed owner or another failure."""
     expected = urlparse(source_url)
 
@@ -2886,6 +2882,45 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
                 or (current.path, current.query) != (expected.path, expected.query)):
             raise RuntimeError('Return-list navigation changed the selected taxpayer or source route; refusing capture')
 
+    # Only the exact predecessor of a successful same-tab View is eligible.
+    # The Navigation API is an optimization hint, not record/response custody.
+    # A cached page must produce a NEW owned list response or use the ordinary
+    # restoration path. Disable history optimization after its first miss.
+    if history is not None and history.get('enabled') and history.get('detail_url') == page.url:
+        _check_cancel(check_cancel)
+        try:
+            predecessor = page.evaluate("""expected => {
+                const n = window.navigation;
+                if (!n || !n.canGoBack || !n.currentEntry) return false;
+                const previous = n.entries().find(e => e.index === n.currentEntry.index - 1);
+                return !!previous && previous.url === expected;
+            }""", source_url)
+        except (AttributeError, PlaywrightError):
+            predecessor = False
+        _check_cancel(check_cancel)
+        if predecessor is True:
+            observer.begin_navigation(source_url)
+            before = observer.sequence
+            try:
+                page.go_back(wait_until='domcontentloaded', timeout=60000)
+            except PlaywrightError:
+                _check_cancel(check_cancel)
+                # A failed optional traversal may have left the original
+                # detail or reached the exact list. A foreign route is fatal.
+                if page.url != history['detail_url']:
+                    verify_owner()
+                if observer.request_filter is not None and observer.request_filter.error:
+                    raise observer.request_filter.error
+                if observer.navigation_failed or observer.failed:
+                    raise
+            else:
+                verify_owner()
+                try:
+                    return observer.wait(before, timeout=3)
+                except ListResponseTimeout:
+                    _check_cancel(check_cancel)
+                    verify_owner()
+        history['enabled'] = False
     for attempt in range(2):
         _check_cancel(check_cancel)
         if attempt:
@@ -2901,6 +2936,7 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
             verify_owner()
             if attempt:
                 raise
+    raise ListResponseTimeout('No verifiable return-list response after bounded restoration attempts')
 
 
 REFERENCE_ROWS_JS = r'''(table) => {
@@ -4083,7 +4119,7 @@ def _verify_restored_metadata(page, run, record, current_meta, api_record, folde
     record['period_equivalence'] = {**proof, 'catalog_file': name}
 
 
-def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel):
+def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel, *, history=None):
     """Restore only the inventoried page through the owned list observer.
 
     Caller installs the original filter route. Keep inspected paginator actions,
@@ -4091,42 +4127,53 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
     the original bound response, never a reconstructed listing.
     """
     current_response = _restore_list_response(
-        page, observer, record['list_url'], taxpayer_id, check_cancel)
+        page, observer, record['list_url'], taxpayer_id, check_cancel, history=history)
     table = page.locator('.main-content table').first
     container = table.element_handle().evaluate_handle('e=>e.closest(\"p-table\")||e.parentElement')
-    current_size = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
-    desired = record.get('list_page_size')
-    if desired and current_size and current_size.inner_text().strip() != str(desired):
-        before = observer.sequence
-        if maximize_page_size(page, container):
-            current_response = observer.wait(before)
-        if current_size.inner_text().strip() != str(desired):
-            raise RuntimeError('Could not restore inventory page size; row provenance would be ambiguous')
-    previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
-    for _ in range(max_pages):
-        _check_cancel(check_cancel)
-        previous = _list_paginator(container, previous_selector)
-        if not previous:
-            break
-        before = observer.sequence
-        previous.evaluate('(e)=>e.click()')
-        current_response = observer.wait(before)
-    if _list_paginator(container, previous_selector):
-        raise RuntimeError(f'List reset page limit {max_pages} reached')
-    if current_response['first'] != 0:
-        raise RuntimeError('List reset did not verify the first page')
-    for _ in range(record['list_page'] - 1):
-        _check_cancel(check_cancel)
-        next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
-        if not next_button:
-            raise RuntimeError('Inventory page is no longer available; source changed')
-        before = observer.sequence
-        next_button.evaluate('(e)=>e.click()')
-        current_response = observer.wait(before)
-    if current_response['first'] != (record['list_page'] - 1) * current_response['page_size']:
-        raise RuntimeError('Restored list response has an unexpected page offset')
-    container.dispose()
-    return current_response
+    try:
+        current_size = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+        desired = record.get('list_page_size')
+        if desired and current_size and current_size.inner_text().strip() != str(desired):
+            before = observer.sequence
+            if maximize_page_size(page, container, check_cancel=check_cancel):
+                current_response = observer.wait(before)
+            if current_size.inner_text().strip() != str(desired):
+                raise RuntimeError('Could not restore inventory page size; row provenance would be ambiguous')
+        size = current_response['page_size']
+        if desired and size != desired:
+            raise RuntimeError('Restored list response has an unexpected page size')
+        target = (record['list_page'] - 1) * size
+        # Restore relative to the freshly verified response instead of always
+        # navigating back to page one and replaying pages already reached.
+        for _ in range(max_pages):
+            _check_cancel(check_cancel)
+            if current_response['first'] == target:
+                break
+            forward = current_response['first'] < target
+            direction = 'next' if forward else 'prev'
+            button = _list_paginator(container, f'.p-paginator-{direction}:not([disabled]):not(.p-disabled)')
+            if not button:
+                raise RuntimeError('Inventory page is no longer available; source changed')
+            expected = current_response['first'] + (size if forward else -size)
+            before = observer.sequence
+            try:
+                observer._check_state()
+                button.evaluate('(e)=>e.click()')
+                current_response = observer.wait(before)
+            finally:
+                button.dispose()
+            if current_response['first'] != expected or current_response['page_size'] != size:
+                raise RuntimeError('Restored list response has an unexpected page offset or size')
+        if current_response['first'] != target:
+            raise RuntimeError(f'List restore page limit {max_pages} reached')
+        if target == 0:
+            previous = _list_paginator(container, '.p-paginator-prev:not([disabled]):not(.p-disabled)')
+            if previous is not None:
+                previous.dispose()
+                raise RuntimeError('Enabled Previous contradicts verified first page')
+        return current_response
+    finally:
+        container.dispose()
 
 
 def _close_detail_resources(observer, group_routes, *, active_error):
@@ -4180,6 +4227,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     observer = None
     active_group, current_response = None, None
+    history = {'enabled': True, 'detail_url': None, 'group': None}
     group_routes = ExitStack()
     run['errors'] = [e for e in run.get('errors', []) if e.get('phase') != 'details']
     scope = [run['npwp'], run['year'], run['year_basis']]
@@ -4231,7 +4279,10 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                         observer.request_filter = group_routes.enter_context(
                                             InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
                                     current_response = _restore_inventory_page(
-                                        page, observer, record, taxpayer_id, max_pages, check_cancel)
+                                        page, observer, record, taxpayer_id, max_pages, check_cancel,
+                                        history=history if history['group'] == group else None)
+                                    history['detail_url'] = None
+                                    history['group'] = None
                                     active_group = group
                             observer._check_state()
                             if condition is not None:
@@ -4336,6 +4387,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 detail.close()
                             elif detail is not None:
                                 active_group = None
+                                if detail is page and record.get('capture_complete') is True:
+                                    history['detail_url'] = record.get('detail_url')
+                                    history['group'] = group
                             _atomic_checkpoint(checkpoint, record)
                             _atomic_checkpoint(folder / 'run.json', run)
                             # CLI progress may export every fifth return. A

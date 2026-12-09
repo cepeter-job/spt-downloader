@@ -4,10 +4,10 @@ import re
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, JsonSafetyError
-from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel
+from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_masa_json import check_masa_request_identities
 
-from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES, BUILD_DIGESTS, FORMS
+from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES, TAX_ROLES, _masa_pins, FORMS
 
 # A fetch/preload entry alone does not establish the comparator's script owner.
 # Keep this check and the existing bounded reader in one browser evaluation.
@@ -267,6 +267,32 @@ def _gate(name):
     return None
 
 
+def _masa_builds(page, tax, check_cancel):
+    """Resolve a rotated role in this process, with one loaded-asset refresh."""
+    from coretax_browser import _check_cancel
+    from coretax_build_pins import resolve_role_url
+    for attempt in range(2):
+        pins = _masa_pins(tax)
+        urls = (resolve_role_url('main', MAIN_SOURCE),
+                resolve_role_url(TAX_ROLES[tax], TAX_SOURCES[tax]))
+        builds = {}
+        for index, url in enumerate(urls):
+            _check_cancel(check_cancel)
+            digest = page.evaluate(_PPN_MAIN_BUILD_HASH if index == 0 else _BUILD_HASH, url)
+            _check_cancel(check_cancel)
+            if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or digest != pins.get(url):
+                diagnostics.record('build.unfamiliar_build', build_source=(
+                    'main' if index == 0 else 'ppn_chunk' if tax == 'PPN' else 'unifikasi_chunk'))
+                break
+            builds[url] = digest
+        else:
+            return builds
+        if attempt or not _auto_refresh_build_pins(page, check_cancel, expected_digest=None,
+                                                   required_loaded_roles=('main', TAX_ROLES[tax])):
+            return None
+    return None
+
+
 def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_cancel=None):
     """Bind known tabs/controls/tables to observed requests, not source values.
 
@@ -281,17 +307,10 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
         if tax not in FORMS or type(max_pages) is not int or max_pages <= 0:
             return _gate('unsupported_tax')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
-        builds = {}
-        for url in (MAIN_SOURCE, TAX_SOURCES[tax]):
-            _check_cancel(check_cancel)
-            build_hash = _PPN_MAIN_BUILD_HASH if tax in ('PPN', 'PPh Unifikasi') and url == MAIN_SOURCE else _BUILD_HASH
-            digest = page.evaluate(build_hash, url)
-            if digest != BUILD_DIGESTS.get(url):
-                diagnostics.record('build.unfamiliar_build', build_source=(
-                    'main' if url == MAIN_SOURCE else
-                    'ppn_chunk' if tax == 'PPN' else 'unifikasi_chunk'))
-                return _gate('build_digest')
-            builds[url] = digest
+        builds = _masa_builds(page, tax, check_cancel)
+        if builds is None:
+            return _gate('build_digest')
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         reference_order = _reference_order_build(page, check_cancel) if tax == 'PPh Unifikasi' else None
         if tax == 'PPN':
             from coretax_browser import _ppn_catalog_ready

@@ -547,10 +547,37 @@ def test_exclusive_accordion_is_partial_when_earlier_content_closes(monkeypatch)
     assert any('collapsed' in error['message'] for error in captured['errors'])
 
 
-def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch):
-    page = SourcePage()
+@pytest.mark.parametrize('start,stuck,expected_clicks,reason', [
+    (150, False, 2, 'List restore page limit 2 reached'),
+    (150, True, 1, 'unexpected page offset or size'),
+    (0, True, 0, 'Enabled Previous contradicts verified first page'),
+])
+def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch, start, stuck, expected_clicks, reason):
+    from support_browser_protocol import capture_failures
 
-    class StuckPrevious:
+    class PaginatedPage(SourcePage):
+        offset = start
+
+        def emit_current(self):
+            item = response(total=200)
+            item.request.post_data_json['First'] = self.offset
+            self.emit_grid_response(item)
+
+        def goto(self, url, **kwargs):
+            self.commit_navigation(url)
+            self.emit_current()
+
+    page = PaginatedPage()
+    failures = capture_failures(monkeypatch)
+    opened = []
+
+    def capture(*args, **kwargs):
+        opened.append(True)
+        raise AssertionError('Unverified pagination must not authorize detail capture')
+
+    monkeypatch.setattr(driver, 'capture_detail', capture)
+
+    class Previous:
         clicks = 0
 
         def evaluate(self, script, owner=None):
@@ -559,17 +586,23 @@ def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch):
             self.clicks += 1
             if self.clicks > 2:
                 raise RuntimeError('Synthetic watchdog: unbounded Previous loop')
-            page.emit_grid_response(response())
+            if not stuck:
+                page.offset -= 50
+            page.emit_current()
             return None
 
-    previous = StuckPrevious()
+        def dispose(self):
+            pass
 
-    class StuckContainer(Container):
+    previous = Previous()
+
+    class PaginatedContainer(Container):
         def query_selector(self, selector):
             return previous if 'p-paginator-prev' in selector else None
 
-    monkeypatch.setattr(Table, 'evaluate_handle', lambda self, script: StuckContainer())
+    monkeypatch.setattr(Table, 'evaluate_handle', lambda self, script: PaginatedContainer())
     captured = driver.collect_details(page, run_fixture(), tmp_path, max_pages=2)
-    assert previous.clicks == 2, 'The owned Previous loop must stop at its exact two-page cap'
-    assert not captured['complete']
+    assert previous.clicks == expected_clicks
+    assert not captured['complete'] and not opened
     assert captured['errors'][0]['message'] == 'capture_failed'
+    assert len(failures) == 1 and reason in str(failures[0])

@@ -97,9 +97,12 @@ def test_verify_outputs_rechecks_declared_pdf_bytes_after_export(tmp_path):
         coretax.verify_outputs(run, source)
 
 
-def test_desktop_publishes_only_selected_declared_pdfs_with_relative_links(tmp_path):
+@pytest.mark.parametrize('private_json', [False, True])
+def test_desktop_publishes_only_selected_declared_pdfs_with_relative_links(tmp_path, private_json):
     source = tmp_path / 'private-job'
     run = financial_run(source)
+    if private_json:
+        run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
     foreign = deepcopy(fixture_run()['records'][1])
     unselected = declare_pdf(foreign, source, CHANGED_PDF)
     undeclared = source / 'attachments' / 'unrelated-private.pdf'

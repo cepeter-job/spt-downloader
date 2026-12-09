@@ -79,7 +79,9 @@ def test_unknown_or_incomplete_structure_never_claims_observed_coverage(browser,
 def test_source_contradictions_fail_closed_even_without_build_eligibility(browser, tmp_path, monkeypatch, defect, unknown_build):
     with observed(browser, tmp_path, monkeypatch, defect=defect) as (module, fixture, capture):
         if unknown_build:
-            monkeypatch.setitem(module.BUILD_DIGESTS, MAIN, '0' * 64)
+            from conftest import pin_override
+            from coretax_build_pins import load_build_pins
+            pin_override(monkeypatch, {**load_build_pins(), MAIN: '0' * 64})
         with pytest.raises(JsonSafetyError):
             module.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
 

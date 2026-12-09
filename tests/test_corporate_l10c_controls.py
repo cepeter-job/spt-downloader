@@ -103,6 +103,9 @@ def test_v2_saved_workbook_keeps_table_and_places_question_without_footer(tmp_pa
         sheet = book['L10-C']
         assert sheet['A1'].value == 'Tahun Pajak' and sheet['E1'].value == '2025'
         assert sheet['A2'].value == 'Nomor Identitas WP' and sheet['E2'].value == corpus.NPWP
+        assert sheet.row_dimensions[1].hidden is True
+        assert sheet.row_dimensions[2].hidden is True
+        assert not sheet.row_dimensions[3].hidden
         assert sheet['E1'].data_type == sheet['E2'].data_type == 's'
         assert [sheet.cell(4, c).value for c in range(1, 6)] == projection.L10C_HEADERS
         question_row = 7 if empty else 8

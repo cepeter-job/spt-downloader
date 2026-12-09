@@ -53,6 +53,8 @@ def test_dom_header_contract_preserves_original_layout(case):
         assert sheet.cell(row, width).value == value
         assert sheet.cell(row, width).data_type == 's'
         assert sheet.cell(row, width).number_format == '@'
+        assert sheet.row_dimensions[row].hidden is True
+    assert not sheet.row_dimensions[3].hidden
     assert all((sheet.cell(r + 2, c).value, sheet.cell(r + 2, c).data_type) == (v, t)
                for r, c, v, t in cells)
     assert merges == {(r.min_row, r.max_row, r.min_col, r.max_col)

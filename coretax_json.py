@@ -22,6 +22,7 @@ PPH21_REFERENCE_URLS = (PPH21_REFERENCE_URL, PPH21_MODEL_REFERENCE_URL)
 UNIFIKASI_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
     'EBUPOT_TAX_CERTIFICATE,EBUPOT_PAYMENT_METHOD,EBUPOTSP_TAX_OBJECT,EBUPOTCY_TAX_OBJECT,PERIOD')
 CORPORATE_COUNTRY_REFERENCE_URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/COUNTRY_CODE'
+CORPORATE_TIN_LOOKUP_URL = ORIGIN + '/returnsheet/api/prefillreturnsheet/getinfotin'
 CORPORATE_L3_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'CURRENCY', 'FOREIGN_INCOME_TYPE_CIT', 'TAX_TYPE_BY_OTHER_PARTIES')}
 CORPORATE_L10A_GRID_URL = ORIGIN + '/returnsheet/api/loadcit/l10a-grid'
@@ -1697,8 +1698,11 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                             # Keep decoded original values, never reconstruct
                             # business data from the rendered leaf rows.
                             auxiliary_packets[key] = {'payload': payload, 'event': event}
-            elif (urlparse(ctx['url']).path.endswith('/getinfotin') and ctx['status'] == 400
-                  and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False and payload is None):
+            elif (ctx['url'] == CORPORATE_TIN_LOOKUP_URL and ctx['method'] == 'POST' and ctx['status'] == 400
+                  and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False
+                  and 'Payload' in envelope and payload is None):
+                # Exact passive lookup only. Do not retry, invent an identifier
+                # or suppress a declared dependency (handled above).
                 event['informational_failure'] = True
             elif (ctx['url'] in (CORPORATE_L4_GRID_URL, CORPORATE_L4_FOOTER_URL) and success
                   and _empty_absent_l4_payload(payload)):

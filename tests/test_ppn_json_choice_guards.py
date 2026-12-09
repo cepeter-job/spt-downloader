@@ -320,3 +320,102 @@ def test_complete_native_packet_choice_reaches_final_compact_saved_workbook(tmp_
         assert sheet.cell(positions[0], 4).value == (None if cleared else CHOICES[choice][3:])
     finally:
         book.close()
+
+@pytest.mark.parametrize('choice,approved,clears,eligible', [
+    ('CARRY_FORWARD', True, False, True),
+    ('CARRY_FORWARD', False, False, False),
+    ('CARRY_FORWARD', True, True, False),
+    ('FAST_REFUND', True, False, False),
+    ('FORWARD_REFUND', True, False, False),
+    (None, True, False, False),
+])
+def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, approved, clears, eligible):
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+    source = raw_source(choice)
+    source['ExportTangibleTaxableGoods']['SellingPrice'] = 0
+    source['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
+    if clears:
+        source.update(TaxPeriod='12122025', FacilityRegisters=[])
+        source['TotalDeliveryOfGoodsAndServices']['SellingPrice'] = 0
+    before = deepcopy(source)
+    clock = {'attempt': 'a' * 32, 'start_ms': 1767200400000, 'end_ms': 1767200400001,
+             'timezone': 'Asia/Jakarta'}
+    args = dict(clock_interval=clock, period_year=_corporate_json('2025'),
+                build_digest=_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 if approved else '0' * 64)
+    if eligible:
+        result = project(source, **args)
+        assert result['value'] == 'CARRY_FORWARD'
+        assert result['rule'] == 'active_calendar_carry_forward_fixed_point'
+        assert any(e.get('build_sha256') == args['build_digest'] and e.get('clock_interval') == clock
+                   for e in result['provenance'])
+    else:
+        with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
+            project(source, **args)
+    assert source == before
+
+def test_reviewed_active_calendar_passes_complete_native_adapter():
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, MAIN_SOURCE, TAX_SOURCES, _masa_pins
+    from coretax_masa_observer import _masa_builds
+    from coretax_corporate import _DISCOVER_PIN_JS
+    from coretax_build_pins import load_build_pins, local_pins_path, resolve_role_url
+
+    case = amend_case()
+    reviewed = _masa_pins('PPN')
+    old = TAX_SOURCES['PPN']
+    rotated = old.rsplit('/', 1)[0] + '/640.' + 'a' * 16 + '.js'
+    live = {MAIN_SOURCE: reviewed[MAIN_SOURCE], rotated: _PPN_CARRY_FORWARD_FIXED_POINT_SHA256}
+    assert reviewed[old] != live[rotated] and not local_pins_path().exists()
+
+    class Page:
+        def evaluate(self, script, arg):
+            if script == _DISCOVER_PIN_JS:
+                return {old: rotated}
+            return live.get(arg, 'missing')
+
+    assert _masa_builds(Page(), 'PPN', None) == live
+    assert resolve_role_url('l2', old) == rotated and load_build_pins()[rotated] == live[rotated]
+    assert local_pins_path().is_file()
+    for form in case['forms']:
+        form['builds'] = dict(live)
+    outer = json.loads(case['packets'][0]['body'])
+    source = json.loads(outer['Payload']['FormData'])
+    additions = raw_source('CARRY_FORWARD')
+    additions['ExportTangibleTaxableGoods']['SellingPrice'] = 0
+    additions['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
+    source.update(additions)
+    outer['Payload']['PeriodYear'] = 2025
+    outer['Payload']['FormData'] = json.dumps(source)
+    reseal(case, outer)
+    for packet in case['packets']:
+        packet['context']['clock_interval'] = {
+            'attempt': packet['context']['attempt'], 'start_ms': 1767200400000,
+            'end_ms': 1767200400001, 'timezone': 'Asia/Jakarta'}
+    case['forms'][0]['fields'] += [{'field': 'AskedTo', 'label': label,
+        'group': 'III. PENGHITUNGAN PPN', 'column_label': '', 'tag': 'P-RADIOBUTTON', 'option': code}
+        for code, label in CHOICES.items()]
+    result = decode(case)
+    assert result['eligible'], result['reason']
+    fields = [f for f in result['sections'][0]['fields'] if f['field'] == 'AskedTo']
+    assert [f['value'] for f in fields] == ['CARRY_FORWARD']
+    assert any(e.get('build_sha256') == _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+               for e in result['provenance']['bindings'])
+
+@pytest.mark.parametrize('tax,missing_role', [('PPN', 'main'), ('PPN', 'l2'), ('PPh Unifikasi', 'l3')])
+def test_masa_refresh_refuses_fetch_only_assets(tax, missing_role):
+    from coretax_build_pins import local_pins_path, role_for_url
+    from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES
+    from coretax_masa_observer import _masa_builds
+    from coretax_corporate import _DISCOVER_PIN_JS, _MEASURE_MAIN_PIN_JS, _MEASURE_PIN_JS
+
+    live = {MAIN_SOURCE: '1' * 64, TAX_SOURCES[tax]: '2' * 64}
+
+    class Page:
+        def evaluate(self, script, arg):
+            if script == _DISCOVER_PIN_JS:
+                return {}
+            if script in (_MEASURE_MAIN_PIN_JS, _MEASURE_PIN_JS):
+                return live.get(arg, 'missing')
+            return None if role_for_url(arg) == missing_role else live.get(arg)
+
+    assert _masa_builds(Page(), tax, None) is None
+    assert not local_pins_path().exists()

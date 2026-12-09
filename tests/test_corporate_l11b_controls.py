@@ -90,11 +90,15 @@ def test_saved_controls_preserve_amounts_and_der_formula_references(tmp_path, mo
         assert sheet['A1'].value == 'Tahun Pajak/Bagian Tahun Pajak' and sheet['E1'].value == '2025'
         assert sheet['A2'].value == 'NPWP' and sheet['E2'].value == corpus.NPWP
         assert sheet['E1'].data_type == sheet['E2'].data_type == 's'
+        assert sheet.row_dimensions[1].hidden is True
+        assert sheet.row_dimensions[2].hidden is True
+        assert not sheet.row_dimensions[3].hidden
         assert [sheet.cell(row, 2).value for row in range(4, 10)] == [
             1000000, 200000, 50000, 400000 if part_ii else 1, 1250000, 312500]
         qrow, = [r for r in range(1, sheet.max_row + 1) if sheet.cell(r, 1).value ==
                  'Apakah Anda mempunyai utang swasta luar negeri?']
         assert sheet.cell(qrow, 5).value == ('Ya' if choice else 'Tidak')
+        assert not sheet.row_dimensions[qrow].hidden
         assert sheet.cell(qrow - 1, 1).value is None
         assert f'A{qrow}:D{qrow}' in sheet.merged_cells
         assert sheet.max_row == qrow + int(choice)

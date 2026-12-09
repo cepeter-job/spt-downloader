@@ -100,7 +100,10 @@ def test_worker_counts_verified_details_once_and_keeps_partial_below_100(monkeyp
         return data
 
     monkeypatch.setattr(worker, 'collect_details', deliver_details)
-    monkeypatch.setattr(worker.coretax, 'save_output', lambda *args: None)
+    def save_output(data, folder):
+        assert data['desktop_output_policy'] == worker.DESKTOP_OUTPUT_POLICY
+
+    monkeypatch.setattr(worker.coretax, 'save_output', save_output)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     monkeypatch.setattr(worker, 'publish_workbooks', lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
     monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)

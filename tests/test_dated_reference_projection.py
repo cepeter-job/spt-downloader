@@ -93,12 +93,10 @@ def test_dated_label_ineligibility_keeps_whole_record_fallback(defect):
 def test_real_edge_clock_and_dated_response_reach_native_workbook_without_dom_values(
         browser, tmp_path, monkeypatch):
     import coretax_browser as driver
-    import coretax_pph21_projection as projection
     import coretax_json
-    from pph21_observer_fixture import MAIN, ARTICLE, BUILD, observed
+    from pph21_observer_fixture import observed
     from test_pph21_json_observer import feature, assert_no_values_or_actions
-    monkeypatch.setattr(projection, 'BUILD_DIGESTS', {
-        MAIN: hashlib.sha256(BUILD).hexdigest(), ARTICLE: hashlib.sha256(BUILD).hexdigest()})
+    # feature() overrides the call-time loader shared by observer and projection.
     feature(monkeypatch)
     monkeypatch.setattr(coretax_json, 'REFERENCE_ORDER_SHA256', hashlib.sha256(VENDOR_BUILD).hexdigest(), raising=False)
 

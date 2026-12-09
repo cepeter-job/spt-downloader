@@ -31,10 +31,12 @@ def browser():
 @contextmanager
 def observed(browser, tmp_path, monkeypatch, tax='PPN', *, defect=None, layout='direct', induk_fields=None, vendor=None):
     module = observer_module()
-    monkeypatch.setattr(module, 'BUILD_DIGESTS', {
+    from conftest import pin_override
+    pin_override(monkeypatch, {
         MAIN: hashlib.sha256(BUILD).hexdigest(),
         **{url: hashlib.sha256(BUILD).hexdigest() for url in ASSETS.values()},
     })
+    monkeypatch.setattr(module, '_auto_refresh_build_pins', lambda *a, **kw: None)
     fixture = Fixture(browser, tax, defect=defect, layout=layout, induk_fields=induk_fields, vendor=vendor)
     try:
         fixture.page.goto(fixture.record['list_url'])

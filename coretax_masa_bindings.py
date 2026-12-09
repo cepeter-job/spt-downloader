@@ -8,20 +8,21 @@ import re
 
 from coretax_json import (ORIGIN, JsonSafetyError, _CorporateNumber, _UnsupportedMetadata,
                           _corporate_request_key, _capture_clock_interval)
-from coretax_build_pins import load_build_pins, resolve_role_url
-
-MAIN_SOURCE = resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')
+MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 TAX_SOURCES = {
-    'PPN': resolve_role_url('l2', ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js'),
-    'PPh Unifikasi': resolve_role_url('l3', ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js'),
+    'PPN': ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js',
+    'PPh Unifikasi': ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js',
 }
+TAX_ROLES = {'PPN': 'l2', 'PPh Unifikasi': 'l3'}
 
-def _masa_pins():
+
+def _masa_pins(tax):
+    from coretax_build_pins import load_build_pins, resolve_role_url
+    urls = (resolve_role_url('main', MAIN_SOURCE), resolve_role_url(TAX_ROLES[tax], TAX_SOURCES[tax]))
     pins = load_build_pins()
-    return {url: pins[url] for url in (MAIN_SOURCE, TAX_SOURCES['PPN'], TAX_SOURCES['PPh Unifikasi'])
-            if url in pins}
+    return {url: pins[url] for url in urls if url in pins}
 
-BUILD_DIGESTS = _masa_pins()
+
 # Component names come from the reviewed public build, not field-name guessing.
 FORMS = {
     'PPN': {
@@ -382,7 +383,11 @@ def _ppn_facility_clears(form, evidence):
     return not 1 <= turnover <= 4200000000
 
 
-def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year):
+# Positively matched deployed L2 static asset, reviewed 2026-12-09.
+_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 = 'b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45'
+
+
+def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, carry_forward_fixed_point=False):
     initial = _observed_ppn_number(form, ('ExportTangibleTaxableGoods', 'SellingPrice'), evidence)
     final = _observed_ppn_number(form, ('A1FormListOfExportTaxableGoodsOrServices', 'Total'), evidence)
     if initial != 0 and final != 0:
@@ -406,15 +411,27 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year):
         dates = [date.astimezone(_JAKARTA) for date in dates]
     except (ValueError, OverflowError):
         raise _UnsupportedMetadata('unsupported_ppn_calendar_interval') from None
-    if any(not 1970 <= date.year <= 2100 or date.year > year
-           or date.year == year and date.month > end for date in dates):
+    if any(not 1970 <= date.year <= 2100 for date in dates):
         raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
+    active = [date.year > year or date.year == year and date.month > end for date in dates]
+    if any(active):
+        if not carry_forward_fixed_point or not all(active):
+            raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
+        # The inspected setAskedToValue only writes literal CARRY_FORWARD.
+        # Negative submitted amendment calculation restores its saved balance;
+        # with the independent facility null-write excluded, the calendar
+        # cannot alter an already stored CARRY_FORWARD, even if it runs.
+        evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
+                         'clock_interval': dict(clock_interval),
+                         'rule': 'active-calendar-carry-forward-fixed-point',
+                         'build_sha256': _PPN_CARRY_FORWARD_FIXED_POINT_SHA256})
+        return 'active_calendar_carry_forward_fixed_point'
     evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
                      'clock_interval': dict(clock_interval), 'rule': 'calendar-inactive-throughout-attempt'})
     return 'owned_interval_blocks_calendar_override'
 
 
-def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None):
+def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None, build_digest=None):
     """Resolve reviewed submitted-choice paths without a DOM checked-state read.
 
     Potential calendar-dependent carry-forward overrides remain unsupported
@@ -453,7 +470,9 @@ def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None):
             raise _UnsupportedMetadata('unverified_ppn_forward_refund_clear_event')
         return {'value': None, 'rule': 'not_overpaid_clear', 'provenance': evidence}
     clears = _ppn_facility_clears(form, evidence)
-    rule = _ppn_calendar_blocker(form, evidence, clock_interval=clock_interval, period_year=period_year)
+    rule = _ppn_calendar_blocker(form, evidence, clock_interval=clock_interval, period_year=period_year,
+        carry_forward_fixed_point=(choice == 'CARRY_FORWARD' and not clears
+                                  and build_digest == _PPN_CARRY_FORWARD_FIXED_POINT_SHA256))
     if clears:
         if choice == 'FORWARD_REFUND':
             raise _UnsupportedMetadata('unverified_ppn_forward_refund_clear_event')
