@@ -182,43 +182,47 @@ def test_dom_l3b_complete_total_footer_restores_live_three_table_composition(tmp
     try:
         sheet = book['L3']
         # Tabel 1 (overseas) keeps only its reviewed JUMLAH footer.
-        assert sheet['A4'].value == 'JUMLAH'
-        assert 'A4:E4' in sheet.merged_cells
-        assert sheet['F4'].value == 0
-        assert sheet['G4'].value == 0
-        assert sheet['J4'].value == 0
+        assert sheet['A6'].value == 'JUMLAH'
+        assert 'A6:E6' in sheet.merged_cells
+        assert sheet['F6'].value == 0
+        assert sheet['G6'].value == 0
+        assert sheet['J6'].value == 0
         # Tabel 3 (domestic) restores every body row in order, no duplicates.
-        assert [sheet[f'A{row}'].value for row in range(8, 68)] == [
+        assert [sheet[f'A{row}'].value for row in range(10, 70)] == [
             str(index) for index in range(1, 61)]
-        assert sheet['E8'].value == 1_000_000
-        assert sheet['F8'].value == 25_000
-        assert sheet['G8'].value == 'BKT0001'
-        assert sheet['H8'].value == '31-12-2025'
-        assert sheet['E67'].value == 60_000_000
-        assert sheet['F67'].value == 1_500_000
-        assert sheet['G67'].value == 'BKT0060'
-        assert sheet['H67'].value == '31-12-2025'
+        assert sheet['E10'].value == 1_000_000
+        assert sheet['F10'].value == 25_000
+        assert sheet['G10'].value == 'BKT0001'
+        assert sheet['H10'].value == '31-12-2025'
+        assert sheet['E69'].value == 60_000_000
+        assert sheet['F69'].value == 1_500_000
+        assert sheet['G69'].value == 'BKT0060'
+        assert sheet['H69'].value == '31-12-2025'
         # The three footer rows land on their reviewed cells.
-        assert sheet['A68'].value == 'JUMLAH'
-        assert 'A68:D68' in sheet.merged_cells
-        assert sheet['E68'].value == 7_975_505_425
-        assert sheet['F68'].value == 176_539_738
-        assert sheet['A69'].value == 'KREDIT PAJAK LUAR NEGERI'
-        assert sheet['F69'].value == 0
-        assert sheet['A70'].value == 'JUMLAH KREDIT PAJAK'
+        assert sheet['A70'].value == 'JUMLAH'
+        assert 'A70:D70' in sheet.merged_cells
+        assert sheet['E70'].value == 7_975_505_425
         assert sheet['F70'].value == 176_539_738
-        # Tabel 3 is no longer unmapped; the reviewed-redundant Tabel 2 and the
-        # two HEADER fields stay explicitly partial, so the form is not complete.
+        assert sheet['A71'].value == 'KREDIT PAJAK LUAR NEGERI'
+        assert sheet['F71'].value == 0
+        assert sheet['A72'].value == 'JUMLAH KREDIT PAJAK'
+        assert sheet['F72'].value == 176_539_738
+        # The two HEADER controls are now mapped; the reviewed-redundant
+        # Tabel 2 stays explicitly partial, so the form is not complete.
+        assert sheet['A1'].value == 'TAHUN PAJAK'
+        assert sheet['J1'].value == '2025'
+        assert sheet['A2'].value == 'Nomor Identitas WP'
+        assert sheet['J2'].value == _l3_header_fields()[1]['value']
+        assert sheet['J2'].data_type == 's'
+        assert report['mapped_dom_header_fields'] == 2
         assert report['complete'] is False
         assert report['unmapped_rows'] == 0
         assert report['unmapped_tables'] == 1
-        assert report['unmapped_fields'] == 2
+        assert report['unmapped_fields'] == 0
         assert report['reviewed_redundant_tables'] == 1
-        assert report['reviewed_redundant_fields'] == 2
         assert [item['name'] for item in report['unmapped_table_identities']] == [
             'Tabel 2']
-        assert {item['field'] for item in report['unmapped_field_identities']} == {
-            'TaxPeriodYear', 'CollectorTin'}
+        assert not report.get('unmapped_field_identities')
     finally:
         book.close()
 

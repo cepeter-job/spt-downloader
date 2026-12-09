@@ -783,7 +783,8 @@ def _literal_control(value):
 
 
 def _write_control_row(sheet, row, caption, value, *, money=False, width=10):
-    sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=width - 1)
+    if width > 2:
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=width - 1)
     _write(sheet, row, 1, caption)
     _write(sheet, row, width, value)
     for column in (1, width):
@@ -825,6 +826,85 @@ def _native_header_extension(sheet, form, fields, sections):
     # _grow copies from the shifted original heading (row 3).
     for row, (_, caption, value) in enumerate(bound, 1):
         _write_control_row(sheet, row, caption, value, width=sheet.max_column)
+    used = {index for index, _, _ in bound}
+    return [field for index, field in enumerate(fields) if index not in used], True
+
+
+# DOM-only header identities and destination anchors inspected on the strict
+# 9 December baseline. Do not use these to admit native or unknown projections.
+# (year name, year caption, identity name, identity caption, width, A1, A2)
+_DOM_HEADER_LAYOUTS = {
+    'l2': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 12,
+           _HEADER_EXTENSIONS['l2'][3], 'NO.'),
+    'l3': ('TaxPeriodYear', 'TAHUN PAJAK', 'CollectorTin', 'Nomor Identitas WP', 10,
+           'A. PENGHASILAN DARI LUAR NEGERI', 'NO.'),
+    'l4': ('TaxYear', 'Tahun Pajak', 'TaxpayerIdentificationNumber', 'Nomor Identitas WP', 7,
+           'A. PENGHASILAN YANG DIKENAKAN PPh YANG BERSIFAT FINAL', 'NPWP PEMOTONG/PEMUNGUT'),
+    'l6': ('TaxPeriodYear', 'TAHUN PAJAK', 'CollectorTin', 'Nomor Identitas WP', 2,
+           'ANGSURAN PAJAK PENGHASILAN TAHUN PAJAK BERJALAN',
+           '1. PENGHASILAN YANG MENJADI DASAR PENGHITUNGAN ANGSURAN'),
+    'l7': ('TaxPeriodYear', 'TAHUN PAJAK', 'CollectorTin', 'Nomor Identitas WP', 9,
+           'PENGHITUNGAN KOMPENSASI KERUGIAN FISKAL', 'NO.'),
+    'l9': ('PeriodYear', 'TAHUN PAJAK', 'CollectorTin', 'NPWP', 9,
+           'DAFTAR PENYUSUTAN DAN AMORTISASI FISKAL', None),
+    'l10-a': ('PeriodYear', 'Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 9,
+              _HEADER_EXTENSIONS['l10-a'][3], 'Nama'),
+    'l10-c': ('PeriodYear', 'Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 5,
+              'DALAM HAL WAJIB PAJAK DALAM TAHUN PAJAK INI MELAKUKAN TRANSAKSI DENGAN '
+              'PIHAK-PIHAK YANG MERUPAKAN PENDUDUK TAX HAVEN COUNTRY', 'NO.'),
+    'l11-a': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'NPWP', 10,
+              'RINCIAN BIAYA TERTENTU',
+              ' I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '),
+    'l11-b': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'NPWP', 16,
+              'I. PERHITUNGAN EBITDA', '1. PENGHASILAN NETO KOMERSIAL'),
+    'l11-c': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 16,
+              'LAPORAN UTANG SWASTA LUAR NEGERI', 'NO.'),
+}
+
+
+def _dom_header_extension(sheet, form, fields, sections):
+    config = _DOM_HEADER_LAYOUTS.get(form)
+    if config is None or len(sections) != 1:
+        return fields, False
+    section = sections[0]
+    if (not isinstance(section, dict)
+            or set(section) != {'name', 'fields', 'text', 'tables'}
+            or section['name'] != form.upper() or type(section['text']) is not str
+            or not isinstance(section['fields'], list)
+            or any(not isinstance(field, dict) for field in section['fields'])
+            or not isinstance(section['tables'], list)):
+        return fields, False
+    tables = section['tables']
+    if ((form == 'l6') != (not tables) or any(
+            not isinstance(table, dict) or table.get('name') != f'Tabel {index}'
+            for index, table in enumerate(tables, 1))):
+        return fields, False
+    year_name, year_caption, tin_name, tin_caption, width, title, second = config
+    if (sheet.max_column != width or _label(sheet['A1'].value) != _label(title)
+            or sheet['A2'].value != second
+            or form == 'l9' and sheet['A3'].value != 'HARTA BERWUJUD KELOMPOK 1'
+            or any(cell.data_type == 'f' for cell in sheet._cells.values())):
+        return fields, False
+    bound = []
+    # Check the original inventory, not just the remaining fields, so a
+    # duplicate that was consumed by another mapper cannot certify a header.
+    for name, caption, pattern in ((year_name, year_caption, r'[0-9]{4}'),
+                                   (tin_name, tin_caption, r'[0-9]{16}')):
+        match = _exact_control(section['fields'], 'HEADER', name, caption)
+        if match is None:
+            return fields, False
+        index, value = match
+        original = section['fields'][index]
+        pending = [i for i, field in enumerate(fields) if field is original]
+        if (len(pending) != 1 or type(value) is not str
+                or not re.fullmatch(pattern, value)):
+            return fields, False
+        bound.append((pending[0], caption, value))
+    # Shift intact table/merge geometry before any DER formulas are emitted.
+    _grow(sheet, 1, 2, 3)
+    for row, (_, caption, value) in enumerate(bound, 1):
+        _write_control_row(sheet, row, caption, value,
+                           width=5 if form == 'l11-b' else width)
     used = {index for index, _, _ in bound}
     return [field for index, field in enumerate(fields) if index not in used], True
 
@@ -1438,10 +1518,11 @@ def render_template_form(sheet, form, sections, *, period=None):
     if form == 'l3':
         fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
     der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
+    fields, dom_header_mapped = _dom_header_extension(sheet, form, fields, sections)
     l11b_controls_mapped = False
     if form == 'l11-b':
         fields, l11b_controls_mapped = _l11b_control_extension(sheet, fields, sections)
-        if l11b_controls_mapped:
+        if l11b_controls_mapped or dom_header_mapped:
             # Shift actual captured footer coordinates BEFORE constructing
             # formulas; never rely on openpyxl translating existing formulas.
             der_row += 2
@@ -1449,6 +1530,8 @@ def render_template_form(sheet, form, sections, *, period=None):
                         for index, address in averages.items()}
     der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None
     derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
+    if dom_header_mapped:
+        derived['mapped_dom_header_fields'] = 2
     if l11b_controls_mapped:
         derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
@@ -1508,6 +1591,6 @@ def render_template_form(sheet, form, sections, *, period=None):
                 and report.get('reviewed_redundant_fields', 0) == len(fields)
                 and len({field.get('field') for field in fields}) == len(fields)):
             return report
-        raw = _raw_evidence(sheet, sections, fields, pending, blocks[0][1])
-        return {**raw, **_reviewed_omissions(form, fields, source_tables)}
+        raw = _raw_evidence(sheet, sections, fields, pending, blocks[0][1] + 2 * dom_header_mapped)
+        return {**raw, **_reviewed_omissions(form, fields, source_tables), **derived}
     return _raw_evidence(sheet, sections, fields, pending, blocks[0][1] if blocks else 2)
