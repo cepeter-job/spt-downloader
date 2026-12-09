@@ -2081,14 +2081,10 @@ def _ppn_catalog_ready(page, check_cancel=None):
         page.wait_for_timeout(100)
 
 
-# Fixed endpoint roles an informational (non-fatal) rejection may name.
-_INFORMATIONAL_ENDPOINTS = frozenset({'getinfotin'})
-
-
 def _informational_endpoint(url):
-    """Map an informational-failure URL to a fixed role, never the URL itself."""
-    name = urlparse(url).path.rsplit('/', 1)[-1] if isinstance(url, str) else ''
-    return name if name in _INFORMATIONAL_ENDPOINTS else 'other'
+    """Map only the exact reviewed lookup to its fixed diagnostic role."""
+    from coretax_json import CORPORATE_TIN_LOOKUP_URL
+    return 'getinfotin' if url == CORPORATE_TIN_LOOKUP_URL else 'other'
 
 
 def _record_informational_failures(decoded):
