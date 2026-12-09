@@ -974,7 +974,6 @@ def _dom_pending_control(fields, section, group, name, caption):
 
 
 def _l11a_recap_extension(sheet, fields, *, dom_section=None):
-
     bound = []
     for ordinal, (name, caption) in enumerate(_L11A_RECAP_CONTROLS):
         match = _exact_control(fields, _L11A_RECAP_GROUP, name, caption)
@@ -1121,7 +1120,6 @@ def _dom_attachment_question(sheet, form, fields, section):
         sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=5)
         _write(sheet, row + 1, 1, instruction)
     return [field for index, field in enumerate(fields) if index != match[0]], True
-
 
 
 def _l11b_control_extension(sheet, fields, sections):
