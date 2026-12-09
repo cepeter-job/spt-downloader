@@ -330,6 +330,7 @@ def render_template_form(sheet, form, sections):
 
 def branch_summary_template(sheet, reference):
     """Use existing appendix styles, without decorative elements."""
+    from openpyxl.styles import PatternFill
     from openpyxl.utils import get_column_letter
     from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS
     sheet.sheet_view.showGridLines = reference.sheet_view.showGridLines
@@ -361,6 +362,10 @@ def branch_summary_template(sheet, reference):
                 sheet.merge_cells(start_row=3, start_column=col, end_row=3, end_column=col + 2)
                 _write(sheet, 3, col, group)
             _write(sheet, 4, col, label)
+    # Keep the reference layout, typography and borders, but no background shading.
+    for row in sheet.iter_rows(min_row=1, max_row=5, max_col=17):
+        for cell in row:
+            cell.fill = PatternFill()
     sheet.row_dimensions[1].height = reference.row_dimensions[1].height
     sheet.row_dimensions[3].height = 20
     sheet.row_dimensions[4].height = 32

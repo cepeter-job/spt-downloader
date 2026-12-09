@@ -61,6 +61,7 @@ def test_branch_summary_complete_native_workbook(tmp_path, count):
     try:
         sheet = book[BRANCH_SUMMARY_NAME]
         assert sheet.max_column == 17
+        assert all(cell.fill.patternType is None for row in sheet.iter_rows() for cell in row)
         assert sheet['A1'].value == BRANCH_SUMMARY_NAME
         assert sheet['B3'].value == 'Branch ID'
         assert sheet['C3'].value == 'BPMP' and sheet['O3'].value == 'BP26'
