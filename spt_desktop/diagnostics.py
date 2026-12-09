@@ -34,7 +34,7 @@ EVENTS = frozenset({
     'jobs.prune_preview', 'jobs.manual_pruned', 'jobs.incomplete_cleanup',
     'jobs.incomplete_rejected', 'jobs.prune_attempt', 'jobs.seal_failed',
     'jobs.run_metadata_refused',
-    'worker.forced_stop', 'worker.stop',
+    'worker.forced_stop', 'worker.stop', 'worker.stop_received', 'worker.stop_observed',
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
     'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
     'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
@@ -48,7 +48,7 @@ EVENTS = frozenset({
     'build.refresh_refused', 'corporate.informational_failure', 'masa.observer_gate',
     'table.dom_read_failed', 'table.state_read_failed', 'table.identity_refused', 'table.page_timing',
     'table.initial_loading', 'table.reset_timing', 'table.first_page_timing',
-    'table.browser_rpc_probe', 'table.existing_rpc_timing',
+    'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
     'faktur.csv_header_rejected',
@@ -396,6 +396,10 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    # Per-table passive RPC dispatch/timing pair index, not a source row ID.
+    rpc_sequence = fields.get('table_rpc_sequence')
+    if type(rpc_sequence) is int and 1 <= rpc_sequence <= 48:
+        result['table_rpc_sequence'] = rpc_sequence
     # Bounded aggregate disk estimate; never emit the candidate IDs or paths.
     estimate = fields.get('estimated_bytes')
     if type(estimate) is int and 0 <= estimate <= 1 << 50:

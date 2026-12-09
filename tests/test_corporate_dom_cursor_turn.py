@@ -1,6 +1,6 @@
 """Hosted Edge-only guarded 500-row cursor bundling, synthetic data only."""
 import pytest
-from playwright.sync_api import ElementHandle, JSHandle
+from playwright.sync_api import ElementHandle, JSHandle, Locator
 
 import coretax_browser as driver
 from spt_desktop import diagnostics as d
@@ -48,6 +48,13 @@ def test_500_row_turn_captures_owned_pages_in_one_rpc_each(context, monkeypatch,
                if r['event'] == 'table.existing_rpc_timing']
     turn = [r for r in timings if r['table_existing_rpc_stage'] == 'cursor_turn']
     assert len(turn) == 3
+    starts = [r for r in records(tmp_path)
+              if r['event'] == 'table.existing_rpc_started'
+              and r['table_existing_rpc_stage'] == 'cursor_turn']
+    assert len(starts) == 3
+    for start, end in zip(starts, turn):
+        assert start['table_rpc_sequence'] == end['table_rpc_sequence']
+        assert start['sequence'] < end['sequence']
     assert [r.get('table_cursor_turn_outcome') for r in turn] == [
         'ready', 'ready', 'not_advanced']
     assert all('row' not in r and 'url' not in r and 'body' not in r for r in timings)
@@ -170,4 +177,41 @@ def test_500_row_turn_pending_overlay_retains_stop_slice_and_owned_snapshot(
     assert snapshot
     assert snapshot[-1]['table_cursor_snapshot_outcome'] == 'ready'
     assert all('row' not in r and 'url' not in r and 'body' not in r for r in rpc)
+    page.close()
+
+
+
+def test_stop_during_initial_snapshot_is_not_accepted_as_page(context, monkeypatch, tmp_path):
+    page = context.new_page()
+    page.route('**/*', lambda route: route.abort())
+    table = fixture(page, total=601, selected=500)
+    original = Locator.evaluate
+    stopped = False
+
+    def evaluate(locator, expression, arg=None, **kwargs):
+        nonlocal stopped
+        value = original(locator, expression, arg, **kwargs)
+        if expression in (driver.TABLE_PILOT_INITIAL_JS, driver.TABLE_JS):
+            stopped = True
+        return value
+
+    monkeypatch.setattr(Locator, 'evaluate', evaluate)
+
+    def check_cancel():
+        if stopped:
+            raise driver.CaptureCancelled('synthetic snapshot stop')
+
+    with d.session(tmp_path, 'worker') as log:
+        with pytest.raises(driver.CaptureCancelled, match='synthetic snapshot stop'):
+            driver.capture_table(page, table, 1, 1000, check_cancel=check_cancel,
+                                 max_page_size=500)
+        assert log.flush()
+    assert stopped
+    rows = records(tmp_path)
+    assert not any(row['event'] == 'table.page_timing' for row in rows)
+    initial = [row for row in rows if row.get('table_existing_rpc_stage') == 'initial_snapshot']
+    assert [row['event'] for row in initial] == [
+        'table.existing_rpc_started', 'table.existing_rpc_timing']
+    assert initial[0]['table_rpc_sequence'] == initial[1]['table_rpc_sequence']
+    assert page.evaluate('moves') == 0
     page.close()
