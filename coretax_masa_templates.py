@@ -268,7 +268,8 @@ def _unifikasi_induk(sheet, sections):
               sheet['D9'].value] + [sheet.cell(8, c).value for c in range(5, 9)]
     aliases = {'PAJAK PENGHASILAN / SETOR SENDIRI': labels[2],
                'PAJAK PENGHASILAN / PEMOTONGAN / PEMUNGUTAN': labels[3],
-               str(labels[6]) + ' This row contain the total amount of payment deducted by the refunded amount prior to the amendment.': labels[6]}
+               str(labels[6]) + ' This row contain the total amount of payment deducted by the refunded amount prior to the amendment.': labels[6],
+               str(labels[6]) + ' Kolom ini berisi total nilai pembayaran dikurangi dengan pengembalian yang disetujui sebelum pembetulan.': labels[6]}
     used, pending, totals = set(), [], []
     for section in sections:
         for table in section.get('tables', []):
@@ -566,6 +567,66 @@ def _compact_layout(sheet, deleted):
     _compact_rows(sheet, deleted)
 
 
+# Exact signatures of reviewed controls outside the approved clean layouts.
+# Classification does not remove the source fields or certify full mapping.
+_PPN_INDUK_OMISSIONS = {
+    'HEADER': {'TaxableEnterpreneurName': 'Nama Pengusaha Kena Pajak *',
+               'Address': 'Alamat *', 'PhoneNumber': 'Nomor Telepon',
+               'Cellphone': 'Telepon Seluler *', 'TIN': 'NPWP*',
+               'BussinessFieldClassification': 'Klasifikasi Lapangan Usaha *',
+               'BookkeepingPeriod': 'Periode * / Periode Pembukuan'},
+    'III. PENGHITUNGAN PPN KURANG BAYAR / LEBIH BAYAR': {
+        'AccountNo': 'Nomor Rekening', 'BankName': 'Nama Bank',
+        'AccountName': 'Nama Pemilik Rekening'},
+    'X. PERNYATAAN': {
+        'MyCheckBox': ('DITANDATANGANI OLEH / PKP / Kuasa Wajib Pajak / Kota Penandatanganan SPT / '
+                       'Tanggal Penandatanganan SPT / Nama / Jabatan / Batas Waktu Penyampaian SPT'),
+        'DeclarationBy': 'PKP', 'CityOfTaxReturnSigning': 'Kota Penandatanganan SPT',
+        'DeclaratorName': 'Nama', 'Position': 'Jabatan'},
+}
+_UNIFIKASI_INDUK_OMISSIONS = {
+    'A. IDENTITAS PEMOTONG': {'TaxIdentificationNumber': 'NPWP', 'FullName': 'Nama Lengkap',
+                             'Address': 'Alamat', 'PhoneNumber': 'Nomor Telepon'},
+    'C. PERNYATAAN DAN TANDA TANGAN': {
+        'StatementTIN': 'NPWP', 'StatementFullName': 'Nama Tanda Tangan',
+        'DeclarationBy': 'Wajib Pajak',
+        'MyCheckBox': 'Penandatangan / Wajib Pajak / Kuasa Wajib Pajak / NPWP / Nama Tanda Tangan / Tanda Tangan'},
+}
+
+
+def _reviewed_display_omissions(tax, form, fields, sections):
+    if form == 'induk':
+        allowed = _PPN_INDUK_OMISSIONS if tax == 'PPN' else _UNIFIKASI_INDUK_OMISSIONS
+    elif tax == 'PPN':
+        allowed = {'HEADER': {'TaxPeriodYear': 'NAMA PKP / MASA',
+                              'TaxableEntrepreneurName': 'NAMA PKP / MASA',
+                              'TIN': 'Nomor Identitas WP / NORMAL/PEMBETULAN',
+                              'ReturnSheetModel': 'Nomor Identitas WP / NORMAL/PEMBETULAN'}}
+    else:
+        allowed = {form.upper().replace(' ', '-'): {'TaxIdentificationNumber': 'NPWP',
+                                                    'TaxPeriodCode': 'Masa Pajak'}}
+    original = [f for section in sections for f in section.get('fields', [])]
+    reviewed = 0
+    for field in fields:
+        name, group, label = (field.get(key) for key in ('field', 'group', 'label'))
+        if (not name or name not in allowed.get(group, {}) or allowed[group][name] != label
+                or sum(f.get('field') == name for f in original) != 1
+                or 'value' not in field or type(field['value']) not in (str, bool, type(None))):
+            continue
+        value = field['value']
+        if name in ('TIN', 'TaxIdentificationNumber', 'StatementTIN') and value not in ('', None):
+            if type(value) is not str or not re.fullmatch(r'[0-9]{16}', value):
+                continue
+        if name == 'MyCheckBox' and type(value) is not bool and value not in ('true', 'false'):
+            continue
+        if name == 'TaxPeriodCode' and (type(value) is not str or not re.fullmatch(
+                r'(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember) [0-9]{4}',
+                value)):
+            continue
+        reviewed += 1
+    return reviewed
+
+
 def render_template_form(sheet, tax, form, sections):
     form = canonical_form(tax, form)
     if form == 'induk':
@@ -585,7 +646,11 @@ def render_template_form(sheet, tax, form, sections):
     # Approved PPN and Unifikasi forms, including Induk, omit raw appendices.
     # Checkpoints stay unchanged and mapping reports still expose every gap.
     unresolved = [t for t in tables if t.get('rows') or not t.get('complete', True)]
-    return {'complete': not fields and not unresolved, 'unmapped_fields': len(fields),
-            'unmapped_tables': len(unresolved),
-            'unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved),
-            **_unmapped_identities(fields, unresolved)}
+    report = {'complete': not fields and not unresolved, 'unmapped_fields': len(fields),
+              'unmapped_tables': len(unresolved),
+              'unmapped_rows': sum(len(t.get('rows', [])) for t in unresolved),
+              **_unmapped_identities(fields, unresolved)}
+    reviewed = _reviewed_display_omissions(tax, form, fields, sections)
+    if reviewed:
+        report.update(reviewed_redundant_fields=reviewed, other_unmapped_fields=len(fields) - reviewed)
+    return report

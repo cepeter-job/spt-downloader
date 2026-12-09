@@ -762,6 +762,8 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 reviewed_note = (f" {report.get('reviewed_redundant_fields', 0)} field dan "
                     f"{report.get('reviewed_redundant_tables', 0)} tabel disetujui sebagai tampilan redundan; "
                     'hitungan belum dipetakan tetap mencakupnya.')
+            if 'other_unmapped_fields' in report:
+                reviewed_note += f" Di luar tampilan redundan: {report['other_unmapped_fields']} field belum dipetakan."
             if report.get('retained_evidence_tables'):
                 reviewed_note += (f" {report['retained_evidence_tables']} tabel / "
                     f"{report.get('retained_evidence_rows', 0)} baris merupakan bukti JSON asli pada checkpoint; "

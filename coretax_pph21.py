@@ -20,6 +20,7 @@ APPENDIX_BLOCKS = {
 INDUK_BLOCKS = [(10, 11, 12, 17), (19, 20, 21, 21),
                 (24, 25, 26, 31), (33, 34, 35, 35)]
 TOOLTIP = ' This row contain the total amount of payment before amendment.'
+_DOM_AMENDMENT_TOOLTIP = 'Kolom ini berisi total nilai pembayaran sebelum pembetulan.'
 FOOTER_SPANS = {
     'l-ia': [5, 3, 1, 1, 1, 5], 'l-ib': [5, 3, 1, 1, 5],
     'l-ii': [5, 5, 1, 1, 4], 'l-iii': [5, 7, 1, 1, 4],
@@ -99,7 +100,7 @@ def _display_only_field(field, form):
         return False
     if (name, label, group) == ('Tin', 'Nomor Identitas WP', 'HEADER'):
         return isinstance(value, str) and re.fullmatch(r'[0-9]{16}', value) is not None
-    if (name, label, group) == ('TaxPeriod', 'MASA PAJAK (MM-YYYY)', 'HEADER'):
+    if name == 'TaxPeriod' and group == 'HEADER' and label in ('MASA PAJAK (MM-YYYY)', 'Tax Period (MM-YYYY)'):
         return isinstance(value, str) and re.fullmatch(r'(0[1-9]|1[0-2])-[0-9]{4}', value) is not None
     groups = ('LIST-IA',) if form == 'l-ia' else tuple(block[0] for block in APPENDIX_BLOCKS[form])
     return (name == '' and label == 'Unnamed field' and group in groups
@@ -137,6 +138,13 @@ def _induk(sheet, sections):
             for values in parts[0]:
                 projected = {column: value for column, value in zip(mapping, values)}
                 label = str(projected.get(2, '')).removesuffix(TOOLTIP)
+                # The Indonesian DOM appends this exact tooltip without a
+                # separator. Only the corresponding amendment row in its
+                # own tax block may use the observed alias.
+                if block[2] in (12, 26) and _key(projected.get(1)) == '5':
+                    target = sheet.cell(block[2] + 4, 2).value
+                    if label == target + _DOM_AMENDMENT_TOOLTIP:
+                        label = target
                 if block[2] in (21, 35):
                     tax = 21 if block[2] == 21 else 26
                     if _key(label) == _key(f'PAJAK PENGHASILAN PASAL {tax} DITANGGUNG PEMERINTAH'):
