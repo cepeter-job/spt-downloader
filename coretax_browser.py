@@ -2924,6 +2924,7 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
             verify_owner()
             if attempt:
                 raise
+    raise ListResponseTimeout('No verifiable return-list response after bounded restoration attempts')
 
 
 REFERENCE_ROWS_JS = r'''(table) => {

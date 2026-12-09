@@ -140,13 +140,15 @@ def _published_json_names(run):
 
 def _verify_published_outputs(run, folder, *, allow_extra=False):
     if not _private_json(run):
-        return coretax.verify_outputs(run, folder, **({'allow_extra': True} if allow_extra else {}))
+        coretax.verify_outputs(run, folder, **({'allow_extra': True} if allow_extra else {}))
+        return None
     # Source JSON is held by publish_workbooks; only verify deliverable files here.
     _case_component(Path(folder), 'json')
     if (Path(folder) / 'json').exists():
         raise ValueError('Desktop result must not contain a JSON folder')
     with pdf_custody(run, folder):
         coretax._verify_workbook_outputs(run, folder, allow_extra=allow_extra)
+    return None
 
 
 def _selected(run):
