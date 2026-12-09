@@ -2553,9 +2553,8 @@ def trusted_origin(url):
 class CoretaxLanguageMismatch(RuntimeError):
     """The inspected Indonesian portal contract was not established."""
     public_message = (
-        'Bahasa sesi Coretax tidak dapat diverifikasi. Buka Coretax dalam Bahasa Indonesia '
-        '(ID) dengan format angka Indonesia, lalu ulangi ekspor. '
-        'Pengaturan akun tidak diubah oleh aplikasi.'
+        'Coretax UI tidak sedang dalam Bahasa Indonesia. Buka Coretax, ganti setting '
+        'Bahasa Indonesia (ID) dengan format angka Indonesia, lalu ulangi sedot.'
     )
 
     def __init__(self):
