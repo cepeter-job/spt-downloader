@@ -537,6 +537,28 @@ sedangkan `table_dom_ms` bisa mendekati nol. Bandingkan durasi
 wall-clock `cursor_turn`, bukan kedua field secara terpisah.
 Tidak ada klaim peningkatan throughput nyata tanpa live A/B setara.
 
+### Bukti Stop pada RPC DOM (#406)
+
+Untuk maksimum 48 RPC yang sudah diukur per tabel besar, event
+`table.existing_rpc_started` menandai batas dispatch Python sebelum
+panggilan asli; `table.existing_rpc_timing` memakai
+`table_rpc_sequence` yang sama (1–48). Cocokkan job/session, ordinal
+form/tabel, tahap dan nomor pasangan. Marker awal bukan bukti bahwa
+renderer menerima perintah, dan marker akhir dapat hilang jika worker
+dihentikan paksa atau antrean log gagal. Tidak ada RPC browser tambahan.
+`worker.stop_received` mencatat perintah Stop pertama yang diterima
+listener pada sesi aktif; `worker.stop_observed` mencatat pemeriksaan
+kooperatif pertama di worker ekspor. Jika Stop diterima sebelum otorisasi
+selesai atau sebelum sesi diagnostik aktif (termasuk saat sesi tidak dibuka
+karena Stop sudah diterima), `worker.stop_received` tidak dicatat. Kebijakan
+ini mempertahankan aturan bahwa file diagnostik tidak dibuat sebelum
+otorisasi. Penanda yang tidak ada = UNKNOWN, bukan bukti bahwa Stop belum
+diterima. Tidak ada perintah browser lintas
+thread, timeout baru, atau perubahan eskalasi forced Stop 15 detik.
+Snapshot pertama yang kembali setelah Stop tidak diterima; Stop yang tiba
+selama disposal tidak mengesahkan hasil COMPLETE. Ini bukan jaminan
+interupsi segera pada synchronous Playwright RPC yang sudah berjalan.
+
 Untuk 500-row candidate dengan tombol First tidak aktif, pembacaan label
 pilot yang sudah ada juga mengembalikan bukti negatif tombol First pada
 owner yang sama. `table.reset_timing` menampilkan

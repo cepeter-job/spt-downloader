@@ -1212,3 +1212,44 @@ def test_host_cpu_event_schema_and_run_marker_are_bounded(tmp_path, monkeypatch)
     assert 'table_rpc_direct_child_cpu_ms' not in cpu_rows[1]
     assert 'table_rpc_nested_child_cpu_ms' not in cpu_rows[1]
     assert secret not in json.dumps(rows)
+
+
+def test_passive_rpc_dispatch_pair_budget_and_failed_observer(tmp_path, monkeypatch):
+    import coretax_browser as driver
+
+    d = diagnostics()
+    slots = [0]
+    with d.session(tmp_path, 'worker') as log:
+        for _ in range(driver.PASSIVE_RPC_MAX_EVENTS_PER_TABLE + 2):
+            with driver._timed_existing_rpc('cursor_turn', 3, 500, slots):
+                pass
+        assert log.flush()
+    rows = records(tmp_path)
+    starts = [row for row in rows if row['event'] == 'table.existing_rpc_started']
+    ends = [row for row in rows if row['event'] == 'table.existing_rpc_timing']
+    assert len(starts) == len(ends) == 48
+    assert [row['table_rpc_sequence'] for row in starts] == list(range(1, 49))
+    assert [row['table_rpc_sequence'] for row in ends] == list(range(1, 49))
+    assert all(a['sequence'] < b['sequence'] for a, b in zip(starts, ends))
+
+    def unavailable(*args, **kwargs):
+        raise OSError('Synthetic logger failure')
+
+    monkeypatch.setattr(driver.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(driver.diagnostics, 'record', unavailable)
+    with pytest.raises(driver.CaptureCancelled, match='synthetic stop'):
+        with driver._timed_existing_rpc('cursor_turn', 3, 500, [0]):
+            raise driver.CaptureCancelled('synthetic stop')
+
+
+def test_rpc_dispatch_pair_index_is_strictly_bounded(tmp_path):
+    d = diagnostics()
+    with d.session(tmp_path, 'worker') as log:
+        for value in (1, 48, 0, 49, True, 'PRIVATE'):
+            d.record('table.existing_rpc_started',
+                     table_existing_rpc_stage='cursor_turn', table_rpc_sequence=value)
+        assert log.flush()
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'table.existing_rpc_started']
+    assert [row.get('table_rpc_sequence') for row in rows] == [
+        1, 48, None, None, None, None]
