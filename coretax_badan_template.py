@@ -240,6 +240,8 @@ def _induk_slot_dispositions(fields, used):
 # DOM captures the selected radio separately from the blank-name composite
 # control (which can contain a monetary amount, not the selected radio).
 # Only the reviewed owner/name/question triples below are admitted.
+_DOM_INDUK_G_GROUP = 'G. PENGHITUNGAN ANGSURAN PPh PASAL 25 TAHUN BERJALAN'
+_DOM_INDUK_G_HEADING = 'PENGHITUNGAN ANGSURAN PPh PASAL 25 TAHUN BERJALAN'
 _DOM_INDUK_CHOICES = (
     (_INDUK_INCOME_GROUP, 'IsIncomeSubject', _INDUK_INCOME[0][2]),
     (_INDUK_INCOME_GROUP, 'IsIncomeExcluded', _INDUK_INCOME[1][2]),
@@ -254,7 +256,7 @@ _DOM_INDUK_CHOICES = (
     ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxOverseas', _INDUK_CALCULATIONS[4][2]),
     ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxDeduction', _INDUK_CALCULATIONS[7][2]),
     ('F. PPh KURANG/LEBIH BAYAR', 'IsApprovalInstallment', _INDUK_CALCULATIONS[9][2]),
-    ('G. PENGHITUNGAN ANGSURAN PPh PASAL 25 TAHUN BERJALAN', 'IsCriteriaObligatedSubmit',
+    (_DOM_INDUK_G_GROUP, 'IsCriteriaObligatedSubmit',
      '20. Apakah Wajib Pajak merupakan Wajib Pajak tertentu yang harus menyampaikan Laporan Penghitungan Angsuran PPh Pasal 25? * / Tidak / Ya'),
 )
 
@@ -265,11 +267,15 @@ def _dom_induk_choices(fields, sections):
     if len(sections) != 1:
         return {}
     section = sections[0]
+    if not isinstance(section, dict):
+        return {}
     tables = section.get('tables', [])
     if (set(section) != {'name', 'fields', 'text', 'tables'}
             or section['name'] != 'Induk' or type(section['text']) is not str
-            or not tables or any(
-                not re.fullmatch(r'Tabel [1-9][0-9]*', table.get('name', ''))
+            or not isinstance(tables, list) or not tables or any(
+                not isinstance(table, dict)
+                or not isinstance(table.get('name'), str)
+                or not re.fullmatch(r'Tabel [1-9][0-9]*', table['name'])
                 or table.get('group') != 'I. LAMPIRAN LAINNYA'
                 or table.get('headers') != ['NO.', 'NAMA DOKUMEN', 'TINDAKAN']
                 for table in tables)):
@@ -310,8 +316,8 @@ def _induk(sheet, sections):
         ('PPh KURANG/LEBIH BAYAR ', _INDUK_CALCULATIONS[8:-1]),
         (None, _INDUK_CALCULATIONS[-1:])]
     dom_choices = _dom_induk_choices(fields, sections)
-    if dom_choices.get(_DOM_INDUK_CHOICES[-1][0]):
-        declarations.insert(-1, (_DOM_INDUK_CHOICES[-1][0][3:], []))
+    if dom_choices.get(_DOM_INDUK_G_GROUP):
+        declarations.insert(-1, (_DOM_INDUK_G_HEADING, []))
     for heading, slots in declarations:
         strip_number = heading != ''
         output = []
@@ -335,7 +341,7 @@ def _induk(sheet, sections):
         # Add the independently captured answer without consuming or
         # rewriting its monetary/composite companion. Keep tariff last.
         group = slots[0][0] if slots and heading else (
-            _DOM_INDUK_CHOICES[-1][0] if heading == _DOM_INDUK_CHOICES[-1][0][3:] else None)
+            _DOM_INDUK_G_GROUP if heading == _DOM_INDUK_G_HEADING else None)
         for item in dom_choices.get(group, []):
             used.add(item[0])
             output.append(item)
