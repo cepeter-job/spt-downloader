@@ -320,3 +320,68 @@ def test_complete_native_packet_choice_reaches_final_compact_saved_workbook(tmp_
         assert sheet.cell(positions[0], 4).value == (None if cleared else CHOICES[choice][3:])
     finally:
         book.close()
+
+@pytest.mark.parametrize('choice,approved,clears,eligible', [
+    ('CARRY_FORWARD', True, False, True),
+    ('CARRY_FORWARD', False, False, False),
+    ('CARRY_FORWARD', True, True, False),
+    ('FAST_REFUND', True, False, False),
+    ('FORWARD_REFUND', True, False, False),
+    (None, True, False, False),
+])
+def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, approved, clears, eligible):
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+    source = raw_source(choice)
+    source['ExportTangibleTaxableGoods']['SellingPrice'] = 0
+    source['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
+    if clears:
+        source.update(TaxPeriod='12122025', FacilityRegisters=[])
+        source['TotalDeliveryOfGoodsAndServices']['SellingPrice'] = 0
+    before = deepcopy(source)
+    clock = {'attempt': 'a' * 32, 'start_ms': 1767200400000, 'end_ms': 1767200400001,
+             'timezone': 'Asia/Jakarta'}
+    args = dict(clock_interval=clock, period_year=_corporate_json('2025'),
+                build_digest=_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 if approved else '0' * 64)
+    if eligible:
+        result = project(source, **args)
+        assert result['value'] == 'CARRY_FORWARD'
+        assert result['rule'] == 'active_calendar_carry_forward_fixed_point'
+        assert any(e.get('build_sha256') == args['build_digest'] and e.get('clock_interval') == clock
+                   for e in result['provenance'])
+    else:
+        with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
+            project(source, **args)
+    assert source == before
+
+def test_reviewed_active_calendar_passes_complete_native_adapter(monkeypatch):
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, TAX_SOURCES
+    import coretax_masa_projection as projection
+
+    case = amend_case()
+    pins = dict(projection.BUILD_DIGESTS)
+    pins[TAX_SOURCES['PPN']] = _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+    monkeypatch.setattr(projection, 'BUILD_DIGESTS', pins)
+    for form in case['forms']:
+        form['builds'][TAX_SOURCES['PPN']] = pins[TAX_SOURCES['PPN']]
+    outer = json.loads(case['packets'][0]['body'])
+    source = json.loads(outer['Payload']['FormData'])
+    additions = raw_source('CARRY_FORWARD')
+    additions['ExportTangibleTaxableGoods']['SellingPrice'] = 0
+    additions['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
+    source.update(additions)
+    outer['Payload']['PeriodYear'] = 2025
+    outer['Payload']['FormData'] = json.dumps(source)
+    reseal(case, outer)
+    for packet in case['packets']:
+        packet['context']['clock_interval'] = {
+            'attempt': packet['context']['attempt'], 'start_ms': 1767200400000,
+            'end_ms': 1767200400001, 'timezone': 'Asia/Jakarta'}
+    case['forms'][0]['fields'] += [{'field': 'AskedTo', 'label': label,
+        'group': 'III. PENGHITUNGAN PPN', 'column_label': '', 'tag': 'P-RADIOBUTTON', 'option': code}
+        for code, label in CHOICES.items()]
+    result = decode(case)
+    assert result['eligible'], result['reason']
+    fields = [f for f in result['sections'][0]['fields'] if f['field'] == 'AskedTo']
+    assert [f['value'] for f in fields] == ['CARRY_FORWARD']
+    assert any(e.get('build_sha256') == _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+               for e in result['provenance']['bindings'])

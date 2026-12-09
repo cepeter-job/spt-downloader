@@ -2194,3 +2194,6 @@ access, new admission, or capture behavior changes.
 
 
 PPh21 native build selection resolves the main and L1 pins at call time in both observer and projection. One drift refresh can remeasure the reviewed roles without a loaded CIT page, but persistence requires matching positively loaded main and L1 bytes. Missing/contradictory loaded evidence refuses native coverage; form, request and table validation still apply.
+
+
+PPN calendar fixed-point exception (reviewed 2026-12-09): exact positively matched L2 SHA256 b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45, setAskedToValue at offset 193567 writes only CARRY_FORWARD. Submitted amendment restores its negative captured amount; the facility validator has an independent null-write. Admit only already-stored CARRY_FORWARD with that null-write excluded and the same-attempt clock entirely after the outer-year/bookkeeping threshold. Keep the clock, year, source fields and exact build digest in provenance. Other choices, unreviewed builds, missing evidence and boundary-crossing intervals remain refused.
