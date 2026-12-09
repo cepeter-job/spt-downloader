@@ -3309,10 +3309,16 @@ def _bind_submitted_taxpayer(page, row, observer, check_cancel):
     before = observer.sequence
     _check_cancel(check_cancel)
     select = row.get_by_role('button', name='Pilih', exact=True)
-    count = select.count()
-    if count == 0:
-        raise CoretaxLanguageMismatch()
-    if count != 1 or not select.is_visible() or not select.is_enabled():
+    if select.count() == 0:
+        # Missing controls alone do not establish a language mismatch.
+        # Preserve the bounded locator wait for delayed or absent controls.
+        english = row.get_by_role('button', name='Select', exact=True)
+        select.or_(english).first.wait_for(state='visible')
+        _check_cancel(check_cancel)
+        require_indonesian_search_route(page)
+        if select.count() == 0 and english.count() == 1 and english.is_visible():
+            raise CoretaxLanguageMismatch()
+    if select.count() != 1 or not select.is_visible() or not select.is_enabled():
         raise RuntimeError('No unique visible taxpayer selection control; refusing capture')
     _check_cancel(check_cancel)
     select.evaluate('(e)=>e.click()')

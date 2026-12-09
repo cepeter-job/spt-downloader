@@ -2,10 +2,11 @@
 from types import SimpleNamespace
 
 import pytest
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 import coretax_browser as driver
 from spt_desktop import auth
-from support_isolated_browser import browser as browser
+from support_isolated_browser import browser as browser, isolated_context
 from test_json_inventory import synthetic_listing_browser
 
 
@@ -57,3 +58,34 @@ def test_indonesian_route_with_existing_browser_locale_uses_original_contract(br
     assert len(run['records']) == 2
     assert all(row['source_status'] == 'SPT Dilaporkan' for row in run['records'])
     assert metrics['detail_actions'] == metrics['unregistered_requests'] == 0
+
+@pytest.mark.parametrize('label', ['Pilih', 'Select', None])
+def test_late_selection_distinguishes_english_from_absent_control(browser, label):
+    # All navigation is intercepted; the synthetic button only records a click.
+    with isolated_context(browser) as context:
+        page = context.new_page()
+        page.set_default_timeout(1000)
+        context.route('**/*', lambda route: route.fulfill(
+            body='<table><tbody><tr><td></td></tr></tbody></table>', content_type='text/html')
+            if route.request.url == driver.SEARCH_URL else route.abort())
+        page.goto(driver.SEARCH_URL)
+        if label is not None:
+            page.evaluate("""label => setTimeout(() => {
+                const button = document.createElement('button');
+                button.textContent = label;
+                button.onclick = () => window.selectionClicked = true;
+                document.querySelector('td').append(button);
+            }, 200)""", label)
+        # Stop immediately after dispatch in the ID case, before list binding.
+        class Selected(Exception):
+            pass
+
+        def wait(_):
+            raise Selected()
+
+        observer = SimpleNamespace(sequence=0, wait=wait)
+        row = page.locator('tr')
+        expected = Selected if label == 'Pilih' else driver.CoretaxLanguageMismatch if label == 'Select' else BrowserTimeout
+        with pytest.raises(expected):
+            driver._bind_submitted_taxpayer(page, row, observer, None)
+        assert page.evaluate('window.selectionClicked === true') is (label == 'Pilih')
