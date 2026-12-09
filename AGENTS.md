@@ -2197,3 +2197,6 @@ PPh21 native build selection resolves the main and L1 pins at call time in both 
 
 
 PPN calendar fixed-point exception (reviewed 2026-12-09): exact positively matched L2 SHA256 b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45, setAskedToValue at offset 193567 writes only CARRY_FORWARD. Submitted amendment restores its negative captured amount; the facility validator has an independent null-write. Admit only already-stored CARRY_FORWARD with that null-write excluded and the same-attempt clock entirely after the outer-year/bookkeeping threshold. Keep the clock, year, source fields and exact build digest in provenance. Other choices, unreviewed builds, missing evidence and boundary-crossing intervals remain refused.
+
+
+Same-tab detail restoration may use browser history only after successful View capture, exact same inventory group, and positive exact Navigation API predecessor evidence. It still requires a fresh document-bound list response, filter/record/metadata checks and inspected View. No cached response reuse; one bounded missing-response probe disables history reuse for the job, and changed ownership remains fatal. Paginator restoration moves from the verified actual offset toward the target, verifying every offset and page size without replaying pages already reached.

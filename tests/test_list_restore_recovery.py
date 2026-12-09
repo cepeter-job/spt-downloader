@@ -406,3 +406,93 @@ def test_security_refusal_during_cleanup_remains_fatal(refusal_type, active_type
         driver._close_detail_resources(observer, route, active_error=primary)
     assert raised.value is refusal
     assert observer.request_filter is None and closed == ['observer', 'route']
+
+@pytest.mark.parametrize('fresh', [True, False])
+def test_exact_history_predecessor_requires_fresh_owned_response(monkeypatch, fresh):
+    class BackPage(SourcePage):
+        def __init__(self):
+            super().__init__()
+            self.url = DETAIL_URL
+            self.back_calls = 0
+
+        def evaluate(self, script, expected):
+            assert expected == LIST_URL and 'n.entries()' in script
+            return True
+
+        def go_back(self, **kwargs):
+            self.back_calls += 1
+            self.commit_navigation(LIST_URL)
+            if fresh:
+                self.emit_grid_response(response())
+
+    page = BackPage()
+    observer = driver.ListObserver(page)
+    monkeypatch.setattr(driver, 'wait_idle', lambda *a, **kw: None)
+    original = observer.wait
+    monkeypatch.setattr(observer, 'wait', lambda after, timeout=45: original(after, timeout=0))
+    history = {'enabled': True, 'detail_url': DETAIL_URL}
+    try:
+        restored = driver._restore_list_response(page, observer, LIST_URL, TAXPAYER, history=history)
+        assert restored['sequence'] > restored['after_sequence']
+        assert page.back_calls == 1
+        assert len(page.navigated) == (1 if fresh else 2)
+        assert history['enabled'] is fresh
+    finally:
+        observer.close()
+
+
+def test_history_predecessor_mismatch_uses_regular_restore(monkeypatch):
+    class WrongHistory(SourcePage):
+        def evaluate(self, script, expected):
+            return False
+
+        def go_back(self, **kwargs):
+            raise AssertionError('Wrong history predecessor must not navigate')
+
+    page = WrongHistory()
+    page.url = DETAIL_URL
+    observer = driver.ListObserver(page)
+    monkeypatch.setattr(driver, 'wait_idle', lambda *a, **kw: None)
+    history = {'enabled': True, 'detail_url': DETAIL_URL}
+    try:
+        driver._restore_list_response(page, observer, LIST_URL, TAXPAYER, history=history)
+        assert page.navigated == [LIST_URL]
+        assert not history['enabled']
+    finally:
+        observer.close()
+
+@pytest.mark.parametrize('start,target,expected_steps', [(2, 3, ['next']), (3, 2, ['prev']),
+                                                       (2, 2, [])])
+def test_restore_steps_directly_from_verified_offset(monkeypatch, start, target, expected_steps):
+    steps = []
+    class Observer:
+        sequence = 1
+
+        def _check_state(self):
+            pass
+
+        def wait(self, before):
+            assert before == self.sequence
+            self.sequence += 1
+            offset = (start - 1 + steps.count('next') - steps.count('prev')) * 50
+            return {'first': offset, 'page_size': 50}
+
+    class Button:
+        def __init__(self, direction):
+            self.direction = direction
+
+        def evaluate(self, expr):
+            steps.append(self.direction)
+
+        def dispose(self):
+            pass
+
+    page = SourcePage()
+    observer = Observer()
+    monkeypatch.setattr(driver, '_restore_list_response',
+                        lambda *a, **kw: {'first': (start - 1) * 50, 'page_size': 50})
+    monkeypatch.setattr(driver, '_list_paginator',
+                        lambda _, selector: Button('next' if '-next' in selector else 'prev'))
+    record = dict(run_fixture()['records'][0], list_page=target, list_page_size=50)
+    result = driver._restore_inventory_page(page, observer, record, TAXPAYER, 10, None)
+    assert result['first'] == (target - 1) * 50 and steps == expected_steps
