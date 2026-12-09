@@ -153,3 +153,17 @@ def test_native_observer_binds_owned_branch_summary_without_reading_values(brows
             assert table['endpoint'] == BRANCH_SUMMARY_ENDPOINT
             assert table['source_total'] == 1
             assert table['requests'][0]['request_json'] == {'ReturnSheetRecordId': fixture.record['record_id']}
+
+@pytest.mark.parametrize('summary', [False, True])
+def test_observer_accepts_reordered_owned_tabs(browser, tmp_path, monkeypatch, summary):
+    observe = feature(monkeypatch)
+    with observed(browser, tmp_path, native=True, branch_summary=summary) as (fixture, capture):
+        fixture.page.evaluate("""() => {
+            const nav = document.querySelector('.p-tabview-nav');
+            for (const item of [...nav.children].reverse()) nav.appendChild(item);
+        }""")
+        forms = observe(fixture.page, fixture.record, SCOPE, capture)
+        assert forms is not None
+        assert [form['name'] for form in forms] == list(reversed(
+            ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III'] + (['Branch ID Summary'] if summary else [])))
+        assert_no_values_or_actions(fixture)

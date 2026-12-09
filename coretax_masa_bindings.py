@@ -8,20 +8,21 @@ import re
 
 from coretax_json import (ORIGIN, JsonSafetyError, _CorporateNumber, _UnsupportedMetadata,
                           _corporate_request_key, _capture_clock_interval)
-from coretax_build_pins import load_build_pins, resolve_role_url
-
-MAIN_SOURCE = resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')
+MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 TAX_SOURCES = {
-    'PPN': resolve_role_url('l2', ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js'),
-    'PPh Unifikasi': resolve_role_url('l3', ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js'),
+    'PPN': ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js',
+    'PPh Unifikasi': ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js',
 }
+TAX_ROLES = {'PPN': 'l2', 'PPh Unifikasi': 'l3'}
 
-def _masa_pins():
+
+def _masa_pins(tax):
+    from coretax_build_pins import load_build_pins, resolve_role_url
+    urls = (resolve_role_url('main', MAIN_SOURCE), resolve_role_url(TAX_ROLES[tax], TAX_SOURCES[tax]))
     pins = load_build_pins()
-    return {url: pins[url] for url in (MAIN_SOURCE, TAX_SOURCES['PPN'], TAX_SOURCES['PPh Unifikasi'])
-            if url in pins}
+    return {url: pins[url] for url in urls if url in pins}
 
-BUILD_DIGESTS = _masa_pins()
+
 # Component names come from the reviewed public build, not field-name guessing.
 FORMS = {
     'PPN': {

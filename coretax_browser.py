@@ -2901,13 +2901,25 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
         if predecessor is True:
             observer.begin_navigation(source_url)
             before = observer.sequence
-            page.go_back(wait_until='domcontentloaded', timeout=60000)
-            verify_owner()
             try:
-                return observer.wait(before, timeout=3)
-            except ListResponseTimeout:
+                page.go_back(wait_until='domcontentloaded', timeout=60000)
+            except PlaywrightError:
                 _check_cancel(check_cancel)
+                # A failed optional traversal may have left the original
+                # detail or reached the exact list. A foreign route is fatal.
+                if page.url != history['detail_url']:
+                    verify_owner()
+                if observer.request_filter is not None and observer.request_filter.error:
+                    raise observer.request_filter.error
+                if observer.navigation_failed or observer.failed:
+                    raise
+            else:
                 verify_owner()
+                try:
+                    return observer.wait(before, timeout=3)
+                except ListResponseTimeout:
+                    _check_cancel(check_cancel)
+                    verify_owner()
         history['enabled'] = False
     for attempt in range(2):
         _check_cancel(check_cancel)

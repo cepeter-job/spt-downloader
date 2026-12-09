@@ -64,9 +64,9 @@ def _reference(binding, endpoint, packets):
 
 
 def _forms(observed):
-    if (not isinstance(observed, list) or
-            [f.get('name') if isinstance(f, dict) else None for f in observed]
-            not in (list(FORMS), [*FORMS, BRANCH_SUMMARY_NAME])):
+    names = [f.get('name') if isinstance(f, dict) else None for f in observed] if isinstance(observed, list) else []
+    if (any(type(name) is not str for name in names) or len(names) != len(set(names))
+            or set(names) not in (set(FORMS), {*FORMS, BRANCH_SUMMARY_NAME})):
         raise _UnsupportedMetadata('incomplete_pph21_form_catalog')
     pins = _pph21_pins()
     if len(pins) != 2:
@@ -84,7 +84,8 @@ def _forms(observed):
                     [suffix for suffix, _ in FORMS[form['name']][2]])
         if [t.get('name') if isinstance(t, dict) else None for t in form['tables']] != expected:
             raise _UnsupportedMetadata('incomplete_pph21_table_catalog')
-    return {form['name']: form for form in observed}
+    by_name = {form['name']: form for form in observed}
+    return {name: by_name[name] for name in (*FORMS, BRANCH_SUMMARY_NAME) if name in by_name}
 
 
 def _omission(name, field):

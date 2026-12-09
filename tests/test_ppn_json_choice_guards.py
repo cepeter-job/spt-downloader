@@ -353,16 +353,30 @@ def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, 
             project(source, **args)
     assert source == before
 
-def test_reviewed_active_calendar_passes_complete_native_adapter(monkeypatch):
-    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, TAX_SOURCES
-    import coretax_masa_projection as projection
+def test_reviewed_active_calendar_passes_complete_native_adapter():
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, MAIN_SOURCE, TAX_SOURCES, _masa_pins
+    from coretax_masa_observer import _masa_builds
+    from coretax_corporate import _DISCOVER_PIN_JS
+    from coretax_build_pins import load_build_pins, local_pins_path, resolve_role_url
 
     case = amend_case()
-    pins = dict(projection.BUILD_DIGESTS)
-    pins[TAX_SOURCES['PPN']] = _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
-    monkeypatch.setattr(projection, 'BUILD_DIGESTS', pins)
+    reviewed = _masa_pins('PPN')
+    old = TAX_SOURCES['PPN']
+    rotated = old.rsplit('/', 1)[0] + '/640.' + 'a' * 16 + '.js'
+    live = {MAIN_SOURCE: reviewed[MAIN_SOURCE], rotated: _PPN_CARRY_FORWARD_FIXED_POINT_SHA256}
+    assert reviewed[old] != live[rotated] and not local_pins_path().exists()
+
+    class Page:
+        def evaluate(self, script, arg):
+            if script == _DISCOVER_PIN_JS:
+                return {old: rotated}
+            return live.get(arg, 'missing')
+
+    assert _masa_builds(Page(), 'PPN', None) == live
+    assert resolve_role_url('l2', old) == rotated and load_build_pins()[rotated] == live[rotated]
+    assert local_pins_path().is_file()
     for form in case['forms']:
-        form['builds'][TAX_SOURCES['PPN']] = pins[TAX_SOURCES['PPN']]
+        form['builds'] = dict(live)
     outer = json.loads(case['packets'][0]['body'])
     source = json.loads(outer['Payload']['FormData'])
     additions = raw_source('CARRY_FORWARD')
@@ -385,3 +399,23 @@ def test_reviewed_active_calendar_passes_complete_native_adapter(monkeypatch):
     assert [f['value'] for f in fields] == ['CARRY_FORWARD']
     assert any(e.get('build_sha256') == _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
                for e in result['provenance']['bindings'])
+
+@pytest.mark.parametrize('tax,missing_role', [('PPN', 'main'), ('PPN', 'l2'), ('PPh Unifikasi', 'l3')])
+def test_masa_refresh_refuses_fetch_only_assets(tax, missing_role):
+    from coretax_build_pins import local_pins_path, role_for_url
+    from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES
+    from coretax_masa_observer import _masa_builds
+    from coretax_corporate import _DISCOVER_PIN_JS, _MEASURE_MAIN_PIN_JS, _MEASURE_PIN_JS
+
+    live = {MAIN_SOURCE: '1' * 64, TAX_SOURCES[tax]: '2' * 64}
+
+    class Page:
+        def evaluate(self, script, arg):
+            if script == _DISCOVER_PIN_JS:
+                return {}
+            if script in (_MEASURE_MAIN_PIN_JS, _MEASURE_PIN_JS):
+                return live.get(arg, 'missing')
+            return None if role_for_url(arg) == missing_role else live.get(arg)
+
+    assert _masa_builds(Page(), tax, None) is None
+    assert not local_pins_path().exists()

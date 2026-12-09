@@ -5,7 +5,7 @@ import json
 
 from coretax_json import ORIGIN, JsonSafetyError, _UnsupportedMetadata, _corporate_request_key
 from coretax_masa_bindings import (
-    BUILD_DIGESTS, FORMS, MAIN_SOURCE, TAX_SOURCES,
+    FORMS, _masa_pins,
     project_ppn_amount, project_ppn_header, project_ppn_asked_to, project_ppn_footer, project_ppn_grid,
     project_unifikasi_footer, project_unifikasi_grid, project_unifikasi_text as project_unifikasi_text,
     project_unifikasi_tree,
@@ -81,7 +81,9 @@ def _forms(tax, observed):
     names = [form.get('name') if isinstance(form, dict) else None for form in observed]
     if any(type(name) is not str for name in names) or len(names) != len(set(names)) or set(names) != set(FORMS[tax]):
         raise _UnsupportedMetadata('incomplete_masa_form_catalog')
-    expected_builds = {url: BUILD_DIGESTS[url] for url in (MAIN_SOURCE, TAX_SOURCES[tax])}
+    expected_builds = _masa_pins(tax)
+    if len(expected_builds) != 2:
+        raise _UnsupportedMetadata('unverified_masa_public_build')
     for form in observed:
         if form.get('builds') != expected_builds:
             raise _UnsupportedMetadata('unverified_masa_public_build')
@@ -198,7 +200,8 @@ def project_masa_forms(packets, *, record, observed_forms):
                     raise _UnsupportedMetadata('unverified_ppn_requested_options')
                 choice = project_ppn_asked_to(source_form, model=source_form.get('ReturnSheetModel'),
                     clock_interval=primary['event'].get('clock_interval'), period_year=primary['payload'].get('PeriodYear'),
-                    build_digest=observed['builds'].get(TAX_SOURCES['PPN']))
+                    build_digest=next((digest for url, digest in observed['builds'].items()
+                        if url.rsplit('/', 1)[-1].startswith('640.')), None))
         for field in observed['fields']:
             if (not isinstance(field, dict) or set(field) - {'field', 'label', 'group', 'column_label', 'tag', 'option'}
                     or any(type(field.get(key)) is not str for key in ('field', 'label', 'group', 'column_label', 'tag'))

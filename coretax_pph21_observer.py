@@ -165,7 +165,7 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
         view, tabs = _tabs(page)
         canonical = {name.upper(): name for name in (*FORMS, BRANCH_SUMMARY_NAME)}
         names = [canonical.get(tabs.nth(i).inner_text().strip().upper()) for i in range(tabs.count())]
-        if names not in (list(FORMS), [*FORMS, BRANCH_SUMMARY_NAME]):
+        if len(names) != len(set(names)) or set(names) not in (set(FORMS), {*FORMS, BRANCH_SUMMARY_NAME}):
             return _gate('tab_set')
         environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
         if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:

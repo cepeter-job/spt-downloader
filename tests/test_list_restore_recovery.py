@@ -496,3 +496,36 @@ def test_restore_steps_directly_from_verified_offset(monkeypatch, start, target,
     record = dict(run_fixture()['records'][0], list_page=target, list_page_size=50)
     result = driver._restore_inventory_page(page, observer, record, TAXPAYER, 10, None)
     assert result['first'] == (target - 1) * 50 and steps == expected_steps
+
+@pytest.mark.parametrize('landing', ['detail', 'list', 'foreign', 'failed-response'])
+def test_history_navigation_error_falls_back_only_from_owned_routes(monkeypatch, landing):
+    class BrokenBack(SourcePage):
+        def evaluate(self, script, expected):
+            return True
+
+        def go_back(self, **kwargs):
+            if landing == 'foreign':
+                self.commit_navigation('https://untrusted.invalid/foreign')
+            elif landing in ('list', 'failed-response'):
+                self.commit_navigation(LIST_URL)
+                if landing == 'failed-response':
+                    self.emit_grid_response(response(successful=False))
+            raise driver.PlaywrightError('synthetic history navigation timeout')
+
+    page = BrokenBack()
+    page.url = DETAIL_URL
+    observer = driver.ListObserver(page)
+    monkeypatch.setattr(driver, 'wait_idle', lambda *a, **kw: None)
+    history = {'enabled': True, 'detail_url': DETAIL_URL}
+    try:
+        if landing in ('foreign', 'failed-response'):
+            with pytest.raises((RuntimeError, driver.PlaywrightError)):
+                driver._restore_list_response(page, observer, LIST_URL, TAXPAYER, history=history)
+            assert LIST_URL not in page.navigated or landing == 'failed-response' and page.navigated == [LIST_URL]
+        else:
+            restored = driver._restore_list_response(page, observer, LIST_URL, TAXPAYER, history=history)
+            assert restored['sequence'] > restored['after_sequence']
+            assert not history['enabled']
+            assert page.navigated == ([LIST_URL] if landing == 'detail' else [LIST_URL, LIST_URL])
+    finally:
+        observer.close()
