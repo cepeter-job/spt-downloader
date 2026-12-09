@@ -1,5 +1,6 @@
 """Approved corporate layout; ambiguous source blocks remain visible evidence."""
 from copy import copy
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 import math
@@ -927,10 +928,68 @@ _L11A_RECAP_CONTROLS = (
 )
 
 
-def _l11a_recap_extension(sheet, fields):
+_DOM_ATTACHMENT_TABLES = {
+    'l10-c': (('HEADER', 5),),
+    'l11-a': (
+        ('I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN', 10),
+        ('II. DAFTAR NOMINATIF BIAYA ENTERTAINMENT', 10),
+        ('III. DAFTAR PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH', 8),
+        ('IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA', 7),
+        ('V. DAFTAR DEBITUR NON-PERFORMING LOAN', 8),
+    ),
+    'l11-b': (('A. PENGHITUNGAN RATA-RATA SALDO UTANG', 16),
+              ('B. PENGHITUNGAN SALDO RATA-RATA MODAL', 14),
+              ('III. PENGHITUNGAN BIAYA PINJAMAN', 5)),
+}
+
+
+def _dom_attachment_section(form, sections, header_mapped, pending):
+    # Header admission has already checked the exact DOM section keys,
+    # table ordinals and unique header fields. Additional controls require
+    # the observed owner inventory and successfully mapped tables.
+    if not header_mapped or pending or len(sections) != 1:
+        return None
+    section = sections[0]
+    expected = _DOM_ATTACHMENT_TABLES[form]
+    tables = section['tables']
+    if len(tables) != len(expected) or any(
+            table.get('group') != group or table.get('complete') is not True
+            or not isinstance(table.get('headers'), list) or len(table['headers']) != width
+            for table, (group, width) in zip(tables, expected)):
+        return None
+    return section
+
+
+def _dom_pending_control(fields, section, group, name, caption):
+    # For unnamed controls, the exact owner/caption pair is the identity.
+    # Inspect the original inventory to detect already consumed duplicates.
+    matches = [field for field in section['fields']
+               if field.get('group') == group and field.get('label') == caption]
+    if len(matches) != 1 or matches[0].get('field') != name or 'value' not in matches[0]:
+        return None
+    if name and sum(field.get('field') == name for field in section['fields']) != 1:
+        return None
+    pending = [index for index, field in enumerate(fields) if field is matches[0]]
+    return (pending[0], matches[0]['value']) if len(pending) == 1 else None
+
+
+def _l11a_recap_extension(sheet, fields, *, dom_section=None):
     bound = []
     for ordinal, (name, caption) in enumerate(_L11A_RECAP_CONTROLS):
         match = _exact_control(fields, _L11A_RECAP_GROUP, name, caption)
+        if match is None and dom_section is not None and ordinal in (2, 4, 5, 6, 7, 8, 9, 10, 11):
+            match = _dom_pending_control(fields, dom_section, _L11A_RECAP_GROUP, '', caption)
+            if match is not None:
+                # A named conflicting identity anywhere in the section is not
+                # authority to use the unnamed control instead.
+                if (any(field.get('field') == name for field in dom_section['fields'])
+                        or type(match[1]) is not str):
+                    match = None
+                elif ordinal in (2, 4) and match[1]:
+                    try:
+                        datetime.strptime(match[1], '%d-%m-%Y')
+                    except ValueError:
+                        match = None
         if match is None:
             continue
         index, value = match
@@ -1014,6 +1073,53 @@ def _l10c_control_extension(sheet, fields, sections):
 
 
 _L11B_CONTROL_QUESTION = 'Apakah Anda mempunyai utang swasta luar negeri?'
+
+
+def _dom_attachment_question(sheet, form, fields, section):
+    if section is None:
+        return fields, False
+    if form == 'l10-c':
+        group = 'PERNYATAAN TRANSAKSI DENGAN PIHAK YANG MERUPAKAN PENDUDUK TAX HAVEN COUNTRY'
+        name, question = 'Question', _L10C_CONTROL_QUESTION
+        if (sheet.max_column != 5 or sheet['A3'].value != _L10C_CONTROL_HEADING
+                or [sheet.cell(4, c).value for c in range(1, 6)] != _L10C_CONTROL_HEADERS
+                or section['tables'][0].get('headers') != _L10C_CONTROL_HEADERS
+                or section['tables'][0].get('footer') != []
+                or section['tables'][0].get('footer_spans') != []):
+            return fields, False
+    else:
+        group = 'III. PENGHITUNGAN BIAYA PINJAMAN'
+        name, question = 'IsDocumentListForm', _L11B_CONTROL_QUESTION
+        if (sheet.max_column != 16 or _label(sheet['A3'].value) != _label('I. PERHITUNGAN EBITDA')
+                or sheet['A4'].value != '1. PENGHASILAN NETO KOMERSIAL'
+                or sheet['A9'].value != '6. EBITDA (25%)'
+                or sum(_label(cell.value) == _label(group) for cell in sheet['A']) != 1
+                or _label(sheet.cell(sheet.max_row, 1).value) != 'jumlah'):
+            return fields, False
+    text = ' '.join(section['text'].split())
+    if text.count(question) != 1:
+        return fields, False
+    candidates = [field for field in section['fields'] if field.get('field') == name]
+    if len(candidates) != 1:
+        return fields, False
+    label = candidates[0].get('label')
+    if label not in ('Ya', 'Tidak'):
+        return fields, False
+    match = _dom_pending_control(fields, section, group, name, label)
+    if match is None or type(match[1]) is not str or match[1] != ('1' if label == 'Ya' else '0'):
+        return fields, False
+    instruction = 'Ya, silakan mengisi lampiran 11C'
+    if form == 'l11-b' and text.count(instruction) != (1 if label == 'Ya' else 0):
+        return fields, False
+    # Append only; never relocate the existing DER operands or formulas.
+    row = sheet.max_row + 2
+    _grow(sheet, row, 1, 3)
+    _write_control_row(sheet, row, question, label, width=5)
+    if form == 'l11-b' and label == 'Ya':
+        _grow(sheet, row + 1, 1, 3)
+        sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=5)
+        _write(sheet, row + 1, 1, instruction)
+    return [field for index, field in enumerate(fields) if index != match[0]], True
 
 
 def _l11b_control_extension(sheet, fields, sections):
@@ -1536,9 +1642,20 @@ def render_template_form(sheet, form, sections, *, period=None):
         derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
     if form == 'l11-a':
-        fields = _l11a_recap_extension(sheet, fields)
+        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending)
+        before = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
+        fields = _l11a_recap_extension(sheet, fields, dom_section=dom_section)
+        if dom_section is not None:
+            after = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
+            if before > after:
+                derived['mapped_dom_recap_fields'] = before - after
     if form == 'l10-c':
         fields = _l10c_control_extension(sheet, fields, sections)
+    if form in ('l10-c', 'l11-b'):
+        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending)
+        fields, mapped_question = _dom_attachment_question(sheet, form, fields, dom_section)
+        if mapped_question:
+            derived['mapped_dom_question_fields'] = 1
     # A projected section that is still partial (for example a form whose detail
     # grids have no provable cell value) must never be reported as a complete
     # worksheet; keep the reason separate from the unresolved audit counts.

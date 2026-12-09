@@ -2170,3 +2170,18 @@ unknown source/owner/caption/value/layout or already mapped controls; preserve
 source evidence, unrelated unresolved identities and native projection gates.
 Shift original cells/merges intact and construct L11-B DER references after
 header insertion. No change to capture, excluded forms or source admission.
+
+
+## #426 reviewed DOM attachment-specific controls
+
+After exact DOM header admission and reviewed complete table mapping, bind
+L10-C Question and L11-B IsDocumentListForm only by original unique owner,
+selected Ya/Tidak caption and matching string 1/0, plus unique full question
+text in the source section. The L11-B conditional instruction requires the
+observed matching page text; append after existing DER/formula rows without
+changing operands. L11-A IV.B unnamed controls bind only the exact original
+group/caption, with no competing named identity. Preserve date strings,
+blank expense controls and explicit numeric zero; do not calculate totals.
+Reuse the reviewed recap placement and preserve native projection contracts,
+all unresolved fields, original tables and source evidence. No live source
+access, new admission, or capture behavior changes.
