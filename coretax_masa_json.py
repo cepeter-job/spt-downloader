@@ -457,6 +457,8 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
     else:
         if not reasons:
             provenance['bindings'] = projected['bindings']
+            if projected.get('reference_catalog_receipt') is not None:
+                provenance['reference_catalog_receipt'] = projected['reference_catalog_receipt']
             coverage.update({key: projected[key] for key in ('source_root_count', 'evidence_row_count', 'grids')})
             if tax in ('PPN', 'PPh Pasal 21/26'):
                 coverage['omitted_fields'] = projected['omitted_fields']
