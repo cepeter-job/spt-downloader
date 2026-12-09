@@ -1214,7 +1214,6 @@ def test_host_cpu_event_schema_and_run_marker_are_bounded(tmp_path, monkeypatch)
     assert secret not in json.dumps(rows)
 
 
-
 def test_passive_rpc_dispatch_pair_budget_and_failed_observer(tmp_path, monkeypatch):
     import coretax_browser as driver
 

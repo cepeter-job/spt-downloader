@@ -121,7 +121,6 @@ def test_worker_counts_verified_details_once_and_keeps_partial_below_100(monkeyp
     assert reads <= 2 * len(outcomes), 'Progress memindai ulang seluruh prefix pada tiap detail'
 
 
-
 def test_capture_stop_during_handle_disposal_cannot_return_complete(monkeypatch):
     stopped = False
 

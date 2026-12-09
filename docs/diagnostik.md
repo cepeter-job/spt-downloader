@@ -548,8 +548,12 @@ renderer menerima perintah, dan marker akhir dapat hilang jika worker
 dihentikan paksa atau antrean log gagal. Tidak ada RPC browser tambahan.
 `worker.stop_received` mencatat perintah Stop pertama yang diterima
 listener pada sesi aktif; `worker.stop_observed` mencatat pemeriksaan
-kooperatif pertama di worker ekspor. Penanda yang tidak ada = UNKNOWN,
-bukan bukti bahwa Stop belum diterima. Tidak ada perintah browser lintas
+kooperatif pertama di worker ekspor. Jika Stop diterima sebelum otorisasi
+selesai atau sebelum sesi diagnostik aktif (termasuk saat sesi tidak dibuka
+karena Stop sudah diterima), `worker.stop_received` tidak dicatat. Kebijakan
+ini mempertahankan aturan bahwa file diagnostik tidak dibuat sebelum
+otorisasi. Penanda yang tidak ada = UNKNOWN, bukan bukti bahwa Stop belum
+diterima. Tidak ada perintah browser lintas
 thread, timeout baru, atau perubahan eskalasi forced Stop 15 detik.
 Snapshot pertama yang kembali setelah Stop tidak diterima; Stop yang tiba
 selama disposal tidak mengesahkan hasil COMPLETE. Ini bukan jaminan

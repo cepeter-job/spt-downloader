@@ -180,7 +180,6 @@ def test_500_row_turn_pending_overlay_retains_stop_slice_and_owned_snapshot(
     page.close()
 
 
-
 def test_stop_during_initial_snapshot_is_not_accepted_as_page(context, monkeypatch, tmp_path):
     page = context.new_page()
     page.route('**/*', lambda route: route.abort())
