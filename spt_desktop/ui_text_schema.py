@@ -4,10 +4,14 @@ COUNT_PARAMETERS = {
     'selection.summary': frozenset({'selected', 'visible', 'inventory'}),
     'overwrite.files_count': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
+    'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
+    'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
+    'worker.progress.faktur': frozenset({'processed', 'total'}),
 }
 
 # Non-count UI templates: named fields have no Python format specifiers.
 DISPLAY_PARAMETERS = {
+    'worker.setup.python': frozenset({'version'}),
     'settings.storage.size_display': frozenset({'prefix', 'size'}),
     'main.status.spt.diproses.0.total.terverifikasi': frozenset({'total'}),
     'main.status.value1.menghentikan.unduhan': frozenset({'value1'}),

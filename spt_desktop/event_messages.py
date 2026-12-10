@@ -1,0 +1,335 @@
+"""Bounded presentation contracts shared by the worker wire and desktop.
+
+Fixed fallback prose belongs to the worker; XML is never loaded here.
+Only exact known fallback messages are classified at the producer boundary.
+The GUI consumes the resulting code and checked parameters, not the prose.
+"""
+import re
+from typing import NamedTuple
+
+
+class MessageSpec(NamedTuple):
+    key: str
+    kind: str
+    stage: str | None
+    status: str | None
+    operation: str
+    output: str
+    fallback: str
+    fields: tuple[str, ...]
+    local: bool
+
+
+MESSAGES = {
+    "progress.authenticated": MessageSpec(
+        "worker.progress.authenticated", "progress", "authentication", None, "export", "none",
+        "Sesi Coretax siap.", (), False),
+    "progress.home": MessageSpec(
+        "worker.progress.home", "progress", "authentication", None, "export", "none",
+        "Beranda Coretax terdeteksi; membuka Pencarian WP untuk verifikasi sesi…", (), False),
+    "progress.inventory": MessageSpec(
+        "worker.progress.inventory", "progress", "inventory", None, "export", "none",
+        "Membaca daftar SPT…", (), False),
+    "progress.details": MessageSpec(
+        "worker.progress.details", "progress", "details", None, "export", "none",
+        "SPT diproses {processed}/{total}; terverifikasi {verified}.", ("processed", "total", "verified"), False),
+    "progress.mpn_scope": MessageSpec(
+        "worker.progress.mpn_scope", "progress", "mpn", None, "export", "none",
+        "Memeriksa NPWP sebelum membaca MPN…", (), False),
+    "progress.mpn": MessageSpec(
+        "worker.progress.mpn", "progress", "mpn", None, "export", "none",
+        "MPN: induk dibaca {processed}/{total}; pembayaran terpilih {verified}.", ("processed", "total", "verified"), False),
+    "progress.faktur": MessageSpec(
+        "worker.progress.faktur", "progress", "faktur", None, "faktur", "none",
+        "Detail faktur: {processed}/{total} pencarian masa dan peran selesai.", ("processed", "total"), False),
+    "progress.faktur_publish": MessageSpec(
+        "worker.progress.faktur_publish", "progress", "publish", None, "faktur", "none",
+        "Menyimpan CSV detail faktur ke Downloads…", (), False),
+    "progress.exported": MessageSpec(
+        "worker.progress.exported", "progress", "export", None, "export", "none",
+        "Workbook telah diekspor dan diverifikasi.", (), False),
+    "progress.publishing": MessageSpec(
+        "worker.progress.publishing", "progress", "publish", None, "export", "none",
+        "Menyimpan workbook ke Downloads…", (), False),
+    "auth.coretax_manual": MessageSpec(
+        "worker.auth.coretax_manual", "login_required", "authentication", None, "export", "none",
+        "Selesaikan login/CAPTCHA/MFA di browser aplikasi. Maksimal 5 menit; otomatis lanjut setelah Pencarian WP terverifikasi.", (), False),
+    "auth.headless_unavailable": MessageSpec(
+        "worker.auth.headless_unavailable", "login_required", "authentication", None, "export", "none",
+        "Sesi headless tidak dapat dibuka; lanjutkan di browser terlihat.", (), False),
+    "auth.headless_rejected": MessageSpec(
+        "worker.auth.headless_rejected", "login_required", "authentication", None, "export", "none",
+        "Sesi headless tidak diterima. Lanjutkan login di browser terlihat.", (), False),
+    "auth.faktur_manual": MessageSpec(
+        "worker.auth.faktur_manual", "login_required", "authentication", None, "faktur", "none",
+        "Selesaikan login Appportal di browser aplikasi.", (), False),
+    "consent.selection": MessageSpec(
+        "worker.consent.selection", "selection_required", "selection", None, "export", "none",
+        "Pilih SPT yang akan disedot.", (), False),
+    "consent.overwrite": MessageSpec(
+        "worker.consent.overwrite", "overwrite_required", "overwrite", None, "export", "none",
+        "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
+    "terminal.complete": MessageSpec(
+        "worker.terminal.complete", "terminal", "finished", "COMPLETE", "*", "present",
+        "Selesai; hasil terverifikasi.", (), False),
+    "terminal.partial": MessageSpec(
+        "worker.terminal.partial", "terminal", "finished", "PARTIAL", "*", "either",
+        "PARTIAL: periksa Audit workbook.", (), False),
+    "terminal.portal_blocked": MessageSpec(
+        "worker.terminal.portal_blocked", "terminal", "finished", "BLOCKED", "export", "none",
+        "Coretax membatasi akses karena pola akses menyerupai bot. Pengambilan dihentikan; checkpoint lokal yang tersedia tetap disimpan.", (), False),
+    "terminal.cancelled": MessageSpec(
+        "worker.terminal.cancelled", "terminal", "finished", "CANCELLED", "export", "none",
+        "Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.", (), False),
+    "terminal.overwrite_timeout": MessageSpec(
+        "worker.terminal.overwrite_timeout", "terminal", "finished", "BLOCKED", "export", "none",
+        "Konfirmasi penggantian berkas tidak diterima dalam 10 menit. Berkas sebelumnya tidak diganti; checkpoint lokal tetap tersedia.", (), False),
+    "terminal.selection_timeout": MessageSpec(
+        "worker.terminal.selection_timeout", "terminal", "finished", "BLOCKED", "export", "none",
+        "Pemilihan SPT tidak diterima dalam 10 menit. Tidak ada SPT yang dipilih otomatis.", (), False),
+    "coretax_language_mismatch": MessageSpec(
+        "download.blocked.coretax_language", "terminal", "finished", "BLOCKED", "export", "none",
+        "Coretax UI tidak sedang dalam Bahasa Indonesia. Buka Coretax, ganti setting Bahasa Indonesia (ID) dengan format angka Indonesia, lalu ulangi sedot.", (), False),
+    "terminal.export_error": MessageSpec(
+        "worker.terminal.export_error", "terminal", "finished", "ERROR", "export", "none",
+        "Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.", (), False),
+    "terminal.faktur_identity": MessageSpec(
+        "worker.terminal.faktur_identity", "terminal", "finished", "PARTIAL", "faktur", "present",
+        "PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.", (), False),
+    "terminal.faktur_excel": MessageSpec(
+        "worker.terminal.faktur_excel", "terminal", "finished", "PARTIAL", "faktur", "present",
+        "PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.", (), False),
+    "terminal.faktur_complete": MessageSpec(
+        "worker.terminal.faktur_complete", "terminal", "finished", "COMPLETE", "faktur", "present",
+        "Unduhan detail faktur selesai.", (), False),
+    "terminal.faktur_partial": MessageSpec(
+        "worker.terminal.faktur_partial", "terminal", "finished", "PARTIAL", "faktur", "present",
+        "PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.", (), False),
+    "terminal.faktur_cancelled": MessageSpec(
+        "worker.terminal.faktur_cancelled", "terminal", "finished", "CANCELLED", "faktur", "none",
+        "Unduhan detail faktur dihentikan.", (), False),
+    "terminal.faktur_refused": MessageSpec(
+        "worker.terminal.faktur_refused", "terminal", "finished", "ERROR", "faktur", "none",
+        "Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.", (), False),
+    "terminal.faktur_error": MessageSpec(
+        "worker.terminal.faktur_error", "terminal", "finished", "ERROR", "faktur", "none",
+        "Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.", (), False),
+    "terminal.start_permission": MessageSpec(
+        "worker.terminal.start_permission", "terminal", "finished", "BLOCKED", "*", "none",
+        "Worker tidak menerima izin mulai dari GUI.", (), False),
+    "terminal.auth.browser_choice": MessageSpec(
+        "worker.terminal.auth.browser_choice", "terminal", "finished", "BLOCKED", "export", "none",
+        "Pilih Microsoft Edge atau Chrome.", (), False),
+    "terminal.auth.browser_open": MessageSpec(
+        "worker.terminal.auth.browser_open", "terminal", "finished", "BLOCKED", "export", "none",
+        "Browser tidak dapat dibuka. Pastikan Edge/Chrome terpasang dan profil tidak dipakai.", (), False),
+    "terminal.auth.sso_unbound": MessageSpec(
+        "worker.terminal.auth.sso_unbound", "terminal", "finished", "BLOCKED", "export", "none",
+        "Sesi SSO belum dapat dikaitkan dengan akun tersimpan. Gunakan mode login manual.", (), False),
+    "terminal.auth.origin_refused": MessageSpec(
+        "worker.terminal.auth.origin_refused", "terminal", "finished", "BLOCKED", "export", "none",
+        "Login beralih ke origin yang tidak disetujui. Hubungi administrator.", (), False),
+    "terminal.auth.manual_timeout": MessageSpec(
+        "worker.terminal.auth.manual_timeout", "terminal", "finished", "BLOCKED", "export", "none",
+        "Login manual belum selesai; tekan Mulai untuk mencoba lagi.", (), False),
+    "terminal.auth.visible_unready": MessageSpec(
+        "worker.terminal.auth.visible_unready", "terminal", "finished", "BLOCKED", "export", "none",
+        "Sesi browser terlihat belum siap.", (), False),
+    "terminal.faktur_auth.background_missing": MessageSpec(
+        "worker.terminal.faktur_auth.background_missing", "terminal", "finished", "BLOCKED", "faktur", "none",
+        "Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.", (), False),
+    "terminal.faktur_auth.manual_needed": MessageSpec(
+        "worker.terminal.faktur_auth.manual_needed", "terminal", "finished", "BLOCKED", "faktur", "none",
+        "Appportal memerlukan login di browser terlihat.", (), False),
+    "terminal.faktur_auth.manual_timeout": MessageSpec(
+        "worker.terminal.faktur_auth.manual_timeout", "terminal", "finished", "BLOCKED", "faktur", "none",
+        "Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.", (), False),
+    "terminal.faktur_browser.browser_launch": MessageSpec(
+        "worker.terminal.faktur_browser.browser_launch", "terminal", "finished", "ERROR", "faktur", "none",
+        "Browser untuk Appportal tidak dapat dibuka.", (), False),
+    "terminal.faktur_browser.login_page": MessageSpec(
+        "worker.terminal.faktur_browser.login_page", "terminal", "finished", "ERROR", "faktur", "none",
+        "Halaman login Appportal tidak dapat dibuka.", (), False),
+    "terminal.faktur_browser.login_wait": MessageSpec(
+        "worker.terminal.faktur_browser.login_wait", "terminal", "finished", "ERROR", "faktur", "none",
+        "Browser terputus saat menunggu login Appportal.", (), False),
+    "terminal.faktur_browser.portal_menu": MessageSpec(
+        "worker.terminal.faktur_browser.portal_menu", "terminal", "finished", "ERROR", "faktur", "none",
+        "Menu Aplikasi Konfirmasi A tidak dapat dibuka.", (), False),
+    "terminal.faktur_browser.module_menu": MessageSpec(
+        "worker.terminal.faktur_browser.module_menu", "terminal", "finished", "ERROR", "faktur", "none",
+        "Menu Detil e-Faktur CTAS tidak dapat dibuka.", (), False),
+    "terminal.faktur_browser.module_ready": MessageSpec(
+        "worker.terminal.faktur_browser.module_ready", "terminal", "finished", "ERROR", "faktur", "none",
+        "Formulir pencarian Detil e-Faktur CTAS tidak siap.", (), False),
+    "terminal.faktur_browser.session_read": MessageSpec(
+        "worker.terminal.faktur_browser.session_read", "terminal", "finished", "ERROR", "faktur", "none",
+        "Sesi Appportal dari login manual tidak dapat dibaca.", (), False),
+    "terminal.faktur_browser.session_restore": MessageSpec(
+        "worker.terminal.faktur_browser.session_restore", "terminal", "finished", "ERROR", "faktur", "none",
+        "Sesi Appportal tidak dapat dimuat di browser background.", (), False),
+    "terminal.faktur_browser.session_check": MessageSpec(
+        "worker.terminal.faktur_browser.session_check", "terminal", "finished", "ERROR", "faktur", "none",
+        "Halaman Appportal tidak dapat dibuka kembali di browser background.", (), False),
+    "terminal.faktur_browser.browser_close": MessageSpec(
+        "worker.terminal.faktur_browser.browser_close", "terminal", "finished", "ERROR", "faktur", "none",
+        "Browser Appportal terputus saat pekerjaan sedang ditutup.", (), False),
+    "terminal.taxpayer_search.unavailable": MessageSpec(
+        "worker.terminal.taxpayer_search.unavailable", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Pengamatan jaringan tidak tersedia. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.unavailable.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.unavailable.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Pengamatan jaringan tidak tersedia. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_401": MessageSpec(
+        "worker.terminal.taxpayer_search.http_401", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 401 pada aktivitas browser selama pencarian. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_401.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.http_401.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 401 pada aktivitas browser selama pencarian. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_403": MessageSpec(
+        "worker.terminal.taxpayer_search.http_403", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 403 pada aktivitas browser selama pencarian. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_403.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.http_403.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 403 pada aktivitas browser selama pencarian. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_429": MessageSpec(
+        "worker.terminal.taxpayer_search.http_429", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 429 pada aktivitas browser selama pencarian. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_429.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.http_429.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati HTTP 429 pada aktivitas browser selama pencarian. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_5xx": MessageSpec(
+        "worker.terminal.taxpayer_search.http_5xx", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati respons HTTP 5xx pada aktivitas browser selama pencarian. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.http_5xx.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.http_5xx.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati respons HTTP 5xx pada aktivitas browser selama pencarian. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.transport": MessageSpec(
+        "worker.terminal.taxpayer_search.transport", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati kegagalan transport jaringan selama pencarian. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.transport.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.transport.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Teramati kegagalan transport jaringan selama pencarian. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.no_traffic": MessageSpec(
+        "worker.terminal.taxpayer_search.no_traffic", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Tidak ada XHR/fetch baru dalam scope pengamatan yang teramati. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.no_traffic.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.no_traffic.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Tidak ada XHR/fetch baru dalam scope pengamatan yang teramati. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.unverified": MessageSpec(
+        "worker.terminal.taxpayer_search.unverified", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Aktivitas browser teramati, tetapi hasil belum terverifikasi. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "terminal.taxpayer_search.unverified.limited": MessageSpec(
+        "worker.terminal.taxpayer_search.unverified.limited", "terminal", "finished", "ERROR", "export", "none",
+        "Pencarian NPWP belum menghasilkan satu baris yang terverifikasi. Aktivitas browser teramati, tetapi hasil belum terverifikasi. Pengamatan terbatas. Periksa pesan portal; pengamatan ini belum menentukan penyebab kegagalan.", (), False),
+    "setup.checking": MessageSpec(
+        "worker.setup.checking", "setup", None, None, "*", "none",
+        "Memeriksa resource dan Python worker…", (), True),
+    "setup.ready": MessageSpec(
+        "worker.setup.ready", "setup", None, None, "*", "none",
+        "Python dan dependensi siap.", (), True),
+    "setup.python": MessageSpec(
+        "worker.setup.python", "setup", None, None, "*", "none",
+        "Memasang Python portable {version} x64 di workspace…", ("version",), True),
+    "setup.environment": MessageSpec(
+        "worker.setup.environment", "setup", None, None, "*", "none",
+        "Menyiapkan environment worker terisolasi…", (), True),
+    "setup.dependencies": MessageSpec(
+        "worker.setup.dependencies", "setup", None, None, "*", "none",
+        "Memasang dependensi menggunakan uv…", (), True),
+    "controller.setup_cancelled": MessageSpec(
+        "worker.controller.setup_cancelled", "terminal", "*", "CANCELLED", "*", "none",
+        "Persiapan dibatalkan.", (), True),
+    "controller.setup_failed": MessageSpec(
+        "worker.controller.setup_failed", "terminal", "*", "ERROR", "*", "none",
+        "Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.", (), True),
+    "controller.cancelled": MessageSpec(
+        "worker.controller.cancelled", "terminal", "*", "CANCELLED", "*", "none",
+        "Dihentikan. Checkpoint lokal dipertahankan.", (), True),
+    "controller.unverified_exit": MessageSpec(
+        "worker.controller.unverified_exit", "terminal", "*", "ERROR", "*", "none",
+        "Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.", (), True),
+    "controller.output_invalid": MessageSpec(
+        "worker.controller.output_invalid", "terminal", "*", "ERROR", "*", "none",
+        "Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.", (), True),
+}
+
+UNKNOWN_CODE = 'message_unavailable'
+UNKNOWN_KEY = 'worker.message.unavailable'
+MESSAGE_KEYS = frozenset(spec.key for spec in MESSAGES.values()) | {UNKNOWN_KEY}
+VERSION_PATTERN = re.compile(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}')
+
+
+def _values(event, spec):
+    values = {}
+    for field in spec.fields:
+        value = event.get('message_version' if field == 'version' else field)
+        if field == 'version':
+            if not isinstance(value, str) or not VERSION_PATTERN.fullmatch(value):
+                return None
+        elif type(value) is not int or value < 0 or value > 10**12:
+            return None
+        values[field] = value
+    return values
+
+
+def _matches(event, spec, operation, local):
+    if (operation not in ('export', 'faktur') or spec.local != local
+            or spec.operation not in ('*', operation)):
+        return False
+    if (event.get('type') != spec.kind or event.get('status') != spec.status
+            or (spec.stage != '*' and event.get('stage') != spec.stage)):
+        return False
+    output = event.get('output')
+    if (spec.output == 'none' and output is not None
+            or spec.output == 'present' and (not isinstance(output, str) or not output)):
+        return False
+    return _values(event, spec) is not None
+
+
+def valid_message_code(event, operation, *, local=False):
+    """Allow only known codes in their exact operation/event/status context."""
+    code = event.get('message_code')
+    if not isinstance(code, str):
+        return False
+    if code == UNKNOWN_CODE:
+        return event.get('type') in ('progress', 'login_required', 'terminal',
+                                    'selection_required', 'overwrite_required', 'setup') and (
+            local or event.get('type') != 'setup')
+    spec = MESSAGES.get(code)
+    return spec is not None and _matches(event, spec, operation, local)
+
+
+def annotate_message(event, operation, *, local=False):
+    """Attach a fixed code at the trusted producer boundary, preserving fallback."""
+    packet = {key: value for key, value in event.items()
+              if key not in ('message_code', 'message_version')}
+    message = packet.get('message')
+    if local and isinstance(message, str) and packet.get('type') == 'setup':
+        match = re.fullmatch(r'Memasang Python portable ([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}) x64 di workspace…', message)
+        if match:
+            packet['message_version'] = match[1]
+    existing = event.get('message_code')
+    if isinstance(existing, str) and existing in MESSAGES:
+        spec = MESSAGES[existing]
+        if _matches(packet, spec, operation, local):
+            return {**packet, 'message_code': existing}
+    for code, spec in MESSAGES.items():
+        if _matches(packet, spec, operation, local):
+            values = _values(packet, spec)
+            if values is not None and message == spec.fallback.format(**values):
+                return {**packet, 'message_code': code}
+    packet.pop('message_version', None)
+    return {**packet, 'message_code': UNKNOWN_CODE}
+
+
+def message_presentation(event, operation):
+    """Resolve a catalog key only for the active operation and event context."""
+    code = event.get('message_code')
+    if not isinstance(code, str):
+        return UNKNOWN_KEY, {}
+    spec = MESSAGES.get(code)
+    if spec is None or not _matches(event, spec, operation, spec.local):
+        return UNKNOWN_KEY, {}
+    values = _values(event, spec)
+    return (spec.key, values) if values is not None else (UNKNOWN_KEY, {})
