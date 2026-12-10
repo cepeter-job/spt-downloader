@@ -6,7 +6,7 @@ from spt_desktop import diagnostics, faktur
 
 def test_search_shape_diagnostics_never_persist_values_or_unknown_names(tmp_path):
     body = ('thpj=2025&masa=01&faktur=1&pkpm=1&status=2&npwp=SYNTHETIC_PRIVATE'
-            '&status=2&PRIVATE_UNKNOWN_KEY=SYNTHETIC_SECRET&')
+            '&kasus=SYNTHETIC_CASE&status=2&PRIVATE_UNKNOWN_KEY=SYNTHETIC_SECRET&')
     with diagnostics.session(tmp_path, 'worker') as log:
         faktur._record_search_shape(body, 'application/x-www-form-urlencoded; charset=UTF-8')
         assert log.flush()
@@ -14,13 +14,15 @@ def test_search_shape_diagnostics_never_persist_values_or_unknown_names(tmp_path
             for line in path.read_text(encoding='utf-8').splitlines()]
     event = next(row for row in rows if row['event'] == 'faktur.search_shape')
     assert event['faktur_post_encoding'] == 'form'
-    assert event['faktur_post_fields'] == 8
+    assert event['faktur_post_fields'] == 9
     assert event['faktur_post_unknown'] == 1
     assert event['faktur_post_empty_segments'] == 1
     assert event['faktur_post_status'] == 2
     assert event['faktur_post_npwp'] == 1
+    assert event['faktur_post_kasus'] == 1
     assert 'SYNTHETIC_PRIVATE' not in json.dumps(rows)
     assert 'SYNTHETIC_SECRET' not in json.dumps(rows)
+    assert 'SYNTHETIC_CASE' not in json.dumps(rows)
     assert 'PRIVATE_UNKNOWN_KEY' not in json.dumps(rows)
 
 

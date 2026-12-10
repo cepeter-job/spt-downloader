@@ -45,6 +45,7 @@ field('btnSrc').onclick = async () => {
     const fields = { thpj: 'thpj', masa: 'masa', faktur: 'ddfaktur', pkpm: 'ddpkpm',
                      npwp: 'txtNPWP', status: 'ddsts' };
     const body = new URLSearchParams(Object.entries(fields).map(([key,id]) => [key,field(id).value]));
+    body.append('kasus', '');
     const response = await fetch('objekfakturct/hasil_oracle.php', {method:'POST', body});
     field('output').innerHTML = await response.text();
     field('loading').style.display = 'none';
@@ -67,7 +68,7 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
         if url.path == '/portal/index.php':
             route.fulfill(content_type='text/html', body=portal)
         elif url.path.endswith('/hasil_oracle.php'):
-            posted = parse_qs(route.request.post_data, strict_parsing=True)
+            posted = parse_qs(route.request.post_data, keep_blank_values=True, strict_parsing=True)
             month, role = posted['masa'][0], posted['faktur'][0]
             queries.append(posted)
             if month == populated_month:
@@ -186,6 +187,7 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     assert [(q['masa'], q['faktur']) for q in queries] == [
         ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
     assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']
+               and q['kasus'] == ['']
                for q in queries)
     assert downloads == ['summary1', 'detail1', 'summary2', 'detail2']
     assert (tmp_path / '2025-01-Penjual-Faktur.csv').read_bytes() == b'Kind;Amount\r\nsummary1;1\r\n'
@@ -195,6 +197,16 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     assert [row['Status'] for row in audit] == ['LENGKAP'] * 2 + ['KOSONG'] * 22
     assert counts[-1] == (24, 24)
     assert digests == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in tmp_path.iterdir()}
+
+
+def test_reviewed_six_field_search_remains_supported(context):
+    portal = PORTAL.replace("body.append('kasus', '');", '')
+    queries, _ = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+    _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
+    assert cells is None
+    assert len(queries) == 1 and 'kasus' not in queries[0]
 
 
 def test_refuses_download_when_result_belongs_to_another_taxpayer(context, tmp_path):

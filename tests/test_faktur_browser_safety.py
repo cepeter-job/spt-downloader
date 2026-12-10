@@ -58,12 +58,16 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
         _result(page, NPWP, 2025, '01')
 
 
-@pytest.mark.parametrize(('body_change', 'error'), [
-    ("body.set('faktur', '2');", 'binding changed'),
-    ("body.delete('status');", 'binding changed'),
-    ("body.append('status', '2');", 'Unexpected Appportal search fields'),
+@pytest.mark.parametrize(('body_change', 'error', 'field_count', 'status_count', 'kasus_count'), [
+    ("body.set('faktur', '2');", 'binding changed', 7, 1, 1),
+    ("body.delete('status');", 'binding changed', 6, 0, 1),
+    ("body.append('status', '2');", 'Unexpected Appportal search fields', 8, 2, 1),
+    ("body.set('kasus', 'synthetic');", 'binding changed', 7, 1, 1),
+    ("body.append('kasus', '');", 'Unexpected Appportal search fields', 8, 1, 2),
+    ("body.delete('kasus'); body.append('unknown', '');", 'binding changed', 7, 1, 0),
+    ("body.set('npwp', '');", 'binding changed', 7, 1, 1),
 ])
-def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error, monkeypatch):
+def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error, field_count, status_count, kasus_count, monkeypatch):
     portal = PORTAL.replace('const response = await fetch', body_change + '\n    const response = await fetch')
     posts = []
     shapes = []
@@ -89,8 +93,9 @@ def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change,
     event, shape = shapes[-1]
     assert event == 'faktur.search_shape'
     assert shape['faktur_post_encoding'] == 'form'
-    assert shape['faktur_post_status'] == (2 if 'append' in body_change else 0 if 'delete' in body_change else 1)
-    assert shape['faktur_post_fields'] == (7 if 'append' in body_change else 5 if 'delete' in body_change else 6)
+    assert shape['faktur_post_status'] == status_count
+    assert shape['faktur_post_kasus'] == kasus_count
+    assert shape['faktur_post_fields'] == field_count
     assert NPWP not in str(shapes)
 
 
