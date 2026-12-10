@@ -220,3 +220,99 @@ def test_owned_status_wrapped_static_label(browser, tmp_path, monkeypatch, defec
         assert gate['pph21_form'] == 'induk'
         assert gate['pph21_field_refusal'] == reason
         assert 'UNREVIEWED STATUS' not in str(gate)
+
+
+@pytest.mark.parametrize('defect', [
+    None, 'foreign-paginator', 'duplicate-paginator', 'named-dropdown',
+    'unknown-paginator-input', 'unknown-header-input', 'unknown-table-input',
+    'named-jump-input',
+])
+def test_branch_summary_owned_navigation_is_not_a_business_field(browser, tmp_path, monkeypatch, defect):
+    """Only the reviewed navigation shape of the sole owned table may be omitted."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    observe = feature(monkeypatch)
+    log_root = tmp_path / 'branch-navigation-diag'
+    with diagnostics.session(log_root, 'worker') as log:
+        with observed(browser, tmp_path, native=True, branch_summary=True) as (fixture, capture):
+            fixture.page.evaluate("""defect => {
+                const table = document.querySelector('[data-branch-summary]');
+                const parent = table.parentElement;
+                const widget = document.createElement('div');
+                widget.className = 'p-datatable';
+                parent.insertBefore(widget, table);
+                widget.appendChild(table);
+                const nav = document.createElement('div');
+                nav.className = 'p-paginator';
+                nav.innerHTML = '<p-dropdown class="p-paginator-rpp-options">' +
+                    '<input role="combobox"><span class="p-dropdown-label">DOM-NAV-TRAP</span>' +
+                    '</p-dropdown><span class="p-paginator-jump-to-page-input">' +
+                    '<input type="number"></span>';
+                (defect === 'foreign-paginator' ? parent : widget).appendChild(nav);
+                if (defect === 'duplicate-paginator') widget.appendChild(nav.cloneNode(true));
+                if (defect === 'named-dropdown')
+                    nav.querySelector('p-dropdown').setAttribute('formcontrolname', 'UnexpectedBusiness');
+                if (defect === 'unknown-paginator-input') nav.appendChild(document.createElement('input'));
+                if (defect === 'unknown-header-input') parent.appendChild(document.createElement('input'));
+                if (defect === 'unknown-table-input')
+                    table.querySelector('td').appendChild(document.createElement('input'));
+                if (defect === 'named-jump-input')
+                    nav.querySelector('input[type=number]').name = 'UnexpectedBusiness';
+            }""", defect)
+            forms = observe(fixture.page, fixture.record, SCOPE, capture)
+            assert_no_values_or_actions(fixture)
+            if defect is None:
+                assert forms is not None
+                summary = forms[-1]
+                assert {f['field'] for f in summary['fields']} == {'Tin', 'TaxPeriod'}
+                assert len(summary['fields']) == 2
+                assert summary['tables'][0]['source_total'] == 1
+                assert len(summary['tables'][0]['requests']) == 1
+            else:
+                assert forms is None
+        assert log.flush()
+    gates = [row for row in records(log_root) if row['event'] == 'pph21.observer_gate']
+    if defect is None:
+        assert not gates
+    else:
+        gate, = gates
+        assert gate['pph21_observer_gate'] == 'fields'
+        assert gate['pph21_form'] == 'branch_summary'
+        assert gate['pph21_field_refusal'] == (
+            'unnamed_control' if defect in ('unknown-header-input', 'unknown-table-input')
+            else 'branch_navigation')
+        assert gate['pph21_field_location'] == (
+            'panel' if defect == 'unknown-header-input' else
+            'table' if defect == 'unknown-table-input' else 'paginator')
+        assert 'UnexpectedBusiness' not in str(gate)
+        assert 'DOM-NAV-TRAP' not in str(gate)
+
+
+def test_branch_summary_evaluation_error_reports_stage_without_exception_message(browser, tmp_path, monkeypatch):
+    import coretax_pph21_observer as mod
+    from coretax_pph21_json_bindings import BRANCH_SUMMARY_ENDPOINT
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    observe = feature(monkeypatch)
+    original = mod._requests
+
+    def request_failure(observations, endpoint, *args, **kwargs):
+        if endpoint == BRANCH_SUMMARY_ENDPOINT:
+            raise RuntimeError('SYNTHETIC PRIVATE REQUEST MESSAGE')
+        return original(observations, endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(mod, '_requests', request_failure)
+    root = tmp_path / 'branch-evaluation-diag'
+    with diagnostics.session(root, 'worker') as log:
+        with observed(browser, tmp_path, native=True, branch_summary=True) as (fixture, capture):
+            assert observe(fixture.page, fixture.record, SCOPE, capture) is None
+            assert_no_values_or_actions(fixture)
+        assert log.flush()
+    gate, = [row for row in records(root) if row['event'] == 'pph21.observer_gate']
+    assert gate['pph21_observer_gate'] == 'evaluation_error'
+    assert gate['pph21_form'] == 'branch_summary'
+    assert gate['pph21_eval_stage'] == 'branch_request'
+    assert gate['pph21_eval_kind'] == 'other'
+    assert 'SYNTHETIC PRIVATE REQUEST MESSAGE' not in str(gate)
