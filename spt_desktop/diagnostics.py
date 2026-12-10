@@ -264,7 +264,7 @@ ENUMS = {
         'table_shape', 'total', 'reference', 'reference_bindings', 'evaluation_error'}),
     'pph21_form': frozenset({'induk', 'l1a', 'l1b', 'l2', 'l3', 'branch_summary', 'unknown'}),
     'pph21_field_refusal': frozenset({'status_owner', 'status_label_ambiguous', 'status_caption',
-                                     'status_duplicate', 'unnamed_control', 'branch_navigation', 'unknown'}),
+                                     'status_duplicate', 'unnamed_control', 'branch_navigation', 'branch_filter', 'unknown'}),
     'pph21_field_location': frozenset({'panel', 'table', 'paginator'}),
     'pph21_control_kind': frozenset({'input', 'textarea', 'select', 'dropdown', 'checkbox', 'radio', 'calendar', 'other'}),
     'pph21_eval_stage': frozenset({'initial', 'build', 'reference_order', 'tabs', 'environment', 'tab', 'panel',
