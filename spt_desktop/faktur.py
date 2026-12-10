@@ -175,7 +175,7 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
     check_cancel()
 
 
-_SEARCH_FIELDS = ('thpj', 'masa', 'faktur', 'pkpm', 'status', 'npwp')
+_SEARCH_FIELDS = ('thpj', 'masa', 'faktur', 'pkpm', 'status', 'npwp', 'kasus')
 
 
 def _record_search_shape(body, content_type):
@@ -256,9 +256,14 @@ def _search(page, npwp, year, month, role, check_cancel):
                 # Optional diagnostics must not change search acceptance.
                 pass
         try:
-            posted = parse_qs(body, strict_parsing=True, max_num_fields=6)
+            posted = parse_qs(body, keep_blank_values=True, strict_parsing=True, max_num_fields=7)
         except ValueError:
             raise FakturRefused('Unexpected Appportal search fields') from None
+        # The current portal adds exactly one empty kasus field. Keep the
+        # previously reviewed six-field variant, but never accept a case filter
+        # or discard an unexpected empty/duplicate field before comparison.
+        if 'kasus' in posted:
+            expected['kasus'] = ['']
         if posted != expected or response.request.redirected_from or not _same_document(page.url, _HOME):
             raise FakturRefused('Appportal search binding changed')
         if response.status != 200 or response.headers.get('content-type', '').split(';')[0].strip().lower() != 'text/html':

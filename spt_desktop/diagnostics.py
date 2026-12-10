@@ -336,7 +336,7 @@ ENUMS = {
 COUNTERS = frozenset({
     'faktur_post_fields', 'faktur_post_unknown', 'faktur_post_missing_equals', 'faktur_post_empty_segments',
     'faktur_post_thpj', 'faktur_post_masa', 'faktur_post_faktur', 'faktur_post_pkpm',
-    'faktur_post_status', 'faktur_post_npwp', 'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
+    'faktur_post_status', 'faktur_post_npwp', 'faktur_post_kasus', 'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
     'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',

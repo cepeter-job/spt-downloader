@@ -62,8 +62,14 @@ Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/ind
 ke dalam `portal/index.php`. Pada pengamatan live, halaman modul yang dibuka
 langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
 Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
-menampilkan fragmen HTML. Field pencarian adalah `thpj`, `masa`, `faktur`,
-`pkpm`, `status`, dan `npwp`. Bukti ini menunjukkan kontrak HTML.
+menampilkan fragmen HTML. Field lingkup pencarian adalah `thpj`, `masa`,
+`faktur`, `pkpm`, `status`, dan `npwp`. Probe struktur live 10 Desember
+2026 pada dua peran mengonfirmasi satu field tambahan `kasus` yang kosong.
+Probe memakai identitas sintetis dan membatalkan POST sebelum dikirim.
+Kontrak menerima enam field yang telah ditinjau atau tujuh field dengan
+`kasus` tepat satu kali dan kosong; field lain, duplikat, atau nilai
+`kasus` yang tidak kosong ditolak. Diagnostik hanya mencatat jumlah dan
+kategori encoding, bukan nilai atau nama field yang belum ditinjau.
 Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
 diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
 
