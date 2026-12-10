@@ -87,6 +87,7 @@ def test_stop_after_inventory_read_prevents_the_next_write():
     from spt_desktop.kkp_plan import execute_batch
 
     stopped = False
+    writes = []
 
     def snapshot():
         nonlocal stopped
@@ -97,12 +98,14 @@ def test_stop_after_inventory_read_prevents_the_next_write():
         if stopped:
             raise KkpRefused('stopped')
 
-    def create(_row, _baseline):
-        pytest.fail('A stopped batch reached the create action')
+    def create(row, baseline):
+        writes.append(row)
+        return baseline + Counter({grid_row(row): 1})
 
     row = KkpRow('SPT Masa PPN', 'Januari 2025', 'Worksheet', 'Object')
     with pytest.raises(KkpRefused, match='stopped'):
         execute_batch([row], Counter(), True, snapshot, create, check_cancel, lambda _n: None)
+    assert writes == []
 
 
 def test_batch_stops_after_first_unconfirmed_write_and_does_not_retry():

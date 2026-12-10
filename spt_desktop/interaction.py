@@ -177,4 +177,6 @@ class Requests:
                     try:
                         _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)
                     except (OSError, ValueError):
+                        # Leave inaccessible or rejected paths untouched and
+                        # preserve the request's original outcome.
                         pass
