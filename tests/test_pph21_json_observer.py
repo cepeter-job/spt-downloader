@@ -223,59 +223,108 @@ def test_owned_status_wrapped_static_label(browser, tmp_path, monkeypatch, defec
 
 
 @pytest.mark.parametrize('defect', [
-    None, 'foreign-paginator', 'duplicate-paginator', 'named-dropdown',
-    'unknown-paginator-input', 'unknown-header-input', 'unknown-table-input',
-    'named-jump-input',
+    None, 'combined-filter', 'foreign-paginator', 'duplicate-paginator', 'named-dropdown',
+    'unknown-paginator-input', 'unknown-header-input', 'unknown-table-input', 'named-jump-input',
+    'marker-on-host', 'foreign-marker', 'editable-input', 'wrong-accessible-owner',
+    'wrong-grid-owner', 'top-paginator', 'second-dropdown', 'named-accessible-input',
 ])
 def test_branch_summary_owned_navigation_is_not_a_business_field(browser, tmp_path, monkeypatch, defect):
-    """Only the reviewed navigation shape of the sole owned table may be omitted."""
+    """Reproduce the pinned PrimeNG bottom paginator and inner styleClass contract."""
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
     observe = feature(monkeypatch)
     log_root = tmp_path / 'branch-navigation-diag'
+    accepted = defect in (None, 'combined-filter')
     with diagnostics.session(log_root, 'worker') as log:
         with observed(browser, tmp_path, native=True, branch_summary=True) as (fixture, capture):
             fixture.page.evaluate("""defect => {
                 const table = document.querySelector('[data-branch-summary]');
                 const parent = table.parentElement;
+                const host = document.createElement('rshshr-branchid-summary-grid');
+                const grid = document.createElement('ui-grid-offline');
+                const tableHost = document.createElement('p-table');
+                tableHost.dataset.loaded = '1';
                 const widget = document.createElement('div');
-                widget.className = 'p-datatable';
-                parent.insertBefore(widget, table);
-                widget.appendChild(table);
+                widget.className = 'p-datatable p-component';
+                const wrapper = document.createElement('div');
+                wrapper.className = 'p-datatable-wrapper';
+                parent.insertBefore(host, table);
+                host.appendChild(grid);
+                grid.appendChild(tableHost);
+                tableHost.appendChild(widget);
+                widget.appendChild(wrapper);
+                wrapper.appendChild(table);
+                const paginator = document.createElement('p-paginator');
                 const nav = document.createElement('div');
-                nav.className = 'p-paginator';
+                nav.className = 'p-paginator p-component p-paginator-bottom';
                 nav.style.display = 'block';
-                nav.innerHTML = '<p-dropdown class="p-paginator-rpp-options" style="display:block">' +
-                    '<input role="combobox"><span class="p-dropdown-label">DOM-NAV-TRAP</span>' +
-                    '</p-dropdown><span class="p-paginator-jump-to-page-input">' +
-                    '<input type="number"></span>';
-                (defect === 'foreign-paginator' ? parent : widget).appendChild(nav);
-                if (defect === 'duplicate-paginator') widget.appendChild(nav.cloneNode(true));
+                nav.innerHTML = '<p-dropdown class="p-element p-inputwrapper" style="display:block">' +
+                    '<div class="p-dropdown p-component p-paginator-rpp-options">' +
+                    '<div class="p-hidden-accessible"><input type="text" readonly role="combobox" ' +
+                    'aria-haspopup="listbox" value="DOM-NAV-TRAP"></div>' +
+                    '<span class="p-dropdown-label p-inputtext">DOM-NAV-TRAP</span>' +
+                    '<div class="p-dropdown-trigger" role="button"></div></div></p-dropdown>';
+                paginator.appendChild(nav);
+                (defect === 'foreign-paginator' ? parent : widget).appendChild(paginator);
+                const dropdown = nav.querySelector('p-dropdown');
+                const marker = dropdown.firstElementChild;
+                const accessible = dropdown.querySelector('input');
+                if (defect === 'duplicate-paginator') widget.appendChild(paginator.cloneNode(true));
                 if (defect === 'named-dropdown')
-                    nav.querySelector('p-dropdown').setAttribute('formcontrolname', 'UnexpectedBusiness');
+                    dropdown.setAttribute('formcontrolname', 'UnexpectedBusiness');
                 if (defect === 'unknown-paginator-input') nav.appendChild(document.createElement('input'));
                 if (defect === 'unknown-header-input')
-                    parent.insertBefore(document.createElement('input'), widget);
+                    parent.insertBefore(document.createElement('input'), host);
                 if (defect === 'unknown-table-input')
                     table.querySelector('td').appendChild(document.createElement('input'));
-                if (defect === 'named-jump-input')
-                    nav.querySelector('input[type=number]').name = 'UnexpectedBusiness';
+                if (defect === 'named-jump-input') {
+                    const jump = document.createElement('p-inputnumber');
+                    jump.className = 'p-paginator-page-input';
+                    jump.innerHTML = '<input type="number" name="UnexpectedBusiness">';
+                    nav.appendChild(jump);
+                }
+                if (defect === 'marker-on-host') {
+                    marker.classList.remove('p-paginator-rpp-options');
+                    dropdown.classList.add('p-paginator-rpp-options');
+                }
+                if (defect === 'foreign-marker') {
+                    marker.classList.remove('p-paginator-rpp-options');
+                    nav.appendChild(marker.cloneNode(false)).classList.add('p-paginator-rpp-options');
+                }
+                if (defect === 'editable-input') accessible.removeAttribute('readonly');
+                if (defect === 'wrong-accessible-owner') accessible.parentElement.className = 'unreviewed';
+                if (defect === 'wrong-grid-owner') parent.appendChild(tableHost);
+                if (defect === 'top-paginator')
+                    nav.classList.replace('p-paginator-bottom', 'p-paginator-top');
+                if (defect === 'second-dropdown') nav.appendChild(dropdown.cloneNode(true));
+                if (defect === 'named-accessible-input') accessible.name = 'UnexpectedBusiness';
+                if (defect === 'combined-filter') {
+                    const row = table.tHead.insertRow();
+                    for (let i = 0; i < 17; i++) row.appendChild(document.createElement('th'));
+                    row.cells[1].innerHTML = '<ui-grid-offline-filter><p-columnfilter>' +
+                        '<input type="text" pInputText value="DOM-NAV-TRAP">' +
+                        '</p-columnfilter></ui-grid-offline-filter>';
+                }
             }""", defect)
             forms = observe(fixture.page, fixture.record, SCOPE, capture)
             assert_no_values_or_actions(fixture)
-            if defect is None:
+            if accepted:
                 assert forms is not None
                 summary = forms[-1]
                 assert {f['field'] for f in summary['fields']} == {'Tin', 'TaxPeriod'}
                 assert len(summary['fields']) == 2
-                assert summary['tables'][0]['source_total'] == 1
-                assert len(summary['tables'][0]['requests']) == 1
+                table, = summary['tables']
+                from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS, BRANCH_SUMMARY_ENDPOINT
+                assert table['headers'] == BRANCH_SUMMARY_HEADERS
+                assert table['source_total'] == 1
+                assert table['endpoint'] == BRANCH_SUMMARY_ENDPOINT
+                assert table['requests'][0]['request_json'] == {'ReturnSheetRecordId': fixture.record['record_id']}
             else:
                 assert forms is None
         assert log.flush()
     gates = [row for row in records(log_root) if row['event'] == 'pph21.observer_gate']
-    if defect is None:
+    if accepted:
         assert not gates
     else:
         gate, = gates
