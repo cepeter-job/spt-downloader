@@ -917,9 +917,10 @@ def test_masa_refresh_reports_required_role_refusal(reviewed, isolated_overlay, 
         assert log.flush()
     events = [e for e in records(root) if e['event'] == 'build.required_role_refused']
     assert len(events) == 1
-    assert events[0]['refresh_asset'] == 'l2'
+    global_failure = failure.startswith('overlay_')
+    assert events[0]['refresh_asset'] == ('overlay' if global_failure else 'l2')
     assert events[0]['refresh_asset_state'] == failure
-    assert events[0]['build_source'] == 'ppn_chunk'
+    assert events[0]['build_source'] == ('overlay' if global_failure else 'ppn_chunk')
     assert not isolated_overlay.exists()
     assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
                for f in root.glob('*.jsonl'))

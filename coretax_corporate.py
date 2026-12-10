@@ -271,7 +271,8 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
         # main and article bytes before recording a measurement.
         from spt_desktop import diagnostics
         def required_refusal(role, state):
-            source = {'l1': 'article', 'l2': 'ppn_chunk', 'l3': 'unifikasi_chunk'}.get(role, 'main')
+            source = {'l1': 'article', 'l2': 'ppn_chunk', 'l3': 'unifikasi_chunk',
+                      'overlay': 'overlay'}.get(role, 'main')
             diagnostics.record('build.required_role_refused', level='WARNING',
                                build_source=source, refresh_asset=role,
                                refresh_asset_state=state)
@@ -294,10 +295,10 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
                 return required_refusal(role, 'loaded_mismatch' if isinstance(digest, str)
                                         and re.fullmatch(r'[0-9a-f]{64}', digest) else 'loaded_unavailable')
         if not record_local_pins(measured):
-            return required_refusal(required_loaded_roles[-1], 'overlay_write_failed')
+            return required_refusal('overlay', 'overlay_write_failed')
         current = load_build_pins()
         if not all(current.get(url) == digest for url, digest in measured.items()):
-            return required_refusal(required_loaded_roles[-1], 'overlay_verify_failed')
+            return required_refusal('overlay', 'overlay_verify_failed')
         return measured
     # A missing/unusable expectation means this page loaded nothing we can
     # compare against (a renamed chunk). Record what does verify so the next

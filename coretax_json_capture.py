@@ -1690,10 +1690,18 @@ class DetailJsonCapture:
             return 'masa_reference'
         if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax':
             return 'unifikasi_primary'
+        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat':
+            return 'ppn_primary'
+        if url == ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer':
+            return 'ppn_lc_footer'
         roles = {
             ORIGIN + '/returnsheet/api/loadwtr/' + name + '-grid': 'unifikasi_' + name.replace('-', '_')
             for name in ('list-i-bpu', 'list-i-bpnr', 'list-ii-sp', 'list-ii-cy', 'attachment-i')
         }
+        roles.update({
+            ORIGIN + '/returnsheet/api/loadndvat/' + name + '-grid': 'ppn_' + name
+            for name in ('la1', 'la2', 'lb1', 'lb2', 'lb3', 'lc')
+        })
         return roles.get(url, 'other')
 
     def _on_failed(self, request):
