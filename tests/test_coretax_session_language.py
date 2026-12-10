@@ -68,7 +68,9 @@ def test_late_selection_distinguishes_english_from_absent_control(browser, label
         context.route('**/*', lambda route: route.fulfill(
             body='<table><tbody><tr><td></td></tr></tbody></table>', content_type='text/html')
             if route.request.url == driver.SEARCH_URL else route.abort())
-        page.goto(driver.SEARCH_URL)
+        # Fixture navigation has its own budget; the short timeout below is
+        # intentional for the late/missing selection-control contract.
+        page.goto(driver.SEARCH_URL, timeout=15000, wait_until='domcontentloaded')
         if label is not None:
             page.evaluate("""label => setTimeout(() => {
                 const button = document.createElement('button');
