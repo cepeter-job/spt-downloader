@@ -55,7 +55,8 @@ FORMS = {
 
 # Unlike the shared observer, PPh21 controls can live inside Induk tables.
 # Read binding names and geometry, never table-body labels, values or state.
-_FIELDS = r'''(root, branchSummary=false) => {
+_FIELDS = r'''root => {
+ const branchSummary=false;
  const visible=e=>!!e.getClientRects().length, group=GROUP, seen=new Set(), fields=[];
  const locationOf=e=>e.closest('.p-paginator')?'paginator':e.closest('table')?'table':'panel';
  const kindOf=e=>({INPUT:'input',TEXTAREA:'textarea',SELECT:'select','UI-DROPDOWN':'dropdown',
@@ -87,8 +88,14 @@ _FIELDS = r'''(root, branchSummary=false) => {
  for(const child of root.querySelectorAll('[formcontrolname],input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')){
   if(child.closest('ui-grid,[hidden],[aria-hidden="true"]')||child.matches('input[type=hidden],input[type=password]'))continue;
   const navigation=branchNavigation(child);
-  if(navigation===true)continue;
-  if(navigation===false&&visible(child))return refuse('branch_navigation',child);
+  if(navigation!==null){
+   // Never reclassify a rejected paginator descendant as a business field.
+   // Inspect ownership before visibility: a wrapper may have no own box
+   // while its interactive child is visible.
+   if(navigation===false&&visible(child.closest('.p-paginator')))
+     return refuse('branch_navigation',child);
+   continue;
+  }
   const dropdown=child.closest('ui-dropdown');
   if(dropdown&&seen.has(dropdown))continue;
   const control=child.closest('[formcontrolname]')||child.closest('ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')||child;
@@ -122,7 +129,7 @@ _FIELDS = r'''(root, branchSummary=false) => {
  }
  return fields;
 }'''
-_BRANCH_FIELDS = _FIELDS.replace('branchSummary=false', 'branchSummary=true')
+_BRANCH_FIELDS = _FIELDS.replace('const branchSummary=false;', 'const branchSummary=true;')
 
 # Geometry references the catalog above; it is not another value projection.
 _INDUK_TABLE = r'''table => {
