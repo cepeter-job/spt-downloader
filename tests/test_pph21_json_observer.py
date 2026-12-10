@@ -340,6 +340,8 @@ def test_branch_summary_source_owned_nitku_filter(browser, tmp_path, monkeypatch
                 const host = document.createElement('rshshr-branchid-summary-grid');
                 const grid = document.createElement('ui-grid-offline');
                 const widget = document.createElement('p-table');
+                // The fixture's generic server-paged loader must not load the offline table.
+                widget.dataset.loaded = '1';
                 parent.insertBefore(host, table);
                 host.appendChild(grid);
                 grid.appendChild(widget);
