@@ -1,0 +1,144 @@
+"""Exercise the owned KKP worker and private consent channel without an intranet."""
+from collections import Counter
+from contextlib import nullcontext
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from spt_desktop import worker
+from spt_desktop.controller import JobController
+from spt_desktop.interaction import Requests
+from spt_desktop.kkp_plan import GridRow, KkpRow, preview_digest
+
+
+_CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+         'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+
+
+@pytest.mark.parametrize(('mode', 'status', 'exit_code', 'writes'), [
+    ('verified', 'COMPLETE', 0, 2),
+    ('uncertain', 'PARTIAL', 2, 1),
+    ('stopped', 'CANCELLED', 4, 1),
+    ('declined', 'BLOCKED', 3, 0),
+    ('login_blocked', 'BLOCKED', 3, 0),
+])
+def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
+        tmp_path, monkeypatch, mode, status, exit_code, writes):
+    packet = {'input': {'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['ppn']},
+              'account': 'synthetic-account'}
+    profile = tmp_path / 'synthetic-profile'
+    engine = object()
+    prepared_page = object()
+    verification_page = object()
+    calls, events, attempts = [], [], []
+    inventory = Counter()
+    stopped = False
+
+    def check_cancel():
+        if stopped:
+            raise worker.CaptureCancelled('synthetic operator stop')
+
+    def on_event(event):
+        if event['type'] != 'kkp_required':
+            return
+        request = controller.read_request(event)
+        request_id = event['request_id']
+        if request['step'] == 'confirm':
+            assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
+            assert attempts == []
+            with pytest.raises(ValueError, match='Invalid KKP confirmation'):
+                controller.respond('kkp', request_id, {'confirm': True, 'digest': 'stale'})
+            reply = {'confirm': mode != 'declined', 'digest': preview_digest(request)}
+        else:
+            with pytest.raises(ValueError, match='Invalid KKP option'):
+                controller.respond('kkp', request_id, {'option': 'Missing'})
+            reply = {'option': request['options'][0]}
+        assert controller.respond('kkp', request_id, reply)
+        assert not controller.respond('kkp', request_id, reply)
+
+    class WorkerInput:
+        def write(self, line):
+            self.command = json.loads(line)
+
+        def flush(self):
+            assert self.command['job_id'] == controller.job_id
+            assert requests.respond(self.command['command'], self.command['request_id'])
+
+    controller = JobController(tmp_path, on_event)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'synthetic-kkp'
+    controller.process = SimpleNamespace(poll=lambda: None, stdin=WorkerInput())
+    folder = tmp_path / 'jobs' / controller.job_id
+
+    def emit(event):
+        events.append(event)
+        if event['type'] == 'kkp_required':
+            controller._enqueue(event)
+            controller._drain()
+
+    requests = Requests(folder, controller.job_id, emit, check_cancel)
+
+    def temporary_profile(root, purpose):
+        assert (root, purpose) == (tmp_path, 'login-run')
+        return nullcontext(profile)
+
+    def authenticate(playwright, login_profile, browser, headless, emit_login, check, *, account):
+        assert (playwright, login_profile, browser, headless, account) == (
+            engine, profile, 'chrome', False, packet['account'])
+        check()
+        emit_login('progress', 'Synthetic SSO progress')
+        emit_login('login_required', 'Synthetic manual prompt')
+        if mode == 'login_blocked':
+            raise worker.AuthBlocked('synthetic failure')
+        return SimpleNamespace(new_page=lambda: verification_page,
+                               close=lambda: calls.append('closed')), prepared_page
+
+    class Portal:
+        frame_url = 'synthetic-frame'
+        identity = ['Synthetic taxpayer', '0000000000000000']
+
+        def __init__(self, page, url, check, *, expected_frame=None):
+            assert url == _CASE
+            check()
+            if page is prepared_page:
+                assert expected_frame is None
+            else:
+                assert page is verification_page and expected_frame == self.frame_url
+            calls.append(page)
+
+        def snapshot(self):
+            return inventory.copy()
+
+        def prepare(self, job, choose):
+            worksheet = choose('worksheet', 'SPT Masa PPN', ['Synthetic worksheet', 'Other worksheet'])
+            tax_object = choose('tax_object', 'SPT Masa PPN', ['Synthetic object'])
+            return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
+
+        def create(self, row, baseline, read_latest):
+            nonlocal stopped
+            assert read_latest() == baseline
+            attempts.append(row)
+            obj = 'Unmatched' if mode == 'uncertain' else row.tax_object
+            inventory[GridRow(str(len(attempts)), ('', 'Pemeriksaan', *row.key[:-1], obj))] += 1
+            assert read_latest() == inventory
+            stopped = mode == 'stopped'
+            return inventory.copy()
+
+    monkeypatch.setattr(worker, 'temporary_profile', temporary_profile)
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(engine))
+    monkeypatch.setattr(worker, 'authenticate_owned', authenticate)
+    monkeypatch.setattr(worker, 'WorkingPaperPage', Portal)
+
+    assert worker.run_kkp(packet, tmp_path, controller.job_id, 'chrome', False,
+                          emit, check_cancel, requests) == exit_code
+    assert len(attempts) == writes
+    assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
+    assert not folder.exists()
+    terminal = events[-1]
+    assert terminal['type'] == 'terminal' and terminal['status'] == status
+    assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
+    assert terminal.get('output') is None
+    assert _CASE not in json.dumps(events)
+    assert packet['account'] not in json.dumps(events)
