@@ -313,3 +313,30 @@ structural gate, not confirmation that the wrapped caption caused all 13 live
 refusals. A fresh authorized same-selection run must establish native success;
 if still refused, use the new categories and inspect only the relevant owned
 control's structural metadata before extending admission.
+
+### PR #442 follow-up — Branch ID Summary navigation controls
+
+The 10 December 2026 14:20 WIB live run of workflow 48488549749
+(build d4fc5c2) completed all 13 PPh21 returns with zero recorded scraping
+errors and all 78 form mappings complete. Native JSON was refused for all
+13 returns: 11 at the Branch ID Summary fields gate (unnamed_control),
+and two at evaluation_error (record ordinals 11 and 12). Both evaluation
+errors were preceded by a request-failure diagnostic of the fixed role
+other; the logs do not establish a causal relationship. The saved DOM
+metadata contains only the two expected Branch ID Summary business fields,
+Tin and TaxPeriod, in every return. The exact offending control markup was
+not retained. Unlike the DOM extractor, the native field observer excludes
+ui-grid descendants but not paginator descendants in the plain summary table.
+
+The follow-up recognizes only unbound page-size dropdown and numeric page-jump
+controls in the single visible paginator owned by the sole Branch ID Summary
+table widget. A foreign or ambiguous paginator, named control, unexpected
+navigation control or unknown business input remains refused. No selection
+values, page actions, table-body values or raw control metadata are read for
+this exclusion. Other form observers and summary request/table coverage
+contracts remain unchanged. The new diagnostics include fixed field location,
+control kind, evaluation stage and exception category, never free-form error
+messages, URLs or source identifiers. A fresh live test is needed to establish
+whether the paginator hypothesis resolves the observed unnamed controls and
+whether the two evaluation failures persist. Synthetic tests are not live
+acceptance.
