@@ -168,10 +168,15 @@ def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypat
 
     monkeypatch.setattr(worker, 'parse_input', refuse)
     events = []
+    folder = tmp_path / 'jobs' / 'synthetic'
+    folder.mkdir(parents=True)
+    requests = Requests(folder, 'synthetic', events.append, lambda: None)
     with diagnostics.session(tmp_path, 'worker') as log:
         assert worker.run_kkp({'input': {}, 'account': ''}, tmp_path, 'synthetic',
-                              'chrome', False, events.append, lambda: None, None) == 3
+                              'chrome', False, events.append, lambda: None, requests) == 3
         assert log.flush()
+    assert not folder.exists()
+    assert events[-1]['type'] == 'terminal' and events[-1]['status'] == 'BLOCKED'
     data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
     assert private not in data and private not in json.dumps(events)
     failure = next(row for line in data.splitlines() if (row := json.loads(line))['event'] == 'operation.failed')
