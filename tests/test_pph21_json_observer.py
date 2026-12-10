@@ -318,3 +318,91 @@ def test_branch_summary_evaluation_error_reports_stage_without_exception_message
     assert gate['pph21_eval_stage'] == 'branch_request'
     assert gate['pph21_eval_kind'] == 'other'
     assert 'SYNTHETIC PRIVATE REQUEST MESSAGE' not in str(gate)
+
+
+@pytest.mark.parametrize('defect', [
+    None, 'wrong-column', 'body-filter', 'wrong-owner', 'named-input',
+    'duplicate-input', 'wrong-type', 'extra-body-input', 'wrong-attribute',
+    'wrong-row-width', 'foreign-filter',
+])
+def test_branch_summary_source_owned_nitku_filter(browser, tmp_path, monkeypatch, defect):
+    """The reviewed offline grid has one filterable column: Branch ID."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    observe = feature(monkeypatch)
+    root = tmp_path / 'branch-filter-diag'
+    with diagnostics.session(root, 'worker') as log:
+        with observed(browser, tmp_path, native=True, branch_summary=True) as (fixture, capture):
+            fixture.page.evaluate("""defect => {
+                const table = document.querySelector('[data-branch-summary]');
+                const parent = table.parentElement;
+                const host = document.createElement('rshshr-branchid-summary-grid');
+                const grid = document.createElement('ui-grid-offline');
+                const widget = document.createElement('p-table');
+                parent.insertBefore(host, table);
+                host.appendChild(grid);
+                grid.appendChild(widget);
+                widget.appendChild(table);
+                const row = document.createElement('tr');
+                for (let i = 0; i < 17; i++) {
+                    const cell = document.createElement('th');
+                    row.appendChild(cell);
+                }
+                table.tHead.appendChild(row);
+                const filter = document.createElement('ui-grid-offline-filter');
+                const columnFilter = document.createElement('p-columnfilter');
+                const input = document.createElement('input');
+                input.setAttribute('type', 'text');
+                input.setAttribute('pInputText', '');
+                input.setAttribute('value', 'SYNTHETIC FILTER VALUE');
+                columnFilter.appendChild(input);
+                filter.appendChild(columnFilter);
+                row.cells[defect === 'wrong-column' ? 2 : 1].appendChild(filter);
+                if (defect === 'body-filter')
+                    table.tBodies[0].rows[0].cells[1].appendChild(filter);
+                if (defect === 'body-filter') {
+                    // Keep the original header geometry valid without the filter row.
+                    row.remove();
+                }
+                if (defect === 'wrong-owner') parent.appendChild(widget);
+                if (defect === 'named-input') input.name = 'UnexpectedBusiness';
+                if (defect === 'duplicate-input') columnFilter.appendChild(input.cloneNode(true));
+                if (defect === 'wrong-type') input.type = 'number';
+                if (defect === 'extra-body-input')
+                    table.tBodies[0].rows[0].cells[1].appendChild(document.createElement('input'));
+                if (defect === 'wrong-attribute') input.removeAttribute('pInputText');
+                if (defect === 'wrong-row-width') row.deleteCell(16);
+                if (defect === 'foreign-filter') {
+                    const extra = filter.cloneNode(true);
+                    parent.appendChild(extra);
+                }
+            }""", defect)
+            forms = observe(fixture.page, fixture.record, SCOPE, capture)
+            assert_no_values_or_actions(fixture)
+            if defect is None:
+                assert forms is not None
+                summary = forms[-1]
+                assert {field['field'] for field in summary['fields']} == {'Tin', 'TaxPeriod'}
+                assert len(summary['fields']) == 2
+                table, = summary['tables']
+                from coretax_pph21_json_bindings import BRANCH_SUMMARY_HEADERS, BRANCH_SUMMARY_ENDPOINT
+                assert table['headers'] == BRANCH_SUMMARY_HEADERS
+                assert table['source_total'] == 1
+                assert table['endpoint'] == BRANCH_SUMMARY_ENDPOINT
+                assert table['requests'][0]['request_json'] == {'ReturnSheetRecordId': fixture.record['record_id']}
+            else:
+                assert forms is None
+        assert log.flush()
+    gates = [entry for entry in records(root) if entry['event'] == 'pph21.observer_gate']
+    if defect is None:
+        assert not gates
+    else:
+        gate, = gates
+        assert gate['pph21_observer_gate'] == 'fields'
+        assert gate['pph21_form'] == 'branch_summary'
+        assert gate['pph21_field_refusal'] == (
+            'unnamed_control' if defect == 'extra-body-input' else 'branch_filter')
+        assert gate['pph21_field_location'] == ('panel' if defect == 'foreign-filter' else 'table')
+        assert 'SYNTHETIC FILTER VALUE' not in str(gate)
+        assert 'UnexpectedBusiness' not in str(gate)
