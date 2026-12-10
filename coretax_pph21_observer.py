@@ -67,13 +67,27 @@ _FIELDS = r'''root => {
   const groupName=group(control);
   let field=control.getAttribute('formcontrolname')||control.getAttribute('name')||control.id||'',label=field;
   if(!field&&control.matches('ui-dropdown')){
-   const row=control.closest('.form-group'),labels=row?[...row.querySelectorAll(':scope > label')]:[];
-   if(root.tagName!=='RSHSHR-ART2126-MAIN-FORM'||groupName!=='HEADER'||labels.length!==1||
-      row.querySelectorAll('ui-dropdown').length!==1||labels[0].innerText.trim()!=='Status SPT'||
-      fields.some(f=>f.field==='Status'))return null;
+   const row=control.closest('.form-group');
+   if(root.tagName!=='RSHSHR-ART2126-MAIN-FORM'||groupName!=='HEADER'||!row||
+      !root.contains(row)||row.querySelectorAll('ui-dropdown').length!==1)
+     return {refusal:'status_owner'};
+   // Allow only a unique static sibling label, directly owned by the same
+   // form group or wrapped once in its own immediate child. Never inspect
+   // the selected text or a label belonging to another field/dropdown.
+   const labels=[...row.querySelectorAll('label')].filter(l=>!l.closest('ui-dropdown,p-dropdown'));
+   if(labels.length!==1||!visible(labels[0])||labels[0].closest('[hidden],[aria-hidden="true"]'))
+     return {refusal:'status_label_ambiguous'};
+   const caption=labels[0],wrapper=caption.parentElement;
+   if(caption.closest('.form-group')!==row||
+      (wrapper!==row&&(wrapper.parentElement!==row||wrapper.contains(control)||
+        [...row.querySelectorAll('input,textarea,select,[formcontrolname],p-checkbox,p-radiobutton,p-calendar,p-dropdown')]
+          .some(e=>!control.contains(e)))))
+     return {refusal:'status_owner'};
+   if(caption.innerText.trim()!=='Status SPT')return {refusal:'status_caption'};
+   if(fields.some(f=>f.field==='Status'))return {refusal:'status_duplicate'};
    field='Status';label='Status SPT';
   }
-  if(!field)return null;
+  if(!field)return {refusal:'unnamed_control'};
   fields.push({field,label,group:groupName,column_label:'',tag:control.tagName});
  }
  return fields;
@@ -120,6 +134,23 @@ _REFERENCE_GET = r'''async url => {
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
     diagnostics.record('pph21.observer_gate', pph21_observer_gate=name)
+    return None
+
+
+_FIELD_FORMS = {'Induk': 'induk', 'L-IA': 'l1a', 'L-IB': 'l1b', 'L-II': 'l2',
+                'L-III': 'l3', BRANCH_SUMMARY_NAME: 'branch_summary'}
+_FIELD_REFUSALS = frozenset({'status_owner', 'status_label_ambiguous', 'status_caption',
+                             'status_duplicate', 'unnamed_control'})
+
+
+def _field_gate(name, result):
+    """Only fixed structural categories, never arbitrary DOM strings."""
+    reason = result.get('refusal') if type(result) is dict else None
+    if type(reason) is not str or reason not in _FIELD_REFUSALS:
+        reason = 'unknown'
+    diagnostics.record('pph21.observer_gate', pph21_observer_gate='fields',
+                       pph21_form=_FIELD_FORMS.get(name, 'unknown'),
+                       pph21_field_refusal=reason)
     return None
 
 
@@ -204,8 +235,8 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 if type(count) is not int:
                     return _gate('table_shape')
                 fields = panel.evaluate(_FIELDS.replace('GROUP', GROUP_JS))
-                if fields is None:
-                    return _gate('fields')
+                if not isinstance(fields, list):
+                    return _field_gate(name, fields)
                 requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
                                      record['record_id'], identity='ReturnSheetRecordId')
                 if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
@@ -220,8 +251,8 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
             if root.count() != 1 or not root.is_visible():
                 return _gate('form_root')
             fields = root.evaluate(_FIELDS.replace('GROUP', GROUP_JS))
-            if fields is None:
-                return _gate('fields')
+            if not isinstance(fields, list):
+                return _field_gate(name, fields)
             binding = {'name': name, 'fields': fields, 'tables': [], 'builds': dict(builds), **environment}
             if name == 'Induk' and reference_order is not None:
                 binding['reference_order_build'] = reference_order
