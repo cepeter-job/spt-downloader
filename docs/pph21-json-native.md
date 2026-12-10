@@ -340,3 +340,33 @@ messages, URLs or source identifiers. A fresh live test is needed to establish
 whether the paginator hypothesis resolves the observed unnamed controls and
 whether the two evaluation failures persist. Synthetic tests are not live
 acceptance.
+
+### PR #442 follow-up — source-confirmed offline Branch ID filter
+
+The 10 December 2026 15:08 WIB smoke test of build 7d62b0c
+(workflow 48498119880) completed two returns (one Normal, one Amendment),
+all 12 worksheet mappings, no scraping errors. Both used DOM fallback with
+fields / branch_summary / unnamed_control / table / input. No paginator,
+build, evaluation or request failure was recorded in that run.
+
+The active L1 asset 353.f9ca123939467939.js and main.d61f01fa867aea90.js
+were fetched without authentication and Brotli-decoded. Their decoded SHA-256
+hashes matched the active reviewed overlay (L1
+116fe7ad2252aa81722cd9ac9d615bddf01152fba434e1bbb690a4af14e44464;
+main b9962ab70f213747fb2c1d9da8caa052c4d3cac419355c560a4930475799134d).
+L1 offsets around 81100–85000 define the summary columns and
+rshshr-branchid-summary-grid > ui-grid-offline, with only NITKU filterable.
+The main column constructor near 4210582 assigns Filterable; the header filter
+row near 4188578–4190800 uses ui-grid-offline-filter in th elements. The filter
+component near 3899473 renders a p-columnFilter with an unbound text pInputText
+for a filterable string column. It invokes the offline filter callback, not a
+business-field update. This accounts for the observed table/input refusal;
+the actual live HTML was not retained.
+
+The observer accepts only that exact unbound text filter in the second cell
+of the final 17-cell header row of the sole owned summary table. It does not
+read or change filter values, click controls, omit body inputs, or weaken
+source row, header, request or publication checks. Unknown shapes remain
+refused, with a fixed branch_filter diagnostic. Synthetic fixtures exercise
+the supported shape and wrong column, owner, row, type, binding and additional
+control cases. Fresh live acceptance is required to confirm the repair.
