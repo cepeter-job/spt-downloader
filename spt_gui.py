@@ -209,10 +209,11 @@ def self_test(report=None):
             original=[by_id[record['record_id']] for record in app.controller.read_request(None)['records']]
             shortcuts={w.winfo_name():w for w in descendants(selection) if w.winfo_class()=='TCheckbutton'}
             shortcut_report={'labels':[shortcuts['select_'+name].cget('text')
-                                      for name in ('all','latest','potput','ppn')]}
+                                      for name in ('all','latest','pph21','unifikasi','ppn')]}
             require(shortcut_report['labels']==[
                 copy_text('selection.shortcuts.all'), copy_text('selection.shortcuts.latest'),
-                copy_text('selection.shortcuts.potput'), copy_text('selection.shortcuts.ppn')], "selection shortcut labels")
+                copy_text('selection.shortcuts.pph21'), copy_text('selection.shortcuts.unifikasi'),
+                copy_text('selection.shortcuts.ppn')], "selection shortcut labels")
             shortcuts['select_all'].invoke();root.update()
             shortcut_report['all_count']=len(tree.selection())
             require(shortcut_report['all_count']==9, "select-all count")
@@ -223,7 +224,11 @@ def self_test(report=None):
             require((shortcut_report['latest_ids']==[
                 '::synthetic {return}; [literal] / id','synthetic-badan-one','synthetic-21',
                 'synthetic-ppn-feb','synthetic-unifikasi']), "latest-selection shortcut")
-            shortcuts['select_ppn'].invoke();shortcuts['select_potput'].invoke();root.update()
+            shortcuts['select_pph21'].invoke();root.update()
+            require(set(tree.selection())=={by_id['synthetic-21']}, "PPh 21 selection shortcut")
+            shortcuts['select_unifikasi'].invoke();root.update()
+            require(set(tree.selection())=={by_id['synthetic-21'], by_id['synthetic-unifikasi']}, "Unifikasi selection shortcut")
+            shortcuts['select_ppn'].invoke();root.update()
             shortcut_report['combined_ids']=[tree.item(iid,'values')[3] for iid in original if iid in tree.selection()]
             require((shortcut_report['combined_ids']==[
                 '::synthetic {return}; [literal] / id','synthetic-21','synthetic-ppn-feb','synthetic-unifikasi']), "combined-selection shortcuts")

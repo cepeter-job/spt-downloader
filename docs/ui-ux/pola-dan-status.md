@@ -52,10 +52,10 @@ Progress berbobot tahap tetap berbeda dari jumlah SPT terpilih, waktu tersisa, a
 
 ## Pemilihan SPT
 
-Empat checkbox di atas tabel menyiapkan pilihan: **All** memilih seluruh baris
+Lima checkbox di atas tabel menyiapkan pilihan: **All** memilih seluruh baris
 terlihat; **Pemb. Terakhir** memilih nomor pembetulan tertinggi per jenis dan
-masa/tahun sumber, atau Normal jika belum ada pembetulan. **PPh Potput** mencakup
-PPh Pasal 21/26 serta PPh Unifikasi; **PPN** mencakup PPN. Kedua kategori dapat
+masa/tahun sumber, atau Normal jika belum ada pembetulan. **SPT PPh 21** mencakup
+PPh Pasal 21/26; **SPT Unifikasi** mencakup PPh Unifikasi; **PPN** mencakup PPN. Ketiga kategori dapat
 digabung dengan Pemb. Terakhir. All mengganti preset sebelumnya; memilih kategori
 setelah All mempersempit pilihan. Melepas kategori terakhir mengosongkan pilihan.
 Melepas Pemb. Terakhir mengembalikan seluruh model kategori aktif, atau kosong

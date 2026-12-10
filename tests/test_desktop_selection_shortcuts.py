@@ -7,8 +7,8 @@ from spt_desktop.ui_copy import copy_text
 from support_gui import button, named_widget, window
 
 
-LABELS = tuple(copy_text('selection.shortcuts.' + key) for key in ('all', 'latest', 'potput', 'ppn'))
-NAMES = ('select_all', 'select_latest', 'select_potput', 'select_ppn')
+LABELS = tuple(copy_text('selection.shortcuts.' + key) for key in ('all', 'latest', 'pph21', 'unifikasi', 'ppn'))
+NAMES = ('select_all', 'select_latest', 'select_pph21', 'select_unifikasi', 'select_ppn')
 
 
 def payload(rows):
@@ -47,7 +47,7 @@ def checked(dialog, name):
     return named_widget(dialog, name).instate(['selected'])
 
 
-def test_four_top_checkboxes_start_unchecked_without_consent(tmp_path):
+def test_five_top_checkboxes_start_unchecked_without_consent(tmp_path):
     with window(tmp_path, inventory()) as (root, app, controller, dialog):
         controls = [named_widget(dialog, name) for name in NAMES]
         assert tuple(w.cget('text') for w in controls) == LABELS
@@ -71,7 +71,8 @@ def test_all_selects_every_visible_record_and_unchecking_clears_it(tmp_path):
 
 
 @pytest.mark.parametrize('name,expected', [
-    ('select_potput', {'21-normal', '21-one', 'unifikasi'}),
+    ('select_pph21', {'21-normal', '21-one'}),
+    ('select_unifikasi', {'unifikasi'}),
     ('select_ppn', {'vat-normal', 'vat-two', 'vat-ten', 'vat-feb'}),
     ('select_latest', {'vat-ten', 'vat-feb', '21-one', 'unifikasi', 'badan-one', 'other'})])
 def test_each_shortcut_selects_its_exact_scope_without_reply(tmp_path, name, expected):
@@ -82,20 +83,46 @@ def test_each_shortcut_selects_its_exact_scope_without_reply(tmp_path, name, exp
 
 
 @pytest.mark.parametrize('latest_first', [True, False])
-def test_latest_combines_with_both_tax_groups_in_either_order(tmp_path, latest_first):
+def test_latest_combines_with_all_tax_groups_in_either_order(tmp_path, latest_first):
     with window(tmp_path, inventory()) as (root, app, controller, dialog):
-        order = ('select_latest', 'select_potput', 'select_ppn') if latest_first else (
-            'select_potput', 'select_ppn', 'select_latest')
+        order = ('select_latest', 'select_pph21', 'select_unifikasi', 'select_ppn') if latest_first else (
+            'select_pph21', 'select_unifikasi', 'select_ppn', 'select_latest')
         for name in order:
             invoke(root, dialog, name)
         assert selected(dialog) == {'vat-ten', 'vat-feb', '21-one', 'unifikasi'}
-        assert all(checked(dialog, name) for name in ('select_latest', 'select_potput', 'select_ppn'))
+        assert all(checked(dialog, name) for name in ('select_latest', 'select_pph21', 'select_unifikasi', 'select_ppn'))
         invoke(root, dialog, 'select_ppn')
         assert selected(dialog) == {'21-one', 'unifikasi'}
         invoke(root, dialog, 'select_latest')
         assert selected(dialog) == {'21-normal', '21-one', 'unifikasi'}
-        invoke(root, dialog, 'select_potput')
+        invoke(root, dialog, 'select_pph21')
+        assert selected(dialog) == {'unifikasi'}
+        invoke(root, dialog, 'select_unifikasi')
         assert not selected(dialog) and not controller.replies
+
+
+@pytest.mark.parametrize('category,expected,other', [
+    ('select_pph21', {'21-one'}, 'select_unifikasi'),
+    ('select_unifikasi', {'unifikasi'}, 'select_pph21'),
+])
+def test_latest_applies_to_one_tax_category(tmp_path, category, expected, other):
+    with window(tmp_path, inventory()) as (root, app, controller, dialog):
+        invoke(root, dialog, category)
+        invoke(root, dialog, 'select_latest')
+        assert selected(dialog) == expected
+        assert not checked(dialog, other)
+        assert not controller.replies
+
+
+def test_tax_shortcuts_enable_independently_with_search(tmp_path):
+    with window(tmp_path, inventory()) as (root, app, controller, dialog):
+        named_widget(dialog, 'search').insert(0, 'PPh Unifikasi')
+        root.update()
+        assert named_widget(dialog, 'select_pph21').instate(['disabled'])
+        assert not named_widget(dialog, 'select_unifikasi').instate(['disabled'])
+        invoke(root, dialog, 'select_unifikasi')
+        assert selected(dialog) == {'unifikasi'}
+        assert not controller.replies
 
 
 def test_all_replaces_latest_and_category_scope(tmp_path):
@@ -229,7 +256,8 @@ def test_zero_amendment_still_supersedes_normal_and_missing_year_is_manual(tmp_p
 def test_tax_shortcuts_do_not_guess_substring_aliases(tmp_path, tax):
     with window(tmp_path, payload([('unknown', tax, 'Januari 2025', 'Normal')])) as (
             root, app, controller, dialog):
-        assert named_widget(dialog, 'select_potput').instate(['disabled'])
+        assert named_widget(dialog, 'select_pph21').instate(['disabled'])
+        assert named_widget(dialog, 'select_unifikasi').instate(['disabled'])
         assert named_widget(dialog, 'select_ppn').instate(['disabled'])
         assert not selected(dialog) and not controller.replies
 

@@ -1574,13 +1574,14 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 ## Desktop boundaries
 
-The selection dialog offers All, Pemb. Terakhir, PPh Potput and PPN checkboxes.
+The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
 The selection reply contains only the confirmed SPT IDs. Tools beside the
 result button starts **Unduh MPN** or **Unduh detail faktur** using the validated
 NPWP and tax year from the main window.
-Potput is exactly PPh Pasal 21/26 plus PPh Unifikasi (case-insensitive full
-captions), and combines with PPN and the latest-model modifier. Rank the whole
+SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
+PPh Unifikasi (case-insensitive full captions). Both independently combine
+with PPN and the latest-model modifier. Rank the whole
 inventory before intersecting search results, using bounded recognized original
 period/year syntax, never the Tahunan/month display label. Reviewed source codes
 and full captions for the same period share a decision key without rewriting
