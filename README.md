@@ -4,6 +4,8 @@ Aplikasi lokal untuk mengambil SPT Coretax melalui akses yang diizinkan dan meng
 
 **Untuk kontributor:** mulai dari [panduan pengembangan](docs/README.md) dan [peta fungsi dalam kode](docs/peta-kode.md). Panduan tersebut mencakup setup `uv`, arsitektur, pengujian di GitHub runner, CI, kebijakan Python produksi, dan penerimaan manual.
 
+Untuk mengetahui perubahan yang sudah masuk `main`, bukti pengujian terbaru, dan pekerjaan yang masih terbuka, baca [snapshot status proyek 10 Desember 2026](docs/status-2026-12-10.md). Snapshot bukan daftar fitur yang dijanjikan atau penunjuk artifact terbaru.
+
 ## Memakai aplikasi Windows
 
 **Status fitur:** kode ini mencakup pemilihan SPT, workbook terpisah untuk setiap masa dan Model SPT literal, PDF keuangan/auditan Badan langsung di folder Excel, template form PPh 21/26/PPN/Unifikasi, sorting jenis pajak, dan logging diagnostik lokal. **JSON-hybrid (pilot)** menjadi bawaan Pengaturan desktop baru; pilihan **DOM** yang sudah disimpan tetap dihormati. CLI/library tetap memakai DOM bila mode tidak diberikan; gunakan `--detail-source json-first` untuk memilih JSON-hybrid secara eksplisit. JSON primer hanya digunakan untuk format teramati yang dapat diverifikasi; format yang belum didukung memakai fallback DOM yang diaudit, bukan mengabaikan kegagalan identitas atau otorisasi. Cocokkan hasil dan artifact dengan commit/run yang akan dipakai; [catatan integrasi lama](docs/README.md#catatan-teknis-dan-bukti-historis) bukan penunjuk build terbaru. Penerimaan manual/live tetap terpisah dari tes sintetis dan build.
@@ -18,7 +20,7 @@ Aplikasi ditujukan untuk Windows 10/11 x64. Membuka GUI tidak memerlukan adminis
 2. Masukkan **NPWP tepat 16 digit ASCII** dan **tahun pajak empat digit**. Spasi, pemisah, dan perubahan otomatis atas input tidak diterima. Klik **Mulai unduh**. Hanya satu aplikasi/job yang boleh menggunakan profil khusus ini pada saat yang sama.
 3. Persiapan pertama memeriksa runtime yang sesuai atau menyiapkan CPython produksi terisolasi di `%LOCALAPPDATA%\SPTDownloader`, kemudian memasang dependensi dengan `uv` dan pemeriksaan hash. Persiapan membutuhkan akses unduhan paket/runtime; pengambilan SPT membutuhkan koneksi intranet berizin dan Edge/Chrome terpasang. Kegagalan setup dapat dicoba kembali.
 4. Selesaikan CAPTCHA, MFA, atau login yang tidak dikenali pada browser aplikasi yang terlihat. Login otomatis hanya berlaku untuk form yang sudah diperiksa dan kredensial yang cocok dengan origin. Bila pemindahan sesi ke headless ditolak, browser tetap terlihat.
-5. Setelah daftar SPT muncul, cari menurut jenis pajak, masa, pembetulan, atau ID, lalu pilih SPT yang ingin diunduh. Klik **Sedot SPT terpilih** untuk mengambil rincian ID yang dikonfirmasi. Menutup dialog pemilihan membatalkan pekerjaan.
+5. Setelah daftar SPT muncul, cari menurut jenis pajak, masa, pembetulan, atau ID. Gunakan **All**, **Pemb. Terakhir**, **SPT PPh 21**, **SPT Unifikasi**, atau **PPN** untuk menyiapkan pilihan. PPh 21 mencakup PPh Pasal 21/26; Unifikasi terpisah. Pemb. Terakhir memilih pembetulan tertinggi per jenis dan masa/tahun, atau Normal jika tidak ada pembetulan. Periksa pilihan lalu klik **Sedot SPT terpilih** untuk mengambil rincian ID yang dikonfirmasi. Menutup dialog pemilihan membatalkan pekerjaan.
 6. `resume.xlsx` diperbarui otomatis tanpa konfirmasi setelah scope dan file lama lolos pemeriksaan. Jika **file SPT/PDF terpilih** sudah ada, periksa **folder yang ditampilkan dan daftar file yang akan diganti**. **Jangan ganti**, Escape, atau menutup dialog mempertahankan seluruh hasil lama dan membatalkan publikasi, termasuk pembaruan resume. **Ganti file tersebut** menyetujui penggantian pada folder itu. File masa lain yang tidak dipilih tetap tersimpan; `resume.xlsx` mengindeks seluruh workbook dalam folder yang scope-nya telah diverifikasi.
 7. Tunggu status terminal. **100% berarti COMPLETE untuk pilihan yang dikonfirmasi, setelah verifikasi workbook, publikasi, dan pembersihan proses milik aplikasi.** Klik **Buka folder hasil** (atau **Buka hasil sementara** untuk PARTIAL) hanya jika lokasi hasil telah disahkan controller.
 
@@ -54,6 +56,10 @@ Simpan akun dan password pada **Pengaturan**, tutup dialog, lalu pilih **Mulai u
 Password disimpan hanya di Windows Credential Manager, terikat pada origin Satu yang diizinkan. Password kosong mempertahankan entri lama; penghapusan lewat **Hapus login** meminta konfirmasi. File preferensi tidak menyimpan password, token, atau cookie. Untuk akun tersimpan, setiap unduhan memakai profil sementara baru dan mencocokkan akun sebelum mengisi form; sesi SSO yang identitasnya belum terkait akun tidak cukup untuk memulai unduhan otomatis.
 
 Saat menutup Pengaturan atau aplikasi dengan perubahan yang belum disimpan, pilih **Simpan**, **Abaikan**, atau **Kembali**. Escape/X pada keputusan sama dengan Kembali. Kegagalan simpan mempertahankan dialog. Jika login sudah disimpan/dihapus tetapi preferensi gagal ditulis, pesan menjelaskan hasil sebagian itu; Abaikan tidak membatalkan perubahan login yang sudah berhasil.
+
+### Bahasa sesi Coretax
+
+Pengambilan SPT memerlukan tampilan Bahasa Indonesia (ID) dan format angka Indonesia yang dapat diverifikasi. Jika sesi tidak sesuai, buka Coretax, ubah pengaturan bahasa/angka, lalu ulangi unduhan. Aplikasi tidak mengubah pengaturan akun secara otomatis. Lihat [checklist bahasa sesi](docs/penerimaan-manual.md#bahasa-sesi-coretax).
 
 ### Setelah login manual
 
