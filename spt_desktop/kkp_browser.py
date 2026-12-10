@@ -1,0 +1,363 @@
+"""Drive only the inspected Coretax working-paper UI in an authenticated case."""
+from collections import Counter
+from itertools import groupby
+import re
+import time
+
+from .kkp_plan import (
+    BUSINESS_PROCESS, GUID, MAX_GRID_ROWS, ORIGIN, OWNER, TAXES, WORKING_PAPER_PATH,
+    GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest,
+)
+
+_FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
+                          + r'\?componentId=' + GUID)
+_HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitahuan Pajak',
+            'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
+_DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
+_FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_FRAME_BINDING = """(frame, expected) => {
+    const url = new URL(expected);
+    const hosts = [...frame.ownerDocument.querySelectorAll(
+        'csm-case-pinned-components iframe.connector-iframe[componentrecordid]'
+    )].filter(host => {
+        const target = new URL(host.src);
+        return target.origin === url.origin && target.pathname === url.pathname;
+    });
+    return frame.isConnected && hosts.length === 1 && hosts[0] === frame
+        && frame.src === expected
+        && frame.getAttribute('componentrecordid') === url.searchParams.get('componentId');
+}"""
+_GRID = r"""owner => {
+    const text = element => element.innerText.trim().replace(/\s+/g, ' ');
+    const table = owner.querySelector('table');
+    const position = owner.querySelector('.p-paginator-current');
+    if (!table || !position || !table.tHead?.rows.length || table.tBodies.length !== 1
+        || owner.querySelector('.p-datatable-loading-overlay')) return null;
+    return {headers: Array.from(table.tHead.rows[0].cells, text),
+            filters: Array.from(table.tHead.rows[1]?.cells ?? [], text),
+            filtered: Array.from(table.tHead.querySelectorAll('input'))
+                .some(input => input.type === 'text' && input.getAttribute('role') !== 'combobox'
+                    && input.value !== ''),
+            position: text(position),
+            rows: Array.from(table.tBodies[0].rows, row => ({
+                identifier: row.id, cells: Array.from(row.cells, text)
+            }))};
+}"""
+
+
+class WorkingPaperPage:
+    def __init__(self, page, url, check_cancel, *, expected_frame=None):
+        self.page = page
+        self.url = url
+        self.check_cancel = check_cancel
+        check_cancel()
+        page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            self.guard_route()
+            case_id = url.rsplit('/', 1)[-1]
+            frames = []
+            for frame in page.frames:
+                match = _FRAME_ROUTE.fullmatch(frame.url)
+                if frame.parent_frame == page.main_frame and match:
+                    if match[1] != case_id:
+                        raise KkpRefused('case_binding')
+                    frames.append(frame)
+            if len(frames) > 1:
+                raise KkpRefused('frame')
+            if frames:
+                self.frame = frames[0]
+                self.frame_url = self.frame.url
+                if expected_frame is not None and self.frame_url != expected_frame:
+                    raise KkpRefused('frame_changed')
+                self.frame_element = self.frame.frame_element()
+                self.form = self.frame.locator('cswp-wp-creation')
+                self.table = self.frame.locator('p-table.ct-ovw-custom-table')
+                self.identity = None
+                self._open_button().wait_for(state='visible', timeout=15000)
+                self.frame.wait_for_load_state('networkidle', timeout=15000)
+                self.guard()
+                return
+            page.wait_for_timeout(150)
+        raise KkpRefused('frame')
+
+    def guard_route(self):
+        self.check_cancel()
+        if self.page.url != self.url:
+            raise KkpRefused('route_changed')
+
+    def guard(self):
+        self.guard_route()
+        if (self.frame.is_detached() or self.frame.url != self.frame_url
+                or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
+            raise KkpRefused('frame_changed')
+
+    def _open_button(self):
+        return self.frame.locator('button[id="createWorkingPaper"]').and_(
+            self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True))
+
+    def open_form(self):
+        self.guard()
+        self._open_button().click(timeout=5000)
+        self.form.wait_for(state='visible', timeout=5000)
+        self.guard()
+        identity = self.form.evaluate("""form => {
+            const name = form.querySelector('input#TaxPayerName');
+            const tin = form.querySelector('input#TaxPayerTIN');
+            return name?.disabled && tin?.disabled ? [name.value, tin.value] : null;
+        }""", timeout=5000)
+        if not identity or not all(identity) or (self.identity is not None and identity != self.identity):
+            raise KkpRefused('taxpayer')
+        self.identity = identity
+
+    def cancel_form(self):
+        self.guard()
+        cancel = self.form.get_by_role('button', name='Batal', exact=True)
+        if not cancel.evaluate("button => button.tagName === 'BUTTON' && !button.form", timeout=5000):
+            raise KkpRefused('cancel')
+        self.check_cancel()
+        cancel.click(timeout=5000)
+        self.form.wait_for(state='hidden', timeout=5000)
+        self._open_button().wait_for(state='visible', timeout=5000)
+
+    def dropdown(self, field):
+        return self.form.locator(f'p-dropdown#{field}')
+
+    def _options(self, field, query=None):
+        self.guard()
+        control = self.dropdown(field)
+        panel = control.locator('.p-dropdown-panel:visible')
+        if not panel.is_visible():
+            self.check_cancel()
+            control.locator('.p-dropdown-trigger').click(timeout=5000)
+        panel.wait_for(state='visible', timeout=5000)
+        if query is not None:
+            search = panel.locator('input.p-dropdown-filter:visible')
+            if search.count():
+                self.check_cancel()
+                search.fill(query, timeout=5000)
+        return panel.locator('li[role="option"]:visible')
+
+    def _close_dropdown(self, field):
+        self.guard()
+        control = self.dropdown(field)
+        control.locator('.p-dropdown-trigger').click(timeout=5000)
+        control.locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
+
+    def catalog(self, field):
+        options = self._options(field)
+        options.first.wait_for(state='visible', timeout=5000)
+        values = [text.strip() for text in options.all_inner_texts()]
+        self._close_dropdown(field)
+        if (not values or len(values) > 100 or len(set(values)) != len(values)
+                or any(not value or len(value) > 350 or not value.isprintable() for value in values)):
+            raise KkpRefused('catalog')
+        return values
+
+    def exact_period(self, period):
+        captions = {period, period.replace('Mei', 'Mai')}
+        span, year = period.rsplit(' ', 1)
+        if not any(character.isdigit() for character in span):
+            captions.update((f'{year} {span}', f'{year} {span.replace("Mei", "Mai")}'))
+        # The period list is bounded in its initial view. Match the observed label
+        # exactly, with an alternate year-first spelling for single months.
+        options = self._options('TaxPeriod', period[-4:])
+        options.first.wait_for(state='visible', timeout=5000)
+        matches = [text.strip() for text in options.all_inner_texts() if text.strip() in captions]
+        self._close_dropdown('TaxPeriod')
+        if len(matches) != 1:
+            raise KkpRefused('period_option')
+        return matches[0]
+
+    def select(self, field, caption):
+        options = self._options(field, caption)
+        expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
+        self.guard()
+        expected.click(timeout=5000)
+        self.dropdown(field).locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
+        if self.dropdown(field).locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
+            raise KkpRefused('selected_label')
+
+    def _grid_page(self, expected_first=None):
+        deadline = time.monotonic() + 10
+        previous = None
+        while time.monotonic() < deadline:
+            self.guard()
+            snapshot = self.table.evaluate(_GRID, timeout=5000)
+            if snapshot:
+                position = re.fullmatch(r'Menampilkan ([0-9]+) sampai ([0-9]+) dari ([0-9]+) entri',
+                                        snapshot['position'])
+                if (snapshot['headers'] != _HEADERS or snapshot['filters'] != _DEFAULT_FILTERS
+                        or snapshot['filtered'] or position is None):
+                    raise KkpRefused('grid')
+                first, last, total = (int(value) for value in position.groups())
+                if expected_first is None or first == expected_first or (expected_first == 1 and total == 0):
+                    rows = snapshot['rows']
+                    settled = snapshot == previous
+                    previous = snapshot
+                    if total == 0:
+                        if (settled and first == last == 0
+                                and (not rows or [row['cells'] for row in rows] ==
+                                     [['Tidak ada data untuk ditampilkan.']])):
+                            return first, last, total, []
+                    elif (settled and 1 <= first <= last <= total <= MAX_GRID_ROWS
+                          and len(rows) == last - first + 1
+                          and all(len(row['cells']) == len(_HEADERS) for row in rows)):
+                        return first, last, total, [GridRow(row['identifier'], tuple(row['cells']))
+                                                    for row in rows]
+                else:
+                    previous = None
+            else:
+                previous = None
+            self.page.wait_for_timeout(200)
+        raise KkpRefused('grid_incomplete')
+
+    def snapshot(self):
+        rows, multipage = self._scan_grid()
+        if multipage and self._scan_grid() != (rows, True):
+            raise KkpRefused('grid_changed')
+        return rows
+
+    def _scan_grid(self):
+        self.guard()
+        self.table.wait_for(state='visible', timeout=5000)
+        first, last, total, page_rows = self._grid_page()
+        if first > 1:
+            self._paginate('first')
+            first, last, total, page_rows = self._grid_page(1)
+        original_total = total
+        multipage = last < original_total
+        rows = Counter(page_rows)
+        while last < original_total:
+            self._paginate('next')
+            first, last, total, page_rows = self._grid_page(last + 1)
+            if total != original_total or first == 0:
+                raise KkpRefused('grid_changed')
+            rows.update(page_rows)
+        if sum(rows.values()) != original_total:
+            raise KkpRefused('grid_incomplete')
+        return rows, multipage
+
+    def _paginate(self, direction):
+        self.guard()
+        self.table.locator(f'button.p-paginator-{direction}').click(timeout=5000)
+
+    def prepare(self, job, choose):
+        rows = []
+        for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
+            self.open_form()
+            tax = TAXES[tax_kind]
+            self.select('TaxReturnType', tax)
+            confirmed_periods = [self.exact_period(period) for _, period in periods]
+            self.select('TaxPeriod', confirmed_periods[0])
+            worksheet = choose('worksheet', tax, self.catalog('WorkingPaperType'))
+            self.select('WorkingPaperType', worksheet)
+            tax_object = choose('tax_object', tax, self.catalog('TaxObjectType'))
+            self.select('TaxObjectType', tax_object)
+            self.select('WorkingPaperOwner', OWNER)
+            rows.append(KkpRow(tax, confirmed_periods[0], worksheet, tax_object))
+            for period in confirmed_periods[1:]:
+                row = KkpRow(tax, period, worksheet, tax_object)
+                self._fill_row(row, select_tax=False)
+                rows.append(row)
+            self.cancel_form()
+        return rows
+
+    def _fill_row(self, row, *, select_tax):
+        labels = (*row.key[1:], OWNER)
+        offset = 0 if select_tax else 1
+        for field, caption in zip(_FIELDS[offset:], labels[offset:], strict=True):
+            self.select(field, caption)
+
+    def create(self, row, baseline, read_latest):
+        self.open_form()
+        self._fill_row(row, select_tax=True)
+        self.form.locator('button[id="createWorkingPaper"]').and_(
+            self.form.get_by_role('button', name='Membuat', exact=True)
+        ).scroll_into_view_if_needed(timeout=5000)
+        # Refresh the same case/component in a separate owned, read-only tab
+        # while the original tab still holds the prepared form.
+        if read_latest() != baseline:
+            raise KkpRefused('inventory_changed')
+        self.guard()
+        self.check_cancel()
+        # This is the only write. An exception can mean Coretax received the
+        # action. There is no retry, submit-key or endpoint fallback.
+        clicked = self.form.evaluate("""(owner, expected) => {
+            const host = window.frameElement;
+            if (location.href !== expected.frame || parent.location.href !== expected.caseUrl
+                || !host || !host.isConnected || host.src !== expected.frame
+                || host.getAttribute('componentrecordid') !== new URL(expected.frame).searchParams.get('componentId'))
+                return false;
+            const buttons = owner.querySelectorAll('button[id="createWorkingPaper"]');
+            const button = buttons[0];
+            const name = owner.querySelector('input#TaxPayerName');
+            const tin = owner.querySelector('input#TaxPayerTIN');
+            const comments = owner.querySelector('textarea#Comments');
+            if (!owner.isConnected || buttons.length !== 1
+                || !button.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+                return false;
+            const rect = button.getBoundingClientRect();
+            const frameRect = host.getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            const y = rect.top + rect.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            const parentHit = host.ownerDocument.elementFromPoint(
+                frameRect.left + host.clientLeft + x, frameRect.top + host.clientTop + y);
+            const ready = button.contains(hit) && parentHit === host && button.isConnected
+                && button.type === 'submit' && !button.form && !button.disabled
+                && button.getAttribute('aria-disabled') !== 'true' && button.getClientRects().length === 1
+                && !button.hasAttribute('formaction')
+                && button.innerText.trim() === 'Membuat'
+                && name?.disabled && tin?.disabled && name.value === expected.identity[0]
+                && tin.value === expected.identity[1] && comments?.value === ''
+                && expected.fields.every((id, i) => {
+                    const labels = owner.querySelectorAll('p-dropdown#' + id + ' .p-dropdown-label');
+                    return labels.length === 1 && labels[0].innerText.trim() === expected.labels[i];
+                });
+            if (!ready) return false;
+            // Verify the final values and dispatch in one renderer task.
+            button.click();
+            return true;
+        }""", {'identity': self.identity, 'labels': (*row.key[1:], OWNER), 'fields': _FIELDS,
+               'frame': self.frame_url, 'caseUrl': self.url}, timeout=5000)
+        if not clicked:
+            raise KkpRefused('form_changed')
+        self.form.wait_for(state='hidden', timeout=15000)
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            observed = self.snapshot()
+            if observed != baseline:
+                if read_latest() != observed:
+                    raise KkpRefused('result')
+                return observed
+            self.page.wait_for_timeout(200)
+        raise KkpRefused('result')
+
+
+def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_latest):
+    def choose(field, tax, values):
+        if len(values) == 1:
+            return values[0]
+        reply = request({'step': field, 'tax': tax, 'options': values})
+        if set(reply) != {'option'} or reply['option'] not in values:
+            raise KkpRefused('selection')
+        return reply['option']
+
+    original = portal.snapshot()
+    rows = portal.prepare(job, choose)
+    if portal.snapshot() != original:
+        raise KkpRefused('inventory_changed')
+    preview = preview_batch(rows, original)
+    tin = re.sub(r'[^0-9]', '', portal.identity[1])
+    if len(tin) < 4:
+        raise KkpRefused('taxpayer')
+    packet = {'step': 'confirm', 'rows': preview, 'tin_suffix': tin[-4:],
+              'process': BUSINESS_PROCESS}
+    fingerprint = preview_digest(packet)
+    reply = request(packet)
+    if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
+        raise KkpRefused('consent')
+    execute_batch(rows, original, reply['confirm'], portal.snapshot,
+                  lambda row, baseline: portal.create(row, baseline, read_latest), check_cancel,
+                  lambda count: on_verified(count, len(rows)))

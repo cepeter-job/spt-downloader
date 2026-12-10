@@ -168,7 +168,8 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
-    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')}
+    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
+                            copy_text('tools.kkp'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= app.view.px(420) for button in (faktur, mpn))
     assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()

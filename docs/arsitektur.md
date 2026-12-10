@@ -36,6 +36,26 @@ Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontra
 
 GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prosesnya. Worker memasang dependensi pada runtime terisolasi. `WORKER_FILES` merupakan allowlist eksplisit; modul worker baru harus ditambahkan di sana bersama tes kontraknya. Jangan menggantinya dengan penyalinan direktori rekursif, karena checkout dapat berdampingan dengan profil, hasil, atau environment lokal.
 
+## Coretax KKP Generator
+
+Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
+dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
+Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
+mengikat iframe Kertas Kerja closing conference dan identitas wajib pajak di
+kontrol nonaktif. Katalog diambil dari pilihan Coretax yang ditampilkan.
+
+Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
+bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek
+ketika ada beberapa opsi. Proses bisnis Pemeriksaan, pemilik Audit, dan
+komentar kosong berlaku untuk seluruh batch. Satu konfirmasi pada daftar lengkap mengizinkan klik pada
+**Membuat** untuk setiap baris yang belum ada. Pencocokan tepat menghindari
+pembuatan ulang baris yang sudah ada. Tab baca memuat kembali kasus yang sama
+sebelum klik untuk memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
+daftar lengkap dengan tab utama. Perubahan lain, hasil ambigu, atau Stop
+mengakhiri batch. Periksa
+baris yang belum terverifikasi di Coretax sebelum mencoba lagi. Status
+COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan workbook.
+
 ## Detail faktur Appportal
 
 Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`

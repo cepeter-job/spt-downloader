@@ -1,0 +1,274 @@
+"""Exercise the KKP UI boundary with a fully synthetic routed Edge frame."""
+import json
+
+import pytest
+
+from support_isolated_browser import browser as browser, context as context
+from spt_desktop.controller import JobController, parse_event
+from spt_desktop.kkp_browser import WorkingPaperPage, run_confirmed_batch
+from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest
+
+
+_CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+         'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+_FRAME = ('https://coretax.intranet.pajak.go.id/case-components-working-paper/id-ID/'
+          'working-paper/closing-conference/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+          '?componentId=cccccccc-cccc-cccc-cccc-cccccccccccc')
+_HOST = ('<csm-case-pinned-components><iframe class="connector-iframe" src="{frame}" '
+         'componentrecordid="cccccccc-cccc-cccc-cccc-cccccccccccc"></iframe></csm-case-pinned-components>')
+_COMPONENT = '''
+<style>
+  p-dropdown, p-table, cswp-wp-creation {display:block} [hidden]{display:none!important}
+  .p-dropdown-trigger {width:2em;min-height:1em}
+</style>
+<button id="createWorkingPaper">Buat Kertas Kerja</button>
+<p-table class="ct-ovw-custom-table">
+  <table><thead>
+      <tr><th></th><th>Proses Bisnis</th><th>Pemilik Kertas Kerja</th>
+        <th>Jenis Surat Pemberitahuan Pajak</th><th>Masa Pajak</th>
+        <th>Jenis Kertas Kerja Pemeriksaan</th><th>Jenis Objek Pajak</th></tr>
+      <tr><th></th><th>Semua</th><th></th><th>Semua</th><th>Semua</th><th>Semua</th><th>Semua</th></tr>
+    </thead><tbody></tbody></table>
+  <span class="p-paginator-current">Menampilkan 0 sampai 0 dari 0 entri</span>
+</p-table>
+<cswp-wp-creation hidden></cswp-wp-creation>
+<script>
+const list = document.querySelector('p-table');
+const open = document.querySelector('button');
+const creation = document.querySelector('cswp-wp-creation');
+const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
+window.clicks = 0;
+const values = {
+  TaxReturnType: ['SPT Masa PPN'],
+  TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
+  WorkingPaperType: ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
+  TaxObjectType: ['Objek satu', 'Objek dua'],
+  WorkingPaperOwner: ['Audit']
+};
+function closeForm() {
+  creation.replaceChildren();
+  creation.hidden = true;
+  open.hidden = false;
+  list.hidden = false;
+}
+function renderRows() {
+  const tbody = list.querySelector('tbody');
+  tbody.replaceChildren();
+  for (const values of rows) {
+    const row = tbody.insertRow();
+    for (const value of values) row.insertCell().textContent = value;
+  }
+  if (rows.length) list.querySelector('.p-paginator-current').textContent =
+     'Menampilkan 1 sampai ' + rows.length + ' dari ' + rows.length + ' entri';
+}
+renderRows();
+function dropdown(id, options) {
+  const box = document.createElement('p-dropdown');
+  box.id = id;
+  box.innerHTML = '<span class="p-dropdown-label">Pilih</span>' +
+    '<div role="button" class="p-dropdown-trigger">▼</div>';
+  const trigger = box.querySelector('.p-dropdown-trigger');
+  trigger.addEventListener('click', () => {
+    const old = box.querySelector('.p-dropdown-panel');
+    if (old) { old.remove(); return; }
+    const panel = document.createElement('div');
+    panel.className = 'p-dropdown-panel';
+    if (['TaxReturnType', 'TaxPeriod', 'TaxObjectType'].includes(id))
+      panel.innerHTML = '<input class="p-dropdown-filter">';
+    const listbox = document.createElement('ul');
+    listbox.setAttribute('role', 'listbox');
+    function show(query) {
+      listbox.replaceChildren();
+      for (const option of options.filter(s => s.includes(query))) {
+        const element = document.createElement('li');
+        element.setAttribute('role', 'option');
+        element.textContent = option;
+        element.addEventListener('click', () => {
+          box.querySelector('.p-dropdown-label').textContent = option;
+          panel.remove();
+        });
+        listbox.append(element);
+      }
+    }
+    panel.querySelector('input')?.addEventListener('input', event => show(event.target.value));
+    panel.append(listbox);
+    show('');
+    box.append(panel);
+  });
+  return box;
+}
+open.addEventListener('click', () => {
+  open.hidden = list.hidden = true;
+  creation.hidden = false;
+  creation.innerHTML = '<form><input id="TaxPayerName" value="Synthetic taxpayer" disabled>' +
+    '<input id="TaxPayerTIN" value="0000000000000000" disabled><textarea id="Comments"></textarea></form>' +
+    '<button type="submit" id="createWorkingPaper">Membuat</button><button type="submit">Batal</button>';
+  const form = creation.querySelector('form');
+  for (const [id, options] of Object.entries(values)) form.append(dropdown(id, options));
+  const [create, cancel] = creation.querySelectorAll('button');
+  cancel.addEventListener('click', closeForm);
+  create.addEventListener('click', () => {
+    window.clicks++;
+    const picked = Object.keys(values).map(id => form.querySelector('#' + id + ' span').textContent);
+    const [tax, period, kind, object, owner] = picked;
+    rows.push(['', window.wrongProcess ? 'Pengawasan' : 'Pemeriksaan',
+        owner, tax, period, kind, window.uncertain ? 'Tidak cocok' : object]);
+    if (!window.optimistic) localStorage.setItem('kkp-test-rows', JSON.stringify(rows));
+    renderRows();
+    closeForm();
+  });
+});
+</script>
+'''
+_PAGES = '''
+<script>
+const controls = document.createElement('div');
+controls.innerHTML = '<button class="p-paginator-first">First</button>' +
+                     '<button class="p-paginator-next">Next</button>';
+list.append(controls);
+let scans = 0;
+function showPage(index) {
+  const tbody = list.querySelector('tbody');
+  tbody.replaceChildren();
+  const row = tbody.insertRow();
+  row.id = 'synthetic-' + index;
+  const period = index === 1 ? 'Januari 2025' :
+     (window.drift && scans > 0 ? 'Maret 2025' : 'Februari 2025');
+  for (const value of ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', period, 'Worksheet', 'Object'])
+    row.insertCell().textContent = value;
+  list.querySelector('.p-paginator-current').textContent = 'Menampilkan ' + index +
+    ' sampai ' + index + ' dari 2 entri';
+}
+controls.querySelector('.p-paginator-first').onclick = () => { scans++; showPage(1); };
+controls.querySelector('.p-paginator-next').onclick = () => showPage(2);
+// An initial zero-row placeholder must not be accepted as the settled list.
+setTimeout(() => showPage(1), 250);
+</script>
+'''
+
+
+@pytest.mark.parametrize('mode', [
+    'verified', 'uncertain', 'declined', 'tampered', 'grid_drift', 'form_drift',
+    'covered_button', 'optimistic_only', 'wrong_process',
+])
+def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context, mode):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        ('<script>Object.assign(window, ' + json.dumps({
+            'uncertain': mode == 'uncertain', 'optimistic': mode == 'optimistic_only',
+            'wrongProcess': mode == 'wrong_process',
+        }) + ')</script>' + _COMPONENT)
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['ppn']})
+    portal = WorkingPaperPage(page, job.url, lambda: None)
+    verification = context.new_page()
+    counts = []
+    confirm_packets = []
+
+    def reply(payload):
+        if payload['step'] != 'confirm':
+            return {'option': payload['options'][0]}
+        assert portal.frame.evaluate('window.clicks') == 0
+        confirm_packets.append(payload)
+        return {'confirm': mode != 'declined',
+                'digest': 'wrong' if mode == 'tampered' else preview_digest(payload)}
+
+    def read_latest():
+        if mode == 'grid_drift':
+            portal.frame.evaluate("""() => localStorage.setItem('kkp-test-rows', JSON.stringify([
+                ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', 'Januari 2025',
+                 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek satu']
+            ]))""")
+        snapshot = WorkingPaperPage(verification, job.url, lambda: None,
+                                    expected_frame=portal.frame_url).snapshot()
+        if mode == 'form_drift':
+            portal.frame.locator('#TaxObjectType span').evaluate("label => label.textContent = 'Changed'")
+        if mode == 'covered_button':
+            portal.frame.evaluate("""() => {
+                const cover = document.createElement('div');
+                cover.style.cssText = 'position:fixed;inset:0;z-index:100;pointer-events:auto';
+                document.body.append(cover);
+            }""")
+        return snapshot
+
+    def run(reply_handler):
+        return run_confirmed_batch(portal, job, reply_handler, lambda: None,
+                                   lambda count, _total: counts.append(count), read_latest)
+
+    if mode == 'verified':
+        run(reply)
+        assert counts == [1, 2]
+        assert portal.frame.evaluate('window.clicks') == 2
+
+        def confirm_existing(payload):
+            if payload['step'] == 'confirm':
+                assert all(row['exists'] for row in payload['rows'])
+                return {'confirm': True, 'digest': preview_digest(payload)}
+            return {'option': payload['options'][0]}
+
+        run(confirm_existing)
+        assert portal.frame.evaluate('window.clicks') == 2
+    else:
+        reasons = {'uncertain': 'result', 'declined': 'consent', 'tampered': 'consent',
+                   'grid_drift': 'inventory_changed', 'form_drift': 'form_changed',
+                   'covered_button': 'form_changed', 'optimistic_only': 'result',
+                   'wrong_process': 'grid_process'}
+        with pytest.raises(KkpRefused, match=reasons[mode]):
+            run(reply)
+        assert counts == []
+        assert portal.frame.evaluate('window.clicks') == (
+            1 if mode in ('uncertain', 'optimistic_only', 'wrong_process') else 0)
+    assert len(confirm_packets) == 1
+    assert [row['period'] for row in confirm_packets[0]['rows']] == ['Januari 2025', 'Februari 2025']
+
+
+def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(context):
+    page = context.new_page()
+    wrong_frame = _FRAME.replace('aaaaaaaa', 'bbbbbbbb', 1)
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=wrong_frame) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, wrong_frame) else route.abort())
+    with pytest.raises(KkpRefused, match='case_binding'):
+        WorkingPaperPage(page, _CASE, lambda: None)
+
+
+@pytest.mark.parametrize('drift', [False, True])
+def test_complete_pagination_refuses_same_total_content_changes(context, drift):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        f'<script>window.drift = {json.dumps(drift)}</script>' + _COMPONENT + _PAGES
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    if drift:
+        with pytest.raises(KkpRefused, match='grid_changed'):
+            portal.snapshot()
+    else:
+        assert {row.identifier for row in portal.snapshot()} == {'synthetic-1', 'synthetic-2'}
+
+
+def test_kkp_confirmation_and_outputless_complete_cannot_cross_operation_protocols():
+    request = {'job_id': 'synthetic', 'type': 'kkp_required', 'percent': 5,
+               'request_id': 'f' * 32}
+    complete = {'job_id': 'synthetic', 'type': 'terminal', 'status': 'COMPLETE', 'percent': 100}
+    for event in (request, complete):
+        assert parse_event(json.dumps(event), 'synthetic', operation='kkp') == event
+        assert parse_event(json.dumps(event), 'synthetic', operation='export') is None
+        assert parse_event(json.dumps(event), 'synthetic', operation='faktur') is None
+    assert parse_event(json.dumps({**complete, 'output': 'fake/path'}), 'synthetic', operation='kkp') is None
+
+
+def test_kkp_starts_the_owned_worker_with_case_and_account_in_the_private_command(tmp_path, monkeypatch):
+    controller = JobController(tmp_path, lambda _event: None)
+    settings = {'url': _CASE, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']}
+    captured = []
+
+    def spawn(arguments, browser, headless, operation, *, start_payload):
+        captured.append((arguments, browser, headless, operation, start_payload))
+        return 'synthetic'
+
+    monkeypatch.setattr(controller, '_start_worker', spawn)
+    assert controller.start_kkp(settings, 'chrome', False, account='synthetic') == 'synthetic'
+    assert captured == [(['--kkp'], 'chrome', False, 'kkp',
+                         {'input': settings, 'account': 'synthetic'})]

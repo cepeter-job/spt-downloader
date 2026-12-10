@@ -24,6 +24,8 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
+from .kkp_browser import WorkingPaperPage, run_confirmed_batch
+from .kkp_plan import KkpRefused, parse_input, preview_digest
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
@@ -325,8 +327,91 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         return 1
 
 
+def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
+    """Authenticate, preview, and verify the confirmed KKP batch in one owned session."""
+    percent = 0
+    confirmed = False
+    processed = total_rows = 0
+
+    def send(kind, message, **fields):
+        emit({'job_id': job_id, 'type': kind, 'stage': 'kkp',
+              'percent': percent, 'message': message, **fields})
+
+    def auth_event(kind, _message):
+        if kind == 'login_required':
+            send(kind, 'Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.')
+
+    def ask(packet):
+        nonlocal confirmed
+        reply = requests.request('kkp', packet, percent)
+        if (packet['step'] == 'confirm' and set(reply) == {'confirm', 'digest'}
+                and reply['confirm'] is True and reply['digest'] == preview_digest(packet)):
+            confirmed = True
+        return reply
+
+    def verified(done, total):
+        nonlocal percent, processed, total_rows
+        processed, total_rows = done, total
+        percent = 15 + 84 * done // total
+        send('progress', 'Memverifikasi Kertas Kerja di Coretax…', processed=done, total=total)
+
+    def finish(status, message, code):
+        diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status)
+        send('terminal', message, status=status, processed=processed, total=total_rows)
+        return code
+
+    try:
+        check_cancel()
+        if not isinstance(payload, dict) or set(payload) != {'input', 'account'}:
+            raise KkpRefused('input')
+        job = parse_input(payload['input'])
+        account = payload['account']
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise KkpRefused('account')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp')
+        with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
+            # The batch needs an owned page throughout preflight and execution.
+            context, page = authenticate_owned(playwright, profile, browser, headless,
+                                               auth_event, check_cancel, account=account)
+            try:
+                percent = 5
+                send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
+                portal = WorkingPaperPage(page, job.url, check_cancel)
+                verification_page = None
+
+                def read_latest():
+                    nonlocal verification_page
+                    check_cancel()
+                    if verification_page is None:
+                        verification_page = context.new_page()
+                    return WorkingPaperPage(verification_page, job.url, check_cancel,
+                                            expected_frame=portal.frame_url).snapshot()
+
+                run_confirmed_batch(portal, job, ask, check_cancel, verified, read_latest)
+            finally:
+                context.close()
+        check_cancel()
+        percent = 100
+        return finish('COMPLETE', 'Semua baris batch Kertas Kerja terverifikasi di Coretax.', 0)
+    except CaptureCancelled:
+        return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
+    except (AuthBlocked, ConsentTimeout):
+        return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
+    except Exception as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR')
+        return finish('PARTIAL' if confirmed else 'BLOCKED',
+                      'Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.'
+                      if confirmed else 'Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.',
+                      2 if confirmed else 3)
+    finally:
+        try:
+            requests.folder.rmdir()
+        except OSError:
+            pass
+
+
 def main(argv=None):
-    parser=argparse.ArgumentParser(description='Owned read-only Coretax GUI worker')
+    parser=argparse.ArgumentParser(description='Owned Coretax GUI worker')
     parser.add_argument('--npwp')
     parser.add_argument('--year')
     parser.add_argument('--account')
@@ -337,23 +422,28 @@ def main(argv=None):
     tool = parser.add_mutually_exclusive_group()
     tool.add_argument('--mpn-only', action='store_true')
     tool.add_argument('--faktur', action='store_true')
+    tool.add_argument('--kkp', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    try:validate_scope(args.npwp,args.year)
-    except ValueError:return 1
+    if not args.kkp:
+        try:validate_scope(args.npwp,args.year)
+        except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
     return _authorized(args)
 
 
 def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
+    kkp = getattr(args, 'kkp', False)
+    operation = 'kkp' if kkp else 'faktur' if args.faktur else 'export'
+    start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
     def emit(item):
-        packet = (annotate_message(item, 'faktur' if args.faktur else 'export')
+        packet = (annotate_message(item, operation)
                   if 'message' in item else item)
         output.write(json.dumps(packet,ensure_ascii=True)+'\n');output.flush()
     def check_cancel():
@@ -361,6 +451,7 @@ def _authorized(args):
     requests = Requests(
         args.root/'jobs'/args.job_id, args.job_id, emit, check_cancel)
     def listen():
+        nonlocal start_payload
         while True:
             line=sys.stdin.readline(8193)
             if not line:
@@ -370,7 +461,10 @@ def _authorized(args):
             try:item=json.loads(line)
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
-            if item.get('command')=='start':started.set()
+            if item.get('command')=='start':
+                if kkp and not started.is_set():
+                    start_payload = item.get('payload')
+                started.set()
             elif item.get('command')=='stop':
                 first_stop = not cancelled.is_set()
                 cancelled.set()
@@ -381,7 +475,7 @@ def _authorized(args):
                 started.set()
             elif (requests is not None and not cancelled.is_set()
                   and set(item)=={'job_id','command','request_id'}
-                  and item['command'] in ('selection','overwrite')):
+                  and item['command'] in (('kkp',) if kkp else ('selection','overwrite'))):
                 requests.respond(item['command'],item['request_id'])
     threading.Thread(target=listen,daemon=True).start()
     if not started.wait(30):
@@ -392,6 +486,9 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
+        if kkp:
+            return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
+                           emit, check_cancel, requests)
         if args.faktur:
             return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
                               headless=not args.visible)
