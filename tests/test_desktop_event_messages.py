@@ -33,13 +33,13 @@ def test_event_message_catalog_contract(code, monkeypatch):
     assert coded['message'] == event['message']
     if not spec.local:
         assert parse_event(json.dumps(coded), event['job_id'], operation=operation) == coded
-    assert _event_display_message(coded) == (
+    assert _event_display_message(coded, operation) == (
         format_text(spec.key, **values) if spec.key in DISPLAY_PARAMETERS else copy_text(spec.key, **values))
     from spt_desktop import ui_copy
     revised = dict(COPY)
     revised[spec.key] = 'SYNTHETIC REVISED' + ''.join(' {' + field + '}' for field in spec.fields)
     monkeypatch.setattr(ui_copy, 'COPY', revised)
-    assert _event_display_message(coded) == revised[spec.key].format(**values)
+    assert _event_display_message(coded, operation) == revised[spec.key].format(**values)
 
 
 def test_unmapped_message_does_not_display_raw_worker_prose():
@@ -47,8 +47,8 @@ def test_unmapped_message_does_not_display_raw_worker_prose():
              'status': 'ERROR', 'percent': 5, 'output': None, 'message': 'UNKNOWN_PRIVATE_MARKER'}
     coded = annotate_message(event, 'export')
     assert parse_event(json.dumps(coded), event['job_id']) == coded
-    assert _event_display_message(coded) == copy_text(UNKNOWN_KEY)
-    assert 'UNKNOWN_PRIVATE_MARKER' not in _event_display_message(coded)
+    assert _event_display_message(coded, 'export') == copy_text(UNKNOWN_KEY)
+    assert 'UNKNOWN_PRIVATE_MARKER' not in _event_display_message(coded, 'export')
     assert parse_event(json.dumps({**coded, 'message_code': 'worker.fake'}), event['job_id']) is None
 
 
@@ -123,3 +123,103 @@ def test_wire_rejects_local_codes_and_invalid_dynamic_values():
     del missing['verified']
     assert parse_event(json.dumps(missing), event['job_id']) is None
     assert parse_event(json.dumps(event), event['job_id'], operation='faktur') is None
+
+
+@pytest.mark.parametrize('operation, code', [
+    ('export', 'progress.details'),
+    ('faktur', 'progress.faktur'),
+])
+def test_renderer_rechecks_active_operation(operation, code):
+    spec = MESSAGES[code]
+    event = {'type': spec.kind, 'stage': spec.stage, 'processed': 1, 'total': 2,
+             'verified': 1, 'message_code': code, 'message': 'Fixed fallback'}
+    values = {field: event[field] for field in spec.fields}
+    assert _event_display_message(event, operation) == copy_text(spec.key, **values)
+    other = 'faktur' if operation == 'export' else 'export'
+    for invalid in (other, None, 'unknown'):
+        assert _event_display_message(event, invalid) == copy_text(UNKNOWN_KEY)
+
+
+@pytest.mark.parametrize('operation', ['export', 'faktur'])
+@pytest.mark.parametrize('cancelled', [False, True])
+def test_controller_setup_messages_and_terminal_codes(tmp_path, monkeypatch, operation, cancelled):
+    from spt_desktop import controller
+
+    events = []
+    ctl = controller.JobController(tmp_path, events.append)
+    ctl.keep_jobs = 0
+    monkeypatch.setattr(controller, 'reap_profiles', lambda root: None)
+
+    def prepare(root, on_status, is_cancelled):
+        on_status('Memasang Python portable 3.14.8 x64 di workspace…')
+        if cancelled:
+            ctl.stop()
+            assert is_cancelled()
+        raise RuntimeError('Synthetic setup failure')
+
+    monkeypatch.setattr(controller, 'ensure_runtime', prepare)
+    start = ctl.start if operation == 'export' else ctl.start_faktur
+    job_id = start('0000000000000001', '2025')
+    ctl._prepare_thread.join(timeout=5)
+    assert not ctl._prepare_thread.is_alive()
+    # Inspect the queued producer events before Stop precedence suppresses
+    # setup progress and replaces a cancelled setup terminal.
+    setup, terminal = ctl._queue.queue
+    assert setup['job_id'] == terminal['job_id'] == job_id
+    assert setup['message_code'] == 'setup.python'
+    assert setup['message_version'] == '3.14.8'
+    assert _event_display_message(setup, ctl.operation) == format_text(
+        'worker.setup.python', version='3.14.8')
+    assert terminal['message_code'] == (
+        'controller.setup_cancelled' if cancelled else 'controller.setup_failed')
+    assert not ctl.poll()
+    assert events[-1]['status'] == ('CANCELLED' if cancelled else 'ERROR')
+    assert events[-1]['message_code'] == (
+        'controller.cancelled' if cancelled else 'controller.setup_failed')
+    if not cancelled:
+        assert events[0]['message_code'] == 'setup.python'
+
+
+@pytest.mark.parametrize('operation', ['export', 'faktur'])
+@pytest.mark.parametrize('scenario, expected_code, expected_status', [
+    ('cancelled', 'controller.cancelled', 'CANCELLED'),
+    ('unverified_exit', 'controller.unverified_exit', 'ERROR'),
+    ('output_invalid', 'controller.output_invalid', 'ERROR'),
+])
+def test_controller_reannotates_terminal_at_finish(
+        tmp_path, monkeypatch, operation, scenario, expected_code, expected_status):
+    from types import SimpleNamespace
+    from spt_desktop import controller
+
+    events = []
+    ctl = controller.JobController(tmp_path / 'workspace', events.append)
+    ctl.keep_jobs = 0
+    ctl.operation = operation
+    ctl.active = True
+    ctl.job_id = 'synthetic-finish'
+    ctl._percent = 80
+    ctl._faktur_scope = ('0000000000000001', 2025)
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
+    exit_code = 1 if scenario == 'unverified_exit' else 0
+    ctl.process = SimpleNamespace(returncode=exit_code, poll=lambda: exit_code,
+                                  stdin=None, stdout=None, stderr=None)
+    code = 'terminal.complete' if operation == 'export' else 'terminal.faktur_complete'
+    packet = {'job_id': ctl.job_id, 'type': 'terminal', 'stage': 'finished',
+              'status': 'COMPLETE', 'percent': 100,
+              'output': str(downloads / 'missing-result'),
+              'message_code': code, 'message': MESSAGES[code].fallback}
+    parsed = parse_event(json.dumps(packet), ctl.job_id, operation=operation)
+    assert parsed == packet
+    ctl._enqueue(parsed)
+    if scenario == 'cancelled':
+        ctl.stop()
+    assert not ctl.poll()
+    assert len(events) == 1
+    terminal = events[0]
+    assert terminal['status'] == expected_status
+    assert terminal['message_code'] == expected_code
+    assert terminal['output'] is None and terminal['percent'] < 100
+    assert _event_display_message(terminal, ctl.operation) == copy_text(
+        MESSAGES[expected_code].key)

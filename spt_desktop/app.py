@@ -186,11 +186,11 @@ def _settings_validation_message(error):
     return copy_text(key)
 
 
-def _event_display_message(event):
+def _event_display_message(event, operation):
     """Resolve a reviewed event code as presentation only, never as status."""
     if 'message_code' not in event:
         return event.get('message', '')  # legacy event compatibility
-    key, values = message_presentation(event)
+    key, values = message_presentation(event, operation)
     if key in DISPLAY_PARAMETERS:
         return format_text(key, **values)
     return copy_text(key, **values)
@@ -979,7 +979,7 @@ class App:
         if state is self._ui_state:
             return
         self._ui_state = state
-        display_message = _event_display_message(event)
+        display_message = _event_display_message(event, getattr(self.controller, 'operation', None))
         self.status.set(display_message[:500])
         if kind == 'terminal':
             self._interaction_stopped_job = job_id

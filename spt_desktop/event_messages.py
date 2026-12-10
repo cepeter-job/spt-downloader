@@ -274,7 +274,8 @@ def _values(event, spec):
 
 
 def _matches(event, spec, operation, local):
-    if spec.local != local or (operation is not None and spec.operation not in ('*', operation)):
+    if (operation not in ('export', 'faktur') or spec.local != local
+            or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status
             or (spec.stage != '*' and event.get('stage') != spec.stage)):
@@ -322,13 +323,13 @@ def annotate_message(event, operation, *, local=False):
     return {**packet, 'message_code': UNKNOWN_CODE}
 
 
-def message_presentation(event):
-    """Return the allowlisted catalog key and typed values, or a safe unknown key."""
+def message_presentation(event, operation):
+    """Resolve a catalog key only for the active operation and event context."""
     code = event.get('message_code')
     if not isinstance(code, str):
         return UNKNOWN_KEY, {}
     spec = MESSAGES.get(code)
-    if spec is None or not _matches(event, spec, None, spec.local):
+    if spec is None or not _matches(event, spec, operation, spec.local):
         return UNKNOWN_KEY, {}
     values = _values(event, spec)
     return (spec.key, values) if values is not None else (UNKNOWN_KEY, {})

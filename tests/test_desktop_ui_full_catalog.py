@@ -70,7 +70,7 @@ def test_language_warning_uses_xml_value_not_worker_prose(monkeypatch, tmp_path)
              'message': 'Fixed worker fallback', 'message_code': 'coretax_language_mismatch'}
     parsed = parse_event(json.dumps(event), 'synthetic-language')
     assert parsed == event
-    assert _event_display_message(parsed) == load_strings()[key]
+    assert _event_display_message(parsed, 'export') == load_strings()[key]
     edited = tmp_path / 'edited.xml'
     import re
     revised, count = re.subn(r'(<string id="download\.blocked\.coretax_language">).*?(</string>)',
@@ -79,10 +79,10 @@ def test_language_warning_uses_xml_value_not_worker_prose(monkeypatch, tmp_path)
     assert count == 1
     edited.write_text(revised, encoding='utf-8')
     monkeypatch.setattr(ui_copy, 'COPY', load_strings(edited))
-    assert _event_display_message(parsed) == load_strings(edited)[key]
+    assert _event_display_message(parsed, 'export') == load_strings(edited)[key]
     assert parsed['status'] == 'BLOCKED' and parsed['message'] == 'Fixed worker fallback'
     legacy = {k: v for k, v in event.items() if k != 'message_code'}
-    assert _event_display_message(legacy) == legacy['message']
+    assert _event_display_message(legacy, 'export') == legacy['message']
     assert parse_event(json.dumps(legacy), 'synthetic-language') == legacy
     for invalid in ({'message_code': 'unknown'}, {'message_code': []}, {'status': 'ERROR'},
                     {'type': 'progress'}, {'stage': 'details'}, {'output': 'synthetic-output'}):
