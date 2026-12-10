@@ -170,7 +170,9 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     buttons = tool_buttons(dialog)
     assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
-    assert all(button.winfo_viewable() and button.winfo_width() >= app.view.px(420) for button in (faktur, mpn))
+    assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
+               for button in (faktur, mpn))
+    assert all(button.winfo_width() < button.master.winfo_width() for button in (faktur, mpn))
     assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()
     close = buttons[copy_text('tools.close')]
     assert root.focus_get() is close
@@ -187,6 +189,36 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert app._tools_dialog is None and not dialog.winfo_exists()
     assert root.grab_current() is None and root.focus_get() is tool_button
     assert not controller.starts and not controller.faktur_starts
+
+
+def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
+    from tkinter import ttk
+    root, app, _, _ = window
+    style = ttk.Style(root)
+    original = {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
+                for name in ('SPT.TLabel', 'SPT.TButton', 'SPT.Primary.TButton')}
+    app.show_tools()
+    settle(root)
+    dialog = app._tools_dialog
+    buttons = tool_buttons(dialog)
+    for key in ('tools.faktur', 'tools.mpn', 'tools.close'):
+        button = buttons[copy_text(key)]
+        name = button.cget('style')
+        expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
+        assert name == expected
+        assert int(root.tk.call('font', 'actual', style.lookup(name, 'font'), '-size')) == 10
+        assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
+            app.view.px(8), app.view.px(4))
+    body = dialog.winfo_children()[0]
+    labels = [w for parent in (body, *body.winfo_children())
+              for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
+    assert {w.cget('text') for w in labels} == {
+        copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help')}
+    for label in labels:
+        assert label.cget('style') == 'SPT.Caption.TLabel'
+        assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
+    assert original == {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
+                        for name in original}
 
 
 @pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
