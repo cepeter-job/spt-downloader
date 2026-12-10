@@ -65,6 +65,31 @@ _FIELDS = r'''root => {
  // Branch ID Summary uses a plain table, not the ui-grid wrapper that
  // already excludes paginator controls in other attachments. Only ignore
  // known navigation shapes owned by its single visible table widget.
+ // The reviewed L1 summary defines only NITKU as filterable. The main
+ // bundle renders its filter through ui-grid-offline-filter/p-columnFilter
+ // with a static text pInputText. Bind the omission to that exact owned
+ // final header row, not arbitrary inputs or values inside the table.
+ const branchFilter=child=>{
+   const filter=child.closest('ui-grid-offline-filter');
+   if(!branchSummary||!filter)return null;
+   const cell=filter.closest('th'),row=cell&&cell.parentElement;
+   const table=cell&&cell.closest('table'),widget=table&&table.closest('p-table');
+   const grid=widget&&widget.closest('ui-grid-offline');
+   const host=grid&&grid.closest('rshshr-branchid-summary-grid');
+   const tables=[...root.querySelectorAll('table')].filter(visible);
+   if(!host||!root.contains(host)||root.querySelectorAll('rshshr-branchid-summary-grid').length!==1||
+      host.querySelectorAll('ui-grid-offline').length!==1||grid.querySelectorAll('p-table').length!==1||
+      tables.length!==1||tables[0]!==table||!table.tHead||row.parentElement!==table.tHead||
+      row!==table.tHead.rows[table.tHead.rows.length-1]||row.cells.length!==17||
+      row.cells[1]!==cell||[...row.cells].some(c=>c.tagName!=='TH'||c.colSpan!==1||c.rowSpan!==1)||
+      filter.parentElement!==cell||cell.querySelectorAll('ui-grid-offline-filter').length!==1)
+     return false;
+   const columnFilter=child.closest('p-columnfilter');
+   const binding=child.closest('[formcontrolname],[name]');
+   return child.matches('input[type=text][pinputtext]')&&!!columnFilter&&filter.contains(columnFilter)&&
+     filter.querySelectorAll('p-columnfilter').length===1&&filter.querySelectorAll('input').length===1&&
+     !(binding&&cell.contains(binding));
+ };
  const branchNavigation=child=>{
    const nav=child.closest('.p-paginator');
    if(!branchSummary||!nav)return null;
@@ -87,6 +112,11 @@ _FIELDS = r'''root => {
  };
  for(const child of root.querySelectorAll('[formcontrolname],input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')){
   if(child.closest('ui-grid,[hidden],[aria-hidden="true"]')||child.matches('input[type=hidden],input[type=password]'))continue;
+  const filtering=branchFilter(child);
+  if(filtering!==null){
+   if(filtering===false&&visible(child))return refuse('branch_filter',child);
+   if(filtering===true)continue;
+  }
   const navigation=branchNavigation(child);
   if(navigation!==null){
    // Never reclassify a rejected paginator descendant as a business field.
@@ -179,7 +209,7 @@ def _gate(name):
 _FIELD_FORMS = {'Induk': 'induk', 'L-IA': 'l1a', 'L-IB': 'l1b', 'L-II': 'l2',
                 'L-III': 'l3', BRANCH_SUMMARY_NAME: 'branch_summary'}
 _FIELD_REFUSALS = frozenset({'status_owner', 'status_label_ambiguous', 'status_caption',
-                             'status_duplicate', 'unnamed_control', 'branch_navigation'})
+                             'status_duplicate', 'unnamed_control', 'branch_navigation', 'branch_filter'})
 
 
 def _field_gate(name, result):
