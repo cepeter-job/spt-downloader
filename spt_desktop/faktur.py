@@ -5,7 +5,7 @@ import hashlib
 from io import StringIO
 from pathlib import Path
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
@@ -175,6 +175,50 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
     check_cancel()
 
 
+_SEARCH_FIELDS = ('thpj', 'masa', 'faktur', 'pkpm', 'status', 'npwp')
+
+
+def _record_search_shape(body, content_type):
+    """Observe structure only; never persist raw names, values or headers."""
+    media_type = (content_type or '').split(';', 1)[0].strip().lower()
+    encoding = {
+        'application/x-www-form-urlencoded': 'form',
+        'multipart/form-data': 'multipart',
+        'application/json': 'json',
+        'text/plain': 'text',
+        '': 'missing',
+    }.get(media_type, 'other')
+    fields = {'faktur_post_encoding': encoding}
+    if encoding == 'form':
+        if len(body) > 8192:
+            fields['faktur_post_shape_status'] = 'too_large'
+        else:
+            counts = dict.fromkeys(_SEARCH_FIELDS, 0)
+            unknown = missing_equals = empty_segments = 0
+            segments = body.split('&') if body else []
+            for segment in segments:
+                if not segment:
+                    empty_segments += 1
+                    continue
+                name, separator, _ = segment.partition('=')
+                if not separator:
+                    missing_equals += 1
+                    continue
+                name = unquote_plus(name)
+                if name in counts:
+                    counts[name] += 1
+                else:
+                    unknown += 1
+            fields.update(
+                faktur_post_fields=len(segments) - empty_segments,
+                faktur_post_unknown=unknown,
+                faktur_post_missing_equals=missing_equals,
+                faktur_post_empty_segments=empty_segments,
+                **{f'faktur_post_{name}': count for name, count in counts.items()},
+            )
+    diagnostics.record('faktur.search_shape', **fields)
+
+
 def _search(page, npwp, year, month, role, check_cancel):
     check_cancel()
     if not _same_document(page.url, _HOME):
@@ -204,8 +248,15 @@ def _search(page, npwp, year, month, role, check_cancel):
         response = event.value
         check_cancel()
         phase = 'response'
+        body = response.request.post_data or ''
+        if diagnostics.active():
+            try:
+                _record_search_shape(body, response.request.header_value('content-type'))
+            except BrowserError:  # nosec B110 - Optional diagnostics only.
+                # Optional diagnostics must not change search acceptance.
+                pass
         try:
-            posted = parse_qs(response.request.post_data or '', strict_parsing=True, max_num_fields=6)
+            posted = parse_qs(body, strict_parsing=True, max_num_fields=6)
         except ValueError:
             raise FakturRefused('Unexpected Appportal search fields') from None
         if posted != expected or response.request.redirected_from or not _same_document(page.url, _HOME):

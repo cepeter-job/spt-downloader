@@ -52,7 +52,7 @@ EVENTS = frozenset({
     'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
-    'faktur.csv_header_rejected',
+    'faktur.csv_header_rejected', 'faktur.search_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
 })
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
@@ -280,6 +280,8 @@ ENUMS = {
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
+    'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
+    'faktur_post_shape_status': frozenset({'too_large'}),
     'faktur_csv_first_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
     'faktur_csv_second_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
     'faktur_boundary': frozenset({'browser_launch', 'login_page', 'login_wait', 'portal_menu', 'module_menu',
@@ -322,7 +324,10 @@ ENUMS = {
         'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed',
         'run_metadata_budget'}),
 }
-COUNTERS = frozenset({'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
+COUNTERS = frozenset({
+    'faktur_post_fields', 'faktur_post_unknown', 'faktur_post_missing_equals', 'faktur_post_empty_segments',
+    'faktur_post_thpj', 'faktur_post_masa', 'faktur_post_faktur', 'faktur_post_pkpm',
+    'faktur_post_status', 'faktur_post_npwp', 'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
     'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',

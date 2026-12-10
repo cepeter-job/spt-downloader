@@ -63,9 +63,12 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
     ("body.delete('status');", 'binding changed'),
     ("body.append('status', '2');", 'Unexpected Appportal search fields'),
 ])
-def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error):
+def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error, monkeypatch):
     portal = PORTAL.replace('const response = await fetch', body_change + '\n    const response = await fetch')
     posts = []
+    shapes = []
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur.diagnostics, 'record', lambda event, **fields: shapes.append((event, fields)))
 
     def handle(route):
         path = urlsplit(route.request.url).path
@@ -83,6 +86,12 @@ def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change,
     with pytest.raises(FakturRefused, match=error):
         _search(page, NPWP, 2025, '01', '1', lambda: None)
     assert posts == ['POST']
+    event, shape = shapes[-1]
+    assert event == 'faktur.search_shape'
+    assert shape['faktur_post_encoding'] == 'form'
+    assert shape['faktur_post_status'] == (2 if 'append' in body_change else 0 if 'delete' in body_change else 1)
+    assert shape['faktur_post_fields'] == (7 if 'append' in body_change else 5 if 'delete' in body_change else 6)
+    assert NPWP not in str(shapes)
 
 
 def test_unavailable_search_option_prevents_dispatch(context):
