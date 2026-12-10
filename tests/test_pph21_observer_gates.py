@@ -376,3 +376,25 @@ def test_pph21_refresh_needs_both_loaded_role_digests(monkeypatch):
             return super().evaluate(script, arg)
     assert mod._pph21_builds(Contradictory(), None) is None
     assert mod._pph21_pins() == before
+
+def test_pph21_reviewed_chunk_id_rotation_persists_and_projects(monkeypatch):
+    import coretax_build_pins as pins
+    import coretax_corporate as corporate
+    import coretax_pph21_observer as mod
+    from coretax_pph21_projection import _forms
+    from pph21_projection_fixture import case
+
+    successor = ARTICLE.rsplit('/', 1)[0] + '/353.' + 'b' * 16 + '.js'
+    live = {MAIN: '1' * 64, successor: '2' * 64}
+    class Page:
+        def evaluate(self, script, arg):
+            if script == corporate._DISCOVER_PIN_JS:
+                return {ARTICLE: successor}
+            return live.get(arg, 'missing')
+    assert pins.role_for_url(successor) == 'l1'
+    assert mod._pph21_builds(Page(), None) == live
+    assert pins.resolve_role_url('l1', ARTICLE) == successor
+    _, _, forms = case()
+    for form in forms:
+        form['builds'] = dict(live)
+    assert set(_forms(forms)) == set(mod.FORMS)

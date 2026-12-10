@@ -2227,3 +2227,6 @@ endpoint, mutate account settings, translate evidence or relax locale gates.
 Synthetic tests cover route redirects and localized controls; English-default
 account behavior and independent number-format settings require authorized
 live parity before claiming support.
+
+
+2026-12-10 live follow-up: the current public runtime 6e1a50667bfe5243 maps Article2126 to 353.f9ca123939467939.js (SHA256 116fe7ad2252aa81722cd9ac9d615bddf01152fba434e1bbb690a4af14e44464), not 803. The verified asset contains the Induk and L-IA selectors, Article2126 prefill and grid bindings, and branchid-summary-grid. Treat 353 and 803 as the two reviewed L1 aliases; never guess additional numeric IDs. Ambiguous candidates do not grant refresh authority; require the same origin/directory, hashed filename and loaded-script digest proof as before. Reviewed default resources are unchanged so the previous bundle remains supported; the overlay can follow either reviewed alias.

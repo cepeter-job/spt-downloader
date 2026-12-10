@@ -172,11 +172,16 @@ _DISCOVER_PIN_JS = r'''async urls => {
     const name = original.pathname.split('/').pop();
     const role = (name.match(/^(\d{3,4}|main|vendor)\.[0-9a-f]{16}\.js$/) || [])[1];
     if (!role) continue;
-    const pattern = new RegExp('^' + role + '\\.[0-9a-f]{16}\\.js$');
+    // Article2126 moved from numeric chunk 803 to 353 in the reviewed
+    // December deployment. Do not search arbitrary other numeric IDs.
+    const aliases = ['803','353'].includes(role) ? ['803','353'] : [role];
+    const pattern = new RegExp('^(?:' + aliases.join('|') + ')\\.[0-9a-f]{16}\\.js$');
     const candidates = new Set(refs.filter(u => pattern.test(u.pathname.split('/').pop()))
       .map(u => u.href));
-    for (const hash of map.get(role) || []) {
-      candidates.add(new URL(role + '.' + hash + '.js', directory).href);
+    for (const id of aliases) {
+      for (const hash of map.get(id) || []) {
+        candidates.add(new URL(id + '.' + hash + '.js', directory).href);
+      }
     }
     if (candidates.size === 1) out[url] = [...candidates][0];
   }
