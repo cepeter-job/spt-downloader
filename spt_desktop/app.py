@@ -861,11 +861,11 @@ class App:
         configure_dialog(dialog, self.root, size_dip=(600, 460))
 
         px = self.view.px
-        body = ttk.Frame(dialog, padding=px(24), style='SPT.Card.TFrame')
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
-        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.TLabel',
-                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(12)))
+        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.Caption.TLabel',
+                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
         choices = (
             (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
@@ -874,14 +874,14 @@ class App:
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
             option = ttk.Frame(body, style='SPT.Card.TFrame')
-            option.grid(row=row, column=0, sticky='ew', pady=px(8))
-            ttk.Button(option, text=caption, style='SPT.Primary.TButton',
-                       command=command).pack(fill='x', ipady=px(4))
-            ttk.Label(option, text=detail, style='SPT.TLabel', wraplength=px(460)).pack(
-                anchor='w', pady=(px(6), 0))
-        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.TButton',
+            option.grid(row=row, column=0, sticky='ew', pady=px(4))
+            ttk.Button(option, text=caption, style='SPT.Tools.Primary.TButton',
+                       command=command).pack(anchor='w')
+            ttk.Label(option, text=detail, style='SPT.Caption.TLabel', wraplength=px(460)).pack(
+                anchor='w', pady=(px(4), 0))
+        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                            command=self._close_tools)
-        close.grid(row=len(choices) + 1, column=0, sticky='e', pady=(px(12), 0))
+        close.grid(row=len(choices) + 1, column=0, sticky='e', pady=(px(8), 0))
         dialog.protocol('WM_DELETE_WINDOW', self._close_tools)
         dialog.bind('<Escape>', lambda _event: self._close_tools())
         dialog.grab_set()
