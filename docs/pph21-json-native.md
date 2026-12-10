@@ -2,6 +2,8 @@
 
 ## Current implementation status
 
+**2026-12-10 status update.** Merged [PR #432](https://github.com/cepeter-job/spt-downloader/pull/432) adds reviewed Branch ID Summary handling and PPh21 build-pin resolution; [PR #441](https://github.com/cepeter-job/spt-downloader/pull/441) adds synthetic required-key/type-drift regressions. The owned Status SPT label and Branch ID Summary filter/paginator repair remain in open draft [PR #446](https://github.com/cepeter-job/spt-downloader/pull/446), not in baseline main `a00f360`. The [live acceptance comment](https://github.com/cepeter-job/spt-downloader/pull/446#issuecomment-7587048996) records 13/13 native JSON returns, 78/78 mapped forms (including Branch ID Summary), zero DOM fallbacks, and 409.43 s compared with 534.90 s for the matched DOM cohort (23.5% less time). The tested artifact is `d75389b` (synthetic merge of PR head `be0ff9c` into `a00f360`), not the later head `082a998`. This does not certify other builds, taxpayers, KKP or Faktur. See the [dated project status](status-2026-12-10.md) for pending acceptance and exact evidence links. The five-form descriptions and remaining-contract notes below retain their historical scope.
+
 Same-return acceptance and both matched cohorts are recorded in
 [the period repair and benchmark report](superpowers/reports/2026-10-23-json-period-and-benchmark.md).
 PR95 merged the literal-period and owned-browser environment repairs. On the
@@ -9,8 +11,8 @@ selected December 2025 Normal return, the recorded `e25aa5e8` cohort had median
 JSON total **100.1035 seconds** versus DOM **96.6895 seconds**: JSON was **3.53%
 slower**. The earlier period-fix cohort had JSON 84.6745 versus DOM 89.885 seconds
 (5.80% faster). Both retain five forms, complete mappings and seven verified
-native grids. These are separate record/build-specific measurements; later
-consolidation has not been live-benchmarked by this documentation update.
+native grids. These are separate record/build-specific measurements; at that time,
+later consolidation had not yet been live-benchmarked; see the dated update above.
 
 The five-form/seven-grid implementation was merged in [PR #37](https://github.com/cepeter-job/spt-downloader/pull/37), merge `66c729b9fcaafcceeef28ecf16a00cc9e14407b2`. Final head `ef2e52f717626e59adb7d9616728e0d55111c78e` passed Windows run `39107209239`: 2,993 cases, zero failures/errors. The independent shard run `39107209381` passed the same 2,993 unique cases; these results overlap and are not additive.
 
