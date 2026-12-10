@@ -269,21 +269,36 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
         # PPh21 may be the only selected family. Do not require an unrelated
         # CIT component to be loaded, but require both positively observed
         # main and article bytes before recording a measurement.
+        from spt_desktop import diagnostics
+        def required_refusal(role, state):
+            source = {'l1': 'article', 'l2': 'ppn_chunk', 'l3': 'unifikasi_chunk'}.get(role, 'main')
+            diagnostics.record('build.required_role_refused', level='WARNING',
+                               build_source=source, refresh_asset=role,
+                               refresh_asset_state=state)
+            return None
+
         for role in required_loaded_roles:
             candidates = [url for url in measured if _refresh_asset_role(url) == role]
             if len(candidates) != 1:
-                return None
+                return required_refusal(role, 'measurement_unavailable')
             url = candidates[0]
             _check_cancel(check_cancel)
             script = _BUILD_HASH.replace('4*1024*1024', '5*1024*1024') if role == 'main' else _BUILD_HASH
-            digest = page.evaluate(script, url)
+            try:
+                digest = page.evaluate(script, url)
+            except Exception:
+                _check_cancel(check_cancel)
+                return required_refusal(role, 'loaded_probe_error')
             _check_cancel(check_cancel)
             if digest != measured[url]:
-                return None
+                return required_refusal(role, 'loaded_mismatch' if isinstance(digest, str)
+                                        and re.fullmatch(r'[0-9a-f]{64}', digest) else 'loaded_unavailable')
         if not record_local_pins(measured):
-            return None
+            return required_refusal(required_loaded_roles[-1], 'overlay_write_failed')
         current = load_build_pins()
-        return measured if all(current.get(url) == digest for url, digest in measured.items()) else None
+        if not all(current.get(url) == digest for url, digest in measured.items()):
+            return required_refusal(required_loaded_roles[-1], 'overlay_verify_failed')
+        return measured
     # A missing/unusable expectation means this page loaded nothing we can
     # compare against (a renamed chunk). Record what does verify so the next
     # run can use it, but never admit: None == None must not admit a build.

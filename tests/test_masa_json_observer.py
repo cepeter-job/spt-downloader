@@ -237,3 +237,23 @@ def test_masa_observer_gate_covers_remaining_real_browser_refusals(
     gates = [row['masa_observer_gate'] for row in records(root)
              if row['event'] == 'masa.observer_gate']
     assert gates == ['grid_structure' if gate == 'grid_structure_physical' else gate]
+
+def test_ppn_catalog_readiness_precedes_loaded_pin_probe(browser, tmp_path, monkeypatch):
+    with observed(browser, tmp_path, monkeypatch, 'PPN') as (module, fixture, capture):
+        order = []
+        actual_ready = driver._ppn_catalog_ready
+        actual_builds = module._masa_builds
+
+        def ready(*args, **kwargs):
+            order.append('catalog')
+            return actual_ready(*args, **kwargs)
+
+        def builds(*args, **kwargs):
+            assert order == ['catalog']
+            order.append('builds')
+            return actual_builds(*args, **kwargs)
+
+        monkeypatch.setattr(driver, '_ppn_catalog_ready', ready)
+        monkeypatch.setattr(module, '_masa_builds', builds)
+        assert module.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture) is not None
+        assert order == ['catalog', 'builds']

@@ -286,6 +286,9 @@ def _masa_builds(page, tax, check_cancel):
                 break
             builds[url] = digest
         else:
+            if attempt:
+                diagnostics.record('build.auto_admitted', build_source=(
+                    'ppn_chunk' if tax == 'PPN' else 'unifikasi_chunk'))
             return builds
         if attempt or not _auto_refresh_build_pins(page, check_cancel, expected_digest=None,
                                                    required_loaded_roles=('main', TAX_ROLES[tax])):
@@ -307,15 +310,19 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
         if tax not in FORMS or type(max_pages) is not int or max_pages <= 0:
             return _gate('unsupported_tax')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        if tax == 'PPN':
+            # Do not attempt L2 admission while the initial Angular shell is
+            # still loading the reviewed lazy form. The complete catalog is
+            # readiness only; the loaded-script hash remains mandatory.
+            from coretax_browser import _ppn_catalog_ready
+            if not _ppn_catalog_ready(page, check_cancel):
+                return _gate('catalog')
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         builds = _masa_builds(page, tax, check_cancel)
         if builds is None:
             return _gate('build_digest')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         reference_order = _reference_order_build(page, check_cancel) if tax == 'PPh Unifikasi' else None
-        if tax == 'PPN':
-            from coretax_browser import _ppn_catalog_ready
-            if not _ppn_catalog_ready(page, check_cancel):
-                return _gate('catalog')
         view, tabs = _tabs(page)
         names = [tabs.nth(i).inner_text().strip() for i in range(tabs.count())]
         if len(names) != len(set(names)) or set(names) != set(FORMS[tax]):

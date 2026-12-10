@@ -884,3 +884,42 @@ def test_fetch_only_drift_cannot_admit_a_new_pin(monkeypatch, tmp_path, isolated
     assert any(e['event'] == 'build.contract_drift' for e in events)
     assert not any(e['event'] == 'build.auto_admitted' for e in events)
     assert isolated_overlay.exists()  # record-only, never in-run admission
+
+@pytest.mark.parametrize('failure', ['measurement_unavailable', 'loaded_probe_error', 'loaded_mismatch',
+                                     'loaded_unavailable', 'overlay_write_failed', 'overlay_verify_failed'])
+def test_masa_refresh_reports_required_role_refusal(reviewed, isolated_overlay, monkeypatch, failure):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    l2 = next(url for url in reviewed if pins_mod.role_for_url(url) == 'l2')
+    def evaluate(script, arg):
+        if script is coretax_corporate._DISCOVER_PIN_JS:
+            return {}
+        if script in (coretax_corporate._MEASURE_PIN_JS, coretax_corporate._MEASURE_MAIN_PIN_JS):
+            return 'missing' if arg == l2 and failure == 'measurement_unavailable' else DIGEST_B
+        if arg == l2:
+            if failure == 'loaded_probe_error':
+                raise RuntimeError('fixture-sensitive-marker')
+            if failure == 'loaded_mismatch':
+                return DIGEST_A
+            if failure == 'loaded_unavailable':
+                return None
+        return DIGEST_B
+
+    if failure == 'overlay_write_failed':
+        monkeypatch.setattr(pins_mod, 'record_local_pins', lambda *args: False)
+    elif failure == 'overlay_verify_failed':
+        monkeypatch.setattr(pins_mod, 'record_local_pins', lambda *args: True)
+    root = isolated_overlay.parent / 'logs'
+    with diagnostics.session(root, 'worker') as log:
+        assert coretax_corporate._auto_refresh_build_pins(SimpleNamespace(evaluate=evaluate),
+            expected_digest=None, required_loaded_roles=('main', 'l2')) is None
+        assert log.flush()
+    events = [e for e in records(root) if e['event'] == 'build.required_role_refused']
+    assert len(events) == 1
+    assert events[0]['refresh_asset'] == 'l2'
+    assert events[0]['refresh_asset_state'] == failure
+    assert events[0]['build_source'] == 'ppn_chunk'
+    assert not isolated_overlay.exists()
+    assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
+               for f in root.glob('*.jsonl'))
