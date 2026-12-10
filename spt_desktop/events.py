@@ -49,7 +49,8 @@ class Progress:
 
     def faktur(self, done, total):
         self._send('faktur', 5 + 85 * self._fraction(done, total),
-                   f'Detail faktur: {done}/{total} pencarian masa dan peran selesai.')
+                   f'Detail faktur: {done}/{total} pencarian masa dan peran selesai.',
+                   processed=done, total=total)
 
     def faktur_publishing(self):
         self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')

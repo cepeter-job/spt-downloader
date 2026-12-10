@@ -15,6 +15,8 @@ from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
 from .ui_copy import copy_text, format_text
+from .event_messages import message_presentation
+from .ui_text_schema import DISPLAY_PARAMETERS
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
@@ -185,12 +187,13 @@ def _settings_validation_message(error):
 
 
 def _event_display_message(event):
-    """Resolve the reviewed terminal code as presentation only, never as status."""
-    if (event.get('type') == 'terminal' and event.get('status') == 'BLOCKED'
-            and event.get('stage') == 'finished' and event.get('output') is None
-            and event.get('message_code') == 'coretax_language_mismatch'):
-        return copy_text('download.blocked.coretax_language')
-    return event.get('message', '')
+    """Resolve a reviewed event code as presentation only, never as status."""
+    if 'message_code' not in event:
+        return event.get('message', '')  # legacy event compatibility
+    key, values = message_presentation(event)
+    if key in DISPLAY_PARAMETERS:
+        return format_text(key, **values)
+    return copy_text(key, **values)
 
 
 def _record_update_check(outcome, manual, duration_ms=None):

@@ -18,6 +18,7 @@ from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
+from .event_messages import annotate_message
 from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
@@ -352,7 +353,8 @@ def _authorized(args):
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
     def emit(item):
-        output.write(json.dumps(item,ensure_ascii=True)+'\n');output.flush()
+        packet = annotate_message(item, 'faktur' if args.faktur else 'export')
+        output.write(json.dumps(packet,ensure_ascii=True)+'\n');output.flush()
     def check_cancel():
         if cancelled.is_set():raise CaptureCancelled('Stop requested')
     requests = Requests(
