@@ -370,3 +370,36 @@ source row, header, request or publication checks. Unknown shapes remain
 refused, with a fixed branch_filter diagnostic. Synthetic fixtures exercise
 the supported shape and wrong column, owner, row, type, binding and additional
 control cases. Fresh live acceptance is required to confirm the repair.
+
+### PR #442 follow-up — vendor-confirmed bottom paginator
+
+The 10 December 2026 15:45 WIB smoke test on build 1517403 (workflow
+48503226127) completed one Normal and one Amendment return, 12/12 mapped
+worksheets and zero scraping errors. Both native observers advanced past the
+previous table/input refusal and reached fields / branch_summary /
+branch_navigation / paginator / dropdown. No native success yet.
+
+The decoded vendor.c32c4ee39d966e30.js SHA-256 matched the active overlay:
+6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173.
+The paginator template around offsets 2225500–2236500 supplies
+styleClass=p-paginator-rpp-options to p-dropdown. The dropdown template
+around 2092400–2100800 applies styleClass to its inner div.p-dropdown,
+not the Angular host, and creates a readonly text input with role=combobox
+and aria-haspopup=listbox inside div.p-hidden-accessible. The table template
+around 2372500–2376800 renders the bottom p-paginator directly inside the
+datatable container, alongside the table wrapper; the default position is
+bottom. The decoded main bundle around 4209900–4210600 confirms offline
+pagination defaults (10 rows; 10, 25, 50 choices) and does not bind either
+jump-to-page option in its p-table template.
+
+Replace the earlier hypothetical host-class and jump-control acceptance with
+that source-confirmed ownership chain. Only one bottom paginator, one direct
+p-dropdown, one owned inner page-size marker and its single readonly
+accessibility input are admitted. Named controls, duplicate or foreign
+markers, other controls, unsupported jump widgets and unrelated grids are
+refused. The combined fixture includes the previously verified NITKU filter
+and the vendor-rendered paginator in the same summary. Neither dropdown
+values nor DOM table-body values are read; all existing request identity,
+17-column header, source row count and projection checks remain unchanged.
+Actual live markup was not retained; another authorized two-record smoke
+test is required after full CI passes.
