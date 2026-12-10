@@ -249,12 +249,12 @@ def _search(page, npwp, year, month, role, check_cancel):
         check_cancel()
         phase = 'response'
         body = response.request.post_data or ''
-        if diagnostics.active():
-            try:
+        try:
+            if diagnostics.active():
                 _record_search_shape(body, response.request.header_value('content-type'))
-            except BrowserError:  # nosec B110 - Optional diagnostics only.
-                # Optional diagnostics must not change search acceptance.
-                pass
+        except Exception:  # nosec B110 - Optional diagnostics only.
+            # Optional diagnostics must not change search acceptance.
+            pass
         try:
             posted = parse_qs(body, keep_blank_values=True, strict_parsing=True, max_num_fields=7)
         except ValueError:

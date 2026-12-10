@@ -398,7 +398,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
     except Exception as error:
-        diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR')
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR',
+                           kkp_refusal_reason=error.reason if isinstance(error, KkpRefused) else None)
         return finish('PARTIAL' if confirmed else 'BLOCKED',
                       'Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.'
                       if confirmed else 'Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.',

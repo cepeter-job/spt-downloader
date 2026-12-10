@@ -287,6 +287,11 @@ ENUMS = {
     'informational_endpoint': frozenset({'getinfotin', 'other'}),
     'informational_status': frozenset({'http_400'}),
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
+    'kkp_refusal_reason': frozenset({
+        'account', 'input', 'period', 'route', 'taxes', 'case_binding', 'frame', 'frame_changed',
+        'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'selected_label',
+        'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
+        'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -347,17 +352,18 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
-    '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete'})
+    '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete', 'KkpRefused'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'events', 'interaction',
-        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur'))})
+        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur', 'kkp_browser', 'kkp_plan'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
     'ensure_runtime', '_probe_python', '_resources', '_uv', 'worker_source',
     'authenticate_owned', 'try_saved_login', 'check_saved_credentials', '_bind_login_fields',
+    'run_kkp', 'run_confirmed_batch', 'execute_batch', 'verify_created', 'parse_input',
     'open_faktur', 'authenticate_faktur', 'capture_faktur', 'faktur_browser_step', '_search', '_result', '_download',
     'collect_inventory', 'collect_details', 'capture_detail', 'capture_panel', 'capture_table',
     '_wait_tab_panel', '_record_panel_timeout', '_find_taxpayer_row',

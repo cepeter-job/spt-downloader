@@ -99,6 +99,29 @@ def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change,
     assert NPWP not in str(shapes)
 
 
+@pytest.mark.parametrize('valid', [True, False])
+def test_optional_shape_failure_cannot_change_search_acceptance(context, monkeypatch, valid):
+    attempts = []
+
+    def broken_recorder(*_args):
+        attempts.append(True)
+        raise TypeError('synthetic diagnostic failure')
+
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur, '_record_search_shape', broken_recorder)
+    portal = PORTAL if valid else PORTAL.replace("body.append('kasus', '');", "body.append('kasus', 'wrong');")
+    queries, downloads = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+    if valid:
+        _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
+        assert cells is None
+    else:
+        with pytest.raises(FakturRefused, match='binding changed'):
+            _search(page, NPWP, 2025, '01', '1', lambda: None)
+    assert attempts == [True] and len(queries) == 1 and downloads == []
+
+
 def test_unavailable_search_option_prevents_dispatch(context):
     queries, downloads = invoice_routes(context)
     page = context.new_page()

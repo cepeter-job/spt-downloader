@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from spt_desktop import worker
+from spt_desktop import diagnostics, worker
 from spt_desktop.controller import JobController
 from spt_desktop.interaction import Requests
-from spt_desktop.kkp_plan import GridRow, KkpRow, preview_digest
+from spt_desktop.kkp_plan import GridRow, KkpRefused, KkpRow, preview_digest
 
 
 _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
@@ -131,8 +131,24 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     monkeypatch.setattr(worker, 'authenticate_owned', authenticate)
     monkeypatch.setattr(worker, 'WorkingPaperPage', Portal)
 
-    assert worker.run_kkp(packet, tmp_path, controller.job_id, 'chrome', False,
-                          emit, check_cancel, requests) == exit_code
+    with diagnostics.session(tmp_path, 'worker') as log:
+        assert worker.run_kkp(packet, tmp_path, controller.job_id, 'chrome', False,
+                              emit, check_cancel, requests) == exit_code
+        assert log.flush()
+    rows = [json.loads(line) for path in (tmp_path / 'logs').glob('diag-*.jsonl')
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    assert _CASE not in json.dumps(rows)
+    assert packet['account'] not in json.dumps(rows)
+    if mode in {'uncertain', 'declined'}:
+        failure = next(row for row in rows if row['event'] == 'operation.failed')
+        assert failure['error']['type'] == 'KkpRefused'
+        assert failure['kkp_refusal_reason'] == ('result' if mode == 'uncertain' else 'consent')
+        frames = {(f['file'], f['function']) for f in failure['error']['frames']}
+        assert {('spt_desktop/worker.py', 'run_kkp'),
+                ('spt_desktop/kkp_browser.py', 'run_confirmed_batch'),
+                ('spt_desktop/kkp_plan.py', 'execute_batch')} <= frames
+        if mode == 'uncertain':
+            assert ('spt_desktop/kkp_plan.py', 'verify_created') in frames
     assert len(attempts) == writes
     assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
     assert not folder.exists()
@@ -142,3 +158,22 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
     assert packet['account'] not in json.dumps(events)
+
+
+def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypatch):
+    private = 'SYNTHETIC_PRIVATE_REFUSAL'
+
+    def refuse(_payload):
+        raise KkpRefused(private)
+
+    monkeypatch.setattr(worker, 'parse_input', refuse)
+    events = []
+    with diagnostics.session(tmp_path, 'worker') as log:
+        assert worker.run_kkp({'input': {}, 'account': ''}, tmp_path, 'synthetic',
+                              'chrome', False, events.append, lambda: None, None) == 3
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert private not in data and private not in json.dumps(events)
+    failure = next(row for line in data.splitlines() if (row := json.loads(line))['event'] == 'operation.failed')
+    assert failure['error']['type'] == 'KkpRefused'
+    assert 'kkp_refusal_reason' not in failure

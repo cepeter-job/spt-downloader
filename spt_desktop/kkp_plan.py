@@ -27,6 +27,10 @@ _MONTH = '(' + '|'.join((*MONTHS, 'Mai')) + ')'
 class KkpRefused(ValueError):
     """An input or Coretax observation cannot safely authorize the next write."""
 
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
 
 @dataclass(frozen=True)
 class KkpInput:

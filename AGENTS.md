@@ -1641,7 +1641,8 @@ exact fields, the rendered same-NPWP and period result, and the reviewed CSV
 controls. Accept the six reviewed scope fields or those six plus one empty
 `kasus` field (observed in both live role probes). Preserve blank values for
 strict equality; refuse unknown fields, duplicate fields, and non-empty
-`kasus`. Preserve the original bytes of both downloads. Recognize logical CSV
+`kasus`. Optional POST shape diagnostics must not change search acceptance.
+Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
 A missing or invalid payload leaves only that file incomplete and still
