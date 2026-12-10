@@ -6,7 +6,9 @@ repository contracts, and verify the latest `main` baseline before merging.
 Update this file when a significant change alters behavior, architecture, output
 contracts or verification requirements.
 
-This repository is the development home for the read-only Coretax SPT downloader. Keep changes small, explicit and covered by behavior tests.
+This repository is the development home for the read-only Coretax SPT downloader
+and the explicitly confirmed Coretax KKP Generator. Keep changes small,
+explicit and covered by behavior tests.
 
 Panduan kontributor bahasa Indonesia: mulai dari [docs/README.md](docs/README.md), lalu baca [setup dan pengujian](docs/pengembangan.md), [kontrak arsitektur](docs/arsitektur.md), dan [CI/rilis](docs/ci-dan-rilis.md). CLI dan desktop dikembangkan bersama pada `main` melalui PR.
 
@@ -164,7 +166,9 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 - Commit source, documentation and clearly synthetic tests only. Never commit real taxpayer identifiers/records, captured JSON, Excel/PDF outputs, cookies, credentials, browser profiles or local virtual environments.
 - Preserve NPWP, year, return identifiers and source values exactly. Use only authorized browser access; never bypass login, CAPTCHA, MFA or taxpayer permissions.
 - Authentication session reuse stays inside the dedicated application-owned persistent browser profile. Do not export/import standalone browser cookies or storage-state credentials, or introduce a parallel replay lifecycle without a separately reviewed security design and synthetic integration evidence. A session discovered while waiting for the sign-in form may be reused in manual account mode only after normal search-page readiness verification; a selected saved account with unproved identity must remain blocked. Stop takes priority before reuse.
-- Click only inspected read-only navigation/View controls. Never guess row actions or submit/cancel returns, generate remote documents, or send emails.
+- Click only inspected read-only navigation/View controls, apart from the
+  explicitly confirmed KKP creation action below. Never guess row actions,
+  submit or cancel returns, generate other remote documents, or send emails.
 - Stop requests take precedence over running capture. Delayed process notifications must not restart a stopped job. Keep limited or failed runs explicitly PARTIAL.
 - Do not fabricate missing tax data, simulate live API output, or create files for tax types absent from the captured scope.
 - New live inventories collect only the inspected same-taxpayer SPT Dilaporkan list. Do not scan archived or other status lists, reinterpret old all-status checkpoints as submitted-only evidence, or certify a missing/ambiguous submitted link as an empty inventory.
@@ -1574,11 +1578,41 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 ## Desktop boundaries
 
+**Coretax KKP Generator is the explicit write exception.** Start it only
+from Tools in its own worker using the configured Satu Kemenkeu login and an
+owned browser. Authenticate before visiting the exact operator-provided HTTPS
+Komponen yang Disematkan case route. Bind the reviewed same-origin
+closing-conference working-paper iframe to the same case UUID and component
+record, and bind the disabled taxpayer controls.
+Use live worksheet, period and tax-object choices. Preview one Badan form for
+the chosen period range and one form per inclusive month for each selected
+Masa type, with Pemeriksaan business process, Audit owner and blank comment.
+The approved range is at most 12 months. The complete preview shows exact
+captions and already present matches. A single explicit confirmation is bound by digest to its displayed
+batch. Distinct approval is required for another batch.
+
+The KKP worker may click the inspected **Membuat** button once for each
+confirmed missing row. Inspect the complete original list. Refresh the same
+case and component in an owned read-only tab immediately before dispatch.
+Retain the case/frame and taxpayer binding and check final form values within
+the renderer task that dispatches the click. Reconcile exactly one matching
+new row with the full before/after inventories in the original and freshly
+loaded read-only tabs.
+Skip one exact existing match; ambiguous duplicates, changed inventories,
+unrecognized layouts, a failed click or an uncertain result stop the batch.
+Never retry a write or infer success from a closed form alone. Stop prevents
+further writes and does not undo a request already sent. The case URL and
+credentials must stay out of logs, process arguments and source control. This
+exception grants no additional write, endpoint or release permissions. Gate
+runtime with synthetic tests and require a separately authorized live write
+acceptance before treating the result reconciliation as established live.
+
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
 The selection reply contains only the confirmed SPT IDs. Tools beside the
 result button starts **Unduh MPN** or **Unduh detail faktur** using the validated
-NPWP and tax year from the main window.
+NPWP and tax year from the main window. **Coretax KKP Generator** uses its
+own case and period fields.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole

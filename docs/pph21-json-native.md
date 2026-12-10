@@ -287,3 +287,119 @@ The stronger collector contract checks proof before the actual View action and
 rejects an existing file at the proof-directory path without touching it. An
 isolated allowlisted-worker contract now exercises the real PPh21 projector
 without repository imports. These last changes await runner verification.
+
+### 10 December 2026 — field observer follow-up after #440
+
+Same-selection live acceptance on d653440 completed 45/45 records; Badan 2/2,
+PPN 15/15 and Unifikasi 15/15 used native JSON, while all 13 PPh21 records used
+DOM fallback. Compared with the prior e5405e5 run, the 13 PPh21 build-digest
+refusals disappeared and were replaced by 13 field refusals. The saved Induk
+DOM field list contains a single unnamed HEADER control with the exact caption
+Status SPT; its DOM evidence does not preserve the enclosing markup or locate
+the failing observer gate. The previously reviewed 353 asset could not be
+reproduced at the old URL, so the exact live geometry remains unverified.
+
+Retain the original reviewed Induk/HEADER Status binding and additionally
+recognize one unique static label wrapped in its own immediate sibling child
+of the same form group. Refuse absent, hidden, ambiguous, differently owned or
+unexpected captions, other controls in the wrapped group, and multiple dropdowns.
+No selected text, values, endpoint, build pin, projection, authorization or
+publication contract changes. The observer continues to return unavailable on
+any unsupported field shape. Emit fixed privacy-safe pph21_form and
+pph21_field_refusal categories with the existing fields gate; unknown reasons
+are not echoed. Synthetic browser fixtures cover the narrow alternative and
+negative ownership/caption cases. This is a candidate repair of a demonstrated
+structural gate, not confirmation that the wrapped caption caused all 13 live
+refusals. A fresh authorized same-selection run must establish native success;
+if still refused, use the new categories and inspect only the relevant owned
+control's structural metadata before extending admission.
+
+### PR #442 follow-up — Branch ID Summary navigation controls
+
+The 10 December 2026 14:20 WIB live run of workflow 48488549749
+(build d4fc5c2) completed all 13 PPh21 returns with zero recorded scraping
+errors and all 78 form mappings complete. Native JSON was refused for all
+13 returns: 11 at the Branch ID Summary fields gate (unnamed_control),
+and two at evaluation_error (record ordinals 11 and 12). Both evaluation
+errors were preceded by a request-failure diagnostic of the fixed role
+other; the logs do not establish a causal relationship. The saved DOM
+metadata contains only the two expected Branch ID Summary business fields,
+Tin and TaxPeriod, in every return. The exact offending control markup was
+not retained. Unlike the DOM extractor, the native field observer excludes
+ui-grid descendants but not paginator descendants in the plain summary table.
+
+The follow-up recognizes only unbound page-size dropdown and numeric page-jump
+controls in the single visible paginator owned by the sole Branch ID Summary
+table widget. A foreign or ambiguous paginator, named control, unexpected
+navigation control or unknown business input remains refused. No selection
+values, page actions, table-body values or raw control metadata are read for
+this exclusion. Other form observers and summary request/table coverage
+contracts remain unchanged. The new diagnostics include fixed field location,
+control kind, evaluation stage and exception category, never free-form error
+messages, URLs or source identifiers. A fresh live test is needed to establish
+whether the paginator hypothesis resolves the observed unnamed controls and
+whether the two evaluation failures persist. Synthetic tests are not live
+acceptance.
+
+### PR #442 follow-up — source-confirmed offline Branch ID filter
+
+The 10 December 2026 15:08 WIB smoke test of build 7d62b0c
+(workflow 48498119880) completed two returns (one Normal, one Amendment),
+all 12 worksheet mappings, no scraping errors. Both used DOM fallback with
+fields / branch_summary / unnamed_control / table / input. No paginator,
+build, evaluation or request failure was recorded in that run.
+
+The active L1 asset 353.f9ca123939467939.js and main.d61f01fa867aea90.js
+were fetched without authentication and Brotli-decoded. Their decoded SHA-256
+hashes matched the active reviewed overlay (L1
+116fe7ad2252aa81722cd9ac9d615bddf01152fba434e1bbb690a4af14e44464;
+main b9962ab70f213747fb2c1d9da8caa052c4d3cac419355c560a4930475799134d).
+L1 offsets around 81100–85000 define the summary columns and
+rshshr-branchid-summary-grid > ui-grid-offline, with only NITKU filterable.
+The main column constructor near 4210582 assigns Filterable; the header filter
+row near 4188578–4190800 uses ui-grid-offline-filter in th elements. The filter
+component near 3899473 renders a p-columnFilter with an unbound text pInputText
+for a filterable string column. It invokes the offline filter callback, not a
+business-field update. This accounts for the observed table/input refusal;
+the actual live HTML was not retained.
+
+The observer accepts only that exact unbound text filter in the second cell
+of the final 17-cell header row of the sole owned summary table. It does not
+read or change filter values, click controls, omit body inputs, or weaken
+source row, header, request or publication checks. Unknown shapes remain
+refused, with a fixed branch_filter diagnostic. Synthetic fixtures exercise
+the supported shape and wrong column, owner, row, type, binding and additional
+control cases. Fresh live acceptance is required to confirm the repair.
+
+### PR #442 follow-up — vendor-confirmed bottom paginator
+
+The 10 December 2026 15:45 WIB smoke test on build 1517403 (workflow
+48503226127) completed one Normal and one Amendment return, 12/12 mapped
+worksheets and zero scraping errors. Both native observers advanced past the
+previous table/input refusal and reached fields / branch_summary /
+branch_navigation / paginator / dropdown. No native success yet.
+
+The decoded vendor.c32c4ee39d966e30.js SHA-256 matched the active overlay:
+6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173.
+The paginator template around offsets 2225500–2236500 supplies
+styleClass=p-paginator-rpp-options to p-dropdown. The dropdown template
+around 2092400–2100800 applies styleClass to its inner div.p-dropdown,
+not the Angular host, and creates a readonly text input with role=combobox
+and aria-haspopup=listbox inside div.p-hidden-accessible. The table template
+around 2372500–2376800 renders the bottom p-paginator directly inside the
+datatable container, alongside the table wrapper; the default position is
+bottom. The decoded main bundle around 4209900–4210600 confirms offline
+pagination defaults (10 rows; 10, 25, 50 choices) and does not bind either
+jump-to-page option in its p-table template.
+
+Replace the earlier hypothetical host-class and jump-control acceptance with
+that source-confirmed ownership chain. Only one bottom paginator, one direct
+p-dropdown, one owned inner page-size marker and its single readonly
+accessibility input are admitted. Named controls, duplicate or foreign
+markers, other controls, unsupported jump widgets and unrelated grids are
+refused. The combined fixture includes the previously verified NITKU filter
+and the vendor-rendered paginator in the same summary. Neither dropdown
+values nor DOM table-body values are read; all existing request identity,
+17-column header, source row count and projection checks remain unchanged.
+Actual live markup was not retained; another authorized two-record smoke
+test is required after full CI passes.

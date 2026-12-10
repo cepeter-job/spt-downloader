@@ -168,7 +168,8 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
-    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')}
+    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
+                            copy_text('tools.kkp'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= app.view.px(420) for button in (faktur, mpn))
     assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()
@@ -408,3 +409,96 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     assert top <= title.winfo_rooty()
     assert title.winfo_rooty() + title.winfo_height() <= bottom
     assert root.focus_get() is not app.npwp_entry
+
+
+@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED'])
+def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
+    from spt_desktop.kkp_plan import preview_digest
+
+    root, app, controller, messages = window
+    case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    starts, replies = [], []
+    request_packets = {}
+
+    def start_kkp(config, browser, headless, *, account):
+        starts.append((config, browser, headless, account))
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = 'synthetic-kkp'
+        return controller.job_id
+
+    def respond(kind, request_id, payload):
+        replies.append((kind, request_id, payload))
+        return True
+
+    def send_request(request_id, packet):
+        request_packets[request_id] = packet
+        app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'percent': 5,
+                      'request_id': request_id})
+        root.update()
+
+    monkeypatch.setattr(controller, 'start_kkp', start_kkp, raising=False)
+    monkeypatch.setattr(controller, 'respond', respond, raising=False)
+    monkeypatch.setattr(controller, 'read_request', lambda event: request_packets[event['request_id']],
+                        raising=False)
+    app.preferences.update(browser='chrome', headless=False, identifier='Synthetic account')
+    app.year.set('2025')
+    app.view.tools_button.invoke()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp')].invoke()
+    root.update()
+    dialog = app._kkp_dialog
+    assert dialog.winfo_viewable() and app._tools_dialog is None
+    app.show_kkp()
+    assert app._kkp_dialog is dialog
+    assert dialog.url.get() == '' and not starts
+    dialog.load.invoke()
+    assert dialog.status.get() == copy_text('kkp.error.route')
+    dialog.url.set(case_url)
+    dialog.taxes['ppn'].set(True)
+    dialog.load.invoke()
+    assert starts == [({'url': case_url, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']},
+                       'chrome', False, 'Synthetic account')]
+    assert dialog.load.instate(['disabled']) and app.stop_button.instate(['!disabled'])
+
+    choose = {'step': 'worksheet', 'tax': 'SPT Masa PPN', 'options': ['Synthetic A', 'Synthetic B']}
+    send_request('worksheet', choose)
+    assert dialog.advance.instate(['disabled'])
+    dialog.option.current(1)
+    dialog.option.event_generate('<<ComboboxSelected>>')
+    root.update()
+    assert dialog.advance.instate(['!disabled'])
+    dialog.advance.invoke()
+
+    choices = {'tax': 'SPT Masa PPN', 'worksheet': 'Synthetic B', 'tax_object': 'Synthetic object'}
+    review = {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan', 'rows': [
+        {**choices, 'period': 'Januari 2025', 'exists': True},
+        {**choices, 'period': 'Februari 2025', 'exists': False},
+        {**choices, 'period': 'Maret 2025', 'exists': False},
+    ]}
+    send_request('confirm', review)
+    assert replies == [('kkp', 'worksheet', {'option': 'Synthetic B'})]
+    assert dialog.preview.get_children() == ('1', '2', '3')
+    assert dialog.preview.set('1', 'status') == copy_text('kkp.row.existing')
+    assert dialog.preview.set('2', 'status') == copy_text('kkp.row.planned')
+    dialog.advance.invoke()
+    dialog.advance.invoke()
+    assert replies[-1] == ('kkp', 'confirm', {'confirm': True, 'digest': preview_digest(review)})
+    assert len(replies) == 2 and dialog.confirmed
+
+    app.on_event({'job_id': controller.job_id, 'type': 'progress', 'percent': 68,
+                  'processed': 2, 'total': 3, 'message': 'Synthetic verified rows'})
+    assert dialog.preview.set('2', 'status') == copy_text('kkp.row.created')
+    if outcome == 'CANCELLED':
+        dialog.close_button.invoke()
+        assert controller.stops == 1 and dialog.close_button.instate(['disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': outcome,
+                  'percent': 100 if outcome == 'COMPLETE' else 68,
+                  'processed': 3 if outcome == 'COMPLETE' else 2, 'total': 3,
+                  'message': 'Synthetic terminal'})
+    assert dialog.preview.set('3', 'status') == copy_text(
+        'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
+    assert dialog.load.instate(['!disabled'])
+    dialog.close_button.invoke()
+    assert app._kkp_dialog is None and not messages

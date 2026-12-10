@@ -122,8 +122,20 @@ def self_test(report=None):
             require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
                     "desktop tools window")
             tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
-            require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')},
+            require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
+                                          copy_text('tools.kkp'), copy_text('tools.close')},
                     "desktop tool choices")
+            tool_buttons[copy_text('tools.kkp')].invoke()
+            root.update_idletasks()
+            kkp = app._kkp_dialog
+            require(kkp is not None and kkp.winfo_ismapped()
+                    and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
+                    and not app.controller.active, "KKP form opens offline")
+            app._close_kkp()
+            app.view.tools_button.invoke()
+            root.update_idletasks()
+            tools = app._tools_dialog
+            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
             tool_buttons[copy_text('tools.close')].invoke()
             require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
                     "desktop tools window closes")

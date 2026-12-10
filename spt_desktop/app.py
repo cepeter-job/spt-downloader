@@ -25,6 +25,7 @@ from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
 from .paths import downloads_folder
 from .build_info import read_build_info
+from .kkp_window import KkpWindow
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -236,6 +237,7 @@ class App:
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False;self._result=None
         self._tools_dialog = None
+        self._kkp_dialog = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
@@ -341,7 +343,7 @@ class App:
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
-                                   or self._tools_dialog is not None
+                                   or self._tools_dialog is not None or self._kkp_dialog is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -856,7 +858,7 @@ class App:
         self._tools_dialog = dialog
         dialog.title(copy_text('tools.title'))
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 390))
+        configure_dialog(dialog, self.root, size_dip=(600, 460))
 
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(24), style='SPT.Card.TFrame')
@@ -867,6 +869,7 @@ class App:
         choices = (
             (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
+            (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
         )
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
@@ -878,7 +881,7 @@ class App:
                 anchor='w', pady=(px(6), 0))
         close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.TButton',
                            command=self._close_tools)
-        close.grid(row=3, column=0, sticky='e', pady=(px(12), 0))
+        close.grid(row=len(choices) + 1, column=0, sticky='e', pady=(px(12), 0))
         dialog.protocol('WM_DELETE_WINDOW', self._close_tools)
         dialog.bind('<Escape>', lambda _event: self._close_tools())
         dialog.grab_set()
@@ -903,6 +906,64 @@ class App:
 
     def start_mpn(self):
         self.start(mpn_only=True)
+
+    def show_kkp(self):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
+        self._close_tools()
+        if self._kkp_dialog is not None:
+            self._kkp_dialog.lift()
+            return
+        year = self.year.get()
+        if not re.fullmatch(r'[0-9]{4}', year):
+            year = str(date.today().year)
+        self._kkp_dialog = KkpWindow(self.root, year, self._start_kkp,
+                                     self._reply_kkp, self._close_kkp)
+
+    def _start_kkp(self, config):
+        if self._closing or self._disposed or self._manual_prune_busy:
+            raise RuntimeError('KKP cannot start')
+        self.controller.start_kkp(config, self.preferences['browser'],
+                                  self.preferences['headless'], account=self.preferences['identifier'])
+        self._poll_failed = False
+        self.open_button.state(['disabled'])
+        self.view.set_busy(True)
+
+    def _reply_kkp(self, request_id, payload):
+        return self.controller.respond('kkp', request_id, payload)
+
+    def _close_kkp(self):
+        if self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
+            if not self._disposed:
+                self.stop()
+                return
+            self.controller.stop()
+        dialog, self._kkp_dialog = self._kkp_dialog, None
+        if dialog is not None:
+            try:
+                dialog.destroy()
+            except tk.TclError:
+                # Root teardown may already have destroyed the dialog.
+                pass
+
+    def _on_kkp_event(self, event):
+        dialog = self._kkp_dialog
+        kind = event['type']
+        if kind == 'kkp_required':
+            if dialog is None:
+                self.controller.stop()
+                return
+            try:
+                dialog.present(event['request_id'], self.controller.read_request(event))
+            except (KeyError, OSError, RuntimeError, ValueError):
+                self.stop()
+            return
+        display_message = _event_display_message(event, 'kkp')
+        self.status.set(display_message[:500])
+        if dialog is not None:
+            dialog.update_job({**event, 'message': display_message[:500]})
+        if kind == 'terminal':
+            self.view.render(self._ui_state, active=False)
 
     def download_faktur(self):
         self.start(faktur=True)
@@ -952,6 +1013,13 @@ class App:
         if not self.controller.active:
             self._close_interaction()
             return
+        if getattr(self.controller, 'operation', '') == 'kkp':
+            self.controller.stop()
+            self.status.set(copy_text('kkp.stopping'))
+            self.view.set_busy(True, stopping=True)
+            if self._kkp_dialog is not None:
+                self._kkp_dialog.update_job({'type': 'stopping', 'message': copy_text('kkp.stopping')})
+            return
         if self._interaction_stopped_job == job_id:
             return
         self._interaction_stopped_job = job_id
@@ -970,6 +1038,9 @@ class App:
             return
         kind = event['type']
         if kind == 'terminal' and self.controller.active:
+            return
+        if getattr(self.controller, 'operation', '') == 'kkp':
+            self._on_kkp_event(event)
             return
         if kind in ('selection_required', 'overwrite_required'):
             if (not self._export_job_active(job_id)
@@ -1039,6 +1110,7 @@ class App:
             return
         self._disposed = True
         self._close_tools()
+        self._close_kkp()
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:
             try:
