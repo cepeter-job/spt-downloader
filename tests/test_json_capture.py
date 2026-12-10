@@ -709,3 +709,30 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
             observer.close()
             context.close()
             browser.close()
+
+@pytest.mark.parametrize('suffix,role', [
+    ('loadwtr/list-i-bpnr-grid', 'unifikasi_list_i_bpnr'),
+    ('prefillreturnsheet/withholding-tax', 'unifikasi_primary'),
+    ('synthetic-private-path', 'other'),
+])
+def test_failed_request_logs_only_fixed_endpoint_role(tmp_path, suffix, role):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    root = tmp_path / 'logs'
+    with diagnostics.session(root, 'worker') as log:
+        with new_capture(module, context, page, tmp_path) as capture:
+            request = Request(page, url=ORIGIN + '/returnsheet/api/' + suffix)
+            context.emit('request', request)
+            request.failure = 'fixture-sensitive-marker'
+            context.emit('requestfailed', request)
+            capture.bind_detail_page(page)
+            result = capture.drain()
+            assert result['complete'] is False and 'request-failed' in result['reasons']
+        assert log.flush()
+    failures = [e for e in records(root) if e['event'] == 'json.request_failed']
+    assert [e['failed_endpoint_role'] for e in failures] == [role]
+    assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
+               and 'synthetic-private-path' not in f.read_text(encoding='utf-8') for f in root.glob('*.jsonl'))

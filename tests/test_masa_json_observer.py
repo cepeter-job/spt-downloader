@@ -126,7 +126,7 @@ def test_foreign_footer_request_cannot_hide_behind_final_tab_or_fallback(browser
     ('extra-form', 'catalog'),
     ('duplicate-form', 'catalog'),
     ('extra-table', 'grid_structure'),
-    ('filtered', 'evaluation_error'),
+    ('filtered', 'request_binding'),
     ('business-dropdown', 'fields'),
 ])
 def test_masa_observer_gate_records_which_strict_gate_refused(browser, tmp_path, monkeypatch, defect, gate):
