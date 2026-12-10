@@ -90,25 +90,41 @@ _FIELDS = r'''root => {
      filter.querySelectorAll('p-columnfilter').length===1&&filter.querySelectorAll('input').length===1&&
      !(binding&&cell.contains(binding));
  };
+ // Pinned vendor: p-table renders its default bottom paginator inside
+ // the table's datatable div. p-dropdown's styleClass is applied to its
+ // own inner div (not the Angular host). Only its readonly accessibility
+ // input is expected; offline summary does not enable jump controls.
  const branchNavigation=child=>{
    const nav=child.closest('.p-paginator');
    if(!branchSummary||!nav)return null;
+   const paginator=nav.parentElement;
+   const owner=paginator&&paginator.parentElement;
+   const widget=owner&&owner.parentElement;
+   const grid=widget&&widget.closest('ui-grid-offline');
+   const host=grid&&grid.closest('rshshr-branchid-summary-grid');
    const tables=[...root.querySelectorAll('table')].filter(visible);
-   const owner=nav.closest('p-table,.p-datatable');
-   if(!owner||!root.contains(owner)||tables.length!==1||
-      tables[0].closest('p-table,.p-datatable')!==owner||tables[0].contains(nav)||
-      [...owner.querySelectorAll('.p-paginator')].filter(visible).length!==1)
+   const table=tables[0],wrapper=table&&table.closest('.p-datatable-wrapper');
+   if(!paginator||!paginator.matches('p-paginator')||!nav.matches('div.p-paginator-bottom')||
+      !owner||!owner.matches('div.p-datatable')||!widget||!widget.matches('p-table')||
+      !host||!root.contains(host)||root.querySelectorAll('rshshr-branchid-summary-grid').length!==1||
+      host.querySelectorAll('ui-grid-offline').length!==1||grid.querySelectorAll('p-table').length!==1||
+      tables.length!==1||!wrapper||wrapper.parentElement!==owner||
+      table.closest('p-table')!==widget||table.contains(nav)||
+      widget.querySelectorAll('p-paginator').length!==1||
+      widget.querySelectorAll('.p-paginator').length!==1)
+     return false;
+   const size=child.closest('p-dropdown');
+   if(!size||size.parentElement!==nav||nav.querySelectorAll('p-dropdown').length!==1||
+      size.matches('[formcontrolname],[name]')||size.querySelector('[formcontrolname],[name]'))
      return false;
    const binding=child.closest('[formcontrolname],[name]');
    if(binding&&nav.contains(binding))return false;
-   const size=child.closest('p-dropdown');
-   if(size&&nav.contains(size)&&size.closest('.p-paginator-rpp-options')&&
-      nav.contains(size.closest('.p-paginator-rpp-options'))&&
-      nav.querySelectorAll('p-dropdown').length===1)
-     return child===size||(child.matches('input[role=combobox]')&&size.contains(child));
-   const jump=child.closest('.p-paginator-jump-to-page-input,.p-paginator-page-input');
-   return !!jump&&nav.contains(jump)&&child.matches('input[type=number],input[role=spinbutton]')&&
-     (jump===child||jump.querySelectorAll('input').length===1);
+   const markers=size.querySelectorAll(':scope > div.p-dropdown.p-paginator-rpp-options');
+   if(markers.length!==1||nav.querySelectorAll('.p-paginator-rpp-options').length!==1)return false;
+   const access=markers[0].querySelectorAll(':scope > div.p-hidden-accessible > input[type=text][readonly][role=combobox][aria-haspopup=listbox]');
+   if(access.length!==1||size.querySelectorAll('input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar').length!==1)
+     return false;
+   return child===size||child===access[0];
  };
  for(const child of root.querySelectorAll('[formcontrolname],input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')){
   if(child.closest('ui-grid,[hidden],[aria-hidden="true"]')||child.matches('input[type=hidden],input[type=password]'))continue;
