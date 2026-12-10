@@ -1684,11 +1684,33 @@ class DetailJsonCapture:
         if entry is not None and entry['state'] != 'failed':
             entry['state'] = 'finished'
 
+    @staticmethod
+    def _failed_endpoint_role(url):
+        if url == UNIFIKASI_REFERENCE_URL or url in PPH21_REFERENCE_URLS:
+            return 'masa_reference'
+        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax':
+            return 'unifikasi_primary'
+        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat':
+            return 'ppn_primary'
+        if url == ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer':
+            return 'ppn_lc_footer'
+        roles = {
+            ORIGIN + '/returnsheet/api/loadwtr/' + name + '-grid': 'unifikasi_' + name.replace('-', '_')
+            for name in ('list-i-bpu', 'list-i-bpnr', 'list-ii-sp', 'list-ii-cy', 'attachment-i')
+        }
+        roles.update({
+            ORIGIN + '/returnsheet/api/loadndvat/' + name + '-grid': 'ppn_' + name
+            for name in ('la1', 'la2', 'lb1', 'lb2', 'lb3', 'lc')
+        })
+        return roles.get(url, 'other')
+
     def _on_failed(self, request):
         entry = self._requests.get(request)
         if entry is not None:
             entry['state'] = 'failed'
             self._reason('request-failed')
+            diagnostics.record('json.request_failed', level='WARNING',
+                               failed_endpoint_role=self._failed_endpoint_role(entry['url']))
 
     def bind_detail_page(self, detail):
         self._cancel()

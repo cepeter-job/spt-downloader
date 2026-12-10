@@ -215,6 +215,10 @@ def _observations(capture, record, scope):
     return events
 
 
+class _MasaBindingUnavailable(ValueError):
+    """Known incomplete request/page binding, not a driver evaluation error."""
+
+
 def _requests(events, endpoint, record_id, *, grid=False, identity=None):
     # Keep every sequence for repeated requests. The adapter must compare their
     # response snapshots, not silently choose whichever reply arrived last.
@@ -228,17 +232,17 @@ def _requests(events, endpoint, record_id, *, grid=False, identity=None):
                 or request.get(identity) != record_id
                 or type(event.get('status')) is not int or not 200 <= event['status'] < 300
                 or type(event.get('sequence')) is not int or event['sequence'] <= 0):
-            raise ValueError('Incomplete Masa request binding')
+            raise _MasaBindingUnavailable('Incomplete Masa request binding')
         if grid and (request.get('Filters', []) != []
                      or type(request.get('First')) is not int or request['First'] < 0
                      or type(request.get('Rows')) is not int or not 0 < request['Rows'] <= 1000):
-            raise ValueError('Unsupported Masa grid scope')
+            raise _MasaBindingUnavailable('Unsupported Masa grid scope')
         key = json.dumps(request, sort_keys=True)
         match = matches.setdefault(key, {'request_json': request, 'sequences': []})
         if event['sequence'] not in match['sequences']:
             match['sequences'].append(event['sequence'])
     if not matches:
-        raise ValueError('Missing observed Masa request')
+        raise _MasaBindingUnavailable('Missing observed Masa request')
     return list(matches.values())
 
 
@@ -250,14 +254,14 @@ def _pages(events, endpoint, record_id, total):
         request = page['request_json']
         current = {k: v for k, v in request.items() if k not in ('First', 'Rows')}
         if query is not None and current != query:
-            raise ValueError('Masa query changed during traversal')
+            raise _MasaBindingUnavailable('Masa query changed during traversal')
         if request['First'] != expected or expected >= total and expected != 0:
-            raise ValueError('Masa observed pages overlap or contain a gap')
+            raise _MasaBindingUnavailable('Masa observed pages overlap or contain a gap')
         query = current
         page['offset'] = request['First']
         expected += request['Rows']
     if expected < total:
-        raise ValueError('Incomplete Masa observed pagination')
+        raise _MasaBindingUnavailable('Incomplete Masa observed pagination')
     return pages
 
 
@@ -286,6 +290,9 @@ def _masa_builds(page, tax, check_cancel):
                 break
             builds[url] = digest
         else:
+            if attempt:
+                diagnostics.record('build.auto_admitted', build_source=(
+                    'ppn_chunk' if tax == 'PPN' else 'unifikasi_chunk'))
             return builds
         if attempt or not _auto_refresh_build_pins(page, check_cancel, expected_digest=None,
                                                    required_loaded_roles=('main', TAX_ROLES[tax])):
@@ -307,15 +314,19 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
         if tax not in FORMS or type(max_pages) is not int or max_pages <= 0:
             return _gate('unsupported_tax')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        if tax == 'PPN':
+            # Do not attempt L2 admission while the initial Angular shell is
+            # still loading the reviewed lazy form. The complete catalog is
+            # readiness only; the loaded-script hash remains mandatory.
+            from coretax_browser import _ppn_catalog_ready
+            if not _ppn_catalog_ready(page, check_cancel):
+                return _gate('catalog')
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         builds = _masa_builds(page, tax, check_cancel)
         if builds is None:
             return _gate('build_digest')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         reference_order = _reference_order_build(page, check_cancel) if tax == 'PPh Unifikasi' else None
-        if tax == 'PPN':
-            from coretax_browser import _ppn_catalog_ready
-            if not _ppn_catalog_ready(page, check_cancel):
-                return _gate('catalog')
         view, tabs = _tabs(page)
         names = [tabs.nth(i).inner_text().strip() for i in range(tabs.count())]
         if len(names) != len(set(names)) or set(names) != set(FORMS[tax]):
@@ -401,6 +412,9 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
         return forms
     except JsonSafetyError:
         raise
+    except _MasaBindingUnavailable:
+        _check_cancel(check_cancel)
+        return _gate('request_binding')
     except Exception:
         _check_cancel(check_cancel)
         return _gate('evaluation_error')

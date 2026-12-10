@@ -2949,10 +2949,12 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
             verify_owner()
         observer.begin_navigation(source_url)
         before = observer.sequence
-        page.goto(source_url, wait_until='domcontentloaded', timeout=60000)
-        verify_owner()
+        with diagnostics.measure('list_restore_navigation'):
+            page.goto(source_url, wait_until='domcontentloaded', timeout=60000)
+            verify_owner()
         try:
-            return observer.wait(before)
+            with diagnostics.measure('list_restore_response'):
+                return observer.wait(before)
         except ListResponseTimeout:
             _check_cancel(check_cancel)
             verify_owner()
@@ -4187,8 +4189,9 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
         desired = record.get('list_page_size')
         if desired and current_size and current_size.inner_text().strip() != str(desired):
             before = observer.sequence
-            if maximize_page_size(page, container, check_cancel=check_cancel):
-                current_response = observer.wait(before)
+            with diagnostics.measure('list_restore_page_size'):
+                if maximize_page_size(page, container, check_cancel=check_cancel):
+                    current_response = observer.wait(before)
             if current_size.inner_text().strip() != str(desired):
                 raise RuntimeError('Could not restore inventory page size; row provenance would be ambiguous')
         size = current_response['page_size']
@@ -4209,9 +4212,10 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
             expected = current_response['first'] + (size if forward else -size)
             before = observer.sequence
             try:
-                observer._check_state()
-                button.evaluate('(e)=>e.click()')
-                current_response = observer.wait(before)
+                with diagnostics.measure('list_restore_pagination'):
+                    observer._check_state()
+                    button.evaluate('(e)=>e.click()')
+                    current_response = observer.wait(before)
             finally:
                 button.dispose()
             if current_response['first'] != expected or current_response['page_size'] != size:
@@ -4279,7 +4283,8 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     observer = None
     active_group, current_response = None, None
-    history = {'enabled': True, 'detail_url': None, 'group': None}
+    # Keep the known owned-goto path until live timing proves history is beneficial.
+    history = {'enabled': False, 'detail_url': None, 'group': None}
     group_routes = ExitStack()
     run['errors'] = [e for e in run.get('errors', []) if e.get('phase') != 'details']
     scope = [run['npwp'], run['year'], run['year_basis']]

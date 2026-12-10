@@ -709,3 +709,49 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
             observer.close()
             context.close()
             browser.close()
+
+@pytest.mark.parametrize('suffix,role', [
+    ('loadwtr/list-i-bpu-grid', 'unifikasi_list_i_bpu'),
+    ('loadwtr/list-i-bpnr-grid', 'unifikasi_list_i_bpnr'),
+    ('loadwtr/list-ii-sp-grid', 'unifikasi_list_ii_sp'),
+    ('loadwtr/list-ii-cy-grid', 'unifikasi_list_ii_cy'),
+    ('loadwtr/attachment-i-grid', 'unifikasi_attachment_i'),
+    ('prefillreturnsheet/withholding-tax', 'unifikasi_primary'),
+    ('prefillreturnsheet/nvat', 'ppn_primary'),
+    ('loadndvat/la1-grid', 'ppn_la1'),
+    ('loadndvat/la2-grid', 'ppn_la2'),
+    ('loadndvat/lb1-grid', 'ppn_lb1'),
+    ('loadndvat/lb2-grid', 'ppn_lb2'),
+    ('loadndvat/lb3-grid', 'ppn_lb3'),
+    ('loadndvat/lc-grid', 'ppn_lc'),
+    ('loadndvat/lc-grid/footer', 'ppn_lc_footer'),
+    ('synthetic-private-path', 'other'),
+    ('loadndvat/la1-grid/synthetic-private-path', 'other'),
+    ('reference', 'masa_reference'),
+])
+def test_failed_request_logs_only_fixed_endpoint_role(tmp_path, suffix, role):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    root = tmp_path / 'logs'
+    with diagnostics.session(root, 'worker') as log:
+        selected = record()
+        selected['meta']['Jenis Pajak'] = 'PPh Unifikasi' if role.startswith('unifikasi_') or suffix == 'reference' else 'PPN'
+        url = module.UNIFIKASI_REFERENCE_URL if suffix == 'reference' else ORIGIN + '/returnsheet/api/' + suffix
+        method = 'GET' if suffix == 'reference' else 'POST'
+        with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path, ordinal=7) as capture:
+            request = Request(page, url=url, method=method)
+            context.emit('request', request)
+            request.failure = 'fixture-sensitive-marker'
+            context.emit('requestfailed', request)
+            capture.bind_detail_page(page)
+            result = capture.drain()
+            assert result['complete'] is False and 'request-failed' in result['reasons']
+        assert log.flush()
+    failures = [e for e in records(root) if e['event'] == 'json.request_failed']
+    assert [e['failed_endpoint_role'] for e in failures] == [role]
+    assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
+               and url not in f.read_text(encoding='utf-8')
+               and 'synthetic-private-path' not in f.read_text(encoding='utf-8') for f in root.glob('*.jsonl'))

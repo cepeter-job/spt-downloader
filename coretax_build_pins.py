@@ -51,7 +51,9 @@ _PARTIAL_RETRY_NAME = 'build-pins.retry'
 # The numeric chunk id is stable across rotations; only its hash changes. That
 # is what lets a role follow a rename. Ids are the ones the reviewed bundle
 # pins, so an unrecognised id degrades to a chunkN role instead of colliding.
-_ROLE_BY_CHUNK = {'525': 'cit', '803': 'l1', '640': 'l2', '693': 'l3'}
+# The 2026-12-10 runtime moved Article2126 from 803 to 353.
+# Both IDs are explicitly reviewed aliases of the same semantic role.
+_ROLE_BY_CHUNK = {'525': 'cit', '803': 'l1', '353': 'l1', '640': 'l2', '693': 'l3'}
 
 
 def _valid(digests):

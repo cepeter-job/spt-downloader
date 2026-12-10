@@ -90,13 +90,15 @@ def test_absent_asset_is_named_missing(origin, browser):
         state = page.evaluate(coretax_corporate._MEASURE_PIN_JS, origin + '/absent.js')
     assert state == 'missing'
 
-@pytest.mark.parametrize('mode', ['runtime', 'loaded', 'ambiguous', 'absent'])
-def test_l1_discovery_uses_real_script_evidence(origin, browser, mode):
+@pytest.mark.parametrize('chunk', ['803', '353'])
+@pytest.mark.parametrize('mode', ['runtime', 'loaded', 'ambiguous', 'absent', 'cross_alias'])
+def test_l1_discovery_uses_real_script_evidence(origin, browser, mode, chunk):
     """Run the shipped discovery JavaScript, not a mocked evaluate result."""
     import coretax_corporate
 
     old = origin + '/803.1111111111111111.js'
-    new = origin + '/803.2222222222222222.js'
+    new = origin + f'/{chunk}.2222222222222222.js'
+    other_chunk = '353' if chunk == '803' else '803'
     runtime = origin + '/runtime.3333333333333333.js'
     with isolated_context(browser) as context:
         page = context.new_page()
@@ -105,13 +107,15 @@ def test_l1_discovery_uses_real_script_evidence(origin, browser, mode):
             url = request.request.url
             if url == origin + '/':
                 tags = f'<script src="{runtime}"></script>'
-                if mode == 'loaded':
+                if mode in ('loaded', 'cross_alias'):
                     tags += f'<script src="{new}"></script>'
                 request.fulfill(content_type='text/html', body='<html>' + tags + '</html>')
             elif url == runtime:
-                mapping = "{'803': '2222222222222222'}" if mode == 'runtime' else '{}'
+                mapping = "{'%s': '2222222222222222'}" % chunk if mode == 'runtime' else '{}'
                 if mode == 'ambiguous':
-                    mapping = "{'803':'2222222222222222',803:'4444444444444444'}"
+                    mapping = "{'%s':'2222222222222222',%s:'4444444444444444'}" % (chunk, chunk)
+                elif mode == 'cross_alias':
+                    mapping = "{'%s':'4444444444444444'}" % other_chunk
                 request.fulfill(content_type='application/javascript', body='void (' + mapping + ');')
             elif url == new:
                 request.fulfill(content_type='application/javascript', body='/* synthetic L1 */')

@@ -35,6 +35,8 @@ def _pph21_builds(page, check_cancel):
                 break
             builds[url] = digest
         else:
+            if attempt:
+                diagnostics.record('build.auto_admitted', build_source='article')
             return builds
         if attempt or not _auto_refresh_build_pins(page, check_cancel, expected_digest=None,
                                                    required_loaded_roles=('main', 'l1')):
