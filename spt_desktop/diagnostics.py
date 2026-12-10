@@ -52,7 +52,7 @@ EVENTS = frozenset({
     'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
-    'faktur.csv_header_rejected', 'faktur.search_shape',
+    'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
 })
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
@@ -295,6 +295,10 @@ ENUMS = {
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
+    'faktur_result_role': frozenset({'seller', 'buyer', 'unknown'}),
+    'faktur_result_caption': frozenset({'identity', 'blank', 'empty_exact', 'empty_variant',
+        'data_not_found', 'not_found', 'no_data', 'no_invoice', 'empty_word',
+        'seller', 'buyer', 'detail', 'other'}),
     'faktur_post_shape_status': frozenset({'too_large'}),
     'faktur_csv_first_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
     'faktur_csv_second_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
@@ -339,6 +343,10 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
+    'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
+    'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',
+    'faktur_result_title_controls', 'faktur_result_links', 'faktur_result_buttons',
     'faktur_post_fields', 'faktur_post_unknown', 'faktur_post_missing_equals', 'faktur_post_empty_segments',
     'faktur_post_thpj', 'faktur_post_masa', 'faktur_post_faktur', 'faktur_post_pkpm',
     'faktur_post_status', 'faktur_post_npwp', 'faktur_post_kasus', 'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',

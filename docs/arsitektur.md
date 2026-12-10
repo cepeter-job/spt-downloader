@@ -73,6 +73,13 @@ kategori encoding, bukan nilai atau nama field yang belum ditinjau.
 Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
 diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
 
+Setelah identitas dan periode hasil terverifikasi, diagnostik
+`faktur.result_shape` dan `faktur.result_cell_shape` mencatat jumlah sel,
+posisi, colspan/rowspan, klasifikasi label tetap serta jumlah kontrol unduhan
+yang dikenal (maksimum 12 sel). Tidak ada teks bebas, HTML, identitas wajib
+pajak, URL, atau nilai token unduhan yang dicatat. Diagnostik ini tidak
+mengubah kontrak hasil maupun membuka akses ke unduhan yang belum terverifikasi.
+
 Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
 kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
 dari masing-masing kontrol dan tetap di memori selama pengikatan unduhan.

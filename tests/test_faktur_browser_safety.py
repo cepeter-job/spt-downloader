@@ -1,13 +1,14 @@
 """Synthetic refusal cases for Appportal result and CSV custody."""
 import csv
 import hashlib
+import json
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Error as BrowserError
 
 from support_isolated_browser import browser as browser, context as context
-from spt_desktop import faktur
+from spt_desktop import diagnostics, faktur
 from spt_desktop.faktur import FakturIncomplete, FakturRefused, _result, _search, _validate_csv, capture_faktur
 from test_faktur_browser import HEAD, HOME, NPWP, PORTAL, SITE, invoice_routes
 
@@ -56,6 +57,54 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
     page.set_content(result.replace(original, replacement, 1))
     with pytest.raises(error, match=message):
         _result(page, NPWP, 2025, '01')
+
+
+def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):
+    private = 'SYNTHETIC_PRIVATE_TAXPAYER'
+    token = 'SYNTHETIC_PRIVATE_TOKEN'
+    action_cells = (f'<td colspan="2">Tidak Ada Data</td><td><a class="tomawas1" enwp1="{token}" '
+                    'title="klik untuk download detil">Faktur Penjualan</a></td>'
+                    f'<td rowspan="2"><button class="tomawas2" enwp1="{token}">Detil Objek Faktur</button></td>')
+    row = f'<tr><td>{NPWP}</td><td>{private}</td>' + '<td>synthetic</td>' * 4 + action_cells + '</tr>'
+    page = context.new_page()
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    with diagnostics.session(tmp_path, 'worker') as log:
+        with pytest.raises(FakturRefused, match='actions'):
+            _result(page, NPWP, 2025, '01', role='1')
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert all(value not in data for value in (NPWP, private, token, 'Tidak Ada Data'))
+    records = [json.loads(line) for line in data.splitlines()]
+    shape = next(row for row in records if row['event'] == 'faktur.result_shape')
+    assert shape['faktur_result_cells'] == 9 and shape['faktur_result_role'] == 'seller'
+    assert shape['faktur_result_month'] == 1
+    cells = {row['faktur_result_cell']: row for row in records if row['event'] == 'faktur.result_cell_shape'}
+    assert len(cells) == 9 and all(cells[i]['faktur_result_caption'] == 'identity' for i in range(1, 7))
+    assert cells[7]['faktur_result_colspan'] == 2 and cells[7]['faktur_result_caption'] == 'empty_variant'
+    assert cells[8]['faktur_result_summary_nested'] == 1 and cells[8]['faktur_result_summary_self'] == 0
+    assert cells[8]['faktur_result_token_controls'] == cells[8]['faktur_result_title_controls'] == 1
+    assert cells[8]['faktur_result_links'] == 1 and cells[8]['faktur_result_caption'] == 'seller'
+    assert cells[9]['faktur_result_rowspan'] == 2 and cells[9]['faktur_result_detail_nested'] == 1
+    assert cells[9]['faktur_result_buttons'] == 1 and cells[9]['faktur_result_caption'] == 'detail'
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_optional_result_shape_failure_cannot_change_result_validation(context, monkeypatch, valid):
+    def broken_recorder(*_args):
+        raise TypeError('synthetic result diagnostic failure')
+
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur, '_record_result_shape', broken_recorder)
+    page = context.new_page()
+    row = EMPTY_ROW if valid else EMPTY_ROW.replace('tidak ada data', 'unreviewed')
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    if valid:
+        assert _result(page, NPWP, 2025, '01') == ('synthetic', None)
+    else:
+        with pytest.raises(FakturRefused, match='actions'):
+            _result(page, NPWP, 2025, '01')
 
 
 @pytest.mark.parametrize(('body_change', 'error', 'field_count', 'status_count', 'kasus_count'), [
