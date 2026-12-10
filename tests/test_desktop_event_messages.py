@@ -59,3 +59,67 @@ def test_event_catalog_ids_are_required_by_compiler():
     del strings['worker.progress.faktur']
     with pytest.raises(ValueError, match='missing referenced IDs'):
         validate_referenced_ui_keys(strings, root)
+
+
+def test_actual_progress_emitters_have_reviewed_codes():
+    from spt_desktop.events import Progress
+
+    emitted = []
+    progress = Progress('synthetic-copy', emitted.append)
+    progress.authenticated()
+    progress.inventory(1, 4, 5)
+    progress.details(2, 4, 1)
+    progress.mpn_scope()
+    progress.mpn(3, 4, 8)
+    progress.exported()
+    progress.publishing()
+    progress.finished(True, 'synthetic-output')
+    assert [annotate_message(event, 'export')['message_code'] for event in emitted] == [
+        'progress.authenticated', 'progress.inventory', 'progress.details',
+        'progress.mpn_scope', 'progress.mpn', 'progress.exported',
+        'progress.publishing', 'terminal.complete',
+    ]
+    emitted.clear()
+    progress = Progress('synthetic-copy', emitted.append)
+    progress.faktur(2, 24)
+    progress.faktur_publishing()
+    progress.finished(False, 'synthetic-output')
+    assert [annotate_message(event, 'faktur')['message_code'] for event in emitted] == [
+        'progress.faktur', 'progress.faktur_publish', 'terminal.partial',
+    ]
+
+
+def test_actual_search_and_browser_error_messages_are_all_mapped():
+    from coretax_browser import TaxpayerSearchTimeout, PortalAccessBlocked, CoretaxLanguageMismatch
+    from spt_desktop.faktur import FakturBrowserFailure, _BROWSER_FAILURES
+
+    event = {'job_id': 'synthetic-copy', 'type': 'terminal', 'stage': 'finished',
+             'status': 'ERROR', 'percent': 5, 'output': None}
+    for reason in TaxpayerSearchTimeout._HINTS:
+        for limited in (False, True):
+            error = TaxpayerSearchTimeout(reason, limited=limited)
+            coded = annotate_message({**event, 'message': error.public_message}, 'export')
+            suffix = '.limited' if limited else ''
+            assert coded['message_code'] == 'terminal.taxpayer_search.' + reason + suffix
+    for boundary in _BROWSER_FAILURES:
+        coded = annotate_message({**event, 'message': str(FakturBrowserFailure(boundary))}, 'faktur')
+        assert coded['message_code'] == 'terminal.faktur_browser.' + boundary
+    for error_type, code in ((PortalAccessBlocked, 'terminal.portal_blocked'),
+                             (CoretaxLanguageMismatch, 'coretax_language_mismatch')):
+        coded = annotate_message({**event, 'status': 'BLOCKED',
+                                  'message': error_type.public_message}, 'export')
+        assert coded['message_code'] == code
+
+
+def test_wire_rejects_local_codes_and_invalid_dynamic_values():
+    event = {'job_id': 'synthetic-copy', 'type': 'progress', 'stage': 'details',
+             'percent': 10, 'processed': 1, 'total': 2, 'verified': 1,
+             'message': 'fallback', 'message_code': 'progress.details'}
+    assert parse_event(json.dumps(event), event['job_id']) == event
+    for invalid in ({'processed': True}, {'total': -1}, {'verified': 10**13},
+                    {'message_code': 'controller.output_invalid'}, {'stage': 'mpn'}):
+        assert parse_event(json.dumps({**event, **invalid}), event['job_id']) is None
+    missing = dict(event)
+    del missing['verified']
+    assert parse_event(json.dumps(missing), event['job_id']) is None
+    assert parse_event(json.dumps(event), event['job_id'], operation='faktur') is None

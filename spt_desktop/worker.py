@@ -353,7 +353,8 @@ def _authorized(args):
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
     def emit(item):
-        packet = annotate_message(item, 'faktur' if args.faktur else 'export')
+        packet = (annotate_message(item, 'faktur' if args.faktur else 'export')
+                  if 'message' in item else item)
         output.write(json.dumps(packet,ensure_ascii=True)+'\n');output.flush()
     def check_cancel():
         if cancelled.is_set():raise CaptureCancelled('Stop requested')

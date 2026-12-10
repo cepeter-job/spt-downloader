@@ -308,6 +308,11 @@ def annotate_message(event, operation, *, local=False):
         match = re.fullmatch(r'Memasang Python portable ([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}) x64 di workspace…', message)
         if match:
             packet['message_version'] = match[1]
+    existing = event.get('message_code')
+    if isinstance(existing, str) and existing in MESSAGES:
+        spec = MESSAGES[existing]
+        if _matches(packet, spec, operation, local):
+            return {**packet, 'message_code': existing}
     for code, spec in MESSAGES.items():
         if _matches(packet, spec, operation, local):
             values = _values(packet, spec)
