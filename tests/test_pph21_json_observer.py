@@ -167,3 +167,56 @@ def test_observer_accepts_reordered_owned_tabs(browser, tmp_path, monkeypatch, s
         assert [form['name'] for form in forms] == list(reversed(
             ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III'] + (['Branch ID Summary'] if summary else [])))
         assert_no_values_or_actions(fixture)
+
+
+@pytest.mark.parametrize('defect,reason', [
+    (None, None),
+    ('duplicate-label', 'status_label_ambiguous'),
+    ('wrong-label', 'status_caption'),
+    ('second-dropdown', 'status_owner'),
+    ('other-control', 'status_owner'),
+    ('hidden-label', 'status_label_ambiguous'),
+    ('nested-group', 'status_owner'),
+])
+def test_owned_status_wrapped_static_label(browser, tmp_path, monkeypatch, defect, reason):
+    """Exercise only static header ownership; never read dropdown selection."""
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    observe = feature(monkeypatch)
+    log_root = tmp_path / 'wrapped-status-diag'
+    with diagnostics.session(log_root, 'worker') as log:
+        with observed(browser, tmp_path, defect='with-status') as (fixture, capture):
+            fixture.page.evaluate("""defect => {
+                const dropdown = document.querySelector('rshshr-art2126-main-form ui-dropdown');
+                const row = dropdown.closest('.form-group');
+                const label = row.querySelector(':scope > label');
+                const wrapper = document.createElement('div');
+                row.insertBefore(wrapper, label);
+                wrapper.appendChild(label);
+                if (defect === 'duplicate-label') wrapper.appendChild(label.cloneNode(true));
+                if (defect === 'wrong-label') label.textContent = 'UNREVIEWED STATUS';
+                if (defect === 'second-dropdown') row.appendChild(dropdown.cloneNode(true));
+                if (defect === 'other-control') row.appendChild(document.createElement('input'));
+                if (defect === 'hidden-label') label.hidden = true;
+                if (defect === 'nested-group') wrapper.className = 'form-group';
+            }""", defect)
+            forms = observe(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
+            assert_no_values_or_actions(fixture)
+            if reason is None:
+                assert forms is not None
+                status, = [field for field in forms[0]['fields'] if field['field'] == 'Status']
+                assert status == {'field': 'Status', 'label': 'Status SPT', 'group': 'HEADER',
+                                  'column_label': '', 'tag': 'UI-DROPDOWN'}
+            else:
+                assert forms is None
+        assert log.flush()
+    gates = [row for row in records(log_root) if row['event'] == 'pph21.observer_gate']
+    if reason is None:
+        assert not gates
+    else:
+        gate, = gates
+        assert gate['pph21_observer_gate'] == 'fields'
+        assert gate['pph21_form'] == 'induk'
+        assert gate['pph21_field_refusal'] == reason
+        assert 'UNREVIEWED STATUS' not in str(gate)
