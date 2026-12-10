@@ -38,7 +38,7 @@ _DYNAMIC_UI_KEYS = frozenset({
     'form.npwp.help', 'form.year.help',
     'form.npwp.error', 'form.year.error',
     'selection.shortcuts.all', 'selection.shortcuts.latest',
-    'selection.shortcuts.potput', 'selection.shortcuts.ppn',
+    'selection.shortcuts.pph21', 'selection.shortcuts.unifikasi', 'selection.shortcuts.ppn',
     'selection.table.type', 'selection.table.period',
     'selection.table.model', 'selection.table.id',
 })

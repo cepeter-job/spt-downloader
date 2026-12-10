@@ -44,9 +44,10 @@ Pilih SPT yang ingin disedot.</string>
   <string id="selection.filter_reset">Pencarian berubah. Pilih lagi SPT yang akan disedot.</string>
   <string id="selection.shortcuts.all">All</string>
   <string id="selection.shortcuts.latest">Pemb. Terakhir</string>
-  <string id="selection.shortcuts.potput">PPh Potput</string>
+  <string id="selection.shortcuts.pph21">SPT PPh 21</string>
+  <string id="selection.shortcuts.unifikasi">SPT Unifikasi</string>
   <string id="selection.shortcuts.ppn">PPN</string>
-  <string id="selection.shortcuts.help">Pilihan berlaku untuk SPT yang ditampilkan. Pemb. Terakhir dapat digabung dengan PPh Potput dan PPN.</string>
+  <string id="selection.shortcuts.help">Pilihan berlaku untuk SPT yang ditampilkan. Pemb. Terakhir dapat digabung dengan SPT PPh 21, SPT Unifikasi, dan PPN.</string>
   <string id="selection.shortcuts.manual">Sebagian SPT memiliki masa/model yang belum dapat dipetakan. Pilih SPT tersebut secara manual bila diperlukan.</string>
   <string id="download.details.body">{processed} dari {total} SPT sudah diproses. Kelengkapan {verified} SPT sudah diperiksa.</string>
   <string id="download.exported.title">File Excel sudah dibuat</string>

@@ -1288,7 +1288,8 @@ class App:
         entry.grid(row=1, column=0, sticky='ew', pady=(px(4), 0))
         shortcuts = ttk.Frame(search_group, name='selection_shortcuts', style='SPT.Card.TFrame')
         shortcuts.grid(row=0, column=0, sticky='ew', pady=(0, px(4)))
-        shortcut_vars = {name: tk.BooleanVar(dialog, False) for name in ('all', 'latest', 'potput', 'ppn')}
+        category_names = ('pph21', 'unifikasi', 'ppn')
+        shortcut_vars = {name: tk.BooleanVar(dialog, False) for name in ('all', 'latest', *category_names)}
         shortcut_controls = {}
         shortcut_help = ttk.Label(search_group, text=copy_text('selection.shortcuts.help'),
                                   style='SPT.Caption.TLabel', wraplength=px(700))
@@ -1339,8 +1340,8 @@ class App:
         scope_year = str(snapshot.year) if snapshot is not None and snapshot.job_id == key[0] else ''
         latest_iids, unresolved_latest = _selection_latest_iids(records, scope_year)
         category_iids = {
-            'potput': {iid for iid, row in rows.items()
-                       if row[1][0].casefold() in ('pph pasal 21/26', 'pph unifikasi')},
+            'pph21': {iid for iid, row in rows.items() if row[1][0].casefold() == 'pph pasal 21/26'},
+            'unifikasi': {iid for iid, row in rows.items() if row[1][0].casefold() == 'pph unifikasi'},
             'ppn': {iid for iid, row in rows.items() if row[1][0].casefold() == 'ppn'}}
         preset_selection = None
 
@@ -1355,16 +1356,16 @@ class App:
             if not self._interaction_current(interaction):
                 return
             if name == 'all':
-                for other in ('latest', 'potput', 'ppn'):
+                for other in ('latest', *category_names):
                     shortcut_vars[other].set(False)
                 scope_all = shortcut_vars['all'].get()
             else:
                 shortcut_vars['all'].set(False)
                 scope_all = name == 'latest' and shortcut_vars['latest'].get() and not any(
-                    shortcut_vars[category].get() for category in ('potput', 'ppn'))
+                    shortcut_vars[category].get() for category in category_names)
             visible = tree.get_children()
             scope = set(visible) if scope_all else set().union(*(
-                category_iids[category] for category in ('potput', 'ppn') if shortcut_vars[category].get()))
+                category_iids[category] for category in category_names if shortcut_vars[category].get()))
             chosen = set(visible) & scope
             if shortcut_vars['latest'].get():
                 chosen &= latest_iids
@@ -1516,7 +1517,7 @@ class App:
                 if int(label.cget('wraplength') or 0) != text_width:
                     label.configure(wraplength=text_width)
             shortcut_width = sum(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values())
-            columns = 4 if shortcut_width <= text_width else 2
+            columns = len(shortcut_controls) if shortcut_width <= text_width else 2
             if max(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values()) * 2 > text_width:
                 columns = 1
             for position, control in enumerate(shortcut_controls.values()):
