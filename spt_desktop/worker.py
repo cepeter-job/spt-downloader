@@ -18,6 +18,7 @@ from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
+from .event_messages import annotate_message
 from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
@@ -203,7 +204,8 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         return 3
     except CoretaxLanguageMismatch as error:
         diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
-        progress.finished(False,None,status='BLOCKED',message=error.public_message)
+        progress.finished(False,None,status='BLOCKED',message=error.public_message,
+                          message_code='coretax_language_mismatch')
         return 3
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
@@ -351,7 +353,9 @@ def _authorized(args):
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
     def emit(item):
-        output.write(json.dumps(item,ensure_ascii=True)+'\n');output.flush()
+        packet = (annotate_message(item, 'faktur' if args.faktur else 'export')
+                  if 'message' in item else item)
+        output.write(json.dumps(packet,ensure_ascii=True)+'\n');output.flush()
     def check_cancel():
         if cancelled.is_set():raise CaptureCancelled('Stop requested')
     requests = Requests(

@@ -6,6 +6,7 @@ import ast
 from pprint import pformat
 
 from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
+from spt_desktop.event_messages import MESSAGE_KEYS
 
 
 OUTPUT_FILE = Path(__file__).resolve().parent.parent / 'spt_desktop' / '_ui_copy_generated.py'
@@ -45,7 +46,7 @@ _DYNAMIC_UI_KEYS = frozenset({
 
 def validate_referenced_ui_keys(strings: dict[str, str], root: Path) -> None:
     """Fail the build if referenced static or bounded dynamic IDs are missing."""
-    missing = (referenced_ui_keys(root) | _DYNAMIC_UI_KEYS) - strings.keys()
+    missing = (referenced_ui_keys(root) | _DYNAMIC_UI_KEYS | MESSAGE_KEYS) - strings.keys()
     if missing:
         raise ValueError('UI XML is missing referenced IDs: ' + ', '.join(sorted(missing)))
 

@@ -15,6 +15,8 @@ from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
 from .ui_copy import copy_text, format_text
+from .event_messages import message_presentation
+from .ui_text_schema import DISPLAY_PARAMETERS
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
@@ -182,6 +184,16 @@ def _settings_validation_message(error):
            if isinstance(error, UnsupportedDesktopDetailSourceError)
            else 'settings.dialog.body.periksa.akun.password.dan.jumlah')
     return copy_text(key)
+
+
+def _event_display_message(event, operation):
+    """Resolve a reviewed event code as presentation only, never as status."""
+    if 'message_code' not in event:
+        return event.get('message', '')  # legacy event compatibility
+    key, values = message_presentation(event, operation)
+    if key in DISPLAY_PARAMETERS:
+        return format_text(key, **values)
+    return copy_text(key, **values)
 
 
 def _record_update_check(outcome, manual, duration_ms=None):
@@ -967,11 +979,12 @@ class App:
         if state is self._ui_state:
             return
         self._ui_state = state
-        self.status.set(event.get('message', '')[:500])
+        display_message = _event_display_message(event, getattr(self.controller, 'operation', None))
+        self.status.set(display_message[:500])
         if kind == 'terminal':
             self._interaction_stopped_job = job_id
             self._close_interaction()
-            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=event.get('message', '')[:450]))
+            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=display_message[:450]))
             self._result = Path(state.output) if state.output else None
         self.view.render(state, active=self.controller.active)
         if kind == 'selection_required':

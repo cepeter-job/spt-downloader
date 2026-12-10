@@ -48,6 +48,7 @@ WORKER_FILES = (
     'coretax_detail_source.py',
     'spt_desktop/owned_process_cpu.py',
     'coretax_transport.py',
+    'spt_desktop/event_messages.py',
 )
 
 

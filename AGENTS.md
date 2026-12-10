@@ -41,7 +41,14 @@ mengikuti `spt_desktop.runtime`, bukan hitungan pada laporan historis.
   The catalog also owns Tk presentation copy in app.py, ui_views.py, and
   spt_gui.py, including Settings, cleanup confirmations and update notices.
   Source-domain parsing labels, persisted enums, and worker event messages
-  remain separate from editable copy. Non-count UI templates use reviewed
+  remain separate from editable copy as protocol/diagnostic data. All reviewed
+  worker and local controller presentation messages are classified at producer
+  boundaries into fixed allowlisted codes in event_messages.py; typed counters
+  and setup version are bounded. GUI resolves only catalog keys, never arbitrary
+  worker text for newly coded events. Legacy uncoded events remain compatible.
+  Unknown producer messages use a generic catalog key; unknown wire codes are
+  refused. Worker and CLI retain fixed fallback prose; editable text never
+  controls status, progress, consent, or capture. Non-count UI templates use reviewed
   DISPLAY_PARAMETERS and format_text(); packaging rejects missing literal IDs.
 - The frozen GUI `--self-test` is a release gate: always use explicit `require(condition, fixed_description)` checks within `spt_gui.self_test`, never Python `assert` (which disappears under `-O` / `PYTHONOPTIMIZE`). A failure must exit nonzero and disclose only its fixed synthetic check label; keep the self-test offline and free of account/browser access. The existing `build_desktop.py` EXE invocation and report validation remain mandatory.
 - Understand the existing functions and repository contracts before changing behavior.

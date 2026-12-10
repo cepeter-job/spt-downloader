@@ -10,6 +10,7 @@ import time
 import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
 from . import diagnostics
+from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
@@ -37,7 +38,7 @@ def parse_event(line,job_id,operation='export'):
     try:event=json.loads(line)
     except (ValueError,TypeError):return None
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
-    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id'}
+    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id','message_code'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -50,6 +51,8 @@ def parse_event(line,job_id,operation='export'):
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
     if operation not in ('export', 'faktur'):return None
+    if 'message_code' in event and not valid_message_code(event, operation):
+        return None
     if kind=='terminal':
         status=event.get('status')
         if status not in ('COMPLETE','PARTIAL','CANCELLED','BLOCKED','ERROR'):return None
@@ -147,7 +150,8 @@ class JobController:
         job_id=self.job_id
         diagnostics.record('operation.started', job_id=job_id, operation=operation, browser=browser, headless=headless)
         def status(message):
-            self._enqueue({'job_id':job_id,'type':'setup','percent':0,'message':message})
+            self._enqueue(annotate_message({'job_id':job_id,'type':'setup','percent':0,'message':message},
+                                           operation, local=True))
         def prepare():
             try:
                 with diagnostics.job_context(job_id):
@@ -207,8 +211,9 @@ class JobController:
             except Exception as error:
                 diagnostics.record('operation.failed', job_id=job_id, phase='runtime', level='ERROR', error=error)
                 cancelled=self._cancel.is_set()
-                self._enqueue({'job_id':job_id,'type':'terminal','status':'CANCELLED' if cancelled else 'ERROR',
-                    'percent':0,'output':None,'message':'Persiapan dibatalkan.' if cancelled else 'Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.'})
+                self._enqueue(annotate_message({'job_id':job_id,'type':'terminal','status':'CANCELLED' if cancelled else 'ERROR',
+                    'percent':0,'output':None,'message':'Persiapan dibatalkan.' if cancelled else 'Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.'},
+                    operation, local=True))
             finally:self._preparing=False
         self._prepare_thread=threading.Thread(target=prepare,daemon=True)
         self._prepare_thread.start()
@@ -321,11 +326,11 @@ class JobController:
         # exit 0 sendiri belum membuktikan keberhasilan.
         expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
         if self._cancel.is_set():
-            event={'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
-                   'output':None,'message':'Dihentikan. Checkpoint lokal dipertahankan.'}
+            event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
+                   'output':None,'message':'Dihentikan. Checkpoint lokal dipertahankan.'}, self.operation, local=True)
         elif event is None or (self.process is not None and expected.get(event['status'])!=exit_code):
-            event={'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
-                   'output':None,'message':'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.'}
+            event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
+                   'output':None,'message':'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.'}, self.operation, local=True)
         if event.get('output'):
             try:
                 output=Path(event['output']).resolve()
@@ -338,8 +343,8 @@ class JobController:
                              and (output/'resume.xlsx').is_file())
             except OSError:valid=False
             if not valid:
-                event={**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
-                       'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}
+                event=annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
+                       'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
         self.process=None
         self._terminal=None
         self._pending_request=None
