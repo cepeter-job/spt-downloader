@@ -287,3 +287,29 @@ The stronger collector contract checks proof before the actual View action and
 rejects an existing file at the proof-directory path without touching it. An
 isolated allowlisted-worker contract now exercises the real PPh21 projector
 without repository imports. These last changes await runner verification.
+
+### 10 December 2026 — field observer follow-up after #440
+
+Same-selection live acceptance on d653440 completed 45/45 records; Badan 2/2,
+PPN 15/15 and Unifikasi 15/15 used native JSON, while all 13 PPh21 records used
+DOM fallback. Compared with the prior e5405e5 run, the 13 PPh21 build-digest
+refusals disappeared and were replaced by 13 field refusals. The saved Induk
+DOM field list contains a single unnamed HEADER control with the exact caption
+Status SPT; its DOM evidence does not preserve the enclosing markup or locate
+the failing observer gate. The previously reviewed 353 asset could not be
+reproduced at the old URL, so the exact live geometry remains unverified.
+
+Retain the original reviewed Induk/HEADER Status binding and additionally
+recognize one unique static label wrapped in its own immediate sibling child
+of the same form group. Refuse absent, hidden, ambiguous, differently owned or
+unexpected captions, other controls in the wrapped group, and multiple dropdowns.
+No selected text, values, endpoint, build pin, projection, authorization or
+publication contract changes. The observer continues to return unavailable on
+any unsupported field shape. Emit fixed privacy-safe pph21_form and
+pph21_field_refusal categories with the existing fields gate; unknown reasons
+are not echoed. Synthetic browser fixtures cover the narrow alternative and
+negative ownership/caption cases. This is a candidate repair of a demonstrated
+structural gate, not confirmation that the wrapped caption caused all 13 live
+refusals. A fresh authorized same-selection run must establish native success;
+if still refused, use the new categories and inspect only the relevant owned
+control's structural metadata before extending admission.
