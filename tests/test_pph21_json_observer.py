@@ -245,7 +245,8 @@ def test_branch_summary_owned_navigation_is_not_a_business_field(browser, tmp_pa
                 widget.appendChild(table);
                 const nav = document.createElement('div');
                 nav.className = 'p-paginator';
-                nav.innerHTML = '<p-dropdown class="p-paginator-rpp-options">' +
+                nav.style.display = 'block';
+                nav.innerHTML = '<p-dropdown class="p-paginator-rpp-options" style="display:block">' +
                     '<input role="combobox"><span class="p-dropdown-label">DOM-NAV-TRAP</span>' +
                     '</p-dropdown><span class="p-paginator-jump-to-page-input">' +
                     '<input type="number"></span>';
@@ -254,7 +255,8 @@ def test_branch_summary_owned_navigation_is_not_a_business_field(browser, tmp_pa
                 if (defect === 'named-dropdown')
                     nav.querySelector('p-dropdown').setAttribute('formcontrolname', 'UnexpectedBusiness');
                 if (defect === 'unknown-paginator-input') nav.appendChild(document.createElement('input'));
-                if (defect === 'unknown-header-input') parent.appendChild(document.createElement('input'));
+                if (defect === 'unknown-header-input')
+                    parent.insertBefore(document.createElement('input'), widget);
                 if (defect === 'unknown-table-input')
                     table.querySelector('td').appendChild(document.createElement('input'));
                 if (defect === 'named-jump-input')
