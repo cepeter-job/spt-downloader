@@ -21,7 +21,10 @@ dan dialog startup `spt_gui.py`, termasuk:
 untuk parsing, nama bulan yang dipakai mengidentifikasi masa, status/enum
 COMPLETE/PARTIAL sebagai data, nilai browser `msedge`/`chrome` yang menjadi
 pilihan backend, ID job, data perpajakan, serta pesan yang diterima dari
-worker/controller melalui event. Mengedit XML tidak boleh mengubah keputusan
+worker/controller melalui event, kecuali teks presentasi peringatan bahasa
+Coretax (`download.blocked.coretax_language`). GUI memilih teks itu hanya dari
+kode terminal BLOCKED yang tetap dan tervalidasi; pesan cadangan worker/CLI
+serta keputusan penghentian tidak berubah. Mengedit XML tidak boleh mengubah keputusan
 consent, aturan penghapusan, atau keberhasilan scraping.
 
 ## Mengubah teks

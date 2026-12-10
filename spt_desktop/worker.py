@@ -203,7 +203,8 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         return 3
     except CoretaxLanguageMismatch as error:
         diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
-        progress.finished(False,None,status='BLOCKED',message=error.public_message)
+        progress.finished(False,None,status='BLOCKED',message=error.public_message,
+                          message_code='coretax_language_mismatch')
         return 3
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')

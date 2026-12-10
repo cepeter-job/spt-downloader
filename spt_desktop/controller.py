@@ -37,7 +37,7 @@ def parse_event(line,job_id,operation='export'):
     try:event=json.loads(line)
     except (ValueError,TypeError):return None
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
-    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id'}
+    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id','message_code'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -50,6 +50,11 @@ def parse_event(line,job_id,operation='export'):
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
     if operation not in ('export', 'faktur'):return None
+    if 'message_code' in event and not (
+            operation == 'export' and kind == 'terminal' and event.get('stage') == 'finished'
+            and event.get('status') == 'BLOCKED' and event.get('output') is None
+            and event['message_code'] == 'coretax_language_mismatch'):
+        return None
     if kind=='terminal':
         status=event.get('status')
         if status not in ('COMPLETE','PARTIAL','CANCELLED','BLOCKED','ERROR'):return None

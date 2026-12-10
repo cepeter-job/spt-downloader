@@ -60,7 +60,7 @@ class Progress:
     def publishing(self):
         self._send('publish',99,'Menyimpan workbook ke Downloads…')
 
-    def finished(self,complete,output,status=None,message=None):
+    def finished(self,complete,output,status=None,message=None,*,message_code=None):
         if self.terminal: raise RuntimeError('Job already finished')
         if complete and not output: raise ValueError('COMPLETE requires verified output')
         self.terminal = True
@@ -69,4 +69,5 @@ class Progress:
         self.emit({'job_id':self.job_id,'type':'terminal','stage':'finished',
                    'percent':100 if complete else min(self.percent,99),
                    'status':status,'output':str(output) if output else None,
-                   'message':message or ('Selesai; hasil terverifikasi.' if complete else 'PARTIAL: periksa Audit workbook.')})
+                   'message':message or ('Selesai; hasil terverifikasi.' if complete else 'PARTIAL: periksa Audit workbook.'),
+                   **({'message_code': message_code} if message_code is not None else {})})

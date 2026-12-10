@@ -238,5 +238,6 @@ def test_session_language_mismatch_blocks_job_before_selection_or_export(monkeyp
     assert closed == [True]
     assert emitted[-1]['status'] == 'BLOCKED'
     assert emitted[-1]['message'] == capture.CoretaxLanguageMismatch.public_message
+    assert emitted[-1]['message_code'] == 'coretax_language_mismatch'
     assert emitted[-1]['percent'] < 100
     assert not (tmp_path / 'jobs' / 'fixture-language' / 'run.json').exists()

@@ -184,6 +184,15 @@ def _settings_validation_message(error):
     return copy_text(key)
 
 
+def _event_display_message(event):
+    """Resolve the reviewed terminal code as presentation only, never as status."""
+    if (event.get('type') == 'terminal' and event.get('status') == 'BLOCKED'
+            and event.get('stage') == 'finished' and event.get('output') is None
+            and event.get('message_code') == 'coretax_language_mismatch'):
+        return copy_text('download.blocked.coretax_language')
+    return event.get('message', '')
+
+
 def _record_update_check(outcome, manual, duration_ms=None):
     """Record only fixed update outcomes and duration, never response metadata."""
     fields = {'update_check_result': outcome,
@@ -967,11 +976,12 @@ class App:
         if state is self._ui_state:
             return
         self._ui_state = state
-        self.status.set(event.get('message', '')[:500])
+        display_message = _event_display_message(event)
+        self.status.set(display_message[:500])
         if kind == 'terminal':
             self._interaction_stopped_job = job_id
             self._close_interaction()
-            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=event.get('message', '')[:450]))
+            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=display_message[:450]))
             self._result = Path(state.output) if state.output else None
         self.view.render(state, active=self.controller.active)
         if kind == 'selection_required':

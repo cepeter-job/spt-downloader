@@ -57,6 +57,7 @@ Pilih SPT yang ingin disedot.</string>
   <string id="download.stopping.title">Menghentikan sedotan…</string>
   <string id="download.cancelled.title">Sedotan dihentikan</string>
   <string id="download.error.title">Sedotan belum berhasil</string>
+  <string id="download.blocked.coretax_language">Coretax UI tidak sedang dalam Bahasa Indonesia. Buka Coretax, ganti setting Bahasa Indonesia (ID) dengan format angka Indonesia, lalu ulangi sedot.</string>
   <string id="overwrite.title">Ganti hasil sebelumnya?</string>
   <string id="overwrite.folder.label">Folder hasil sebelumnya</string>
   <string id="overwrite.help">File dalam daftar ini akan diganti seluruhnya. Isi file lama tidak digabung dengan hasil baru.</string>
