@@ -296,7 +296,7 @@ ENUMS = {
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
     'faktur_result_role': frozenset({'seller', 'buyer', 'unknown'}),
-    'faktur_result_caption': frozenset({'identity', 'blank', 'empty_exact', 'empty_variant',
+    'faktur_result_caption': frozenset({'identity', 'blank', 'empty_exact', 'empty_variant', 'other_periods',
         'data_not_found', 'not_found', 'no_data', 'no_invoice', 'empty_word',
         'seller', 'buyer', 'detail', 'other'}),
     'faktur_post_shape_status': frozenset({'too_large'}),

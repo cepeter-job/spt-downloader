@@ -80,6 +80,17 @@ yang dikenal (maksimum 12 sel). Tidak ada teks bebas, HTML, identitas wajib
 pajak, URL, atau nilai token unduhan yang dicatat. Diagnostik ini tidak
 mengubah kontrak hasil maupun membuka akses ke unduhan yang belum terverifikasi.
 
+Konfirmasi operator pada 11 Desember 2026: hasil Penjual untuk masa tanpa
+faktur dapat berisi tujuh sel tanpa kontrol unduhan dan label
+`hanya ada di masa 02, 03, ...` (daftar masa lain). Kontrak menerima daftar
+bulan eksplisit 01?12 yang unik, tidak memuat masa yang sedang diminta,
+dan berada pada sel biasa tanpa kontrol unduhan. Notasi elipsis pada
+dokumentasi bukan bagian dari label yang diterima. Setiap masa dan peran
+tetap dicari sendiri; daftar tersebut bukan bukti unduhan untuk masa lain.
+Label tak dikenal, daftar bertentangan atau kontrol tak terverifikasi tetap
+ditolak. Bukti ini berasal dari konfirmasi operator, bukan penerimaan
+live atas implementasi baru.
+
 Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
 kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
 dari masing-masing kontrol dan tetap di memori selama pengikatan unduhan.

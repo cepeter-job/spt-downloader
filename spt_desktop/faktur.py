@@ -4,6 +4,7 @@ import csv
 import hashlib
 from io import StringIO
 from pathlib import Path
+import re
 import time
 from urllib.parse import parse_qs, unquote_plus, urlsplit
 
@@ -309,6 +310,7 @@ def _record_result_shape(cells, month, role):
                 else if (text.length <= 80 && normalized === 'no data') caption = 'no_data';
                 else if (text.length <= 80 && normalized === 'tidak ada faktur') caption = 'no_invoice';
                 else if (text.length <= 80 && normalized === 'kosong') caption = 'empty_word';
+                else if (text.length <= 80 && /^hanya ada di masa (?:0[1-9]|1[0-2])(?: *, *(?:0[1-9]|1[0-2]))*[.,]?$/.test(normalized)) caption = 'other_periods';
                 else if (text === 'Faktur Penjualan') caption = 'seller';
                 else if (text === 'Faktur Pembelian') caption = 'buyer';
                 else if (text === 'Detil Objek Faktur') caption = 'detail';
@@ -338,6 +340,26 @@ def _record_result_shape(cells, month, role):
         diagnostics.record('faktur.result_cell_shape', **scope, **cell)
 
 
+_OTHER_PERIODS = re.compile(r'hanya ada di masa (?:0[1-9]|1[0-2])(?: *, *(?:0[1-9]|1[0-2]))*[.,]?', re.ASCII)
+
+
+def _other_period_empty(cell, month):
+    # The operator confirmed an explicit list of periods containing invoices.
+    # Never infer absence from arbitrary text, a contradictory list or controls.
+    caption = ' '.join(cell.inner_text(timeout=5000).split()).lower()
+    if len(caption) > 80 or not _OTHER_PERIODS.fullmatch(caption):
+        return False
+    periods = re.findall(r'[0-9]{2}', caption)
+    if len(set(periods)) != len(periods) or month in periods:
+        return False
+    return cell.evaluate("""cell => {
+        const controls = 'a,button,input,select,textarea,[role="button"],[role="link"],' +
+            '.tomawas1,.tomawas2,[enwp1],[onclick],[onmousedown],[onmouseup],[onkeydown],[tabindex]';
+        return cell.colSpan === 1 && cell.rowSpan === 1 &&
+            !cell.matches(controls) && !cell.querySelector(controls);
+    }""")
+
+
 def _result(page, npwp, year, month, *, role=None):
     section = page.locator('#output:visible')
     table = section.locator('#example:visible')
@@ -362,8 +384,10 @@ def _result(page, npwp, year, month, *, role=None):
             _record_result_shape(cells, month, role)
     except Exception:  # nosec B110 - Optional diagnostics only.
         pass
-    if count == 7 and cells.nth(6).inner_text(timeout=5000).strip() == 'tidak ada data':
-        return taxpayer_name, None
+    if count == 7:
+        status = cells.nth(6)
+        if status.inner_text(timeout=5000).strip() == 'tidak ada data' or _other_period_empty(status, month):
+            return taxpayer_name, None
     if count != 8:
         raise FakturRefused('Appportal CSV actions are ambiguous')
     return taxpayer_name, cells
