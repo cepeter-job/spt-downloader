@@ -180,6 +180,11 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
     job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['ppn']})
     portal = WorkingPaperPage(page, job.url, lambda: None)
     verification = context.new_page()
+    # Keep the interactive page active in the synthetic browser. Opening
+    # the verification tab otherwise throttles animation frames and makes
+    # Playwright's real actionability checks wait seconds per click.
+    # The verifier remains a separate page with an independent read.
+    page.bring_to_front()
     counts = []
     confirm_packets = []
 

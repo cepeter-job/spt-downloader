@@ -23,3 +23,10 @@ At `b0bc347`, [six shards](https://github.com/cepeter-job/spt-downloader/actions
 | 8 | 554.3–692.3 | ~626.6 | 708.6 / 177.0 | 662.7 / 54.6 |
 
 Held-out replay assigns from one run and evaluates using the other run's measured phase durations. These are retrospective simulations (before rounding to milliseconds), not successful CI elapsed-time forecasts; fixture sharing, runner overhead and scheduling may change. Revalidate independently on the new exact commit, then profile the nine KKP cases (~744s total median runner time). Automatic four-shard routing remains unchanged. No production timeout, test removal or coverage migration.
+
+
+## Phase 3: keep the synthetic interactive tab foreground
+
+Before optimizing, synchronize the stacked PR with #446 at `13a33c9`, including the latest owned case-action signature/readiness fixes. A source-run profile on Windows, Python 3.14.9, used the exact #446 snapshot, synthetic routed Edge and instrumented real Playwright methods. The declined-consent case passed with 28 locator clicks totaling 51.47s (53.67s call); grid snapshots took 0.52s. Enlarging the synthetic iframe did not resolve the click cost (the verified case still used 147.21s for 78 clicks). Restoring the original fixture and activating the interactive tab after the verification tab was created preserved all 28 clicks, reduced click time to 1.43s and call time to 3.52s (93.4% reduction). The evidence is local and specific to the representative case; hosted full-suite measurements are still required.
+
+The test-only foreground activation preserves real Playwright actionability, the separate verification page, exact expected consent digest, zero-write refusal branches, one-write uncertain branches, duplicate suppression, and overlay interception. No production browser focus, deadlines, grid settling, identity/readiness or submission logic changed. Re-measure all nine modes on the next hosted run and refresh the experimental timing seed only from successful full evidence; the old seed intentionally remains pinned until then.
