@@ -571,10 +571,10 @@ def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
 
 def test_experimental_weights_manifest_has_complete_reviewed_timing_evidence():
     document = json.loads((ROOT / 'scripts/ci_experimental_weights.json').read_text(encoding='utf-8'))
-    assert document['source_commit'] == '4e8cfdbc0e146ae04840e88a796dddb1ea10eaac'
-    assert document['source_runs'] == ['48732123707']
+    assert document['source_commit'] == '1ce1126140fecbfbba82451c095166a7f5ebd247'
+    assert document['source_runs'] == ['48734930453', '48738232857', '48740512072']
     weights = ci_tests.parse_experimental_weights(document)
-    assert len(weights) == 13190
+    assert len(weights) == 13192
     node = ('tests/test_kkp_browser.py::'
             'test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]')
     assert 10_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 16_000

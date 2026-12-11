@@ -39,3 +39,26 @@ The test-only foreground activation preserves real Playwright actionability, the
 The slowest remaining tests include real 80MiB metadata validation (28.33s), whole-record DOM fallback with deliberately missing grid identity (26.09s and 25.39s), and genuine live-shaped corporate source/export replay (12–15s). Retain their full fixture size, safety checks and real end-to-end work. Static financial negative controls spend ~10–11s per case waiting for an intentionally absent recognized attachment table; use a named default-10-second discovery budget with a test-only one-second override for five static cases (unrecognized table headers, foreign content link, unsupported/absent Induk control). Retain actual scans, cancellation, scope checks and no-request/no-file assertions. Leave the dedicated full-budget absence test and delayed-rendering test at the real default. No Windows test is removed or migrated; investigate further portability only with reviewed evidence.
 
 Stacked branch synchronized to #446 `08722b9` (including real multi-panel dropdown exit animation regression); the new test gets the existing explicit unknown-node weight until measured. Revalidate the complete eight-shard workflow independently, refresh timing evidence again only after successful full coverage. The production discovery deadline remains exactly ten seconds.
+
+
+## Phase 5: repeatability and median timing seed
+
+Three independent full eight-shard workflows on `1ce1126` with restore caches completed successfully; all package and coverage gates passed.
+
+| Run | Full CI | Slowest shard | Spread | Package |
+|---|---:|---:|---:|---:|
+| [48734930453](https://github.com/cepeter-job/spt-downloader/actions/runs/48734930453) | 14m01s | 702s | 214s | 106s |
+| [48738232857](https://github.com/cepeter-job/spt-downloader/actions/runs/48738232857) | 13m19s | 688s | 168s | 78s |
+| [48740512072](https://github.com/cepeter-job/spt-downloader/actions/runs/48740512072) | 14m03s | 698s | 118s | 102s |
+
+Each of the 24 original-attempt inventories matches the exact source commit and run, has one passing setup/call/teardown per selected node, and reconciles to the identical complete collection of 13,192 nodes with no duplicate assignments. The new seed is the median of each node's total phase duration across these three runs, rounded to integer milliseconds (minimum 1ms), with SHA-256 node keys. Total median phase time is 4,521.81s. Shard 0 carries 634.46s of median phase work versus ~565.22s per shard under new LPT. The predicted assignment moves 11,604 nodes; 1,445 leave and 1,445 enter shard 0. This is a full experimental redistribution, not a small four-shard override.
+
+Leave-one-run-out replay trains on the other two runs and evaluates the actual held-out phase durations, preserving the exact deterministic integer LPT algorithm.
+
+| Held-out run | Previous max / spread (s) | Revised max / spread (s) |
+|---|---:|---:|
+| 48734930453 | 639.51 / 187.44 | 577.48 / 33.40 |
+| 48738232857 | 629.83 / 148.70 | 551.85 / 23.56 |
+| 48740512072 | 635.29 / 102.53 | 605.33 / 32.13 |
+
+The median held-out critical phase workload falls from 635.29s to 577.48s (~9.1%), and median spread from 148.70s to 32.13s (~78.4%). This is a retrospective simulation, not a hosted job duration prediction; shared module setup, runner performance and the changed grouping can affect timings. The 14m01s median complete workflow exceeds the proposed sub-13-minute target, so retain automatic four-shard routing and every package/coverage gate. Revalidate the new eight-way assignment independently before proposing adoption. The branch is synchronized to green #446 `14f8048` (exact PPh 21 tax option); its new regression receives the existing unknown-node fallback until measured. The timing seed is from the earlier exact commit, not the synchronized branch's unmeasured inventory.
