@@ -105,13 +105,42 @@ def shard_for(nodeid, count):
     return int.from_bytes(digest[:8], 'big') % count
 
 
+# Reviewed seed from successful run 48707003537 (call durations only).
+# Experimental modes estimate unmeasured nodes conservatively; no production override.
+_EXPERIMENTAL_TIMINGS = {
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]': 161.84,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[grid_drift]': 78.8,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[wrong_process]': 78.34,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[optimistic_only]': 77.91,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[uncertain]': 77.78,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[covered_button]': 76.7,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[form_drift]': 76.63,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[declined]': 53.63,
+    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[tampered]': 51.92,
+}
+
+
+def shard_assignments(nodes, count):
+    """Deterministic LPT over the complete collection for experimental modes only."""
+    if count not in (6, 8):
+        return {node: shard_for(node, count) for node in nodes}
+    weights = {node: _EXPERIMENTAL_TIMINGS.get(node, 0.75) for node in nodes}
+    loads = [0.0] * count
+    assigned = {}
+    for node in sorted(weights, key=lambda n: (-weights[n], hashlib.sha256(n.encode('utf-8')).digest(), n)):
+        target = min(range(count), key=lambda i: (loads[i], i))
+        assigned[node] = target
+        loads[target] += weights[node]
+    return assigned
+
+
 def pytest_addoption(parser):
     group = parser.getgroup('CI workload routing')
     group.addoption('--ci-workload', choices=('all', 'portable', 'windows'), default='all')
     group.addoption('--ci-manifest', help='Write synthetic node IDs and runner metadata.')
     group.addoption('--ci-benchmark', action='store_true',
                     help='Measure a separate full-suite benchmark without changing production.')
-    group.addoption('--ci-shard', choices=('0/2', '1/2', '0/4', '1/4', '2/4', '3/4'),
+    group.addoption('--ci-shard', choices=tuple(f'{index}/{count}' for count in (2, 4, 6, 8) for index in range(count)),
                     help='Run one Windows shard with an evidence manifest.')
 
 
@@ -129,11 +158,13 @@ class _OutcomeRecorder:
         # Lists deliberately preserve duplicate reports. A rerun or duplicate
         # call must not silently replace an earlier skipped or failed phase.
         outcomes.setdefault(report.nodeid, {}).setdefault(report.when, []).append(status)
+        self.config._ci_timings.setdefault(report.nodeid, {}).setdefault(report.when, []).append(report.duration)
 
 
 def pytest_configure(config):
     if config.getoption('--ci-manifest'):
         config._ci_outcomes = {}
+        config._ci_timings = {}
         config.pluginmanager.register(_OutcomeRecorder(config), 'ci-terminal-outcomes')
 
 
@@ -177,9 +208,10 @@ def pytest_collection_modifyitems(config, items):
     if shard:
         index = int(shard.split('/')[0])
         count = int(shard.split('/')[1])
+        assignments = shard_assignments(all_nodes, count)
         selected, excluded = [], []
         for item in items:
-            (selected if shard_for(item.nodeid, count) == index else excluded).append(item)
+            (selected if assignments[item.nodeid] == index else excluded).append(item)
         items[:] = selected
         config.hook.pytest_deselected(items=excluded)
     manifest = config.getoption('--ci-manifest')
@@ -213,6 +245,8 @@ def pytest_sessionfinish(session, exitstatus):
     report['exitstatus'] = int(exitstatus)
     report['elapsed_seconds'] = time.monotonic() - config._ci_started
     report['outcomes'] = dict(sorted(config._ci_outcomes.items()))
+    # Diagnostic only: exact synthetic identities and phase durations, never captured values.
+    report['timings'] = dict(sorted(config._ci_timings.items()))
     path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
 
@@ -251,8 +285,8 @@ def _checked_inventory(report, workload, target, python_version, commit, run_id,
 def check_windows_inventories(windows, python_version, commit, *, run_id, run_attempt, attempt_map=None):
     """Validate original serial or shard evidence and return its full collection."""
     reports = [windows] if isinstance(windows, dict) else windows
-    if not isinstance(reports, list) or len(reports) not in (1, 2, 4):
-        raise ValueError('Expected one serial Windows report or exactly two or four shard reports.')
+    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8):
+        raise ValueError('Expected one serial Windows report or exactly two, four, six or eight shard reports.')
     all_nodes = None
     for index, report in enumerate(reports):
         slot = 'serial' if len(reports) == 1 else f'shard-{index}'
@@ -275,7 +309,7 @@ def check_windows_inventories(windows, python_version, commit, *, run_id, run_at
             raise ValueError(f'Expected ordered Windows shard identities 0/{count}..{count - 1}/{count}.')
         # Shard harus cocok dengan partisi identitas masing-masing; jumlah
         # total yang sama saja masih dapat menyembunyikan duplikasi dan celah.
-        expected = {node for node in full if shard_for(node, count) == index}
+        expected = {node for node, target in shard_assignments(full, count).items() if target == index}
         if not expected or selected != expected:
             raise ValueError('Shard evidence does not match its exact Windows test partition.')
     return all_nodes
@@ -306,7 +340,7 @@ def main(argv=None):
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--run-attempt', required=True)
-    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards'))
+    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'))
     parser.add_argument('--producer-manifest', type=Path)
     args = parser.parse_args(argv)
     attempt_map = None

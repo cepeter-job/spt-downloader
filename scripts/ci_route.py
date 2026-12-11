@@ -37,7 +37,7 @@ def execution_plan(event, profiles, windows_mode='', cache_mode=''):
     """Use four isolated Windows shards; dispatch alone may override mode or cache."""
     windows_mode = windows_mode or 'four-shards'
     cache_mode = cache_mode or 'restore'
-    if windows_mode not in {'serial', 'two-shards', 'four-shards'} or cache_mode not in {'restore', 'cold'}:
+    if windows_mode not in {'serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'} or cache_mode not in {'restore', 'cold'}:
         raise ValueError('Unknown Windows execution or cache mode.')
     if event != 'workflow_dispatch' and (windows_mode != 'four-shards' or cache_mode != 'restore'):
         raise ValueError('Only workflow_dispatch may override the production Windows execution plan.')
@@ -48,7 +48,7 @@ def execution_plan(event, profiles, windows_mode='', cache_mode=''):
     if windows_mode == 'serial':
         variants = [('serial', '')]
     else:
-        count = 2 if windows_mode == 'two-shards' else 4
+        count = {'two-shards': 2, 'four-shards': 4, 'six-shards': 6, 'eight-shards': 8}[windows_mode]
         variants = [(f'shard-{i}', f'{i}/{count}') for i in range(count)]
     return {
         'windows_mode': windows_mode, 'cache_mode': cache_mode,

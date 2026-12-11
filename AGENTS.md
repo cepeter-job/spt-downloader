@@ -19,6 +19,10 @@ Navigasi kontrak pada berkas ini: [perubahan/merge](#change-and-merge-discipline
 fungsi dan tes, gunakan [peta kode](docs/peta-kode.md). Pin/resource worker
 mengikuti `spt_desktop.runtime`, bukan hitungan pada laporan historis.
 
+## Experimental CI timing
+
+- Automatic PR/push/schedule execution retains four isolated Windows shards. Manual dispatch may benchmark six or eight with a reviewed timing seed, identical inventory/coverage/package gates, and complete Windows coverage. Per-node timing is diagnostic synthetic metadata, not evidence of a pass. Promote a new default only after repeated exact-commit measurements and review.
+
 ## Change and merge discipline
 
 - Tool configuration has one owner per policy: pytest/mypy settings

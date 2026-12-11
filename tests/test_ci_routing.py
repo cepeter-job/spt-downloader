@@ -50,6 +50,8 @@ def test_ci_matrix_and_audit_use_the_promoted_production_version(monkeypatch, tm
     ('serial', [('serial', '')]),
     ('two-shards', [('shard-0', '0/2'), ('shard-1', '1/2')]),
     ('four-shards', [('shard-0', '0/4'), ('shard-1', '1/4'), ('shard-2', '2/4'), ('shard-3', '3/4')]),
+    ('six-shards', [(f'shard-{i}', f'{i}/6') for i in range(6)]),
+    ('eight-shards', [(f'shard-{i}', f'{i}/8') for i in range(8)]),
 ])
 @pytest.mark.parametrize('cache_mode', ['restore', 'cold'])
 def test_dispatch_explicitly_selects_one_complete_serial_or_two_shard_plan(windows_mode, expected, cache_mode):
@@ -70,7 +72,8 @@ def test_automatic_events_keep_four_shards_and_restore_caches(event):
     plan = route.execution_plan(event, {'production': '3.14.8'})
     assert plan['windows_mode'] == 'four-shards' and plan['cache_mode'] == 'restore'
     assert [entry['shard'] for entry in plan['windows_matrix']['include']] == ['0/4', '1/4', '2/4', '3/4']
-    for windows_mode, cache_mode in [('serial', 'restore'), ('two-shards', 'cold'), ('serial', 'cold')]:
+    for windows_mode, cache_mode in [('serial', 'restore'), ('two-shards', 'cold'), ('serial', 'cold'),
+                                     ('six-shards', 'restore'), ('eight-shards', 'restore')]:
         with pytest.raises(ValueError, match='dispatch'):
             route.execution_plan(event, {'production': '3.14.8'}, windows_mode, cache_mode)
 

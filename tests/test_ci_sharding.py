@@ -538,3 +538,29 @@ def test_inventory_records_real_terminal_phases_without_failure_messages(tmp_pat
         'test_sample.py::test_skip': {'setup': ['passed'], 'call': ['skipped'], 'teardown': ['passed']},
     }
     assert 'DO_NOT_RECORD' not in json.dumps(data)
+
+
+@pytest.mark.parametrize('count', [6, 8])
+def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
+    nodes = sorted(set(ci_tests._EXPERIMENTAL_TIMINGS) | {
+        f'tests/test_synthetic.py::test_case[{i}]' for i in range(240)})
+    assignment = ci_tests.shard_assignments(nodes, count)
+    assert assignment == ci_tests.shard_assignments(reversed(nodes), count)
+    assert set(assignment) == set(nodes) and set(assignment.values()) == set(range(count))
+    common = dict(all=nodes, workload='windows', platform='win32',
+                  python=VERSION, commit=COMMIT, exitstatus=0,
+                  run_id=RUN_ID, run_attempt=RUN_ATTEMPT)
+    reports = [dict(common, selected=[n for n in nodes if assignment[n] == i],
+                    shard={'index': i, 'count': count}) for i in range(count)]
+    for report in reports:
+        report['outcomes'] = completed_outcomes(report)
+    assert ci_tests.check_windows_inventories(reports, VERSION, COMMIT,
+                                              run_id=RUN_ID, run_attempt=RUN_ATTEMPT) == set(nodes)
+    with pytest.raises(ValueError):
+        ci_tests.check_windows_inventories(reports[:-1], VERSION, COMMIT,
+                                           run_id=RUN_ID, run_attempt=RUN_ATTEMPT)
+    reports[0]['selected'].append(reports[1]['selected'][0])
+    reports[0]['outcomes'] = completed_outcomes(reports[0])
+    with pytest.raises(ValueError, match='partition'):
+        ci_tests.check_windows_inventories(reports, VERSION, COMMIT,
+                                           run_id=RUN_ID, run_attempt=RUN_ATTEMPT)
