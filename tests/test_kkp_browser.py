@@ -46,7 +46,10 @@ const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 window.panelsAtObjectOpen = [];
 const values = {
-  TaxReturnType: [window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN'],
+  TaxReturnType: [
+    window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
+    ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : [])
+  ],
   TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
   WorkingPaperType: ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
   TaxObjectType: ['Objek satu', 'Objek dua'],
@@ -296,6 +299,22 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
     }]]
     assert portal.frame.evaluate('window.panelsAtObjectOpen') == [0, 0]
     assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_kkp_selects_exact_visible_pph21_caption_with_extra_source_whitespace(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.pph21TaxCaption = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    portal.open_form()
+
+    caption = 'SPT Masa PPh Pasal 21/26'
+    portal.select('TaxReturnType', caption)
+    assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == caption
+    assert portal.frame.evaluate('window.clicks') == 0
+    portal.cancel_form()
 
 
 @pytest.mark.parametrize(('page_changes', 'refusal'), [

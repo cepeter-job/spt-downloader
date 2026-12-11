@@ -292,6 +292,7 @@ ENUMS = {
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
         'open_button_signature', 'open_button_unavailable',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
+        'dropdown_option_missing', 'dropdown_option_click_timeout',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
