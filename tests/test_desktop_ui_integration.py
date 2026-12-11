@@ -615,6 +615,33 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert app._kkp_dialog is None and not messages
 
 
+@pytest.mark.parametrize('include_bundled', [False, True])
+def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeypatch, include_bundled):
+    root, app, controller, messages = window
+    case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+            'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.year.set('2025')
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set(case)
+    dialog.taxes['ppn'].set(True)
+    dialog.taxes['rupiah'].set(include_bundled)
+    root.update()
+    dialog.load.invoke()
+    expected = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']}
+    if include_bundled:
+        expected['taxes'].insert(0, 'rupiah')
+        expected['choices'] = {'rupiah': {
+            'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+            'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa'],
+        }}
+    assert starts == [expected]
+    assert not messages and not dialog.confirmed
+
+
 def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
     from spt_desktop.kkp_catalog import save_catalog
 

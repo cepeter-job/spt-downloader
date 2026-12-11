@@ -48,8 +48,10 @@ Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
 rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
 Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
 tersedia di Tools. Pembaruan di Pengaturan mengganti daftar untuk jenis pajak
-yang dipilih setelah pembacaan berhasil. Worker memeriksa ulang pilihan di
-form Coretax sebelum menampilkan pratinjau.
+yang dipilih setelah pembacaan berhasil. Saat jenis pajak belum tercantum di
+katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
+pratinjau. Worker memeriksa ulang pilihan di form Coretax sebelum menampilkan
+pratinjau.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek

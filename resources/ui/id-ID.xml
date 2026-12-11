@@ -60,8 +60,8 @@
   <string id="kkp.catalog.loading">Menyiapkan sesi Coretax untuk memperbarui daftar Jenis KKP SPT…</string>
   <string id="kkp.catalog.load">Perbarui dari Coretax</string>
   <string id="kkp.catalog.stopping">Menghentikan pembaruan daftar Jenis KKP SPT…</string>
-  <string id="kkp.catalog.missing">Perbarui daftar Jenis KKP SPT yang dipilih dari Pengaturan.</string>
-  <string id="kkp.catalog.choices">Lengkapi pilihan kertas kerja dan objek pajak untuk setiap SPT yang dipilih.</string>
+  <string id="kkp.catalog.missing">Pilihan untuk SPT ini dimuat dari Coretax saat menyiapkan pratinjau.</string>
+  <string id="kkp.catalog.choices">Lengkapi pilihan kertas kerja dan objek pajak yang tersedia di formulir ini.</string>
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
   <string id="kkp.catalog.unifikasi.help">Klik untuk memilih objek. Pilihan jamak berlaku untuk Pasal 23, Pasal 4 Ayat (2) Final, dan Pasal 26.</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>

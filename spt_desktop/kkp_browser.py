@@ -276,7 +276,7 @@ class WorkingPaperPage:
             raise KkpRefused('period_option')
         return matches[0]
 
-    def select(self, field, caption):
+    def _click_dropdown_option(self, field, caption):
         options = self._options(field)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
         if expected.count() == 0:
@@ -291,17 +291,33 @@ class WorkingPaperPage:
             self.guard(creation=True)
             reason = 'dropdown_option_missing' if expected.count() == 0 else 'dropdown_option_click_timeout'
             raise KkpRefused(reason) from error
-        control = self.dropdown(field)
+
+    def _settled_dropdown_label(self, control, caption):
         self._wait_dropdown_closed(control)
         label = control.locator('.p-dropdown-label')
         deadline = time.monotonic() + 5
         while True:
             self.guard(creation=True)
-            if label.inner_text(timeout=5000).strip() == caption:
-                return
-            if time.monotonic() >= deadline:
-                raise KkpRefused('selected_label')
+            observed = label.inner_text(timeout=5000).strip()
+            if observed == caption or time.monotonic() >= deadline:
+                return observed
             self.page.wait_for_timeout(100)
+
+    def select(self, field, caption, *, retry_unchanged=False):
+        control = self.dropdown(field)
+        original = None
+        if retry_unchanged:
+            self.guard(creation=True)
+            original = control.locator('.p-dropdown-label').inner_text(timeout=5000).strip()
+        self._click_dropdown_option(field, caption)
+        observed = self._settled_dropdown_label(control, caption)
+        if retry_unchanged and observed != caption and observed == original:
+            # Catalog refresh can repeat a read-only selection once if the
+            # control closed without changing its label.
+            self._click_dropdown_option(field, caption)
+            observed = self._settled_dropdown_label(control, caption)
+        if observed != caption:
+            raise KkpRefused('selected_label')
 
     def _grid_page(self, expected_first=None):
         deadline = time.monotonic() + 10
@@ -378,7 +394,7 @@ class WorkingPaperPage:
             self.select('TaxPeriod', self.exact_period(first))
             worksheets = {}
             for worksheet in self.catalog('WorkingPaperType'):
-                self.select('WorkingPaperType', worksheet)
+                self.select('WorkingPaperType', worksheet, retry_unchanged=True)
                 worksheets[worksheet] = self.catalog('TaxObjectType')
             self.cancel_form()
             entries[tax_kind] = worksheets

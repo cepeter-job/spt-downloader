@@ -51,9 +51,11 @@ const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/'
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 window.panelsAtObjectOpen = [];
+window.worksheetSelectionAttempts = 0;
 const values = {
   TaxReturnType: [
     window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
+    ...(window.mixedCatalogTypes ? ['SPT PPh Badan Rupiah'] : []),
     ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : []),
     ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
   ],
@@ -121,6 +123,8 @@ function dropdown(id, options) {
         element.textContent = option;
         element.addEventListener('click', () => {
           closePanel(panel);
+          if (id === 'WorkingPaperType' && window.ignoreFirstWorksheetSelection &&
+              ++window.worksheetSelectionAttempts === 1) return;
           const commitLabel = () => { box.querySelector('.p-dropdown-label').textContent = option; };
           if (id === 'TaxReturnType' && window.catalogCaptionVariants) setTimeout(commitLabel, 350);
           else commitLabel();
@@ -355,20 +359,54 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
     assert portal.frame.evaluate('window.clicks') == 0
 
 
-@pytest.mark.parametrize('caption_variants', [False, True])
-def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(context, caption_variants):
+@pytest.mark.parametrize('fixture_option', [None, 'catalogCaptionVariants', 'ignoreFirstWorksheetSelection'])
+def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(context, fixture_option):
     page = context.new_page()
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else
-        '<script>window.catalogCaptionVariants = ' + json.dumps(caption_variants) + '</script>' +
+        '<script>Object.assign(window, ' + json.dumps({fixture_option: True} if fixture_option else {}) +
+        ')</script>' +
         _UNIFIKASI_FIXTURE + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
     job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02',
                        'taxes': ['unifikasi'], 'catalog_refresh': True})
     portal = WorkingPaperPage(page, _CASE, lambda: None)
     assert portal.read_catalog(job) == {'unifikasi': {_UNIFIKASI_WORKSHEET: _UNIFIKASI_OBJECTS}}
+    if fixture_option == 'ignoreFirstWorksheetSelection':
+        assert portal.frame.evaluate('window.worksheetSelectionAttempts') == 2
     assert portal.frame.evaluate('window.clicks') == 0
     assert not portal.form.is_visible()
+
+
+def test_kkp_previews_bundled_choice_with_live_choices_for_uncatalogued_tax(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.mixedCatalogTypes = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    job = parse_input({
+        'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['rupiah', 'ppn'],
+        'choices': {'rupiah': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}},
+    })
+    packets = []
+
+    def reply(packet):
+        packets.append(packet)
+        if packet['step'] == 'confirm':
+            return {'confirm': False, 'digest': preview_digest(packet)}
+        assert packet['tax'] == 'SPT Masa PPN'
+        return {'option': packet['options'][0]}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'), portal.snapshot)
+    assert [packet['step'] for packet in packets] == ['worksheet', 'tax_object', 'confirm']
+    assert [(row['tax'], row['period'], row['worksheet'], row['tax_object']) for row in packets[-1]['rows']] == [
+        ('SPT PPh Badan Rupiah', 'Januari 2025', 'Jenis lain', 'Objek dua'),
+        ('SPT Masa PPN', 'Januari 2025', 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek satu'),
+    ]
+    assert portal.frame.evaluate('window.clicks') == 0
 
 
 @pytest.mark.parametrize(('worksheet', 'objects'), [

@@ -1612,8 +1612,11 @@ component, or route remains a refusal. After the form appears, allow a bounded
 read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
 control. Bind the exact loaded values and refuse a changed identity on a later
 form. Keep these values in worker memory and check them at dispatch.
-Choose the worksheet and tax objects upfront in Tools from the local catalog.
-Before preview, verify the saved choices against the live form for every
+Choose the worksheet and tax objects upfront in Tools for selected taxes with
+catalog entries. For a selected tax without entries, show its live worksheet
+and object options through the existing worker choice requests before the
+batch preview. Refreshing the catalog in Settings is optional. Before preview,
+verify the saved choices against the live form for every
 selected period. A stale or ambiguous selection blocks preview. Use live
 period captions. Look for the exact displayed option
 before filtering. The live PPh 21 source caption contains an extra space, so
@@ -1622,7 +1625,9 @@ caption must still match the requested tax type. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
-read of the exact committed caption. Preview one Badan form for the chosen period range and
+read of the exact committed caption. While refreshing the catalog only,
+repeat the exact worksheet selection at most once if its dropdown closed
+with the original label still displayed. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
 Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
 and Pasal 26 objects under one worksheet. Other objects remain single

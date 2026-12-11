@@ -53,6 +53,15 @@ def test_upfront_unifikasi_choices_bind_all_three_independent_objects():
     assert not job.catalog_refresh
 
 
+def test_upfront_choices_can_cover_only_the_checked_taxes_with_a_catalog():
+    job = parse_input(config(taxes=['ppn', 'rupiah'], choices={
+        'rupiah': {'worksheet': 'Worksheet', 'tax_objects': ['Object']},
+    }))
+    assert job.taxes == ('rupiah', 'ppn')
+    assert [choice.tax_kind for choice in job.choices] == ['rupiah']
+    assert not job.catalog_refresh
+
+
 @pytest.mark.parametrize('overrides', [
     {'taxes': ['ppn'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A']}}},
     {'taxes': ['ppn'], 'choices': {'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
