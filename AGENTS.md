@@ -1622,7 +1622,8 @@ and object options through the existing worker choice requests before the
 batch preview. Refreshing the catalog in Settings is optional. Before preview,
 select the exact saved worksheet and objects directly in every requested
 period and verify the committed labels. Enumerate full option lists only
-for refresh or when live choices are needed. A stale or ambiguous selection blocks preview. Use live
+for refresh or when live choices are needed. A stale or ambiguous selection
+blocks preview. Use live
 period captions. Look for the exact displayed option
 before filtering. The live PPh 21 source caption contains an extra space, so
 its filter fallback uses the reviewed suffix. The clicked option and committed
@@ -1645,7 +1646,12 @@ The KKP worker may click the inspected **Membuat** button once for each
 confirmed missing row. Prepare and display the batch using the bound primary
 tab. After valid confirmation of pending creation, warm one read-only tab
 through the exact authorized Search page in the already authenticated owned
-context. Compare the complete exact-case grid with the preview baseline
+context. During initial Search startup, wait briefly for an automatic return
+from the approved Satu origin or reopen Search once from the exact Indonesian
+Coretax Home. Never enter credentials in the verifier. Require the exact
+Search route and authenticated search marker before continuing. Log the fixed
+observed origin category if the wait is refused. Compare the complete
+exact-case grid with the preview baseline
 before opening a form for dispatch and keep that tab through execution. On
 the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized

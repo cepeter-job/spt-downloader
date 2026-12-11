@@ -6,7 +6,9 @@ import time
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
-from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, authenticated
+from . import diagnostics
+from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, _origin, authenticated
+from .credentials import LOGIN_ORIGIN
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, ORIGIN, OWNER, TAXES, WORKING_PAPER_PATH,
     GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest, valid_catalog_label,
@@ -115,7 +117,7 @@ class WorkingPaperPage:
             raise KkpRefused('frame_changed')
         check_cancel()
         page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
-        cls._wait_for_authenticated_search(page, check_cancel)
+        cls._wait_for_authenticated_search(page, check_cancel, starting=True)
         return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
 
     def _return_from_session_landing(self):
@@ -127,18 +129,29 @@ class WorkingPaperPage:
         self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
 
     @staticmethod
-    def _wait_for_authenticated_search(page, check_cancel):
+    def _wait_for_authenticated_search(page, check_cancel, *, starting=False):
         deadline = time.monotonic() + 10
+        home_retried = False
         while time.monotonic() < deadline:
             check_cancel()
-            if page.url != SEARCH_URL:
-                raise KkpRefused('route_changed')
-            if authenticated(page):
-                check_cancel()
-                if page.url != SEARCH_URL:
-                    raise KkpRefused('route_changed')
-                return
+            current = page.url
+            if current == SEARCH_URL:
+                if authenticated(page):
+                    check_cancel()
+                    if page.url == SEARCH_URL:
+                        return
+            elif starting and current == CORETAX_ORIGIN + HOME_PATH and not home_retried:
+                home_retried = True
+                remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=remaining)
+                continue
+            elif not starting or _origin(current) != LOGIN_ORIGIN:
+                break
             page.wait_for_timeout(150)
+        check_cancel()
+        observed = {CORETAX_ORIGIN: 'coretax', LOGIN_ORIGIN: 'satu'}.get(_origin(page.url), 'other')
+        diagnostics.record('auth.state', operation='kkp', reason='verification_timeout',
+                           expected_origin='coretax', observed_origin=observed)
         raise KkpRefused('route_changed')
 
     def guard_route(self):

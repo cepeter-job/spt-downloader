@@ -566,14 +566,17 @@ def test_kkp_starts_the_owned_worker_with_case_and_account_in_the_private_comman
 
 
 @pytest.mark.parametrize('mode', [
-    'authorized_home', 'authorized_search', 'login_required', 'repeated_home', 'different_case',
+    'authorized_home', 'authorized_search', 'startup_home', 'startup_satu', 'login_required',
+    'repeated_home', 'different_case',
 ])
 def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, mode):
     from spt_desktop.auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL
+    from spt_desktop.credentials import LOGIN_ORIGIN
 
     home = CORETAX_ORIGIN + HOME_PATH
     unrelated = _CASE.replace('aaaaaaaa', 'bbbbbbbb', 1)
     sign_in = 'https://example.invalid/login'
+    startup_landings = {'startup_home': home, 'startup_satu': LOGIN_ORIGIN + '/synthetic-login'}
     landing = {'authorized_search': SEARCH_URL, 'different_case': unrelated}.get(mode, home)
     page = context.new_page()
     visits = []
@@ -589,10 +592,14 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
         url = route.request.url
         if route.request.is_navigation_request():
             visits.append(url)
-        if url == _CASE and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
+        if url == _CASE and mode not in startup_landings and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
             redirect(route, landing)
         elif url == _CASE:
             route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif url == SEARCH_URL and mode in startup_landings and visits.count(SEARCH_URL) == 1:
+            redirect(route, startup_landings[mode])
+        elif url == startup_landings['startup_satu']:
+            redirect(route, SEARCH_URL)
         elif url == SEARCH_URL and mode == 'login_required':
             redirect(route, sign_in)
         elif url == SEARCH_URL:
@@ -603,13 +610,16 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
             route.fulfill(content_type='text/html', body='<p>Synthetic route</p>')
 
     context.route('**/*', serve)
-    if mode in {'authorized_home', 'authorized_search'}:
+    if mode in {'authorized_home', 'authorized_search'} or mode in startup_landings:
         portal = WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
         assert page.url == _CASE
         assert not portal.snapshot()
         assert portal.frame.evaluate('window.clicks') == 0
-        expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
-        assert visits == [SEARCH_URL] + expected + [SEARCH_URL, _CASE, _FRAME]
+        if mode in startup_landings:
+            expected = [startup_landings[mode]]
+        else:
+            expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
+        assert visits == [SEARCH_URL, *expected, SEARCH_URL, _CASE, _FRAME]
     else:
         with pytest.raises(KkpRefused, match='route_changed'):
             WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
