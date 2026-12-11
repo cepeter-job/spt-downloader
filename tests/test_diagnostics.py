@@ -1010,16 +1010,29 @@ def test_large_dom_reset_diagnostic_only_emits_fixed_bounded_metadata(tmp_path, 
     assert private not in json.dumps(entries)
 
 
-def test_large_dom_reset_diagnostic_does_not_stringify_untrusted_fields(tmp_path):
+def test_large_dom_reset_diagnostic_does_not_stringify_untrusted_fields(tmp_path, monkeypatch):
     d = diagnostics()
+    # Finalize unreachable Tk objects on the test/UI thread, before a writer
+    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    gc.collect()
+    written = threading.Event()
+    original_write = d.SegmentStore.write
+
+    def observe_write(store, line):
+        original_write(store, line)
+        if json.loads(line)['event'] == 'table.reset_timing':
+            written.set()
+
+    monkeypatch.setattr(d.SegmentStore, 'write', observe_write)
 
     class Untrusted:
         def __str__(self):
             raise AssertionError('Reset diagnostics cannot stringify private objects')
 
-    with d.session(tmp_path, 'worker') as log:
-        d.record('table.reset_timing', table_reset_step=Untrusted(),
-                 duration_ms=-1, count=True, request=Untrusted())
+    with d.session(tmp_path, 'worker', level='INFO') as log:
+        assert d.record('table.reset_timing', table_reset_step=Untrusted(),
+                        duration_ms=-1, count=True, request=Untrusted())
+        assert written.wait(10), 'The real writer did not persist the reset event'
         assert log.flush()
     event, = [row for row in records(tmp_path) if row['event'] == 'table.reset_timing']
     assert 'table_reset_step' not in event

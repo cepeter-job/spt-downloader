@@ -49,6 +49,8 @@ def test_unsupported_control_never_clicks_generates_or_follows_an_unapproved_url
 
 def test_absent_financial_control_is_explicitly_partial_without_an_invented_file(routed, tmp_path):
     module = attachments()
+    # Dedicated unmodified production-budget absence case.
+    assert module._DISCOVERY_READY_SECONDS == 10
     page, requests = routed('<p>No financial download control exposed in this synthetic Induk.</p>')
     partial(module.download_financial_attachments(page, deepcopy(RECORD), tmp_path))
     assert requests == [('GET', DETAIL)] and not list(tmp_path.rglob('*.pdf'))

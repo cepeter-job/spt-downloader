@@ -19,6 +19,10 @@ Navigasi kontrak pada berkas ini: [perubahan/merge](#change-and-merge-discipline
 fungsi dan tes, gunakan [peta kode](docs/peta-kode.md). Pin/resource worker
 mengikuti `spt_desktop.runtime`, bukan hitungan pada laporan historis.
 
+## Windows CI timing
+
+- Full PR/main-push validation uses eight isolated Windows shards and restored caches. Manual dispatch defaults to eight and retains serial, two, four and six as explicit alternatives; four is the rollback benchmark. Docs-only and scheduled audit-only routing remain unchanged. Six/eight use the reviewed local median timing seed; two/four retain their fixed routing. Every selected mode requires complete Windows inventory/coverage/package gates. Per-node timing is diagnostic synthetic metadata, not evidence of a pass. Refresh timing weights only with complete reviewed measurements.
+
 ## Change and merge discipline
 
 - Tool configuration has one owner per policy: pytest/mypy settings
@@ -1800,7 +1804,7 @@ Keep CodeQL, locked dependency audits, Ruff and full test/build gates independen
 
 Windows parent-process coverage uses the existing `.coveragerc` and separately
 declared line/branch/module/diff floors in `coverage-policy.json`. Before package
-build, validate the complete passing serial, fixed two-shard or fixed four-shard Windows inventory
+build, validate the complete passing serial or explicit two-, four-, six- or eight-shard Windows inventory
 for the exact commit/run and each producer's original successful attempt,
 and combine only its explicit raw-data slots. A partial Actions rerun may reuse
 unchanged successful producer artifacts from an earlier attempt of that **same**
