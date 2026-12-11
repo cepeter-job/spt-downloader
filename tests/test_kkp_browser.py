@@ -531,16 +531,23 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
     page = context.new_page()
     visits = []
 
+    def redirect(route, target):
+        # A separate navigation is intercepted again. Chromium can follow an
+        # HTTP redirect outside the synthetic route handler.
+        route.fulfill(content_type='text/html', body=(
+            f'<script>setTimeout(() => location.replace({json.dumps(target)}), 100);</script>'
+        ))
+
     def serve(route):
         url = route.request.url
         if route.request.is_navigation_request():
             visits.append(url)
         if url == _CASE and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
-            route.fulfill(status=302, headers={'location': landing})
+            redirect(route, landing)
         elif url == _CASE:
             route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
         elif url == SEARCH_URL and mode == 'login_required':
-            route.fulfill(status=302, headers={'location': sign_in})
+            redirect(route, sign_in)
         elif url == SEARCH_URL:
             route.fulfill(content_type='text/html', body='<input id="ObjectPermitNumber">')
         elif url == _FRAME:
