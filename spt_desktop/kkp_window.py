@@ -1,6 +1,6 @@
 """Tk interface for one authorized working-paper batch."""
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from .kkp_plan import KkpRefused, parse_input, preview_digest
 from .ui_copy import copy_text
@@ -115,16 +115,21 @@ class KkpWindow(tk.Toplevel):
         url_entry.focus_set()
 
     def _start(self):
+        taxes = [kind for kind, variable in self.taxes.items() if variable.get()]
+        if not taxes:
+            message = copy_text('kkp.error.taxes')
+            self.status.set(message)
+            messagebox.showwarning(copy_text('tools.kkp'), message, parent=self)
+            return
         start, end = (f'{year.get()}-{month.get()}' for month, year in self.dates)
-        config = {'url': self.url.get(), 'start': start, 'end': end,
-                  'taxes': [kind for kind, variable in self.taxes.items() if variable.get()]}
+        config = {'url': self.url.get(), 'start': start, 'end': end, 'taxes': taxes}
         try:
             parse_input(config)
             self.start_batch(config)
         except KkpRefused as error:
             messages = {'route': copy_text('kkp.error.route'), 'period': copy_text('kkp.error.period'),
                         'taxes': copy_text('kkp.error.taxes')}
-            self.status.set(messages.get(str(error), copy_text('kkp.error.start')))
+            self.status.set(messages.get(error.reason, copy_text('kkp.error.start')))
             return
         except (ValueError, RuntimeError):
             self.status.set(copy_text('kkp.error.start'))

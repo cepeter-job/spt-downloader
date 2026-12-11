@@ -16,6 +16,13 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_OPEN_BUTTON_NAME = 'Buat Kertas Kerja'
+_OPEN_BUTTON_TEXT = re.compile(r'^\s*Buat\s+Kertas\s+Kerja\s*$')
+OPEN_BUTTON_REFUSALS = frozenset({
+    'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
+    'open_button_signature', 'open_button_unavailable',
+})
+_OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
 _READ_IDENTITY = """form => {
     const names = form.querySelectorAll('input#TaxPayerName');
@@ -85,7 +92,7 @@ class WorkingPaperPage:
                 self.form = self.frame.locator('cswp-wp-creation')
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
                 self.identity = None
-                self._open_button().wait_for(state='visible', timeout=15000)
+                self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
                 self.guard()
                 return
@@ -104,12 +111,47 @@ class WorkingPaperPage:
                 or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
             raise KkpRefused('frame_changed')
 
+    def _open_button_parts(self):
+        by_id = self.frame.locator('button[id="createWorkingPaper"]')
+        by_name = self.frame.get_by_role('button', name=_OPEN_BUTTON_NAME, exact=True, include_hidden=True)
+        # The inspected list action is a native non-submit button. Require
+        # its exact caption beside the visible working-paper grid if Coretax
+        # supplies a different automation ID or accessible name.
+        body = self.frame.locator('body').filter(has=self.table.filter(visible=True))
+        by_caption = body.locator('button[type="button"]:not(form button, [form], [formaction])').filter(
+            has_text=_OPEN_BUTTON_TEXT, visible=True)
+        return by_id, by_name, by_caption
+
     def _open_button(self):
-        return self.frame.locator('button[id="createWorkingPaper"]').and_(
-            self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True))
+        by_id, by_name, by_caption = self._open_button_parts()
+        return by_id.and_(by_name).or_(by_caption)
+
+    def _wait_open_button(self, seconds):
+        by_id, by_name, by_caption = self._open_button_parts()
+        button = by_id.and_(by_name).or_(by_caption)
+        ready = button.and_(self.frame.locator('button:enabled:not([aria-disabled="true"]):visible'))
+        deadline = time.monotonic() + seconds
+        while True:
+            self.guard()
+            matches = button.count()
+            if matches > 1:
+                raise KkpRefused('open_button_ambiguous')
+            if matches == 1 and ready.count() == 1:
+                return
+            if time.monotonic() >= deadline:
+                if matches:
+                    raise KkpRefused('open_button_unavailable')
+                if by_id.count() or by_name.count():
+                    raise KkpRefused('open_button_signature')
+                if self.table.filter(visible=True).count() != 1:
+                    raise KkpRefused('open_button_grid_missing')
+                raise KkpRefused('open_button_missing')
+            self.page.wait_for_timeout(150)
 
     def open_form(self):
         self.guard()
+        if self.table.filter(visible=True).count() != 1:
+            raise KkpRefused('grid')
         self._open_button().click(timeout=5000)
         self.form.wait_for(state='visible', timeout=5000)
         # Coretax navigates inside the original iframe. Its host src remains
@@ -135,8 +177,7 @@ class WorkingPaperPage:
         self.check_cancel()
         cancel.click(timeout=5000)
         self.form.wait_for(state='hidden', timeout=5000)
-        self._open_button().wait_for(state='visible', timeout=5000)
-        self.guard()
+        self._wait_open_button(5)
 
     def dropdown(self, field):
         return self.form.locator(f'p-dropdown#{field}')

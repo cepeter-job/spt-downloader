@@ -22,6 +22,7 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('stopped', 'CANCELLED', 4, 1),
     ('declined', 'BLOCKED', 3, 0),
     ('login_blocked', 'BLOCKED', 3, 0),
+    ('open_button_missing', 'BLOCKED', 3, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -107,6 +108,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             else:
                 assert page is verification_page and expected_frame == self.frame_url
             calls.append(page)
+            if mode == 'open_button_missing':
+                raise KkpRefused(mode)
 
         def snapshot(self):
             return inventory.copy()
@@ -139,6 +142,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             for line in path.read_text(encoding='utf-8').splitlines()]
     assert _CASE not in json.dumps(rows)
     assert packet['account'] not in json.dumps(rows)
+    assert next(row for row in rows if row['event'] == 'operation.started')['headless'] is False
     if mode in {'uncertain', 'declined'}:
         failure = next(row for row in rows if row['event'] == 'operation.failed')
         assert failure['error']['type'] == 'KkpRefused'
@@ -154,6 +158,11 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert not folder.exists()
     terminal = events[-1]
     assert terminal['type'] == 'terminal' and terminal['status'] == status
+    if mode == 'open_button_missing':
+        failure = next(row for row in rows if row['event'] == 'operation.failed')
+        assert failure['kkp_refusal_reason'] == mode
+        assert 'Buat Kertas Kerja' in terminal['message']
+        assert not any(event['type'] == 'kkp_required' for event in events)
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
