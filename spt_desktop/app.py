@@ -237,6 +237,7 @@ class App:
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False;self._result=None
         self._tools_dialog = None
+        self._tool_scope_dialog = None
         self._kkp_dialog = None
         self._settings_dialog=None
         self._credential_status=None
@@ -343,7 +344,8 @@ class App:
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
-                                   or self._tools_dialog is not None or self._kkp_dialog is not None
+                                   or self._tools_dialog is not None or self._tool_scope_dialog is not None
+                                   or self._kkp_dialog is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -905,10 +907,11 @@ class App:
             pass
 
     def start_mpn(self):
-        self.start(mpn_only=True)
+        self._show_tool_scope(faktur=False)
 
     def show_kkp(self):
-        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
             return
         self._close_tools()
         if self._kkp_dialog is not None:
@@ -966,21 +969,115 @@ class App:
             self.view.render(self._ui_state, active=False)
 
     def download_faktur(self):
-        self.start(faktur=True)
+        self._show_tool_scope(faktur=True)
 
-    def start(self, *, mpn_only=False, faktur=False):
+    def _show_tool_scope(self, *, faktur):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
+        if self._tool_scope_dialog is not None:
+            self._tool_scope_dialog.lift()
+            self._tool_scope_dialog.focus_lastfor().focus_set()
+            return
         self._close_tools()
-        errors = scope_errors(self.npwp.get(), self.year.get())
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
+        caption = copy_text('tools.faktur') if faktur else copy_text('tools.mpn')
+        prompt = copy_text('tools.faktur.scope') if faktur else copy_text('tools.mpn.scope')
+        dialog.title(caption)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(540, 390))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=prompt, style='SPT.Caption.TLabel',
+                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        # Never copy or mutate the SPT form's StringVars.
+        npwp, year = tk.StringVar(dialog, value=''), tk.StringVar(dialog, value='')
+        entries, errors = {}, {}
+        fields = (('npwp', npwp, copy_text('form.npwp.label')),
+                  ('year', year, copy_text('form.year.label')))
+        for row, (key, value, label) in enumerate(fields):
+            index = 1 + 3 * row
+            ttk.Label(body, text=label, style='SPT.Label.TLabel').grid(
+                row=index, column=0, sticky='w', pady=(px(8), 0))
+            entry = ttk.Entry(body, textvariable=value)
+            entry.grid(row=index + 1, column=0, sticky='ew', pady=(px(4), 0))
+            entries[key] = entry
+            error = tk.StringVar(dialog)
+            errors[key] = error
+            ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                      wraplength=px(460)).grid(row=index + 2, column=0, sticky='w')
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=7, column=0, sticky='e', pady=(px(12), 0))
+
+        def submit():
+            if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                    or self._disposed or self._manual_prune_busy):
+                return
+            values = npwp.get(), year.get()
+            invalid = scope_errors(*values)
+            for key, entry in entries.items():
+                errors[key].set(copy_text(invalid[key]) if key in invalid else '')
+                entry.state(['invalid' if key in invalid else '!invalid'])
+            if invalid:
+                entries['npwp' if 'npwp' in invalid else 'year'].focus_set()
+                return
+            self._close_tool_scope_dialog()
+            self._start_scope(*values, faktur=faktur, mpn_only=not faktur)
+
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=caption, style='SPT.Tools.Primary.TButton',
+                   command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        entries['npwp'].focus_set()
+
+    def _close_tool_scope_dialog(self):
+        dialog, self._tool_scope_dialog = self._tool_scope_dialog, None
+        if dialog is None:
+            return
+        try:
+            if dialog.grab_current() is dialog:
+                dialog.grab_release()
+            if dialog.winfo_exists():
+                dialog.destroy()
+            if not self._disposed:
+                self.view.tools_button.focus_set()
+        except tk.TclError:
+            pass
+
+    def start(self, *, mpn_only=False):
+        if mpn_only:
+            self.start_mpn()
+            return
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
+            return
+        self._close_tools()
+        values = self.npwp.get(), self.year.get()
+        errors = scope_errors(*values)
         self.view.show_errors(errors)
         if errors:
             self.status.set(copy_text('main.status.periksa.kembali.npwp.dan.tahun'))
             (self.npwp_entry if 'npwp' in errors else self.year_entry).focus_set()
             return
+        self._start_scope(*values)
+
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
         self._close_interaction()
         try:
-            npwp, year = validate_job_scope(self.npwp.get(), self.year.get())
+            npwp, year = validate_job_scope(npwp, year)
             options = {} if self.preferences['detail_source']=='dom' else {'detail_source':self.preferences['detail_source']}
             if self.preferences['identifier']:
                 options['account']=self.preferences['identifier']
@@ -1110,6 +1207,7 @@ class App:
             return
         self._disposed = True
         self._close_tools()
+        self._close_tool_scope_dialog()
         self._close_kkp()
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:

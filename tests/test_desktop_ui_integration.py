@@ -224,57 +224,110 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
                         for name in original}
 
 
+def tool_scope_entries(dialog):
+    return [widget for widget in dialog.winfo_children()[0].winfo_children()
+            if widget.winfo_class() == 'TEntry']
+
+
 @pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
-def test_tools_dialog_dispatches_the_selected_job_for_the_main_scope(window, monkeypatch, tool):
+@pytest.mark.parametrize('main_scope', [('', ''), (NPWP, '2024')])
+def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch, tool, main_scope):
     root, app, controller, messages = window
-    tool_button = app.view.tools_button
+    app.npwp.set(main_scope[0])
+    app.year.set(main_scope[1])
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
-    app.year.set('2024')
-
-    tool_button.invoke()
-    first_dialog = app._tools_dialog
-    tool_buttons(first_dialog)[copy_text(tool)].invoke()
+    app.view.tools_button.invoke()
+    tools = app._tools_dialog
+    tool_buttons(tools)[copy_text(tool)].invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert app._tools_dialog is None and not tools.winfo_exists()
+    assert root.grab_current() is dialog and dialog.title() == copy_text(tool)
+    npwp, year = tool_scope_entries(dialog)
+    assert (npwp.get(), year.get()) == ('', '')
+    assert root.focus_get() is npwp
+    app.download_faktur()
+    app.start_mpn()
+    app.start()
+    app.show_kkp()
+    assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
+    assert dialog.title() == copy_text(tool)
+    assert not controller.starts and not controller.faktur_starts
+    button = tool_buttons(dialog)[copy_text(tool)]
+    button.invoke()
     root.update()
-    assert app.view.npwp_error.get() and not controller.active
-    assert root.focus_get() is app.npwp_entry
-    assert app._tools_dialog is None and not first_dialog.winfo_exists()
-
-    app.npwp.set(NPWP)
-    tool_button.invoke()
-    dialog = app._tools_dialog
+    assert npwp.instate(['invalid']) and year.instate(['invalid'])
+    assert root.focus_get() is npwp and not controller.active
+    npwp.insert(0, '0000000000000002')
+    year.insert(0, '2101')
+    button.invoke()
+    root.update()
+    assert not npwp.instate(['invalid']) and year.instate(['invalid'])
+    assert root.focus_get() is year and not controller.active
+    year.delete(0, 'end')
+    year.insert(0, '2025')
     start_method = 'start' if tool == 'tools.mpn' else 'start_faktur'
     start = getattr(controller, start_method)
 
     def verify_dialog_closed(*args, **kwargs):
-        assert app._tools_dialog is None and not dialog.winfo_exists()
+        assert app._tool_scope_dialog is None and not dialog.winfo_exists()
         assert root.grab_current() is None
         return start(*args, **kwargs)
 
     monkeypatch.setattr(controller, start_method, verify_dialog_closed)
-    tool_buttons(dialog)[copy_text(tool)].invoke()
+    button.invoke()
     root.update()
     if tool == 'tools.mpn':
-        assert controller.starts == [(NPWP, '2024', 'chrome', True, 'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
+        assert controller.starts == [('0000000000000002', '2025', 'chrome', True,
+                                      'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
         assert not controller.faktur_starts
     else:
-        assert controller.faktur_starts == [(NPWP, '2024', 'chrome', True)]
+        assert controller.faktur_starts == [('0000000000000002', '2025', 'chrome', True)]
         assert not controller.starts
-    assert app.status.get() == copy_text(f'{tool}.preparing')
-    assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == (NPWP, '2024')
+    assert not messages
+    assert (app.npwp.get(), app.year.get()) == main_scope
+    assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == ('0000000000000002', '2025')
     assert app._ui_state.job_id == controller.job_id
-    assert tool_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-    assert app._settings_dialog is None and not messages
-
-    tool_button.invoke()
+    assert app.status.get() == copy_text(f'{tool}.preparing')
+    assert app.view.tools_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.show_tools()
-    app.start_mpn()
     app.download_faktur()
-    assert app._tools_dialog is None
+    app.start_mpn()
+    assert app._tool_scope_dialog is None and app._tools_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
-    app.show_tools()
-    assert controller.stops == 1 and app._tools_dialog is None
+    assert controller.stops == 1
+
+
+@pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
+@pytest.mark.parametrize('dismissal', ['button', 'escape', 'window'])
+def test_tool_scope_cancel_and_reopen_discard_inputs(window, tool, dismissal):
+    root, app, controller, _ = window
+    app.npwp.set(NPWP)
+    app.year.set('2024')
+    launch = app.start_mpn if tool == 'tools.mpn' else app.download_faktur
+    launch()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    npwp, year = tool_scope_entries(dialog)
+    npwp.insert(0, '0000000000000002')
+    year.insert(0, '2025')
+    if dismissal == 'button':
+        tool_buttons(dialog)[copy_text('tools.close')].invoke()
+    elif dismissal == 'escape':
+        npwp.event_generate('<Escape>')
+    else:
+        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
+    root.update()
+    assert app._tool_scope_dialog is None and not dialog.winfo_exists()
+    assert root.grab_current() is None
+    assert not controller.starts and not controller.faktur_starts
+    assert (app.npwp.get(), app.year.get()) == (NPWP, '2024')
+    launch()
+    settle(root)
+    assert tuple(entry.get() for entry in tool_scope_entries(app._tool_scope_dialog)) == ('', '')
+    app._close_tool_scope_dialog()
 
 
 def test_scope_snapshot_does_not_follow_later_stringvar_changes(window):

@@ -18,14 +18,16 @@
   <string id="action.stop">Hentikan Sedotan</string>
   <string id="action.open_result">Buka folder hasil</string>
   <string id="tools.title">Tools</string>
-  <string id="tools.scope">Unduhan memakai NPWP dan tahun pajak dari jendela utama.</string>
+  <string id="tools.scope">Pilih alat. MPN dan Detail Faktur meminta NPWP dan tahun pajak tersendiri.</string>
   <string id="tools.close">Tutup</string>
   <string id="tools.mpn">Unduh MPN</string>
   <string id="tools.mpn.help">Unduh riwayat pembayaran pajak dari Coretax.</string>
+  <string id="tools.mpn.scope">Masukkan NPWP dan tahun pajak untuk unduhan MPN.</string>
   <string id="tools.mpn.preparing">Menyiapkan unduhan MPN…</string>
   <string id="tools.mpn.progress">Mengambil pembayaran MPN</string>
   <string id="tools.faktur">Unduh detail faktur</string>
   <string id="tools.faktur.help">Unduh CSV faktur penjualan, faktur pembelian, dan detail objek faktur dari Appportal.</string>
+  <string id="tools.faktur.scope">Masukkan NPWP dan tahun pajak untuk unduhan detail faktur.</string>
   <string id="tools.faktur.preparing">Menyiapkan unduhan faktur dari Appportal…</string>
   <string id="tools.faktur.progress">Mengunduh CSV faktur dari Appportal</string>
   <string id="tools.kkp">Coretax KKP Generator</string>
