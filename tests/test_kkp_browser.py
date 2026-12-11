@@ -371,7 +371,7 @@ def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_
     }]]
     assert tax_diagnostics == [{
         'operation': 'kkp', 'kkp_dropdown': 'TaxReturnType', 'kkp_requested_label': caption,
-        'kkp_visible_options': ['SPT Masa PPN', 'SPT Masa  PPh Pasal 21/26'],
+        'kkp_visible_options': ['SPT Masa PPN', caption],
         'kkp_displayed_label': 'SPT Masa  PPh Pasal 21/26',
     }]
     assert portal.frame.evaluate('window.taxFilters') == 0
