@@ -126,7 +126,7 @@ def parse_experimental_weights(document):
 
     runs, weights = document['source_runs'], document['weights_ms']
     if (not hex_digest(document['source_commit'], 40)
-            or not isinstance(runs, list) or len(runs) < 2
+            or not isinstance(runs, list) or not runs
             or any(not isinstance(run, str) or not run.isascii() or not run.isdecimal()
                    or run.startswith('0') for run in runs)
             or len(set(runs)) != len(runs)

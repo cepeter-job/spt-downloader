@@ -18,6 +18,7 @@ from spt_desktop.output_windows import DirectoryGuard, locked_file
 
 MAX_PDF_BYTES = 20 * 1024 * 1024
 _DOWNLOAD_TIMEOUT_MS = 30000
+_DISCOVERY_READY_SECONDS = 10
 _LABELS = FINANCIAL_LABELS
 
 _PDF_PIN_PATHS = tuple(urlparse(resolve_role_url(role, 'https://coretax.intranet.pajak.go.id' + path)).path
@@ -377,7 +378,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
         # clears. Rescan briefly while no attachment table/control is
         # observed at all; present-but-unbound tables are definitive
         # refusals and are never polled further.
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + _DISCOVERY_READY_SECONDS
         while (not scanned['controls']
                and not any(o.get('attachment_tables') for o in scanned['observations'])
                and time.monotonic() < deadline):

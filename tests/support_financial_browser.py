@@ -50,6 +50,14 @@ def browser():
 
 
 @pytest.fixture
+def static_financial_discovery(monkeypatch):
+    """Only for static refusal fixtures; keep real rescans and ownership checks."""
+    module = attachments()
+    assert module._DISCOVERY_READY_SECONDS == 10
+    monkeypatch.setattr(module, '_DISCOVERY_READY_SECONDS', 1)
+
+
+@pytest.fixture
 def routed(browser, monkeypatch):
     monkeypatch.setattr(source_browser, 'ORIGIN', ORIGIN)
     contexts = []

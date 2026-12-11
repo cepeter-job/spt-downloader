@@ -8,6 +8,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 import coretax_browser as driver
+from support_financial_browser import static_financial_discovery as static_financial_discovery
 from test_diagnostics import records as diagnostic_records
 
 ORIGIN = 'https://coretax.synthetic.invalid'
@@ -290,6 +291,7 @@ def test_financial_pdf_is_captured_while_induk_is_visible_without_changing_raw_d
     '',
     '<button onclick="fetch(\'/generate-statement\', {method:\'POST\'})">Laporan Keuangan</button>',
 ])
+@pytest.mark.usefixtures('static_financial_discovery')
 def test_unsupported_or_absent_financial_control_keeps_structured_capture_partial(routed, tmp_path, control):
     page, requests = routed(control)
     result = driver.capture_detail(page, record=deepcopy(RECORD), folder=tmp_path)

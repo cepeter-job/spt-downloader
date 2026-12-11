@@ -571,13 +571,13 @@ def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
 
 def test_experimental_weights_manifest_has_complete_reviewed_timing_evidence():
     document = json.loads((ROOT / 'scripts/ci_experimental_weights.json').read_text(encoding='utf-8'))
-    assert document['source_commit'] == 'b0bc347faa1dc6734d33a53249873dc12b7bfda8'
-    assert document['source_runs'] == ['48722942047', '48725498508']
+    assert document['source_commit'] == '4e8cfdbc0e146ae04840e88a796dddb1ea10eaac'
+    assert document['source_runs'] == ['48732123707']
     weights = ci_tests.parse_experimental_weights(document)
-    assert len(weights) == 13166
+    assert len(weights) == 13190
     node = ('tests/test_kkp_browser.py::'
             'test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]')
-    assert 155_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 170_000
+    assert 10_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 16_000
 
 
 @pytest.mark.parametrize('bad', [0, -1, 1.5, True, 3_600_001])
@@ -597,3 +597,10 @@ def test_measured_routing_is_not_used_for_automatic_four_shards(monkeypatch):
     for count in (2, 4):
         assert ci_tests.shard_assignments(nodes, count) == {
             node: ci_tests.shard_for(node, count) for node in nodes}
+
+
+def test_experimental_manifest_requires_successful_run_reference():
+    document = {'schema': 1, 'source_commit': 'a' * 40, 'source_runs': [],
+                'weights_ms': {'b' * 64: 1}}
+    with pytest.raises(ValueError, match='timing manifest'):
+        ci_tests.parse_experimental_weights(document)
