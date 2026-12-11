@@ -23,7 +23,7 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('declined', 'BLOCKED', 3, 0),
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
-    ('route_changed', 'PARTIAL', 2, 0),
+    ('route_changed', 'BLOCKED', 3, 0),
     ('inventory_changed', 'PARTIAL', 2, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
@@ -129,6 +129,10 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
                 raise KkpRefused(mode)
             return cls(page, url, check, expected_frame=expected_frame)
 
+        def open_verifier_tab(self):
+            assert previews and not attempts
+            return verification_page
+
         def snapshot(self):
             if self.page is verification_page and mode == 'inventory_changed':
                 return Counter({GridRow('other', ()): 1})
@@ -194,6 +198,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
+    if mode == 'route_changed':
+        assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)

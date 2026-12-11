@@ -5,7 +5,7 @@ from itertools import groupby
 import re
 import time
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from . import diagnostics
 from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, _origin, authenticated
@@ -84,6 +84,8 @@ class WorkingPaperPage:
                 self._return_from_session_landing()
                 deadline = time.monotonic() + 30
                 continue
+            if expected_frame is not None and page.url != self.url:
+                self._record_verifier_route(page.url)
             self.guard_route()
             case_id = url.rsplit('/', 1)[-1]
             frames = []
@@ -115,46 +117,54 @@ class WorkingPaperPage:
 
     @classmethod
     def open_verifier(cls, page, url, check_cancel, *, expected_frame):
-        """Warm the read-only tab in the already authenticated browser context."""
+        """Bind the fresh read-only tab to the same exact case and component."""
         if not expected_frame:
             raise KkpRefused('frame_changed')
-        check_cancel()
-        page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
-        cls._wait_for_authenticated_search(page, check_cancel, starting=True)
         return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
+
+    def open_verifier_tab(self):
+        self.guard(creation=True)
+        with self.page.expect_popup(timeout=5000) as popup:
+            self.page.evaluate("""url => {
+                if (location.href === url) window.open('about:blank', '_blank');
+            }""", self.url)
+        tab = popup.value
+        self.check_cancel()
+        if tab.opener() != self.page or tab.context != self.page.context or tab.url != 'about:blank':
+            raise KkpRefused('route_changed')
+        tab.evaluate("() => { window.opener = null; }")
+        return tab
+
+    def _record_verifier_route(self, url):
+        kind = {
+            self.url: 'case', CORETAX_ORIGIN + HOME_PATH: 'home', SEARCH_URL: 'search',
+        }.get(url)
+        if kind is None:
+            kind = {CORETAX_ORIGIN: 'coretax_other', LOGIN_ORIGIN: 'satu'}.get(_origin(url), 'other')
+        diagnostics.record('kkp.verifier_route', operation='kkp', kkp_route_kind=kind)
 
     def _return_from_session_landing(self):
         # Recover only the inspected home/search landing and an already ready session.
         self.check_cancel()
         if self.page.url == CORETAX_ORIGIN + HOME_PATH:
             self.page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
-        self._wait_for_authenticated_search(self.page, self.check_cancel)
+        self._wait_for_authenticated_search()
         self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
 
-    @staticmethod
-    def _wait_for_authenticated_search(page, check_cancel, *, starting=False):
+    def _wait_for_authenticated_search(self):
+        page = self.page
         deadline = time.monotonic() + 10
-        home_retried = False
         while time.monotonic() < deadline:
-            check_cancel()
-            current = page.url
-            if current == SEARCH_URL:
-                if authenticated(page):
-                    check_cancel()
-                    if page.url == SEARCH_URL:
-                        return
-            elif starting and current == CORETAX_ORIGIN + HOME_PATH and not home_retried:
-                home_retried = True
-                remaining = max(1, int((deadline - time.monotonic()) * 1000))
-                page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=remaining)
-                continue
-            elif not starting or _origin(current) != LOGIN_ORIGIN:
+            self.check_cancel()
+            if page.url != SEARCH_URL:
                 break
+            if authenticated(page):
+                self.check_cancel()
+                if page.url == SEARCH_URL:
+                    return
             page.wait_for_timeout(150)
-        check_cancel()
-        observed = {CORETAX_ORIGIN: 'coretax', LOGIN_ORIGIN: 'satu'}.get(_origin(page.url), 'other')
-        diagnostics.record('auth.state', operation='kkp', reason='verification_timeout',
-                           expected_origin='coretax', observed_origin=observed)
+        self.check_cancel()
+        self._record_verifier_route(page.url)
         raise KkpRefused('route_changed')
 
     def guard_route(self):
@@ -299,13 +309,23 @@ class WorkingPaperPage:
         self.select('TaxPeriod', matches[0])
         return matches[0]
 
-    def _click_dropdown_option(self, field, caption):
+    def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
+        use_filter = False
         try:
             # The panel can open before its dependent option list renders.
             expected.first.wait_for(state='visible', timeout=1500)
         except BrowserTimeout:
+            use_filter = True
+        self.guard(creation=True)
+        if visible_options is not None:
+            try:
+                visible_options[:] = options.evaluate_all(
+                    "items => items.slice(0, 20).map(item => item.innerText.trim())")
+            except BrowserError:
+                pass
+        if use_filter:
             # The PPh 21 source caption contains an extra space that Coretax's
             # filter preserves, even though the exact accessible name matches.
             query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
@@ -331,19 +351,26 @@ class WorkingPaperPage:
 
     def select(self, field, caption, *, retry_unchanged=False):
         control = self.dropdown(field)
+        visible_options = [] if field in ('WorkingPaperType', 'WorkingPaperOwner') else None
+        observed = None
         original = None
         if retry_unchanged:
             self.guard(creation=True)
             original = control.locator('.p-dropdown-label').inner_text(timeout=5000).strip()
-        self._click_dropdown_option(field, caption)
-        observed = self._settled_dropdown_label(control, caption)
-        if retry_unchanged and observed != caption and observed == original:
-            # Catalog refresh can repeat a read-only selection once if the
-            # control closed without changing its label.
-            self._click_dropdown_option(field, caption)
+        try:
+            self._click_dropdown_option(field, caption, visible_options)
             observed = self._settled_dropdown_label(control, caption)
-        if observed != caption:
-            raise KkpRefused('selected_label')
+            if retry_unchanged and observed != caption and observed == original:
+                # The control closed while retaining its original selection.
+                self._click_dropdown_option(field, caption, visible_options)
+                observed = self._settled_dropdown_label(control, caption)
+            if observed != caption:
+                raise KkpRefused('selected_label')
+        finally:
+            if visible_options is not None:
+                diagnostics.record('kkp.dropdown', operation='kkp', kkp_dropdown=field,
+                                   kkp_requested_label=caption, kkp_visible_options=visible_options,
+                                   kkp_displayed_label=observed)
 
     def _grid_page(self, expected_first=None):
         deadline = time.monotonic() + 10
@@ -428,7 +455,7 @@ class WorkingPaperPage:
 
     def _select_saved_option(self, field, caption):
         try:
-            self.select(field, caption)
+            self.select(field, caption, retry_unchanged=field == 'WorkingPaperType')
         except KkpRefused as error:
             if error.reason != 'dropdown_option_missing':
                 raise
@@ -464,7 +491,7 @@ class WorkingPaperPage:
         period = self.select_period(row.period)
         self._select_saved_option('WorkingPaperType', row.worksheet)
         self._select_saved_option('TaxObjectType', row.tax_object)
-        self.select('WorkingPaperOwner', OWNER)
+        self.select('WorkingPaperOwner', OWNER, retry_unchanged=True)
         return replace(row, period=period)
 
     def stage_preview(self, pending):

@@ -333,6 +333,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     percent = 0
     confirmed = False
     catalog_refresh = False
+    verifier_opening = False
     catalog_entries = None
     processed = total_rows = 0
 
@@ -390,10 +391,11 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                     verification_page = None
 
                     def read_latest():
-                        nonlocal verification_page
+                        nonlocal verification_page, verifier_opening
                         check_cancel()
                         if verification_page is None:
-                            verification_page = context.new_page()
+                            verifier_opening = True
+                            verification_page = portal.open_verifier_tab()
                             verifier = WorkingPaperPage.open_verifier(
                                 verification_page, job.url, check_cancel, expected_frame=portal.frame_url)
                         else:
@@ -402,6 +404,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                         snapshot = verifier.snapshot()
                         check_cancel()
                         page.bring_to_front()
+                        verifier_opening = False
                         return snapshot
 
                     run_confirmed_batch(portal, job, ask, check_cancel, verified, read_latest)
@@ -424,6 +427,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                            kkp_refusal_reason=reason, processed=processed, total=total_rows)
         if catalog_refresh:
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
+        if verifier_opening:
+            return finish('BLOCKED', 'Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.', 3)
         if not confirmed and reason == 'catalog_stale':
             return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.', 3)
         if not confirmed and reason in OPEN_BUTTON_REFUSALS:

@@ -108,7 +108,12 @@ class KkpWindow(tk.Toplevel):
         self.protocol('WM_DELETE_WINDOW', close)
         self.bind('<Escape>', lambda _event: close())
 
-        body = ttk.Frame(self, padding=px(20), style='SPT.Card.TFrame')
+        shell = ttk.Frame(self, padding=px(20), style='SPT.Card.TFrame')
+        shell.pack(fill='both', expand=True)
+        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
+        footer.pack(side='bottom', fill='x')
+        footer.columnconfigure(0, weight=1)
+        body = ttk.Frame(shell, style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         if not catalog_refresh:
@@ -166,9 +171,9 @@ class KkpWindow(tk.Toplevel):
             self.set_catalog(catalog or {})
             self.bind('<Destroy>', self._release_tax_traces, add='+')
 
-        review = ttk.Frame(body, style='SPT.Card.TFrame')
+        review = ttk.Frame(footer, style='SPT.Card.TFrame')
         if not catalog_refresh:
-            review.grid(row=5, sticky='ew')
+            review.grid(row=0, sticky='ew')
         review.columnconfigure(0, weight=1)
         self.prompt = tk.StringVar(self)
         self.selection = tk.StringVar(self)
@@ -185,15 +190,16 @@ class KkpWindow(tk.Toplevel):
         self._hide_request()
 
         self.status = tk.StringVar(self)
-        ttk.Label(body, textvariable=self.status, style='SPT.TLabel',
-                  wraplength=px(650 if catalog_refresh else 880)).grid(row=6, sticky='ew', pady=(px(4), px(8)))
+        status_label = ttk.Label(footer, textvariable=self.status, style='SPT.TLabel')
+        status_label.grid(row=1, sticky='ew', pady=(px(4), px(8)))
+        status_label.bind('<Configure>', lambda event: status_label.configure(wraplength=event.width))
         table = ttk.Frame(body, style='SPT.Card.TFrame')
         if not catalog_refresh:
             table.grid(row=7, sticky='nsew')
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
         columns = ('tax', 'period', 'worksheet', 'object', 'status')
-        self.preview = ttk.Treeview(table, columns=columns, show='headings', selectmode='browse',
+        self.preview = ttk.Treeview(table, height=5, columns=columns, show='headings', selectmode='browse',
                                     style='SPT.Dialog.Treeview')
         specs = (
             ('tax', copy_text('kkp.column.tax'), 210), ('period', copy_text('kkp.column.period'), 190),
@@ -215,8 +221,8 @@ class KkpWindow(tk.Toplevel):
                       wraplength=px(880)).grid(row=8, sticky='ew', pady=(px(4), 0))
         self.preview.bind('<<TreeviewSelect>>', self._show_row)
 
-        actions = ttk.Frame(body, style='SPT.Card.TFrame')
-        actions.grid(row=9, sticky='ew', pady=(px(12), 0))
+        actions = ttk.Frame(footer, style='SPT.Card.TFrame')
+        actions.grid(row=2, sticky='ew')
         self.load = ttk.Button(actions, text=copy_text('kkp.catalog.load' if catalog_refresh else 'kkp.load'),
                                style='SPT.Primary.TButton',
                                command=self._start)

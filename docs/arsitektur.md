@@ -63,8 +63,8 @@ Pemeriksaan, pemilik Audit, dan
 komentar kosong berlaku untuk seluruh batch. Satu konfirmasi pada daftar lengkap mengizinkan klik pada
 **Membuat** untuk setiap baris yang belum ada. Pencocokan tepat menghindari
 pembuatan ulang baris yang sudah ada. Jika ada baris yang perlu dibuat,
-worker membuka tab baca setelah konfirmasi dan membandingkan daftar dengan
-pratinjau. Tab baca memuat kembali kasus yang sama sebelum klik untuk
+worker membuka tab baca dari tab kasus yang sudah aktif setelah konfirmasi
+dan membandingkan daftar dengan pratinjau. Tab baca memuat kembali kasus yang sama sebelum klik untuk
 memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
 daftar lengkap dengan tab utama. Perubahan lain, hasil ambigu, atau Stop
 mengakhiri batch. Periksa

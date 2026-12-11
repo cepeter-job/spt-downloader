@@ -347,6 +347,7 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
     existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Unifikasi', 'Januari 2025',
                  _UNIFIKASI_WORKSHEET, _UNIFIKASI_OBJECTS[0]]]
     stored = ('<script>window.catalogCaptionVariants = window.deferWorksheetOptions = true;'
+              'window.ignoreFirstWorksheetSelection = true;'
               'localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else stored + _UNIFIKASI_FIXTURE + _COMPONENT
@@ -375,6 +376,7 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
     ]
     assert [row['exists'] for row in previews[0]] == [True, False, False, False, False, False]
     assert portal.frame.evaluate('window.worksheetFilters') == 0
+    assert portal.frame.evaluate('window.worksheetSelectionAttempts') == 2
     assert portal.frame.evaluate('window.clicks') == 0
 
 
@@ -587,17 +589,14 @@ def test_kkp_starts_the_owned_worker_with_case_and_account_in_the_private_comman
 
 
 @pytest.mark.parametrize('mode', [
-    'authorized_home', 'authorized_search', 'startup_home', 'startup_satu', 'login_required',
-    'repeated_home', 'different_case',
+    'authorized_home', 'authorized_search', 'login_required', 'repeated_home', 'different_case',
 ])
 def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, mode):
     from spt_desktop.auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL
-    from spt_desktop.credentials import LOGIN_ORIGIN
 
     home = CORETAX_ORIGIN + HOME_PATH
     unrelated = _CASE.replace('aaaaaaaa', 'bbbbbbbb', 1)
     sign_in = 'https://example.invalid/login'
-    startup_landings = {'startup_home': home, 'startup_satu': LOGIN_ORIGIN + '/synthetic-login'}
     landing = {'authorized_search': SEARCH_URL, 'different_case': unrelated}.get(mode, home)
     page = context.new_page()
     visits = []
@@ -613,14 +612,10 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
         url = route.request.url
         if route.request.is_navigation_request():
             visits.append(url)
-        if url == _CASE and mode not in startup_landings and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
+        if url == _CASE and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
             redirect(route, landing)
         elif url == _CASE:
             route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
-        elif url == SEARCH_URL and mode in startup_landings and visits.count(SEARCH_URL) == 1:
-            redirect(route, startup_landings[mode])
-        elif url == startup_landings['startup_satu']:
-            redirect(route, SEARCH_URL)
         elif url == SEARCH_URL and mode == 'login_required':
             redirect(route, sign_in)
         elif url == SEARCH_URL:
@@ -631,22 +626,38 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
             route.fulfill(content_type='text/html', body='<p>Synthetic route</p>')
 
     context.route('**/*', serve)
-    if mode in {'authorized_home', 'authorized_search'} or mode in startup_landings:
+    if mode in {'authorized_home', 'authorized_search'}:
         portal = WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
         assert page.url == _CASE
         assert not portal.snapshot()
         assert portal.frame.evaluate('window.clicks') == 0
-        if mode in startup_landings:
-            expected = [startup_landings[mode]]
-        else:
-            expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
-        assert visits == [SEARCH_URL, *expected, SEARCH_URL, _CASE, _FRAME]
+        expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
+        assert visits == [*expected, SEARCH_URL, _CASE, _FRAME]
     else:
         with pytest.raises(KkpRefused, match='route_changed'):
             WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
         expected = {
-            'login_required': [SEARCH_URL, sign_in],
-            'repeated_home': [SEARCH_URL, _CASE, home, SEARCH_URL, _CASE, home],
-            'different_case': [SEARCH_URL, _CASE, unrelated],
+            'login_required': [_CASE, home, SEARCH_URL, sign_in],
+            'repeated_home': [_CASE, home, SEARCH_URL, _CASE, home],
+            'different_case': [_CASE, unrelated],
         }
         assert visits == expected[mode]
+
+
+def test_kkp_verifier_inherits_browser_session_and_reads_the_same_case(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    primary = WorkingPaperPage(page, _CASE, lambda: None)
+    baseline = primary.snapshot()
+    page.evaluate("() => sessionStorage.setItem('kkp-test-marker', 'synthetic')")
+    primary.open_form()
+
+    tab = primary.open_verifier_tab()
+    assert tab.evaluate("() => window.opener === null")
+    verifier = WorkingPaperPage.open_verifier(tab, _CASE, lambda: None, expected_frame=primary.frame_url)
+    assert tab.evaluate("() => sessionStorage.getItem('kkp-test-marker')") == 'synthetic'
+    assert verifier.snapshot() == baseline
+    assert primary.form.is_visible()
+    assert primary.frame.evaluate('window.clicks') == 0

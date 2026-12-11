@@ -1633,9 +1633,12 @@ caption must still match the requested tax type. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
-read of the exact committed caption. While refreshing the catalog only,
-repeat the exact worksheet selection at most once if its dropdown closed
-with the original label still displayed. Preview one Badan form for the chosen period range and
+read of the exact committed caption. Repeat a worksheet selection or the
+Generator's owner selection at most once when its dropdown closed with the
+original label still displayed. Worker diagnostics for these two dropdowns
+may include the requested caption, up to 20 initially visible options, and
+the committed caption. Only reviewed fixed generic captions are recorded
+verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
 Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
 and Pasal 26 objects under one worksheet. PPh 21 and PPN permit combining
@@ -1647,13 +1650,14 @@ batch. Distinct approval is required for another batch.
 
 The KKP worker may click the inspected **Membuat** button once for each
 confirmed missing row. Prepare and display the batch using the bound primary
-tab. After valid confirmation of pending creation, warm one read-only tab
-through the exact authorized Search page in the already authenticated owned
-context. During initial Search startup, wait briefly for an automatic return
-from the approved Satu origin or reopen Search once from the exact Indonesian
-Coretax Home. Never enter credentials in the verifier. Require the exact
-Search route and authenticated search marker before continuing. Log the fixed
-observed origin category if the wait is refused. Compare the complete
+tab. After valid confirmation of pending creation, open one browser-owned
+read-only tab from the bound primary tab in the same authenticated context.
+Require the browser-reported opener and context, detach the opener while the
+tab is blank, then request the exact case. Do not read or transfer session
+storage in application code. Never enter credentials in the verifier.
+Log only the fixed route category if the tab lands elsewhere. If the first
+verification tab cannot be prepared, report that creation did not start.
+Compare the complete
 exact-case grid with the preview baseline before dispatch and keep that tab
 through execution. Use the read-only grid while the primary tab holds the
 first prepared form. On

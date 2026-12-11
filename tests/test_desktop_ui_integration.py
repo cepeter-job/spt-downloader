@@ -606,6 +606,11 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
         {**choices, 'period': 'Maret 2025', 'exists': False},
     ]}
     send_request('confirm', review)
+    width, height = dialog.minsize()
+    dialog.geometry(f'{width}x{height}')
+    root.update()
+    assert dialog.advance.winfo_rooty() + dialog.advance.winfo_height() <= (
+        dialog.winfo_rooty() + dialog.winfo_height())
     assert replies == []
     assert dialog.preview.get_children() == ('1', '2', '3')
     assert dialog.preview.set('1', 'status') == copy_text('kkp.row.existing')
@@ -629,6 +634,9 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert dialog.preview.set('3', 'status') == copy_text(
         'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
     assert dialog.load.instate(['!disabled'])
+    root.update()
+    assert dialog.close_button.winfo_rooty() + dialog.close_button.winfo_height() <= (
+        dialog.winfo_rooty() + dialog.winfo_height())
     dialog.close_button.invoke()
     assert app._kkp_dialog is None and not messages
 
