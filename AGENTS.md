@@ -1583,7 +1583,12 @@ from Tools in its own worker using the configured Satu Kemenkeu login and an
 owned browser. Authenticate before visiting the exact operator-provided HTTPS
 Komponen yang Disematkan case route. Bind the reviewed same-origin
 closing-conference working-paper iframe to the same case UUID and component
-record, and bind the disabled taxpayer controls.
+record. **Buat Kertas Kerja** navigates that same iframe to the reviewed
+`create-working-paper` route with the same exact case UUID and
+`componentId` query. Its host `src` still identifies the list. Require the
+creation route while editing and dispatching, and the original list route
+after **Batal** or before result reconciliation. An altered host, case,
+component, or route remains a refusal. Bind the disabled taxpayer controls.
 Use live worksheet, period and tax-object choices. Preview one Badan form for
 the chosen period range and one form per inclusive month for each selected
 Masa type, with Pemeriksaan business process, Audit owner and blank comment.

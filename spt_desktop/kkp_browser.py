@@ -11,6 +11,7 @@ from .kkp_plan import (
 
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
                           + r'\?componentId=' + GUID)
+_CREATE_PATH = '/case-components-working-paper/id-ID/working-paper/create-working-paper/'
 _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitahuan Pajak',
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
@@ -68,6 +69,7 @@ class WorkingPaperPage:
             if frames:
                 self.frame = frames[0]
                 self.frame_url = self.frame.url
+                self.form_url = self.frame_url.replace(WORKING_PAPER_PATH, _CREATE_PATH, 1)
                 if expected_frame is not None and self.frame_url != expected_frame:
                     raise KkpRefused('frame_changed')
                 self.frame_element = self.frame.frame_element()
@@ -86,9 +88,10 @@ class WorkingPaperPage:
         if self.page.url != self.url:
             raise KkpRefused('route_changed')
 
-    def guard(self):
+    def guard(self, *, creation=False):
         self.guard_route()
-        if (self.frame.is_detached() or self.frame.url != self.frame_url
+        expected_url = self.form_url if creation else self.frame_url
+        if (self.frame.is_detached() or self.frame.url != expected_url
                 or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
             raise KkpRefused('frame_changed')
 
@@ -100,7 +103,9 @@ class WorkingPaperPage:
         self.guard()
         self._open_button().click(timeout=5000)
         self.form.wait_for(state='visible', timeout=5000)
-        self.guard()
+        # Coretax navigates inside the original iframe. Its host src remains
+        # the list URL even while the child document is on the creation route.
+        self.guard(creation=True)
         identity = self.form.evaluate("""form => {
             const name = form.querySelector('input#TaxPayerName');
             const tin = form.querySelector('input#TaxPayerTIN');
@@ -111,7 +116,7 @@ class WorkingPaperPage:
         self.identity = identity
 
     def cancel_form(self):
-        self.guard()
+        self.guard(creation=True)
         cancel = self.form.get_by_role('button', name='Batal', exact=True)
         if not cancel.evaluate("button => button.tagName === 'BUTTON' && !button.form", timeout=5000):
             raise KkpRefused('cancel')
@@ -119,12 +124,13 @@ class WorkingPaperPage:
         cancel.click(timeout=5000)
         self.form.wait_for(state='hidden', timeout=5000)
         self._open_button().wait_for(state='visible', timeout=5000)
+        self.guard()
 
     def dropdown(self, field):
         return self.form.locator(f'p-dropdown#{field}')
 
     def _options(self, field, query=None):
-        self.guard()
+        self.guard(creation=True)
         control = self.dropdown(field)
         panel = control.locator('.p-dropdown-panel:visible')
         if not panel.is_visible():
@@ -139,7 +145,7 @@ class WorkingPaperPage:
         return panel.locator('li[role="option"]:visible')
 
     def _close_dropdown(self, field):
-        self.guard()
+        self.guard(creation=True)
         control = self.dropdown(field)
         control.locator('.p-dropdown-trigger').click(timeout=5000)
         control.locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
@@ -172,7 +178,7 @@ class WorkingPaperPage:
     def select(self, field, caption):
         options = self._options(field, caption)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
-        self.guard()
+        self.guard(creation=True)
         expected.click(timeout=5000)
         self.dropdown(field).locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
         if self.dropdown(field).locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
@@ -279,13 +285,13 @@ class WorkingPaperPage:
         # while the original tab still holds the prepared form.
         if read_latest() != baseline:
             raise KkpRefused('inventory_changed')
-        self.guard()
+        self.guard(creation=True)
         self.check_cancel()
         # This is the only write. An exception can mean Coretax received the
         # action. There is no retry, submit-key or endpoint fallback.
         clicked = self.form.evaluate("""(owner, expected) => {
             const host = window.frameElement;
-            if (location.href !== expected.frame || parent.location.href !== expected.caseUrl
+            if (location.href !== expected.formUrl || parent.location.href !== expected.caseUrl
                 || !host || !host.isConnected || host.src !== expected.frame
                 || host.getAttribute('componentrecordid') !== new URL(expected.frame).searchParams.get('componentId'))
                 return false;
@@ -320,10 +326,13 @@ class WorkingPaperPage:
             button.click();
             return true;
         }""", {'identity': self.identity, 'labels': (*row.key[1:], OWNER), 'fields': _FIELDS,
-               'frame': self.frame_url, 'caseUrl': self.url}, timeout=5000)
+               'frame': self.frame_url, 'formUrl': self.form_url, 'caseUrl': self.url}, timeout=5000)
         if not clicked:
             raise KkpRefused('form_changed')
-        self.form.wait_for(state='hidden', timeout=15000)
+        self._open_button().wait_for(state='visible', timeout=15000)
+        self.guard()
+        if self.form.is_visible():
+            raise KkpRefused('result')
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             observed = self.snapshot()

@@ -14,6 +14,9 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
 _FRAME = ('https://coretax.intranet.pajak.go.id/case-components-working-paper/id-ID/'
           'working-paper/closing-conference/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
           '?componentId=cccccccc-cccc-cccc-cccc-cccccccccccc')
+_FORM = ('https://coretax.intranet.pajak.go.id/case-components-working-paper/id-ID/'
+         'working-paper/create-working-paper/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+         '?componentId=cccccccc-cccc-cccc-cccc-cccccccccccc')
 _HOST = ('<csm-case-pinned-components><iframe class="connector-iframe" src="{frame}" '
          'componentrecordid="cccccccc-cccc-cccc-cccc-cccccccccccc"></iframe></csm-case-pinned-components>')
 _COMPONENT = '''
@@ -36,6 +39,8 @@ _COMPONENT = '''
 const list = document.querySelector('p-table');
 const open = document.querySelector('button');
 const creation = document.querySelector('cswp-wp-creation');
+const listUrl = location.href;
+const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 const values = {
@@ -46,6 +51,7 @@ const values = {
   WorkingPaperOwner: ['Audit']
 };
 function closeForm() {
+  history.pushState(null, '', listUrl);
   creation.replaceChildren();
   creation.hidden = true;
   open.hidden = false;
@@ -98,6 +104,7 @@ function dropdown(id, options) {
   return box;
 }
 open.addEventListener('click', () => {
+  history.pushState(null, '', window.formOverride ?? formUrl);
   open.hidden = list.hidden = true;
   creation.hidden = false;
   creation.innerHTML = '<form><input id="TaxPayerName" value="Synthetic taxpayer" disabled>' +
@@ -231,6 +238,35 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
     )) if route.request.url in (_CASE, wrong_frame) else route.abort())
     with pytest.raises(KkpRefused, match='case_binding'):
         WorkingPaperPage(page, _CASE, lambda: None)
+
+
+@pytest.mark.parametrize('change', ['reviewed', 'case', 'component', 'query', 'path', 'list'])
+def test_create_form_navigation_keeps_the_owned_case_and_component(context, change):
+    form_url = {
+        'reviewed': _FORM,
+        'case': _FORM.replace('aaaaaaaa', 'bbbbbbbb', 1),
+        'component': _FORM.replace('cccccccc', 'dddddddd', 1),
+        'query': _FORM + '&unexpected=1',
+        'path': _FORM.replace('/create-working-paper/', '/other/'),
+        'list': _FRAME,
+    }[change]
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        f'<script>window.formOverride = {json.dumps(form_url)}</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    if change == 'reviewed':
+        portal.open_form()
+        assert portal.frame.url == _FORM
+        assert portal.frame_element.get_attribute('src') == _FRAME
+        portal.cancel_form()
+        assert portal.frame.url == _FRAME
+        assert not portal.snapshot()
+    else:
+        with pytest.raises(KkpRefused, match='frame_changed'):
+            portal.open_form()
+    assert portal.frame.evaluate('window.clicks') == 0
 
 
 @pytest.mark.parametrize('drift', [False, True])

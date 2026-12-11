@@ -41,8 +41,12 @@ GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prose
 Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
 dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
 Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
-mengikat iframe Kertas Kerja closing conference dan identitas wajib pajak di
-kontrol nonaktif. Katalog diambil dari pilihan Coretax yang ditampilkan.
+mengikat iframe daftar `closing-conference` dan identitas wajib pajak di
+kontrol nonaktif. **Buat Kertas Kerja** berpindah ke `create-working-paper`
+pada iframe yang sama, dengan UUID kasus dan `componentId` yang sama.
+Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
+rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
+Katalog diambil dari pilihan Coretax yang ditampilkan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek
