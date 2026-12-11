@@ -724,6 +724,7 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
 
     fields = dialog.choice_fields['unifikasi']
     assert fields.worksheet.get() == worksheet and fields.objects.curselection() == ()
+    assert str(fields.objects.cget('font')) == 'SPTToolsBody'
     assert fields.objects.winfo_viewable()
     assert dialog.url.get() == case
     fields.objects.selection_set(0, 2)
@@ -753,6 +754,7 @@ def test_kkp_masa_pane_submits_multiple_tax_objects(window, monkeypatch, kind):
     root.update()
     objects = dialog.choice_fields[kind].objects
     assert objects.winfo_viewable()
+    assert str(objects.cget('font')) == 'SPTToolsBody'
     objects.selection_set(0)
     objects.selection_set(2)
     dialog.load.invoke()

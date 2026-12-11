@@ -301,10 +301,11 @@ class WorkingPaperPage:
 
     def _click_dropdown_option(self, field, caption):
         options = self._options(field)
-        if field == 'TaxReturnType':
-            options.first.wait_for(state='visible', timeout=5000)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
-        if expected.count() == 0:
+        try:
+            # The panel can open before its dependent option list renders.
+            expected.first.wait_for(state='visible', timeout=1500)
+        except BrowserTimeout:
             # The PPh 21 source caption contains an extra space that Coretax's
             # filter preserves, even though the exact accessible name matches.
             query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption

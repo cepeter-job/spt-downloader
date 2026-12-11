@@ -1626,8 +1626,8 @@ primary tab before requesting batch consent. Open other forms only as each
 confirmed missing row is reached. Enumerate full option lists only for
 refresh or when live choices are needed. On every actual form, resolve the
 reviewed period captions and choose the precise worksheet and object.
-A stale or ambiguous value blocks progression. Look for the exact displayed option
-before filtering. The live PPh 21 source caption contains an extra space, so
+A stale or ambiguous value blocks progression. Give the exact displayed
+option a bounded ready wait before filtering. The live PPh 21 source caption contains an extra space, so
 its filter fallback uses the reviewed suffix. The clicked option and committed
 caption must still match the requested tax type. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero

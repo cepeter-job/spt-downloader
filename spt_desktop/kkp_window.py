@@ -13,7 +13,7 @@ from .ui_theme import configure_dialog, dip_to_px
 def _object_picker(parent):
     holder = ttk.Frame(parent)
     holder.columnconfigure(0, weight=1)
-    objects = tk.Listbox(holder, selectmode='multiple', exportselection=False, height=4, font='SPTBody')
+    objects = tk.Listbox(holder, selectmode='multiple', exportselection=False, height=4, font='SPTToolsBody')
     objects.grid(row=0, column=0, sticky='ew')
     scrollbar = ttk.Scrollbar(holder, orient='vertical', command=objects.yview)
     scrollbar.grid(row=0, column=1, sticky='ns')

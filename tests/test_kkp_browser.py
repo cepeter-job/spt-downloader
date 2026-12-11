@@ -51,6 +51,7 @@ const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/'
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 window.formOpens = 0;
+window.worksheetFilters = 0;
 window.panelsAtObjectOpen = [];
 window.worksheetSelectionAttempts = 0;
 const values = {
@@ -133,9 +134,15 @@ function dropdown(id, options) {
         listbox.append(element);
       }
     }
-    panel.querySelector('input')?.addEventListener('input', event => show(event.target.value));
+    const filter = panel.querySelector('input');
+    filter?.addEventListener('input', event => {
+      if (id === 'WorkingPaperType') window.worksheetFilters++;
+      show(event.target.value);
+    });
     panel.append(listbox);
-    show('');
+    if (id === 'WorkingPaperType' && window.deferWorksheetOptions)
+      setTimeout(() => show(filter.value), 750);
+    else show('');
     box.append(panel);
   });
   return box;
@@ -339,7 +346,8 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
     page = context.new_page()
     existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Unifikasi', 'Januari 2025',
                  _UNIFIKASI_WORKSHEET, _UNIFIKASI_OBJECTS[0]]]
-    stored = '<script>localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>'
+    stored = ('<script>window.catalogCaptionVariants = window.deferWorksheetOptions = true;'
+              'localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else stored + _UNIFIKASI_FIXTURE + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
@@ -366,6 +374,7 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
         (period, obj) for period in ('Januari 2025', 'Februari 2025') for obj in _UNIFIKASI_OBJECTS
     ]
     assert [row['exists'] for row in previews[0]] == [True, False, False, False, False, False]
+    assert portal.frame.evaluate('window.worksheetFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
 
 
