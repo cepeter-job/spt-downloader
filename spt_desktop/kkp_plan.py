@@ -18,6 +18,7 @@ TAXES = {
     'ppn': 'SPT Masa PPN',
 }
 ANNUAL = frozenset({'rupiah', 'dolar'})
+MULTI_OBJECT_TAXES = frozenset({'pph21', 'unifikasi', 'ppn'})
 UNIFIKASI_MULTI_OBJECTS = frozenset({
     'Pajak Penghasilan Pasal 23',
     'Pajak Penghasilan Pasal 4 Ayat (2) Final',
@@ -81,6 +82,25 @@ def valid_catalog_label(value):
     return isinstance(value, str) and 0 < len(value) <= 350 and value.strip() == value and value.isprintable()
 
 
+def valid_tax_objects(kind, objects):
+    if (not isinstance(objects, list) or not 1 <= len(objects) <= MAX_CATALOG_OPTIONS
+            or not all(valid_catalog_label(obj) for obj in objects) or len(set(objects)) != len(objects)):
+        return False
+    return (len(objects) == 1 or (kind in MULTI_OBJECT_TAXES
+            and (kind != 'unifikasi' or UNIFIKASI_MULTI_OBJECTS.issuperset(objects))))
+
+
+def select_tax_objects(request, reply):
+    kind = next((kind for kind in MULTI_OBJECT_TAXES if TAXES[kind] == request.get('tax')), None)
+    objects = reply.get('options')
+    offered = request.get('options')
+    if (kind is None or set(reply) != {'options'} or not valid_tax_objects(kind, objects)
+            or not isinstance(offered, list) or not all(valid_catalog_label(obj) for obj in offered)
+            or not set(objects).issubset(offered)):
+        raise KkpRefused('selection')
+    return objects
+
+
 def _choices(raw, taxes):
     if not isinstance(raw, dict) or not raw or not set(raw).issubset(taxes):
         raise KkpRefused('choices')
@@ -92,10 +112,7 @@ def _choices(raw, taxes):
         if not isinstance(choice, dict) or set(choice) != {'worksheet', 'tax_objects'}:
             raise KkpRefused('choices')
         worksheet, objects = choice['worksheet'], choice['tax_objects']
-        if (not valid_catalog_label(worksheet) or not isinstance(objects, list) or not 1 <= len(objects) <= 3
-                or not all(valid_catalog_label(obj) for obj in objects) or len(set(objects)) != len(objects)):
-            raise KkpRefused('choices')
-        if len(objects) > 1 and (kind != 'unifikasi' or not UNIFIKASI_MULTI_OBJECTS.issuperset(objects)):
+        if not valid_catalog_label(worksheet) or not valid_tax_objects(kind, objects):
             raise KkpRefused('choices')
         result.append(KkpChoice(kind, worksheet, tuple(objects)))
     return tuple(result)

@@ -1584,10 +1584,12 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login
-and an owned browser. **Update Daftar Jenis KKP SPT** in Settings uses the same
-owned login and case checks in a separate read-only mode. It verifies and
-caches worksheet/object captions for the selected taxes using the first
-selected period per tax. It closes the form with **Batal**, saves only the
+and an owned browser. **Update Daftar Jenis KKP SPT** in Settings asks for the
+case URL only and uses the same owned login and case checks in a separate
+read-only mode. The desktop submits all supported taxes for the current
+calendar year independently of the Generator's tax and year selections.
+It verifies and caches worksheet/object captions using the first requested
+period per tax. It closes the form with **Batal**, saves only the
 complete refreshed options, and never requests creation consent or creates a
 working paper. Ship the reviewed generic captions as a versioned bundled
 catalog. A successful refresh replaces the complete list for each selected
@@ -1616,35 +1618,60 @@ component, or route remains a refusal. After the form appears, allow a bounded
 read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
 control. Bind the exact loaded values and refuse a changed identity on a later
 form. Keep these values in worker memory and check them at dispatch.
+Wait for actionability without dispatch before a single **Buat Kertas Kerja**
+click. Retry a timed-out read-only grid sample inside its existing deadline
+and require two matching complete snapshots. Never retry the actual button
+click after timeout.
 Choose the worksheet and tax objects upfront in Tools for selected taxes with
-catalog entries. For a selected tax without entries, show its live worksheet
+catalog entries. Open the first checked tax pane when no tab is selected.
+If a choice is incomplete, show its pane and focus the relevant control.
+For a selected tax without entries, show its live worksheet
 and object options through the existing worker choice requests before the
-batch preview. Refreshing the catalog in Settings is optional. Before preview,
-verify the saved choices against the live form for every
-selected period. A stale or ambiguous selection blocks preview. Use live
-period captions. Look for the exact displayed option
-before filtering. The live PPh 21 source caption contains an extra space, so
-its filter fallback uses the reviewed suffix. The clicked option and committed
-caption must still match the requested tax type. Coretax can render multiple
+batch preview. Refreshing the catalog in Settings is optional. Construct the
+preview from confirmed local/live choices and the requested periods without
+cycling through every form. Fill and retain the first missing row in the
+primary tab before requesting batch consent. Open other forms only as each
+confirmed missing row is reached. Enumerate full option lists only for
+refresh or when live choices are needed. On every actual form, resolve the
+reviewed period captions and choose the precise worksheet and object.
+A stale or ambiguous value blocks progression. Give the exact displayed
+option a bounded ready wait before filtering. For the reviewed PPh 21 caption,
+require one visible option with an exact rendered label after whitespace
+normalization. Use the reviewed suffix filter only if that option is absent.
+Refuse duplicate matches. Allow equivalent whitespace in the committed
+label and the final dispatch check only for that caption. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
-read of the exact committed caption. While refreshing the catalog only,
-repeat the exact worksheet selection at most once if its dropdown closed
-with the original label still displayed. Preview one Badan form for the chosen period range and
+read of the committed caption. Repeat the tax type, worksheet, or Generator's
+owner selection at most once when its dropdown closed with the original
+label still displayed. Worker diagnostics for these three dropdowns
+may include the requested caption, up to 20 initially visible options, and
+the committed caption. Only reviewed fixed generic captions are recorded
+verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
 Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
-and Pasal 26 objects under one worksheet. Other objects remain single
-selections. Use Pemeriksaan business process, Audit owner and blank comment.
+and Pasal 26 objects under one worksheet. PPh 21 and PPN permit combining
+their available objects under one worksheet. Badan forms use one object.
+Use Pemeriksaan business process, Audit owner and blank comment.
 The approved range is at most 12 months. The complete preview shows exact
 captions and already present matches. A single explicit confirmation is bound by digest to its displayed
 batch. Distinct approval is required for another batch.
 
 The KKP worker may click the inspected **Membuat** button once for each
-confirmed missing row. Warm one read-only tab in the already authenticated
-owned context, compare its complete exact-case grid with the primary tab
-before preparing the preview, and keep that tab through execution. On the
-initial warm only, a landing on the exact reviewed Coretax Home or Search
+confirmed missing row. Prepare and display the batch using the bound primary
+tab. After valid confirmation of pending creation, open one browser-owned
+read-only tab from the bound primary tab in the same authenticated context.
+Require the browser-reported opener and context, detach the opener while the
+tab is blank, then request the exact case. Do not read or transfer session
+storage in application code. Never enter credentials in the verifier.
+Log only the fixed route category if the tab lands elsewhere. If the first
+verification tab cannot be prepared, report that creation did not start.
+Compare the complete
+exact-case grid with the preview baseline before dispatch and keep that tab
+through execution. Use the read-only grid while the primary tab holds the
+first prepared form. On
+the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized
 search marker before one return to the exact case. Refuse all other redirects
 and any later changed route. Refresh the same case and component in that tab

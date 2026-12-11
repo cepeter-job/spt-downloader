@@ -56,6 +56,34 @@ def test_corporate_missing_forms_keeps_only_fixed_sheet_names(tmp_path):
         'L10-C,L10-D,L6,L11-B', None, None]
 
 
+def test_kkp_diagnostics_only_record_reviewed_generic_dropdown_captions(tmp_path):
+    d = diagnostics()
+    worksheet = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    private = 'SYNTHETIC_PRIVATE_TERMINAL_TEXT'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.dropdown', kkp_dropdown='WorkingPaperType', kkp_requested_label=worksheet,
+                 kkp_visible_options=[worksheet, private] + [worksheet] * 20,
+                 kkp_displayed_label=private)
+        d.record('kkp.dropdown', kkp_dropdown='WorkingPaperOwner', kkp_requested_label='Audit',
+                 kkp_visible_options=['Audit'], kkp_displayed_label='Audit')
+        d.record('kkp.dropdown', kkp_dropdown='TaxReturnType', kkp_requested_label='SPT Masa PPh Pasal 21/26',
+                 kkp_visible_options=['SPT Masa  PPh Pasal 21/26', private],
+                 kkp_displayed_label='SPT Masa\u00a0PPh Pasal 21/26')
+        d.record('kkp.dropdown', kkp_dropdown='TaxPayerTIN', kkp_requested_label=private,
+                 kkp_visible_options=[private], kkp_displayed_label=private)
+        assert log.flush()
+    worksheet_row, owner_row, tax_row, refused = [row for row in records(tmp_path) if row['event'] == 'kkp.dropdown']
+    assert worksheet_row['kkp_requested_label'] == worksheet
+    assert worksheet_row['kkp_visible_options'] == [worksheet, '<unreviewed>'] + [worksheet] * 18
+    assert worksheet_row['kkp_displayed_label'] == '<unreviewed>'
+    assert owner_row['kkp_displayed_label'] == 'Audit'
+    assert tax_row['kkp_requested_label'] == 'SPT Masa PPh Pasal 21/26'
+    assert tax_row['kkp_visible_options'] == ['SPT Masa  PPh Pasal 21/26', '<unreviewed>']
+    assert tax_row['kkp_displayed_label'] == 'SPT Masa\u00a0PPh Pasal 21/26'
+    assert 'kkp_requested_label' not in refused
+    assert private not in json.dumps(records(tmp_path))
+
+
 @pytest.mark.parametrize('field', ['table_advance_renderer_ms', 'table_dom_renderer_ms'])
 def test_renderer_timing_schema_drops_invalid_private_values_without_coercion(field, tmp_path):
     d = diagnostics()

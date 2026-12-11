@@ -285,6 +285,9 @@ MESSAGES = {
     "kkp.partial": MessageSpec(
         "worker.kkp.partial", "terminal", "kkp", "PARTIAL", "kkp", "none",
         "Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.", (), False),
+    "kkp.verifier_blocked": MessageSpec(
+        "worker.kkp.verifier_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.", (), False),
     "kkp.blocked": MessageSpec(
         "worker.kkp.blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),

@@ -50,6 +50,9 @@ const listUrl = location.href;
 const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
+window.formOpens = 0;
+window.worksheetFilters = 0;
+window.taxFilters = 0;
 window.panelsAtObjectOpen = [];
 window.worksheetSelectionAttempts = 0;
 const values = {
@@ -57,6 +60,7 @@ const values = {
     window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
     ...(window.mixedCatalogTypes ? ['SPT PPh Badan Rupiah'] : []),
     ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : []),
+    ...(window.pph21Duplicate ? ['SPT Masa PPh Pasal 21/26'] : []),
     ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
   ],
   TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
@@ -88,6 +92,8 @@ function dropdown(id, options) {
   box.id = id;
   box.innerHTML = '<span class="p-dropdown-label">Pilih</span>' +
     '<div role="button" class="p-dropdown-trigger">▼</div>';
+  if (id === 'TaxReturnType' && window.pph21TaxCaption)
+    box.querySelector('.p-dropdown-label').style.whiteSpace = 'pre';
   const trigger = box.querySelector('.p-dropdown-trigger');
   function closePanel(panel) {
     if (id !== 'WorkingPaperType' || !window.worksheetExitAnimation) {
@@ -120,6 +126,9 @@ function dropdown(id, options) {
       for (const option of source.filter(s => s.includes(query))) {
         const element = document.createElement('li');
         element.setAttribute('role', 'option');
+        if (id === 'TaxReturnType' && option === 'SPT Masa  PPh Pasal 21/26' &&
+            window.pph21DifferentAccessibleName)
+          element.setAttribute('aria-label', 'Synthetic tax option label');
         element.textContent = option;
         element.addEventListener('click', () => {
           closePanel(panel);
@@ -132,14 +141,22 @@ function dropdown(id, options) {
         listbox.append(element);
       }
     }
-    panel.querySelector('input')?.addEventListener('input', event => show(event.target.value));
+    const filter = panel.querySelector('input');
+    filter?.addEventListener('input', event => {
+      if (id === 'WorkingPaperType') window.worksheetFilters++;
+      if (id === 'TaxReturnType') window.taxFilters++;
+      show(event.target.value);
+    });
     panel.append(listbox);
-    show('');
+    if (id === 'WorkingPaperType' && window.deferWorksheetOptions)
+      setTimeout(() => show(filter.value), 750);
+    else show('');
     box.append(panel);
   });
   return box;
 }
 open.addEventListener('click', () => {
+  window.formOpens++;
   history.pushState(null, '', window.formOverride ?? formUrl);
   open.hidden = list.hidden = true;
   creation.hidden = false;
@@ -225,6 +242,8 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
 
     def reply(payload):
         if payload['step'] != 'confirm':
+            if payload['step'] == 'tax_objects':
+                return {'options': payload['options'][:1]}
             return {'option': payload['options'][0]}
         assert portal.frame.evaluate('window.clicks') == 0
         confirm_packets.append(payload)
@@ -239,9 +258,9 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
             ]))""")
         snapshot = WorkingPaperPage(verification, job.url, lambda: None,
                                     expected_frame=portal.frame_url).snapshot()
-        if mode == 'form_drift':
+        if mode == 'form_drift' and portal.form.is_visible():
             portal.frame.locator('#TaxObjectType span').evaluate("label => label.textContent = 'Changed'")
-        if mode == 'covered_button':
+        if mode == 'covered_button' and portal.form.is_visible():
             portal.frame.evaluate("""() => {
                 const cover = document.createElement('div');
                 cover.style.cssText = 'position:fixed;inset:0;z-index:100;pointer-events:auto';
@@ -257,12 +276,14 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
         run(reply)
         assert counts == [1, 2]
         assert portal.frame.evaluate('window.clicks') == 2
+        assert portal.frame.evaluate('window.formOpens') == 3
 
         def confirm_existing(payload):
             if payload['step'] == 'confirm':
                 assert all(row['exists'] for row in payload['rows'])
                 return {'confirm': True, 'digest': preview_digest(payload)}
-            return {'option': payload['options'][0]}
+            return {'options': payload['options'][:1]} if payload['step'] == 'tax_objects' else {
+                'option': payload['options'][0]}
 
         run(confirm_existing)
         assert portal.frame.evaluate('window.clicks') == 2
@@ -318,27 +339,97 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
     assert portal.frame.evaluate('window.clicks') == 0
 
 
-def test_kkp_selects_exact_visible_pph21_caption_with_extra_source_whitespace(context):
+@pytest.mark.parametrize('different_accessible_name', [False, True])
+def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_accessible_name):
     page = context.new_page()
+    setup = ('<script>window.pph21TaxCaption = true; window.pph21DifferentAccessibleName = '
+             + json.dumps(different_accessible_name) + '</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
-        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
-        '<script>window.pph21TaxCaption = true</script>' + _COMPONENT
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else setup + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
     portal = WorkingPaperPage(page, _CASE, lambda: None)
-    portal.open_form()
-
     caption = 'SPT Masa PPh Pasal 21/26'
-    portal.select('TaxReturnType', caption)
-    assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == caption
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    previews = []
+    tax_diagnostics = []
+
+    def record(event, **fields):
+        if event == 'kkp.dropdown' and fields['kkp_dropdown'] == 'TaxReturnType':
+            tax_diagnostics.append(fields)
+
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', record)
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        previews.append(packet['rows'])
+        assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == 'SPT Masa  PPh Pasal 21/26'
+        return {'confirm': False, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'),
+                            lambda: pytest.fail('started verification before consent'))
+    assert previews == [[{
+        'tax': caption, 'period': 'Januari 2025', 'worksheet': 'Jenis lain',
+        'tax_object': 'Objek dua', 'exists': False,
+    }]]
+    assert tax_diagnostics == [{
+        'operation': 'kkp', 'kkp_dropdown': 'TaxReturnType', 'kkp_requested_label': caption,
+        'kkp_visible_options': ['SPT Masa PPN', caption],
+        'kkp_displayed_label': 'SPT Masa  PPh Pasal 21/26',
+    }]
+    assert portal.frame.evaluate('window.taxFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
     portal.cancel_form()
 
 
-def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context):
+def test_kkp_refuses_two_visible_pph21_options_with_the_same_caption(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.pph21TaxCaption = window.pph21Duplicate = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+
+    with pytest.raises(KkpRefused, match='dropdown_option_ambiguous'):
+        run_confirmed_batch(portal, job, lambda _: pytest.fail('previewed an ambiguous option'), lambda: None,
+                            lambda *_: pytest.fail('verified a write during an ambiguous selection'),
+                            lambda: pytest.fail('started verification during an ambiguous selection'))
+    assert portal.frame.evaluate('window.taxFilters') == 0
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    evaluate = portal.table.evaluate
+    expired = False
+
+    def sample(*args, **kwargs):
+        nonlocal expired
+        if not expired:
+            expired = True
+            raise kkp_browser.BrowserTimeout('Synthetic read timeout')
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(portal.table, 'evaluate', sample)
+    assert not portal.snapshot()
+    assert expired and portal.frame.evaluate('window.clicks') == 0
+
+
+def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context, monkeypatch):
     page = context.new_page()
     existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Unifikasi', 'Januari 2025',
                  _UNIFIKASI_WORKSHEET, _UNIFIKASI_OBJECTS[0]]]
-    stored = '<script>localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>'
+    stored = ('<script>window.catalogCaptionVariants = window.deferWorksheetOptions = true;'
+              'window.ignoreFirstWorksheetSelection = true;'
+              'localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else stored + _UNIFIKASI_FIXTURE + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
@@ -346,10 +437,14 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
                        'choices': {'unifikasi': {'worksheet': _UNIFIKASI_WORKSHEET,
                                                  'tax_objects': _UNIFIKASI_OBJECTS}}})
     portal = WorkingPaperPage(page, _CASE, lambda: None)
+    monkeypatch.setattr(portal, 'catalog', lambda _field: pytest.fail('Rescanned saved catalog choices'))
     previews = []
 
     def reply(packet):
         assert packet['step'] == 'confirm'
+        assert portal.form.is_visible()
+        assert portal.frame.evaluate('window.formOpens') == 1
+        assert portal.dropdown('TaxObjectType').locator('.p-dropdown-label').inner_text() == _UNIFIKASI_OBJECTS[1]
         previews.append(packet['rows'])
         return {'confirm': False, 'digest': preview_digest(packet)}
 
@@ -361,6 +456,8 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
         (period, obj) for period in ('Januari 2025', 'Februari 2025') for obj in _UNIFIKASI_OBJECTS
     ]
     assert [row['exists'] for row in previews[0]] == [True, False, False, False, False, False]
+    assert portal.frame.evaluate('window.worksheetFilters') == 0
+    assert portal.frame.evaluate('window.worksheetSelectionAttempts') == 2
     assert portal.frame.evaluate('window.clicks') == 0
 
 
@@ -401,15 +498,18 @@ def test_kkp_previews_bundled_choice_with_live_choices_for_uncatalogued_tax(cont
         if packet['step'] == 'confirm':
             return {'confirm': False, 'digest': preview_digest(packet)}
         assert packet['tax'] == 'SPT Masa PPN'
+        if packet['step'] == 'tax_objects':
+            return {'options': packet['options']}
         return {'option': packet['options'][0]}
 
     with pytest.raises(KkpRefused, match='consent'):
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('verified a write during preview'), portal.snapshot)
-    assert [packet['step'] for packet in packets] == ['worksheet', 'tax_object', 'confirm']
+    assert [packet['step'] for packet in packets] == ['worksheet', 'tax_objects', 'confirm']
     assert [(row['tax'], row['period'], row['worksheet'], row['tax_object']) for row in packets[-1]['rows']] == [
         ('SPT PPh Badan Rupiah', 'Januari 2025', 'Jenis lain', 'Objek dua'),
         ('SPT Masa PPN', 'Januari 2025', 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek satu'),
+        ('SPT Masa PPN', 'Januari 2025', 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek dua'),
     ]
     assert portal.frame.evaluate('window.clicks') == 0
 
@@ -613,7 +713,7 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
         assert not portal.snapshot()
         assert portal.frame.evaluate('window.clicks') == 0
         expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
-        assert visits == expected + [SEARCH_URL, _CASE, _FRAME]
+        assert visits == [*expected, SEARCH_URL, _CASE, _FRAME]
     else:
         with pytest.raises(KkpRefused, match='route_changed'):
             WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
@@ -623,3 +723,22 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
             'different_case': [_CASE, unrelated],
         }
         assert visits == expected[mode]
+
+
+def test_kkp_verifier_inherits_browser_session_and_reads_the_same_case(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    primary = WorkingPaperPage(page, _CASE, lambda: None)
+    baseline = primary.snapshot()
+    page.evaluate("() => sessionStorage.setItem('kkp-test-marker', 'synthetic')")
+    primary.open_form()
+
+    tab = primary.open_verifier_tab()
+    assert tab.evaluate("() => window.opener === null")
+    verifier = WorkingPaperPage.open_verifier(tab, _CASE, lambda: None, expected_frame=primary.frame_url)
+    assert tab.evaluate("() => sessionStorage.getItem('kkp-test-marker')") == 'synthetic'
+    assert verifier.snapshot() == baseline
+    assert primary.form.is_visible()
+    assert primary.frame.evaluate('window.clicks') == 0

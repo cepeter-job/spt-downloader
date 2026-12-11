@@ -1,15 +1,19 @@
 """Drive only the inspected Coretax working-paper UI in an authenticated case."""
 from collections import Counter
+from dataclasses import replace
 from itertools import groupby
 import re
 import time
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
-from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, authenticated
+from . import diagnostics
+from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, _origin, authenticated
+from .credentials import LOGIN_ORIGIN
 from .kkp_plan import (
-    BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, ORIGIN, OWNER, TAXES, WORKING_PAPER_PATH,
-    GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest, valid_catalog_label,
+    BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
+    WORKING_PAPER_PATH, GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest,
+    select_tax_objects, valid_catalog_label,
 )
 
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
@@ -24,7 +28,7 @@ _OPEN_BUTTON_NAME = 'Buat Kertas Kerja'
 _OPEN_BUTTON_TEXT = re.compile(r'^\s*Buat\s+Kertas\s+Kerja\s*$')
 OPEN_BUTTON_REFUSALS = frozenset({
     'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
-    'open_button_signature', 'open_button_unavailable',
+    'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
 })
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
@@ -80,6 +84,8 @@ class WorkingPaperPage:
                 self._return_from_session_landing()
                 deadline = time.monotonic() + 30
                 continue
+            if expected_frame is not None and page.url != self.url:
+                self._record_verifier_route(page.url)
             self.guard_route()
             case_id = url.rsplit('/', 1)[-1]
             frames = []
@@ -101,6 +107,7 @@ class WorkingPaperPage:
                 self.form = self.frame.locator('cswp-wp-creation')
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
                 self.identity = None
+                self._prepared_row = None
                 self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
                 self.guard()
@@ -110,28 +117,54 @@ class WorkingPaperPage:
 
     @classmethod
     def open_verifier(cls, page, url, check_cancel, *, expected_frame):
-        """Warm the read-only tab in the already authenticated browser context."""
+        """Bind the fresh read-only tab to the same exact case and component."""
         if not expected_frame:
             raise KkpRefused('frame_changed')
         return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
+
+    def open_verifier_tab(self):
+        self.guard(creation=True)
+        with self.page.expect_popup(timeout=5000) as popup:
+            self.page.evaluate("""url => {
+                if (location.href === url) window.open('about:blank', '_blank');
+            }""", self.url)
+        tab = popup.value
+        self.check_cancel()
+        if tab.opener() != self.page or tab.context != self.page.context or tab.url != 'about:blank':
+            raise KkpRefused('route_changed')
+        tab.evaluate("() => { window.opener = null; }")
+        return tab
+
+    def _record_verifier_route(self, url):
+        kind = {
+            self.url: 'case', CORETAX_ORIGIN + HOME_PATH: 'home', SEARCH_URL: 'search',
+        }.get(url)
+        if kind is None:
+            kind = {CORETAX_ORIGIN: 'coretax_other', LOGIN_ORIGIN: 'satu'}.get(_origin(url), 'other')
+        diagnostics.record('kkp.verifier_route', operation='kkp', kkp_route_kind=kind)
 
     def _return_from_session_landing(self):
         # Recover only the inspected home/search landing and an already ready session.
         self.check_cancel()
         if self.page.url == CORETAX_ORIGIN + HOME_PATH:
             self.page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
+        self._wait_for_authenticated_search()
+        self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
+
+    def _wait_for_authenticated_search(self):
+        page = self.page
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             self.check_cancel()
-            if self.page.url != SEARCH_URL:
-                raise KkpRefused('route_changed')
-            if authenticated(self.page):
+            if page.url != SEARCH_URL:
+                break
+            if authenticated(page):
                 self.check_cancel()
-                if self.page.url != SEARCH_URL:
-                    raise KkpRefused('route_changed')
-                self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
-                return
-            self.page.wait_for_timeout(150)
+                if page.url == SEARCH_URL:
+                    return
+            page.wait_for_timeout(150)
+        self.check_cancel()
+        self._record_verifier_route(page.url)
         raise KkpRefused('route_changed')
 
     def guard_route(self):
@@ -187,7 +220,18 @@ class WorkingPaperPage:
         self.guard()
         if self.table.filter(visible=True).count() != 1:
             raise KkpRefused('grid')
-        self._open_button().click(timeout=5000)
+        button = self._open_button()
+        try:
+            button.click(trial=True, timeout=15000)
+        except BrowserTimeout as error:
+            self.guard()
+            raise KkpRefused('open_button_unavailable') from error
+        self.guard()
+        try:
+            button.click(timeout=5000)
+        except BrowserTimeout as error:
+            self.check_cancel()
+            raise KkpRefused('open_button_click_timeout') from error
         self.form.wait_for(state='visible', timeout=5000)
         # Coretax navigates inside the original iframe. Its host src remains
         # the list URL even while the child document is on the creation route.
@@ -261,7 +305,7 @@ class WorkingPaperPage:
             raise KkpRefused('catalog')
         return values
 
-    def exact_period(self, period):
+    def select_period(self, period):
         captions = {period, period.replace('Mei', 'Mai')}
         span, year = period.rsplit(' ', 1)
         if not any(character.isdigit() for character in span):
@@ -271,19 +315,77 @@ class WorkingPaperPage:
         options = self._options('TaxPeriod', period[-4:])
         options.first.wait_for(state='visible', timeout=5000)
         matches = [text.strip() for text in options.all_inner_texts() if text.strip() in captions]
-        self._close_dropdown('TaxPeriod')
         if len(matches) != 1:
             raise KkpRefused('period_option')
+        self.select('TaxPeriod', matches[0])
         return matches[0]
 
-    def _click_dropdown_option(self, field, caption):
+    def _visible_option_labels(self, options, visible_options):
+        if visible_options is None:
+            return
+        self.guard(creation=True)
+        try:
+            visible_options[:] = options.evaluate_all(
+                "items => items.slice(0, 20).map(item => item.innerText.trim())")
+        except BrowserError:
+            pass
+
+    def _rendered_pph21_option(self, options, caption, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            self.guard(creation=True)
+            matches = options.evaluate_all(r"""(items, caption) =>
+                items.flatMap((item, index) =>
+                    item.innerText.trim().replace(/\s+/g, ' ') === caption ? [index] : [])
+            """, caption)
+            if len(matches) > 1:
+                raise KkpRefused('dropdown_option_ambiguous')
+            if matches:
+                remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                # Pin the observed row so a later reorder cannot retarget the click.
+                try:
+                    target = options.nth(matches[0]).element_handle(timeout=remaining)
+                except BrowserTimeout:
+                    return None
+                if target and self._dropdown_label_matches('TaxReturnType', target.inner_text(), caption):
+                    return target
+            if time.monotonic() >= deadline:
+                return None
+            self.page.wait_for_timeout(100)
+
+    def _click_pph21_option(self, options, caption, visible_options):
+        try:
+            target = self._rendered_pph21_option(options, caption, 1.5)
+        finally:
+            self._visible_option_labels(options, visible_options)
+        if target is None:
+            # The suffix remains searchable when the option's source text contains extra spaces.
+            filtered = self._options('TaxReturnType', 'PPh Pasal 21/26')
+            target = self._rendered_pph21_option(filtered, caption, 5)
+        if target is None:
+            raise KkpRefused('dropdown_option_missing')
+        self.guard(creation=True)
+        try:
+            target.click(timeout=5000)
+        except BrowserTimeout as error:
+            self.guard(creation=True)
+            raise KkpRefused('dropdown_option_click_timeout') from error
+
+    def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
+        if field == 'TaxReturnType' and caption == TAXES['pph21']:
+            self._click_pph21_option(options, caption, visible_options)
+            return
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
-        if expected.count() == 0:
-            # The PPh 21 source caption contains an extra space that Coretax's
-            # filter preserves, even though the exact accessible name matches.
-            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
-            self._options(field, query)
+        use_filter = False
+        try:
+            # The panel can open before its dependent option list renders.
+            expected.first.wait_for(state='visible', timeout=1500)
+        except BrowserTimeout:
+            use_filter = True
+        self._visible_option_labels(options, visible_options)
+        if use_filter:
+            self._options(field, caption)
         self.guard(creation=True)
         try:
             expected.click(timeout=5000)
@@ -292,39 +394,59 @@ class WorkingPaperPage:
             reason = 'dropdown_option_missing' if expected.count() == 0 else 'dropdown_option_click_timeout'
             raise KkpRefused(reason) from error
 
-    def _settled_dropdown_label(self, control, caption):
+    @staticmethod
+    def _dropdown_label_matches(field, observed, caption):
+        if field == 'TaxReturnType' and caption == TAXES['pph21']:
+            return ' '.join(observed.split()) == caption
+        return observed == caption
+
+    def _settled_dropdown_label(self, control, field, caption):
         self._wait_dropdown_closed(control)
         label = control.locator('.p-dropdown-label')
         deadline = time.monotonic() + 5
         while True:
             self.guard(creation=True)
             observed = label.inner_text(timeout=5000).strip()
-            if observed == caption or time.monotonic() >= deadline:
+            if self._dropdown_label_matches(field, observed, caption) or time.monotonic() >= deadline:
                 return observed
             self.page.wait_for_timeout(100)
 
     def select(self, field, caption, *, retry_unchanged=False):
         control = self.dropdown(field)
+        visible_options = [] if field in ('TaxReturnType', 'WorkingPaperType', 'WorkingPaperOwner') else None
+        observed = None
         original = None
         if retry_unchanged:
             self.guard(creation=True)
             original = control.locator('.p-dropdown-label').inner_text(timeout=5000).strip()
-        self._click_dropdown_option(field, caption)
-        observed = self._settled_dropdown_label(control, caption)
-        if retry_unchanged and observed != caption and observed == original:
-            # Catalog refresh can repeat a read-only selection once if the
-            # control closed without changing its label.
-            self._click_dropdown_option(field, caption)
-            observed = self._settled_dropdown_label(control, caption)
-        if observed != caption:
-            raise KkpRefused('selected_label')
+        try:
+            self._click_dropdown_option(field, caption, visible_options)
+            observed = self._settled_dropdown_label(control, field, caption)
+            if retry_unchanged and observed == original and not self._dropdown_label_matches(field, observed, caption):
+                # The control closed while retaining its original selection.
+                self._click_dropdown_option(field, caption, visible_options)
+                observed = self._settled_dropdown_label(control, field, caption)
+            if not self._dropdown_label_matches(field, observed, caption):
+                raise KkpRefused('selected_label')
+        finally:
+            if visible_options is not None:
+                diagnostics.record('kkp.dropdown', operation='kkp', kkp_dropdown=field,
+                                   kkp_requested_label=caption, kkp_visible_options=visible_options,
+                                   kkp_displayed_label=observed)
 
     def _grid_page(self, expected_first=None):
         deadline = time.monotonic() + 10
         previous = None
         while time.monotonic() < deadline:
             self.guard()
-            snapshot = self.table.evaluate(_GRID, timeout=5000)
+            remaining = max(1, int((deadline - time.monotonic()) * 1000))
+            try:
+                snapshot = self.table.evaluate(_GRID, timeout=min(5000, remaining))
+            except BrowserTimeout:
+                self.guard()
+                previous = None
+                self.page.wait_for_timeout(150)
+                continue
             if snapshot:
                 position = re.fullmatch(r'Menampilkan ([0-9]+) sampai ([0-9]+) dari ([0-9]+) entri',
                                         snapshot['position'])
@@ -389,9 +511,9 @@ class WorkingPaperPage:
         entries = {}
         for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
             self.open_form()
-            self.select('TaxReturnType', TAXES[tax_kind])
+            self.select('TaxReturnType', TAXES[tax_kind], retry_unchanged=True)
             _, first = next(periods)
-            self.select('TaxPeriod', self.exact_period(first))
+            self.select_period(first)
             worksheets = {}
             for worksheet in self.catalog('WorkingPaperType'):
                 self.select('WorkingPaperType', worksheet, retry_unchanged=True)
@@ -400,56 +522,69 @@ class WorkingPaperPage:
             entries[tax_kind] = worksheets
         return entries
 
-    def _prepare_choices(self, tax, periods, choice):
-        rows = []
-        for period in periods:
-            self.select('TaxPeriod', period)
-            if choice.worksheet not in self.catalog('WorkingPaperType'):
-                raise KkpRefused('catalog_stale')
-            self.select('WorkingPaperType', choice.worksheet)
-            if not set(choice.tax_objects).issubset(self.catalog('TaxObjectType')):
-                raise KkpRefused('catalog_stale')
-            for obj in choice.tax_objects:
-                self.select('TaxObjectType', obj)
-                self.select('WorkingPaperOwner', OWNER)
-                rows.append(KkpRow(tax, period, choice.worksheet, obj))
-        return rows
+    def _select_saved_option(self, field, caption):
+        try:
+            self.select(field, caption, retry_unchanged=field == 'WorkingPaperType')
+        except KkpRefused as error:
+            if error.reason != 'dropdown_option_missing':
+                raise
+            raise KkpRefused('catalog_stale') from error
 
     def prepare(self, job, choose):
         rows = []
         choices = {choice.tax_kind: choice for choice in job.choices}
         for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
-            self.open_form()
             tax = TAXES[tax_kind]
-            self.select('TaxReturnType', tax)
-            confirmed_periods = [self.exact_period(period) for _, period in periods]
+            captions = [period for _, period in periods]
             if tax_kind in choices:
-                rows.extend(self._prepare_choices(tax, confirmed_periods, choices[tax_kind]))
+                choice = choices[tax_kind]
+                worksheet, objects = choice.worksheet, choice.tax_objects
+            else:
+                self.open_form()
+                self.select('TaxReturnType', tax, retry_unchanged=True)
+                self.select_period(captions[0])
+                worksheet = choose('worksheet', tax, self.catalog('WorkingPaperType'))
+                self.select('WorkingPaperType', worksheet)
+                options = self.catalog('TaxObjectType')
+                if tax_kind in MULTI_OBJECT_TAXES:
+                    objects = choose('tax_objects', tax, options)
+                else:
+                    objects = (choose('tax_object', tax, options),)
                 self.cancel_form()
-                continue
-            self.select('TaxPeriod', confirmed_periods[0])
-            worksheet = choose('worksheet', tax, self.catalog('WorkingPaperType'))
-            self.select('WorkingPaperType', worksheet)
-            tax_object = choose('tax_object', tax, self.catalog('TaxObjectType'))
-            self.select('TaxObjectType', tax_object)
-            self.select('WorkingPaperOwner', OWNER)
-            rows.append(KkpRow(tax, confirmed_periods[0], worksheet, tax_object))
-            for period in confirmed_periods[1:]:
-                row = KkpRow(tax, period, worksheet, tax_object)
-                self._fill_row(row, select_tax=False)
-                rows.append(row)
-            self.cancel_form()
+            rows.extend(KkpRow(tax, period, worksheet, obj) for period in captions for obj in objects)
         return rows
 
-    def _fill_row(self, row, *, select_tax):
-        labels = (*row.key[1:], OWNER)
-        offset = 0 if select_tax else 1
-        for field, caption in zip(_FIELDS[offset:], labels[offset:], strict=True):
-            self.select(field, caption)
+    def _open_filled_form(self, row):
+        self.open_form()
+        self.select('TaxReturnType', row.tax, retry_unchanged=True)
+        period = self.select_period(row.period)
+        self._select_saved_option('WorkingPaperType', row.worksheet)
+        self._select_saved_option('TaxObjectType', row.tax_object)
+        self.select('WorkingPaperOwner', OWNER, retry_unchanged=True)
+        return replace(row, period=period)
+
+    def stage_preview(self, pending):
+        if pending is not None:
+            self._prepared_row = (pending, self._open_filled_form(pending))
+        elif self.identity is None:
+            self.open_form()
+            self.cancel_form()
+
+    def execution_snapshot(self, read_latest):
+        if self._prepared_row is None:
+            return self.snapshot()
+        # The primary tab holds the already-filled first form.
+        self.guard(creation=True)
+        return read_latest()
 
     def create(self, row, baseline, read_latest):
-        self.open_form()
-        self._fill_row(row, select_tax=True)
+        if self._prepared_row is None:
+            filled = self._open_filled_form(row)
+        else:
+            pending, filled = self._prepared_row
+            if pending != row:
+                raise KkpRefused('form_changed')
+            self._prepared_row = None
         self.form.locator('button[id="createWorkingPaper"]').and_(
             self.form.get_by_role('button', name='Membuat', exact=True)
         ).scroll_into_view_if_needed(timeout=5000)
@@ -493,13 +628,17 @@ class WorkingPaperPage:
                 && tin.value === expected.identity[1] && comments?.value === ''
                 && expected.fields.every((id, i) => {
                     const labels = owner.querySelectorAll('p-dropdown#' + id + ' .p-dropdown-label');
-                    return labels.length === 1 && labels[0].innerText.trim() === expected.labels[i];
+                    if (labels.length !== 1) return false;
+                    const shown = labels[0].innerText.trim();
+                    return (id === 'TaxReturnType' && expected.pph21 ? shown.replace(/\\s+/g, ' ') : shown)
+                        === expected.labels[i];
                 });
             if (!ready) return false;
             // Verify the final values and dispatch in one renderer task.
             button.click();
             return true;
-        }""", {'identity': self.identity, 'labels': (*row.key[1:], OWNER), 'fields': _FIELDS,
+        }""", {'identity': self.identity, 'labels': (*filled.key[1:], OWNER), 'fields': _FIELDS,
+               'pph21': filled.tax == TAXES['pph21'],
                'frame': self.frame_url, 'formUrl': self.form_url, 'caseUrl': self.url}, timeout=5000)
         if not clicked:
             raise KkpRefused('form_changed')
@@ -524,8 +663,11 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
 
     def choose(field, tax, values):
         if len(values) == 1:
-            return values[0]
-        reply = request({'step': field, 'tax': tax, 'options': values})
+            return values if field == 'tax_objects' else values[0]
+        packet = {'step': field, 'tax': tax, 'options': values}
+        reply = request(packet)
+        if field == 'tax_objects':
+            return select_tax_objects(packet, reply)
         if set(reply) != {'option'} or reply['option'] not in values:
             raise KkpRefused('selection')
         return reply['option']
@@ -535,6 +677,9 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
     if portal.snapshot() != original:
         raise KkpRefused('inventory_changed')
     preview = preview_batch(rows, original)
+    pending = next((row for row, item in zip(rows, preview, strict=True) if not item['exists']), None)
+    check_cancel()
+    portal.stage_preview(pending)
     tin = re.sub(r'[^0-9]', '', portal.identity[1])
     if len(tin) < 4:
         raise KkpRefused('taxpayer')
@@ -544,6 +689,6 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
     reply = request(packet)
     if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
         raise KkpRefused('consent')
-    execute_batch(rows, original, reply['confirm'], portal.snapshot,
+    execute_batch(rows, original, reply['confirm'], lambda: portal.execution_snapshot(read_latest),
                   lambda row, baseline: portal.create(row, baseline, read_latest), check_cancel,
                   lambda count: on_verified(count, len(rows)))

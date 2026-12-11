@@ -47,19 +47,26 @@ pada iframe yang sama, dengan UUID kasus dan `componentId` yang sama.
 Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
 rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
 Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
-tersedia di Tools. Pembaruan di Pengaturan mengganti daftar untuk jenis pajak
-yang dipilih setelah pembacaan berhasil. Saat jenis pajak belum tercantum di
+tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
+Disematkan dan membaca daftar semua jenis SPT yang didukung untuk tahun
+kalender berjalan. Saat jenis pajak belum tercantum di
 katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
-pratinjau. Worker memeriksa ulang pilihan di form Coretax sebelum menampilkan
-pratinjau.
+pratinjau. Worker memakai pilihan yang sudah tersimpan untuk menyusun batch
+dan mengisi formulir pertama yang belum ada sebelum meminta konfirmasi.
+Formulir itu dipakai kembali setelah konfirmasi. Formulir lainnya diisi saat
+masing-masing baris diproses.
+Pilihan SPT tampil di kiri dan daftar pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
-bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek
-ketika ada beberapa opsi. Proses bisnis Pemeriksaan, pemilik Audit, dan
+bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
+mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
+Pemeriksaan, pemilik Audit, dan
 komentar kosong berlaku untuk seluruh batch. Satu konfirmasi pada daftar lengkap mengizinkan klik pada
 **Membuat** untuk setiap baris yang belum ada. Pencocokan tepat menghindari
-pembuatan ulang baris yang sudah ada. Tab baca memuat kembali kasus yang sama
-sebelum klik untuk memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
+pembuatan ulang baris yang sudah ada. Jika ada baris yang perlu dibuat,
+worker membuka tab baca dari tab kasus yang sudah aktif setelah konfirmasi
+dan membandingkan daftar dengan pratinjau. Tab baca memuat kembali kasus yang sama sebelum klik untuk
+memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
 daftar lengkap dengan tab utama. Perubahan lain, hasil ambigu, atau Stop
 mengakhiri batch. Periksa
 baris yang belum terverifikasi di Coretax sebelum mencoba lagi. Status

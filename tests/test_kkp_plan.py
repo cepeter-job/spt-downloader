@@ -62,9 +62,17 @@ def test_upfront_choices_can_cover_only_the_checked_taxes_with_a_catalog():
     assert not job.catalog_refresh
 
 
+@pytest.mark.parametrize('kind', ['pph21', 'ppn'])
+def test_upfront_masa_choices_accept_multiple_catalog_objects(kind):
+    objects = ['Synthetic A', 'Synthetic B', 'Synthetic C', 'Synthetic D']
+    job = parse_input(config(taxes=[kind], choices={kind: {'worksheet': 'Worksheet', 'tax_objects': objects}}))
+    assert job.choices[0].tax_objects == tuple(objects)
+
+
 @pytest.mark.parametrize('overrides', [
     {'taxes': ['ppn'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A']}}},
-    {'taxes': ['ppn'], 'choices': {'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
+    {'taxes': ['rupiah'], 'choices': {'rupiah': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
+    {'taxes': ['ppn'], 'choices': {'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'A']}}},
     {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
     {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet',
         'tax_objects': ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 23']}}},

@@ -54,7 +54,32 @@ EVENTS = frozenset({
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
     'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
+    'kkp.dropdown', 'kkp.verifier_route',
 })
+# Reviewed generic dropdown captions only. Never accept a saved caption or a
+# DOM string as evidence that it is safe to record.
+_KKP_WORKSHEET_LABELS = frozenset({
+    'Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur',
+    'Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan',
+    'Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur',
+    'Kertas Kerja Pajak Penjualan atas Barang Mewah',
+    'Kertas Kerja Pajak Pertambahan Nilai',
+    'Kertas Kerja Pemotongan Pajak',
+    'Kertas Kerja PPh Badan Sektor Bank Konvensional',
+    'Kertas Kerja PPh Badan Sektor Bank Syariah',
+    'Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi',
+    'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+    'Pilih Jenis Kertas Kerja', 'Pilih',
+})
+_KKP_DROPDOWN_LABELS = {
+    'TaxReturnType': frozenset({
+        'SPT PPh Badan Rupiah', 'SPT Pajak Penghasilan Badan Dolar', 'SPT Masa PPh Pasal 21/26',
+        'SPT Masa  PPh Pasal 21/26', 'SPT Masa PPh Unifikasi', 'SPT Masa PPN',
+        'Pilih Jenis Surat Pemberitahuan Pajak', 'Pilih',
+    }),
+    'WorkingPaperType': _KKP_WORKSHEET_LABELS,
+    'WorkingPaperOwner': frozenset({'Audit', 'Pilih Pemilik Kertas Kerja', 'Pilih'}),
+}
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
 _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
@@ -290,11 +315,12 @@ ENUMS = {
     'kkp_refusal_reason': frozenset({
         'account', 'input', 'period', 'route', 'taxes', 'case_binding', 'frame', 'frame_changed',
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
-        'open_button_signature', 'open_button_unavailable',
+        'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
-        'dropdown_option_missing', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
+        'dropdown_option_missing', 'dropdown_option_ambiguous', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
+    'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -478,6 +504,32 @@ def _safe_fields(fields):
     return result
 
 
+def _kkp_dropdown_fields(fields):
+    control = fields.get('kkp_dropdown')
+    if type(control) is not str or control not in _KKP_DROPDOWN_LABELS:
+        return {}
+    allowed = _KKP_DROPDOWN_LABELS[control]
+
+    def caption(value):
+        if type(value) is not str:
+            return '<unreviewed>'
+        if value in allowed:
+            return value
+        if (control == 'TaxReturnType' and len(value) <= 100
+                and all(char.isascii() and char.isprintable() or char == '\u00a0' for char in value)
+                and ' '.join(value.split()) == 'SPT Masa PPh Pasal 21/26'):
+            return value
+        return '<unreviewed>'
+
+    result = {'kkp_dropdown': control, 'kkp_requested_label': caption(fields.get('kkp_requested_label'))}
+    if fields.get('kkp_displayed_label') is not None:
+        result['kkp_displayed_label'] = caption(fields['kkp_displayed_label'])
+    options = fields.get('kkp_visible_options')
+    if type(options) is list:
+        result['kkp_visible_options'] = [caption(item) for item in options[:20]]
+    return result
+
+
 class DiagnosticLog:
     """One bounded queue and one file-owning daemon thread per process session."""
 
@@ -545,6 +597,8 @@ class DiagnosticLog:
                        'elapsed_ms': max(0, round((time.monotonic() - self._started) * 1000, 2)),
                        'python': '.'.join(map(str, sys.version_info[:3])),
                        'frozen': bool(getattr(sys, 'frozen', False)), **_safe_fields(fields), **self._build}
+                if self.role == 'worker' and event == 'kkp.dropdown':
+                    row.update(_kkp_dropdown_fields(fields))
                 if self.role == 'worker' and event in _RUN_PROBE_LABEL_EVENTS:
                     # A fixed run-level flag, not a browser observation and not
                     # an assertion about source completeness. It cannot be
