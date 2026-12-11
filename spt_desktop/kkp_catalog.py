@@ -5,8 +5,8 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+from .build_info import resource_root
 from .kkp_plan import KkpRefused, MAX_CATALOG_OPTIONS, TAXES, valid_catalog_label
-from .runtime import resource_root
 
 
 _FILE = 'kkp-catalog.json'
