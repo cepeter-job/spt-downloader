@@ -542,8 +542,11 @@ def test_inventory_records_real_terminal_phases_without_failure_messages(tmp_pat
 
 @pytest.mark.parametrize('count', [6, 8])
 def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
-    nodes = sorted(set(ci_tests._EXPERIMENTAL_TIMINGS) | {
-        f'tests/test_synthetic.py::test_case[{i}]' for i in range(240)})
+    nodes = sorted({
+        'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]',
+        'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[uncertain]',
+        *(f'tests/test_synthetic.py::test_case[{i}]' for i in range(240)),
+    })
     assignment = ci_tests.shard_assignments(nodes, count)
     assert assignment == ci_tests.shard_assignments(reversed(nodes), count)
     assert set(assignment) == set(nodes) and set(assignment.values()) == set(range(count))
@@ -564,3 +567,33 @@ def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
     with pytest.raises(ValueError, match='partition'):
         ci_tests.check_windows_inventories(reports, VERSION, COMMIT,
                                            run_id=RUN_ID, run_attempt=RUN_ATTEMPT)
+
+
+def test_experimental_weights_manifest_has_complete_reviewed_timing_evidence():
+    document = json.loads((ROOT / 'scripts/ci_experimental_weights.json').read_text(encoding='utf-8'))
+    assert document['source_commit'] == 'b0bc347faa1dc6734d33a53249873dc12b7bfda8'
+    assert document['source_runs'] == ['48722942047', '48725498508']
+    weights = ci_tests.parse_experimental_weights(document)
+    assert len(weights) == 13166
+    node = ('tests/test_kkp_browser.py::'
+            'test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]')
+    assert 155_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 170_000
+
+
+@pytest.mark.parametrize('bad', [0, -1, 1.5, True, 3_600_001])
+def test_experimental_manifest_refuses_invalid_weights(bad):
+    document = {'schema': 1, 'source_commit': 'a' * 40, 'source_runs': ['123', '124'],
+                'weights_ms': {'b' * 64: bad}}
+    with pytest.raises(ValueError, match='timing manifest'):
+        ci_tests.parse_experimental_weights(document)
+
+
+def test_measured_routing_is_not_used_for_automatic_four_shards(monkeypatch):
+    def unavailable():
+        raise AssertionError('automatic routing must not read experimental timings')
+
+    monkeypatch.setattr(ci_tests, 'experimental_weights', unavailable)
+    nodes = [f'tests/test_synthetic.py::test_case[{i}]' for i in range(100)]
+    for count in (2, 4):
+        assert ci_tests.shard_assignments(nodes, count) == {
+            node: ci_tests.shard_for(node, count) for node in nodes}

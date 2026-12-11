@@ -1,5 +1,6 @@
 """Jalankan subset Linux yang ditinjau dan seluruh pengujian regresi Windows."""
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -105,29 +106,54 @@ def shard_for(nodeid, count):
     return int.from_bytes(digest[:8], 'big') % count
 
 
-# Reviewed seed from successful run 48707003537 (call durations only).
-# Experimental modes estimate unmeasured nodes conservatively; no production override.
-_EXPERIMENTAL_TIMINGS = {
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]': 161.84,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[grid_drift]': 78.8,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[wrong_process]': 78.34,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[optimistic_only]': 77.91,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[uncertain]': 77.78,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[covered_button]': 76.7,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[form_drift]': 76.63,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[declined]': 53.63,
-    'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[tampered]': 51.92,
-}
+# Checked-in, synthetic per-node setup/call/teardown medians from complete
+# successful six/eight-shard runs. Digests avoid retaining raw parameter labels.
+# Only manual experimental modes read this file; automatic four-shard routing
+# remains unchanged. A missing or malformed manifest must fail closed.
+_EXPERIMENTAL_WEIGHTS_PATH = Path(__file__).with_name('ci_experimental_weights.json')
+_UNKNOWN_EXPERIMENTAL_WEIGHT_MS = 750
+
+
+def parse_experimental_weights(document):
+    if (not isinstance(document, dict)
+            or set(document) != {'schema', 'source_commit', 'source_runs', 'weights_ms'}
+            or type(document['schema']) is not int or document['schema'] != 1):
+        raise ValueError('Invalid experimental timing manifest schema.')
+
+    def hex_digest(value, length):
+        return (isinstance(value, str) and len(value) == length
+                and all(c in '0123456789abcdef' for c in value))
+
+    runs, weights = document['source_runs'], document['weights_ms']
+    if (not hex_digest(document['source_commit'], 40)
+            or not isinstance(runs, list) or len(runs) < 2
+            or any(not isinstance(run, str) or not run.isascii() or not run.isdecimal()
+                   or run.startswith('0') for run in runs)
+            or len(set(runs)) != len(runs)
+            or not isinstance(weights, dict) or not weights
+            or any(not hex_digest(key, 64) or type(value) is not int
+                   or not 1 <= value <= 3_600_000 for key, value in weights.items())):
+        raise ValueError('Invalid experimental timing manifest evidence.')
+    return weights
+
+
+@lru_cache(maxsize=1)
+def experimental_weights():
+    return parse_experimental_weights(json.loads(
+        _EXPERIMENTAL_WEIGHTS_PATH.read_text(encoding='utf-8')))
 
 
 def shard_assignments(nodes, count):
-    """Deterministic LPT over the complete collection for experimental modes only."""
+    """Deterministic integer-weight LPT over the complete collection."""
     if count not in (6, 8):
         return {node: shard_for(node, count) for node in nodes}
-    weights = {node: _EXPERIMENTAL_TIMINGS.get(node, 0.75) for node in nodes}
-    loads = [0.0] * count
+    measured = experimental_weights()
+    digests = {node: hashlib.sha256(node.encode('utf-8')).hexdigest() for node in nodes}
+    weights = {node: measured.get(digest, _UNKNOWN_EXPERIMENTAL_WEIGHT_MS)
+               for node, digest in digests.items()}
+    loads = [0] * count
     assigned = {}
-    for node in sorted(weights, key=lambda n: (-weights[n], hashlib.sha256(n.encode('utf-8')).digest(), n)):
+    for node in sorted(weights, key=lambda n: (-weights[n], digests[n], n)):
         target = min(range(count), key=lambda i: (loads[i], i))
         assigned[node] = target
         loads[target] += weights[node]
