@@ -23,6 +23,8 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('declined', 'BLOCKED', 3, 0),
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
+    ('route_changed', 'BLOCKED', 3, 0),
+    ('inventory_changed', 'BLOCKED', 3, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -30,7 +32,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
               'account': 'synthetic-account'}
     profile = tmp_path / 'synthetic-profile'
     engine = object()
-    prepared_page = object()
+    prepared_page = SimpleNamespace(bring_to_front=lambda: None)
     verification_page = object()
     calls, events, attempts = [], [], []
     inventory = Counter()
@@ -46,6 +48,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request = controller.read_request(event)
         request_id = event['request_id']
         if request['step'] == 'confirm':
+            assert calls.count(verification_page) == 1
             assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
             assert attempts == []
             with pytest.raises(ValueError, match='Invalid KKP confirmation'):
@@ -103,6 +106,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         def __init__(self, page, url, check, *, expected_frame=None):
             assert url == _CASE
             check()
+            self.page = page
             if page is prepared_page:
                 assert expected_frame is None
             else:
@@ -111,10 +115,19 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             if mode == 'open_button_missing':
                 raise KkpRefused(mode)
 
+        @classmethod
+        def open_verifier(cls, page, url, check, *, expected_frame):
+            if mode == 'route_changed':
+                raise KkpRefused(mode)
+            return cls(page, url, check, expected_frame=expected_frame)
+
         def snapshot(self):
+            if self.page is verification_page and mode == 'inventory_changed':
+                return Counter({GridRow('other', ()): 1})
             return inventory.copy()
 
         def prepare(self, job, choose):
+            assert calls.count(verification_page) == 1
             worksheet = choose('worksheet', 'SPT Masa PPN', ['Synthetic worksheet', 'Other worksheet'])
             tax_object = choose('tax_object', 'SPT Masa PPN', ['Synthetic object'])
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
@@ -158,11 +171,12 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert not folder.exists()
     terminal = events[-1]
     assert terminal['type'] == 'terminal' and terminal['status'] == status
-    if mode == 'open_button_missing':
+    if mode in {'open_button_missing', 'route_changed', 'inventory_changed'}:
         failure = next(row for row in rows if row['event'] == 'operation.failed')
         assert failure['kkp_refusal_reason'] == mode
-        assert 'Buat Kertas Kerja' in terminal['message']
         assert not any(event['type'] == 'kkp_required' for event in events)
+    if mode == 'open_button_missing':
+        assert 'Buat Kertas Kerja' in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
@@ -191,3 +205,50 @@ def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypat
     failure = next(row for line in data.splitlines() if (row := json.loads(line))['event'] == 'operation.failed')
     assert failure['error']['type'] == 'KkpRefused'
     assert 'kkp_refusal_reason' not in failure
+
+
+@pytest.mark.parametrize('disk_error', [False, True])
+def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_path, monkeypatch, disk_error):
+    from spt_desktop.kkp_catalog import load_catalog
+
+    calls, events = [], []
+    selected = {'unifikasi': {'Worksheet': ['Object']}}
+    folder = tmp_path / 'jobs' / 'synthetic'
+    folder.mkdir(parents=True)
+    requests = SimpleNamespace(folder=folder,
+                               request=lambda *_: pytest.fail('Catalog refresh requested consent'))
+    browser = SimpleNamespace(
+        close=lambda: calls.append('closed'),
+        new_page=lambda: pytest.fail('Catalog refresh started batch verification'),
+    )
+    page = object()
+
+    class CatalogOnlyPortal:
+        def __init__(self, opened, url, _check):
+            assert opened is page and url == _CASE
+
+        def read_catalog(self, job):
+            assert job.catalog_refresh and job.taxes == ('unifikasi',)
+            assert load_catalog(tmp_path) == {}
+            calls.append('read')
+            return selected
+
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **_opts: (browser, page))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', CatalogOnlyPortal)
+    monkeypatch.setattr(worker, 'run_confirmed_batch', lambda *_: pytest.fail('Catalog refresh started a batch'))
+    if disk_error:
+        def fail_save(_root, _entries):
+            raise OSError('Synthetic catalog write failure')
+
+        monkeypatch.setattr(worker, 'save_catalog', fail_save)
+    packet = {'input': {'url': _CASE, 'start': '2025-01', 'end': '2025-02',
+                        'taxes': ['unifikasi'], 'catalog_refresh': True}, 'account': 'synthetic'}
+
+    assert worker.run_kkp(packet, tmp_path, 'synthetic', 'msedge', False, events.append,
+                          lambda: None, requests) == (3 if disk_error else 0)
+    assert load_catalog(tmp_path) == ({} if disk_error else selected)
+    assert calls == ['read', 'closed'] and not folder.exists()
+    assert events[-1]['status'] == ('BLOCKED' if disk_error else 'COMPLETE')
+    assert (events[-1]['percent'] == 100) is not disk_error

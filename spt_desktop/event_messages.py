@@ -267,6 +267,15 @@ MESSAGES = {
     "kkp.complete": MessageSpec(
         "worker.kkp.complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Semua baris batch Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.catalog_complete": MessageSpec(
+        "worker.kkp.catalog_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.", (), False),
+    "kkp.catalog_blocked": MessageSpec(
+        "worker.kkp.catalog_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.", (), False),
+    "kkp.catalog_stale": MessageSpec(
+        "worker.kkp.catalog_stale", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.", (), False),
     "kkp.cancelled": MessageSpec(
         "worker.kkp.cancelled", "terminal", "kkp", "CANCELLED", "kkp", "none",
         "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), False),

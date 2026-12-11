@@ -57,6 +57,13 @@
   <string id="kkp.row.created">Terbuat</string>
   <string id="kkp.row.uncertain">Periksa Coretax</string>
   <string id="kkp.loading">Menyiapkan sesi Coretax dan memuat pilihan…</string>
+  <string id="kkp.catalog.loading">Menyiapkan sesi Coretax untuk memperbarui daftar Jenis KKP SPT…</string>
+  <string id="kkp.catalog.load">Perbarui dari Coretax</string>
+  <string id="kkp.catalog.stopping">Menghentikan pembaruan daftar Jenis KKP SPT…</string>
+  <string id="kkp.catalog.missing">Perbarui daftar Jenis KKP SPT yang dipilih dari Pengaturan.</string>
+  <string id="kkp.catalog.choices">Lengkapi pilihan kertas kerja dan objek pajak untuk setiap SPT yang dipilih.</string>
+  <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
+  <string id="kkp.catalog.unifikasi.help">Klik untuk memilih objek. Pilihan jamak berlaku untuk Pasal 23, Pasal 4 Ayat (2) Final, dan Pasal 26.</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="kkp.error.route">Masukkan URL Komponen yang Disematkan dari Coretax.</string>
@@ -254,6 +261,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.widget.bersihkan.cache.job">bersihkan cache job</string>
   <string id="settings.widget.buka.folder.log">Buka folder log</string>
   <string id="settings.widget.cek.pembaruan">Cek pembaruan</string>
+  <string id="settings.kkp.catalog.refresh">Update Daftar Jenis KKP SPT</string>
   <string id="settings.widget.dashboard.penyimpanan.job">Dashboard penyimpanan job</string>
   <string id="settings.widget.gunakan.ctrl.shift.untuk.memilih">Gunakan Ctrl/Shift untuk memilih beberapa baris. Job dengan recovery, segel COMPLETE, atau file tak terverifikasi tidak tersedia di daftar ini.</string>
   <string id="settings.widget.hapus.job.partial.gagal">hapus job PARTIAL/gagal</string>
@@ -396,6 +404,9 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.verifying">Memverifikasi Kertas Kerja di Coretax…</string>
   <string id="worker.kkp.review">Tinjau pilihan dan pratinjau Kertas Kerja.</string>
   <string id="worker.kkp.complete">Semua baris batch Kertas Kerja terverifikasi di Coretax.</string>
+  <string id="worker.kkp.catalog_complete">Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.</string>
+  <string id="worker.kkp.catalog_blocked">Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.</string>
+  <string id="worker.kkp.catalog_stale">Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.</string>
   <string id="worker.kkp.cancelled">Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="worker.kkp.auth_or_consent">Login atau konfirmasi Kertas Kerja belum selesai.</string>
   <string id="worker.kkp.partial">Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.</string>

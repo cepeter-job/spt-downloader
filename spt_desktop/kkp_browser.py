@@ -6,9 +6,10 @@ import time
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
+from .auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL, authenticated
 from .kkp_plan import (
-    BUSINESS_PROCESS, GUID, MAX_GRID_ROWS, ORIGIN, OWNER, TAXES, WORKING_PAPER_PATH,
-    GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest,
+    BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, ORIGIN, OWNER, TAXES, WORKING_PAPER_PATH,
+    GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest, valid_catalog_label,
 )
 
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
@@ -66,7 +67,7 @@ _GRID = r"""owner => {
 
 
 class WorkingPaperPage:
-    def __init__(self, page, url, check_cancel, *, expected_frame=None):
+    def __init__(self, page, url, check_cancel, *, expected_frame=None, _recover_session_landing=False):
         self.page = page
         self.url = url
         self.check_cancel = check_cancel
@@ -74,6 +75,11 @@ class WorkingPaperPage:
         page.goto(url, wait_until='domcontentloaded', timeout=30000)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
+            if _recover_session_landing and page.url in (CORETAX_ORIGIN + HOME_PATH, SEARCH_URL):
+                _recover_session_landing = False
+                self._return_from_session_landing()
+                deadline = time.monotonic() + 30
+                continue
             self.guard_route()
             case_id = url.rsplit('/', 1)[-1]
             frames = []
@@ -101,6 +107,32 @@ class WorkingPaperPage:
                 return
             page.wait_for_timeout(150)
         raise KkpRefused('frame')
+
+    @classmethod
+    def open_verifier(cls, page, url, check_cancel, *, expected_frame):
+        """Warm the read-only tab in the already authenticated browser context."""
+        if not expected_frame:
+            raise KkpRefused('frame_changed')
+        return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
+
+    def _return_from_session_landing(self):
+        # Recover only the inspected home/search landing and an already ready session.
+        self.check_cancel()
+        if self.page.url == CORETAX_ORIGIN + HOME_PATH:
+            self.page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            self.check_cancel()
+            if self.page.url != SEARCH_URL:
+                raise KkpRefused('route_changed')
+            if authenticated(self.page):
+                self.check_cancel()
+                if self.page.url != SEARCH_URL:
+                    raise KkpRefused('route_changed')
+                self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
+                return
+            self.page.wait_for_timeout(150)
+        raise KkpRefused('route_changed')
 
     def guard_route(self):
         self.check_cancel()
@@ -224,8 +256,8 @@ class WorkingPaperPage:
         options.first.wait_for(state='visible', timeout=5000)
         values = [text.strip() for text in options.all_inner_texts()]
         self._close_dropdown(field)
-        if (not values or len(values) > 100 or len(set(values)) != len(values)
-                or any(not value or len(value) > 350 or not value.isprintable() for value in values)):
+        if (not 1 <= len(values) <= MAX_CATALOG_OPTIONS or len(set(values)) != len(values)
+                or not all(valid_catalog_label(value) for value in values)):
             raise KkpRefused('catalog')
         return values
 
@@ -329,13 +361,50 @@ class WorkingPaperPage:
         self.guard()
         self.table.locator(f'button.p-paginator-{direction}').click(timeout=5000)
 
+    def read_catalog(self, job):
+        if not job.catalog_refresh:
+            raise KkpRefused('input')
+        entries = {}
+        for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
+            self.open_form()
+            self.select('TaxReturnType', TAXES[tax_kind])
+            _, first = next(periods)
+            self.select('TaxPeriod', self.exact_period(first))
+            worksheets = {}
+            for worksheet in self.catalog('WorkingPaperType'):
+                self.select('WorkingPaperType', worksheet)
+                worksheets[worksheet] = self.catalog('TaxObjectType')
+            self.cancel_form()
+            entries[tax_kind] = worksheets
+        return entries
+
+    def _prepare_choices(self, tax, periods, choice):
+        rows = []
+        for period in periods:
+            self.select('TaxPeriod', period)
+            if choice.worksheet not in self.catalog('WorkingPaperType'):
+                raise KkpRefused('catalog_stale')
+            self.select('WorkingPaperType', choice.worksheet)
+            if not set(choice.tax_objects).issubset(self.catalog('TaxObjectType')):
+                raise KkpRefused('catalog_stale')
+            for obj in choice.tax_objects:
+                self.select('TaxObjectType', obj)
+                self.select('WorkingPaperOwner', OWNER)
+                rows.append(KkpRow(tax, period, choice.worksheet, obj))
+        return rows
+
     def prepare(self, job, choose):
         rows = []
+        choices = {choice.tax_kind: choice for choice in job.choices}
         for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
             self.open_form()
             tax = TAXES[tax_kind]
             self.select('TaxReturnType', tax)
             confirmed_periods = [self.exact_period(period) for _, period in periods]
+            if tax_kind in choices:
+                rows.extend(self._prepare_choices(tax, confirmed_periods, choices[tax_kind]))
+                self.cancel_form()
+                continue
             self.select('TaxPeriod', confirmed_periods[0])
             worksheet = choose('worksheet', tax, self.catalog('WorkingPaperType'))
             self.select('WorkingPaperType', worksheet)
@@ -428,6 +497,9 @@ class WorkingPaperPage:
 
 
 def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_latest):
+    if job.catalog_refresh:
+        raise KkpRefused('input')
+
     def choose(field, tax, values):
         if len(values) == 1:
             return values[0]

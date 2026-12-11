@@ -18,9 +18,15 @@ TAXES = {
     'ppn': 'SPT Masa PPN',
 }
 ANNUAL = frozenset({'rupiah', 'dolar'})
+UNIFIKASI_MULTI_OBJECTS = frozenset({
+    'Pajak Penghasilan Pasal 23',
+    'Pajak Penghasilan Pasal 4 Ayat (2) Final',
+    'Pajak Penghasilan Pasal 26',
+})
 OWNER = 'Audit'
 BUSINESS_PROCESS = 'Pemeriksaan'
 MAX_GRID_ROWS = 500
+MAX_CATALOG_OPTIONS = 100
 _MONTH = '(' + '|'.join((*MONTHS, 'Mai')) + ')'
 
 
@@ -33,11 +39,20 @@ class KkpRefused(ValueError):
 
 
 @dataclass(frozen=True)
+class KkpChoice:
+    tax_kind: str
+    worksheet: str
+    tax_objects: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class KkpInput:
     url: str
     start: int
     end: int
     taxes: tuple[str, ...]
+    choices: tuple[KkpChoice, ...] = ()
+    catalog_refresh: bool = False
 
     def periods(self):
         return [(kind, _period(self.start, self.end) if kind in ANNUAL else _period(month, month))
@@ -62,8 +77,32 @@ def _month(value):
     return int(value[:4]) * 12 + int(value[5:]) - 1
 
 
+def valid_catalog_label(value):
+    return isinstance(value, str) and 0 < len(value) <= 350 and value.strip() == value and value.isprintable()
+
+
+def _choices(raw, taxes):
+    if not isinstance(raw, dict) or set(raw) != set(taxes):
+        raise KkpRefused('choices')
+    result = []
+    for kind in taxes:
+        choice = raw[kind]
+        if not isinstance(choice, dict) or set(choice) != {'worksheet', 'tax_objects'}:
+            raise KkpRefused('choices')
+        worksheet, objects = choice['worksheet'], choice['tax_objects']
+        if (not valid_catalog_label(worksheet) or not isinstance(objects, list) or not 1 <= len(objects) <= 3
+                or not all(valid_catalog_label(obj) for obj in objects) or len(set(objects)) != len(objects)):
+            raise KkpRefused('choices')
+        if len(objects) > 1 and (kind != 'unifikasi' or not UNIFIKASI_MULTI_OBJECTS.issuperset(objects)):
+            raise KkpRefused('choices')
+        result.append(KkpChoice(kind, worksheet, tuple(objects)))
+    return tuple(result)
+
+
 def parse_input(payload):
-    if not isinstance(payload, dict) or set(payload) != {'url', 'start', 'end', 'taxes'}:
+    scope = {'url', 'start', 'end', 'taxes'}
+    if (not isinstance(payload, dict)
+            or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'})):
         raise KkpRefused('input')
     url = payload['url']
     if not isinstance(url, str) or not re.fullmatch(re.escape(ORIGIN + CASE_PATH) + GUID, url):
@@ -75,7 +114,11 @@ def parse_input(payload):
     if (not isinstance(taxes, list) or not taxes or not all(isinstance(k, str) and k in TAXES for k in taxes)
             or len(taxes) != len(set(taxes))):
         raise KkpRefused('taxes')
-    return KkpInput(url, start, end, tuple(kind for kind in TAXES if kind in taxes))
+    ordered = tuple(kind for kind in TAXES if kind in taxes)
+    if 'catalog_refresh' in payload and payload['catalog_refresh'] is not True:
+        raise KkpRefused('input')
+    choices = _choices(payload['choices'], ordered) if 'choices' in payload else ()
+    return KkpInput(url, start, end, ordered, choices, catalog_refresh='catalog_refresh' in payload)
 
 
 @dataclass(frozen=True)
