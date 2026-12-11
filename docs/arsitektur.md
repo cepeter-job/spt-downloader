@@ -55,6 +55,7 @@ pratinjau. Worker memakai pilihan yang sudah tersimpan untuk menyusun batch
 dan mengisi formulir pertama yang belum ada sebelum meminta konfirmasi.
 Formulir itu dipakai kembali setelah konfirmasi. Formulir lainnya diisi saat
 masing-masing baris diproses.
+Pilihan SPT tampil di kiri dan daftar pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN

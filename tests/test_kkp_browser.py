@@ -90,6 +90,8 @@ function dropdown(id, options) {
   box.id = id;
   box.innerHTML = '<span class="p-dropdown-label">Pilih</span>' +
     '<div role="button" class="p-dropdown-trigger">▼</div>';
+  if (id === 'TaxReturnType' && window.pph21TaxCaption)
+    box.querySelector('.p-dropdown-label').style.whiteSpace = 'pre';
   const trigger = box.querySelector('.p-dropdown-trigger');
   function closePanel(panel) {
     if (id !== 'WorkingPaperType' || !window.worksheetExitAnimation) {
@@ -326,20 +328,52 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
     assert portal.frame.evaluate('window.clicks') == 0
 
 
-def test_kkp_selects_exact_visible_pph21_caption_with_extra_source_whitespace(context):
+def test_kkp_previews_pph21_when_coretax_preserves_extra_caption_whitespace(context):
     page = context.new_page()
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else
         '<script>window.pph21TaxCaption = true</script>' + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
     portal = WorkingPaperPage(page, _CASE, lambda: None)
-    portal.open_form()
-
     caption = 'SPT Masa PPh Pasal 21/26'
-    portal.select('TaxReturnType', caption)
-    assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == caption
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    previews = []
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        previews.append(packet['rows'])
+        assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == 'SPT Masa  PPh Pasal 21/26'
+        return {'confirm': False, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'),
+                            lambda: pytest.fail('started verification before consent'))
+    assert [row['tax'] for row in previews[0]] == [caption]
     assert portal.frame.evaluate('window.clicks') == 0
     portal.cancel_form()
+
+
+def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    evaluate = portal.table.evaluate
+    expired = False
+
+    def sample(*args, **kwargs):
+        nonlocal expired
+        if not expired:
+            expired = True
+            raise kkp_browser.BrowserTimeout('Synthetic read timeout')
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(portal.table, 'evaluate', sample)
+    assert not portal.snapshot()
+    assert expired and portal.frame.evaluate('window.clicks') == 0
 
 
 def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context, monkeypatch):

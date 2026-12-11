@@ -1614,6 +1614,10 @@ component, or route remains a refusal. After the form appears, allow a bounded
 read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
 control. Bind the exact loaded values and refuse a changed identity on a later
 form. Keep these values in worker memory and check them at dispatch.
+Wait for actionability without dispatch before a single **Buat Kertas Kerja**
+click. Retry a timed-out read-only grid sample inside its existing deadline
+and require two matching complete snapshots. Never retry the actual button
+click after timeout.
 Choose the worksheet and tax objects upfront in Tools for selected taxes with
 catalog entries. Open the first checked tax pane when no tab is selected.
 If a choice is incomplete, show its pane and focus the relevant control.
@@ -1627,15 +1631,16 @@ confirmed missing row is reached. Enumerate full option lists only for
 refresh or when live choices are needed. On every actual form, resolve the
 reviewed period captions and choose the precise worksheet and object.
 A stale or ambiguous value blocks progression. Give the exact displayed
-option a bounded ready wait before filtering. The live PPh 21 source caption contains an extra space, so
-its filter fallback uses the reviewed suffix. The clicked option and committed
-caption must still match the requested tax type. Coretax can render multiple
+option a bounded ready wait before filtering. The live PPh 21 source caption
+contains an extra space, so its filter fallback uses the reviewed suffix.
+Only for that caption, allow equivalent whitespace in the committed label
+and the final dispatch check. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
-read of the exact committed caption. Repeat a worksheet selection or the
-Generator's owner selection at most once when its dropdown closed with the
-original label still displayed. Worker diagnostics for these two dropdowns
+read of the committed caption. Repeat the tax type, worksheet, or Generator's
+owner selection at most once when its dropdown closed with the original
+label still displayed. Worker diagnostics for these three dropdowns
 may include the requested caption, up to 20 initially visible options, and
 the committed caption. Only reviewed fixed generic captions are recorded
 verbatim. Other values are redacted. Preview one Badan form for the chosen period range and

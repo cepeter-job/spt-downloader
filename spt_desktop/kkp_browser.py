@@ -28,7 +28,7 @@ _OPEN_BUTTON_NAME = 'Buat Kertas Kerja'
 _OPEN_BUTTON_TEXT = re.compile(r'^\s*Buat\s+Kertas\s+Kerja\s*$')
 OPEN_BUTTON_REFUSALS = frozenset({
     'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
-    'open_button_signature', 'open_button_unavailable',
+    'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
 })
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
@@ -220,7 +220,18 @@ class WorkingPaperPage:
         self.guard()
         if self.table.filter(visible=True).count() != 1:
             raise KkpRefused('grid')
-        self._open_button().click(timeout=5000)
+        button = self._open_button()
+        try:
+            button.click(trial=True, timeout=15000)
+        except BrowserTimeout as error:
+            self.guard()
+            raise KkpRefused('open_button_unavailable') from error
+        self.guard()
+        try:
+            button.click(timeout=5000)
+        except BrowserTimeout as error:
+            self.check_cancel()
+            raise KkpRefused('open_button_click_timeout') from error
         self.form.wait_for(state='visible', timeout=5000)
         # Coretax navigates inside the original iframe. Its host src remains
         # the list URL even while the child document is on the creation route.
@@ -338,20 +349,26 @@ class WorkingPaperPage:
             reason = 'dropdown_option_missing' if expected.count() == 0 else 'dropdown_option_click_timeout'
             raise KkpRefused(reason) from error
 
-    def _settled_dropdown_label(self, control, caption):
+    @staticmethod
+    def _dropdown_label_matches(field, observed, caption):
+        if field == 'TaxReturnType' and caption == TAXES['pph21']:
+            return ' '.join(observed.split()) == caption
+        return observed == caption
+
+    def _settled_dropdown_label(self, control, field, caption):
         self._wait_dropdown_closed(control)
         label = control.locator('.p-dropdown-label')
         deadline = time.monotonic() + 5
         while True:
             self.guard(creation=True)
             observed = label.inner_text(timeout=5000).strip()
-            if observed == caption or time.monotonic() >= deadline:
+            if self._dropdown_label_matches(field, observed, caption) or time.monotonic() >= deadline:
                 return observed
             self.page.wait_for_timeout(100)
 
     def select(self, field, caption, *, retry_unchanged=False):
         control = self.dropdown(field)
-        visible_options = [] if field in ('WorkingPaperType', 'WorkingPaperOwner') else None
+        visible_options = [] if field in ('TaxReturnType', 'WorkingPaperType', 'WorkingPaperOwner') else None
         observed = None
         original = None
         if retry_unchanged:
@@ -359,12 +376,12 @@ class WorkingPaperPage:
             original = control.locator('.p-dropdown-label').inner_text(timeout=5000).strip()
         try:
             self._click_dropdown_option(field, caption, visible_options)
-            observed = self._settled_dropdown_label(control, caption)
-            if retry_unchanged and observed != caption and observed == original:
+            observed = self._settled_dropdown_label(control, field, caption)
+            if retry_unchanged and observed == original and not self._dropdown_label_matches(field, observed, caption):
                 # The control closed while retaining its original selection.
                 self._click_dropdown_option(field, caption, visible_options)
-                observed = self._settled_dropdown_label(control, caption)
-            if observed != caption:
+                observed = self._settled_dropdown_label(control, field, caption)
+            if not self._dropdown_label_matches(field, observed, caption):
                 raise KkpRefused('selected_label')
         finally:
             if visible_options is not None:
@@ -377,7 +394,14 @@ class WorkingPaperPage:
         previous = None
         while time.monotonic() < deadline:
             self.guard()
-            snapshot = self.table.evaluate(_GRID, timeout=5000)
+            remaining = max(1, int((deadline - time.monotonic()) * 1000))
+            try:
+                snapshot = self.table.evaluate(_GRID, timeout=min(5000, remaining))
+            except BrowserTimeout:
+                self.guard()
+                previous = None
+                self.page.wait_for_timeout(150)
+                continue
             if snapshot:
                 position = re.fullmatch(r'Menampilkan ([0-9]+) sampai ([0-9]+) dari ([0-9]+) entri',
                                         snapshot['position'])
@@ -442,7 +466,7 @@ class WorkingPaperPage:
         entries = {}
         for tax_kind, periods in groupby(job.periods(), key=lambda item: item[0]):
             self.open_form()
-            self.select('TaxReturnType', TAXES[tax_kind])
+            self.select('TaxReturnType', TAXES[tax_kind], retry_unchanged=True)
             _, first = next(periods)
             self.select_period(first)
             worksheets = {}
@@ -472,7 +496,7 @@ class WorkingPaperPage:
                 worksheet, objects = choice.worksheet, choice.tax_objects
             else:
                 self.open_form()
-                self.select('TaxReturnType', tax)
+                self.select('TaxReturnType', tax, retry_unchanged=True)
                 self.select_period(captions[0])
                 worksheet = choose('worksheet', tax, self.catalog('WorkingPaperType'))
                 self.select('WorkingPaperType', worksheet)
@@ -487,7 +511,7 @@ class WorkingPaperPage:
 
     def _open_filled_form(self, row):
         self.open_form()
-        self.select('TaxReturnType', row.tax)
+        self.select('TaxReturnType', row.tax, retry_unchanged=True)
         period = self.select_period(row.period)
         self._select_saved_option('WorkingPaperType', row.worksheet)
         self._select_saved_option('TaxObjectType', row.tax_object)
@@ -559,13 +583,17 @@ class WorkingPaperPage:
                 && tin.value === expected.identity[1] && comments?.value === ''
                 && expected.fields.every((id, i) => {
                     const labels = owner.querySelectorAll('p-dropdown#' + id + ' .p-dropdown-label');
-                    return labels.length === 1 && labels[0].innerText.trim() === expected.labels[i];
+                    if (labels.length !== 1) return false;
+                    const shown = labels[0].innerText.trim();
+                    return (id === 'TaxReturnType' && expected.pph21 ? shown.replace(/\\s+/g, ' ') : shown)
+                        === expected.labels[i];
                 });
             if (!ready) return false;
             // Verify the final values and dispatch in one renderer task.
             button.click();
             return true;
         }""", {'identity': self.identity, 'labels': (*filled.key[1:], OWNER), 'fields': _FIELDS,
+               'pph21': filled.tax == TAXES['pph21'],
                'frame': self.frame_url, 'formUrl': self.form_url, 'caseUrl': self.url}, timeout=5000)
         if not clicked:
             raise KkpRefused('form_changed')

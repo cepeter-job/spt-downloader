@@ -65,6 +65,8 @@
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
   <string id="kkp.catalog.unifikasi.help">untuk unifikasi, bisa pilih lebih dari satu SPT</string>
   <string id="kkp.catalog.multi.help">Klik untuk memilih satu atau beberapa objek pajak.</string>
+  <string id="kkp.tab.rupiah">Rupiah</string>
+  <string id="kkp.tab.dolar">Dolar</string>
   <string id="kkp.catalog.multi.invalid">Periksa pilihan objek pajak. Pilihan jamak Unifikasi tersedia untuk Pasal 23, Pasal 4 Ayat (2) Final, dan Pasal 26.</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>

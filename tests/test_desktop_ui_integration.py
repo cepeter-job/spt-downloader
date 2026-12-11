@@ -635,6 +635,9 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
         'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
     assert dialog.load.instate(['!disabled'])
     root.update()
+    assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
+    assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
+    assert dialog.preview['displaycolumns'][0] == 'status'
     assert dialog.close_button.winfo_rooty() + dialog.close_button.winfo_height() <= (
         dialog.winfo_rooty() + dialog.winfo_height())
     dialog.close_button.invoke()

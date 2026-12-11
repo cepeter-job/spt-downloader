@@ -72,6 +72,11 @@ _KKP_WORKSHEET_LABELS = frozenset({
     'Pilih Jenis Kertas Kerja', 'Pilih',
 })
 _KKP_DROPDOWN_LABELS = {
+    'TaxReturnType': frozenset({
+        'SPT PPh Badan Rupiah', 'SPT Pajak Penghasilan Badan Dolar', 'SPT Masa PPh Pasal 21/26',
+        'SPT Masa  PPh Pasal 21/26', 'SPT Masa PPh Unifikasi', 'SPT Masa PPN',
+        'Pilih Jenis Surat Pemberitahuan Pajak', 'Pilih',
+    }),
     'WorkingPaperType': _KKP_WORKSHEET_LABELS,
     'WorkingPaperOwner': frozenset({'Audit', 'Pilih Pemilik Kertas Kerja', 'Pilih'}),
 }
@@ -310,7 +315,7 @@ ENUMS = {
     'kkp_refusal_reason': frozenset({
         'account', 'input', 'period', 'route', 'taxes', 'case_binding', 'frame', 'frame_changed',
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
-        'open_button_signature', 'open_button_unavailable',
+        'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
         'dropdown_option_missing', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
@@ -506,7 +511,15 @@ def _kkp_dropdown_fields(fields):
     allowed = _KKP_DROPDOWN_LABELS[control]
 
     def caption(value):
-        return value if type(value) is str and value in allowed else '<unreviewed>'
+        if type(value) is not str:
+            return '<unreviewed>'
+        if value in allowed:
+            return value
+        if (control == 'TaxReturnType' and len(value) <= 100
+                and all(char.isascii() and char.isprintable() or char == '\u00a0' for char in value)
+                and ' '.join(value.split()) == 'SPT Masa PPh Pasal 21/26'):
+            return value
+        return '<unreviewed>'
 
     result = {'kkp_dropdown': control, 'kkp_requested_label': caption(fields.get('kkp_requested_label'))}
     if fields.get('kkp_displayed_label') is not None:
