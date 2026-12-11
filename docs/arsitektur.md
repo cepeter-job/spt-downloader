@@ -51,8 +51,8 @@ tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
 Disematkan dan membaca daftar semua jenis SPT yang didukung untuk tahun
 kalender berjalan. Saat jenis pajak belum tercantum di
 katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
-pratinjau. Worker memeriksa ulang pilihan di form Coretax sebelum menampilkan
-pratinjau.
+pratinjau. Jika pilihan sudah tersedia di katalog, worker langsung memilih
+label yang diminta di form Coretax dan memeriksa hasil pilihan tersebut.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek

@@ -329,7 +329,7 @@ def test_kkp_selects_exact_visible_pph21_caption_with_extra_source_whitespace(co
     portal.cancel_form()
 
 
-def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context):
+def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context, monkeypatch):
     page = context.new_page()
     existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Unifikasi', 'Januari 2025',
                  _UNIFIKASI_WORKSHEET, _UNIFIKASI_OBJECTS[0]]]
@@ -341,6 +341,7 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
                        'choices': {'unifikasi': {'worksheet': _UNIFIKASI_WORKSHEET,
                                                  'tax_objects': _UNIFIKASI_OBJECTS}}})
     portal = WorkingPaperPage(page, _CASE, lambda: None)
+    monkeypatch.setattr(portal, 'catalog', lambda _field: pytest.fail('Rescanned saved catalog choices'))
     previews = []
 
     def reply(packet):

@@ -407,17 +407,21 @@ class WorkingPaperPage:
             entries[tax_kind] = worksheets
         return entries
 
+    def _select_saved_option(self, field, caption):
+        try:
+            self.select(field, caption)
+        except KkpRefused as error:
+            if error.reason != 'dropdown_option_missing':
+                raise
+            raise KkpRefused('catalog_stale') from error
+
     def _prepare_choices(self, tax, periods, choice):
         rows = []
         for period in periods:
             self.select('TaxPeriod', period)
-            if choice.worksheet not in self.catalog('WorkingPaperType'):
-                raise KkpRefused('catalog_stale')
-            self.select('WorkingPaperType', choice.worksheet)
-            if not set(choice.tax_objects).issubset(self.catalog('TaxObjectType')):
-                raise KkpRefused('catalog_stale')
+            self._select_saved_option('WorkingPaperType', choice.worksheet)
             for obj in choice.tax_objects:
-                self.select('TaxObjectType', obj)
+                self._select_saved_option('TaxObjectType', obj)
                 self.select('WorkingPaperOwner', OWNER)
                 rows.append(KkpRow(tax, period, choice.worksheet, obj))
         return rows

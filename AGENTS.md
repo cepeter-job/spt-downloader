@@ -1620,8 +1620,9 @@ If a choice is incomplete, show its pane and focus the relevant control.
 For a selected tax without entries, show its live worksheet
 and object options through the existing worker choice requests before the
 batch preview. Refreshing the catalog in Settings is optional. Before preview,
-verify the saved choices against the live form for every
-selected period. A stale or ambiguous selection blocks preview. Use live
+select the exact saved worksheet and objects directly in every requested
+period and verify the committed labels. Enumerate full option lists only
+for refresh or when live choices are needed. A stale or ambiguous selection blocks preview. Use live
 period captions. Look for the exact displayed option
 before filtering. The live PPh 21 source caption contains an extra space, so
 its filter fallback uses the reviewed suffix. The clicked option and committed
