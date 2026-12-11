@@ -1602,7 +1602,10 @@ component, or route remains a refusal. After the form appears, allow a bounded
 read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
 control. Bind the exact loaded values and refuse a changed identity on a later
 form. Keep these values in worker memory and check them at dispatch.
-Use live worksheet, period and tax-object choices. Coretax can render multiple
+Use live worksheet, period and tax-object choices. Look for the exact tax type
+before filtering. The live PPh 21 source caption contains an extra space, so
+its filter fallback uses the reviewed suffix. The clicked option and committed
+caption must still match the requested tax type. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. The exact selected caption and unique option
