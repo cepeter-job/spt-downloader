@@ -1583,7 +1583,10 @@ from Tools in its own worker using the configured Satu Kemenkeu login and an
 owned browser. Authenticate before visiting the exact operator-provided HTTPS
 Komponen yang Disematkan case route. Bind the reviewed same-origin
 closing-conference working-paper iframe to the same case UUID and component
-record. **Buat Kertas Kerja** navigates that same iframe to the reviewed
+record. Wait up to 45 seconds for one exact visible and enabled
+**Buat Kertas Kerja** button within that bound iframe, checking Stop and
+ownership throughout. Log only fixed missing, unavailable or ambiguous
+button reasons. **Buat Kertas Kerja** navigates that same iframe to the reviewed
 `create-working-paper` route with the same exact case UUID and
 `componentId` query. Its host `src` still identifies the list. Require the
 creation route while editing and dispatching, and the original list route

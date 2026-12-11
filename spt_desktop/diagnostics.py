@@ -289,6 +289,7 @@ ENUMS = {
     'tax_kind': frozenset({'ppn', 'pph21', 'unifikasi', 'corporate', 'other'}),
     'kkp_refusal_reason': frozenset({
         'account', 'input', 'period', 'route', 'taxes', 'case_binding', 'frame', 'frame_changed',
+        'open_button_ambiguous', 'open_button_missing', 'open_button_unavailable',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'selected_label',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),

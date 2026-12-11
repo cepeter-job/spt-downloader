@@ -250,6 +250,31 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
         WorkingPaperPage(page, _CASE, lambda: None)
 
 
+@pytest.mark.parametrize(('page_changes', 'refusal'), [
+    ("open.hidden = true; setTimeout(() => { open.hidden = false; }, 450);", None),
+    ("open.textContent = 'Other action';", 'open_button_missing'),
+    ("open.hidden = true;", 'open_button_unavailable'),
+    ("open.disabled = true;", 'open_button_unavailable'),
+    ("open.after(open.cloneNode(true));", 'open_button_ambiguous'),
+])
+def test_list_waits_only_for_the_exact_owned_create_button(context, monkeypatch, page_changes, refusal):
+    monkeypatch.setattr(kkp_browser, '_OPEN_BUTTON_READY_SECONDS', 1.5)
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        f'{_COMPONENT}<script>{page_changes}</script>'
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    if refusal:
+        with pytest.raises(KkpRefused, match=refusal):
+            WorkingPaperPage(page, _CASE, lambda: None)
+    else:
+        portal = WorkingPaperPage(page, _CASE, lambda: None)
+        portal.open_form()
+        portal.cancel_form()
+        assert not portal.snapshot()
+    assert page.frame(url=_FRAME).evaluate('window.clicks') == 0
+
+
 @pytest.mark.parametrize('change', ['reviewed', 'case', 'component', 'query', 'path', 'list'])
 def test_create_form_navigation_keeps_the_owned_case_and_component(context, change):
     form_url = {

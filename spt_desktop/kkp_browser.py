@@ -16,6 +16,7 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
 _READ_IDENTITY = """form => {
     const names = form.querySelectorAll('input#TaxPayerName');
@@ -85,7 +86,7 @@ class WorkingPaperPage:
                 self.form = self.frame.locator('cswp-wp-creation')
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
                 self.identity = None
-                self._open_button().wait_for(state='visible', timeout=15000)
+                self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
                 self.guard()
                 return
@@ -106,7 +107,22 @@ class WorkingPaperPage:
 
     def _open_button(self):
         return self.frame.locator('button[id="createWorkingPaper"]').and_(
-            self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True))
+            self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True, include_hidden=True))
+
+    def _wait_open_button(self, seconds):
+        button = self._open_button()
+        ready = button.and_(self.frame.locator('button:enabled:not([aria-disabled="true"]):visible'))
+        deadline = time.monotonic() + seconds
+        while True:
+            self.guard()
+            matches = button.count()
+            if matches > 1:
+                raise KkpRefused('open_button_ambiguous')
+            if matches == 1 and ready.count() == 1:
+                return
+            if time.monotonic() >= deadline:
+                raise KkpRefused('open_button_unavailable' if matches else 'open_button_missing')
+            self.page.wait_for_timeout(150)
 
     def open_form(self):
         self.guard()
@@ -135,8 +151,7 @@ class WorkingPaperPage:
         self.check_cancel()
         cancel.click(timeout=5000)
         self.form.wait_for(state='hidden', timeout=5000)
-        self._open_button().wait_for(state='visible', timeout=5000)
-        self.guard()
+        self._wait_open_button(5)
 
     def dropdown(self, field):
         return self.form.locator(f'p-dropdown#{field}')
