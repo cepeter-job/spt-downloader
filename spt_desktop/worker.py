@@ -24,7 +24,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .kkp_browser import WorkingPaperPage, run_confirmed_batch
+from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage, run_confirmed_batch
 from .kkp_plan import KkpRefused, parse_input, preview_digest
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
@@ -368,7 +368,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise KkpRefused('account')
-        diagnostics.record('operation.started', job_id=job_id, operation='kkp')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp', headless=headless)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
             # The batch needs an owned page throughout preflight and execution.
             context, page = authenticate_owned(playwright, profile, browser, headless,
@@ -398,8 +398,11 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
     except Exception as error:
+        reason = error.reason if isinstance(error, KkpRefused) else None
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR',
-                           kkp_refusal_reason=error.reason if isinstance(error, KkpRefused) else None)
+                           kkp_refusal_reason=reason)
+        if not confirmed and reason in OPEN_BUTTON_REFUSALS:
+            return finish('BLOCKED', 'Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.', 3)
         return finish('PARTIAL' if confirmed else 'BLOCKED',
                       'Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.'
                       if confirmed else 'Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.',

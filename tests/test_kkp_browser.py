@@ -252,7 +252,10 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
 
 @pytest.mark.parametrize(('page_changes', 'refusal'), [
     ("open.hidden = true; setTimeout(() => { open.hidden = false; }, 450);", None),
-    ("open.textContent = 'Other action';", 'open_button_missing'),
+    ("open.remove();", 'open_button_missing'),
+    ("open.remove(); list.hidden = true;", 'open_button_grid_missing'),
+    ("open.textContent = 'Other action';", 'open_button_signature'),
+    ("open.id = 'otherAction';", 'open_button_signature'),
     ("open.hidden = true;", 'open_button_unavailable'),
     ("open.disabled = true;", 'open_button_unavailable'),
     ("open.after(open.cloneNode(true));", 'open_button_ambiguous'),

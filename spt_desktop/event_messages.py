@@ -279,6 +279,9 @@ MESSAGES = {
     "kkp.blocked": MessageSpec(
         "worker.kkp.blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),
+    "kkp.open_button_blocked": MessageSpec(
+        "worker.kkp.open_button_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.", (), False),
     "kkp.controller.cancelled": MessageSpec(
         "worker.kkp.cancelled", "terminal", "*", "CANCELLED", "kkp", "none",
         "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), True),

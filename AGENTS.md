@@ -1581,12 +1581,16 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 **Coretax KKP Generator is the explicit write exception.** Start it only
 from Tools in its own worker using the configured Satu Kemenkeu login and an
 owned browser. Authenticate before visiting the exact operator-provided HTTPS
-Komponen yang Disematkan case route. Bind the reviewed same-origin
+Komponen yang Disematkan case route. Warn before starting a worker when the
+operator selects no tax type. Bind the reviewed same-origin
 closing-conference working-paper iframe to the same case UUID and component
 record. Wait up to 45 seconds for one exact visible and enabled
 **Buat Kertas Kerja** button within that bound iframe, checking Stop and
-ownership throughout. Log only fixed missing, unavailable or ambiguous
-button reasons. **Buat Kertas Kerja** navigates that same iframe to the reviewed
+ownership throughout. If the list action cannot be verified before consent,
+show an action-specific blocked message. Log only the requested browser mode
+and fixed refusal reasons for a missing grid or action, a mismatched action
+signature, an unavailable action or ambiguous matches.
+**Buat Kertas Kerja** navigates that same iframe to the reviewed
 `create-working-paper` route with the same exact case UUID and
 `componentId` query. Its host `src` still identifies the list. Require the
 creation route while editing and dispatching, and the original list route

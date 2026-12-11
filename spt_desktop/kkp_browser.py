@@ -16,6 +16,10 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+OPEN_BUTTON_REFUSALS = frozenset({
+    'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
+    'open_button_signature', 'open_button_unavailable',
+})
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
 _READ_IDENTITY = """form => {
@@ -105,12 +109,17 @@ class WorkingPaperPage:
                 or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
             raise KkpRefused('frame_changed')
 
+    def _open_button_parts(self):
+        return (self.frame.locator('button[id="createWorkingPaper"]'),
+                self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True, include_hidden=True))
+
     def _open_button(self):
-        return self.frame.locator('button[id="createWorkingPaper"]').and_(
-            self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True, include_hidden=True))
+        by_id, by_name = self._open_button_parts()
+        return by_id.and_(by_name)
 
     def _wait_open_button(self, seconds):
-        button = self._open_button()
+        by_id, by_name = self._open_button_parts()
+        button = by_id.and_(by_name)
         ready = button.and_(self.frame.locator('button:enabled:not([aria-disabled="true"]):visible'))
         deadline = time.monotonic() + seconds
         while True:
@@ -121,7 +130,13 @@ class WorkingPaperPage:
             if matches == 1 and ready.count() == 1:
                 return
             if time.monotonic() >= deadline:
-                raise KkpRefused('open_button_unavailable' if matches else 'open_button_missing')
+                if matches:
+                    raise KkpRefused('open_button_unavailable')
+                if by_id.count() or by_name.count():
+                    raise KkpRefused('open_button_signature')
+                if self.table.and_(self.frame.locator(':visible')).count() != 1:
+                    raise KkpRefused('open_button_grid_missing')
+                raise KkpRefused('open_button_missing')
             self.page.wait_for_timeout(150)
 
     def open_form(self):
