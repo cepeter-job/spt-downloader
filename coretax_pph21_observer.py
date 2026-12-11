@@ -56,9 +56,92 @@ FORMS = {
 # Unlike the shared observer, PPh21 controls can live inside Induk tables.
 # Read binding names and geometry, never table-body labels, values or state.
 _FIELDS = r'''root => {
+ const branchSummary=false;
  const visible=e=>!!e.getClientRects().length, group=GROUP, seen=new Set(), fields=[];
+ const locationOf=e=>e.closest('.p-paginator')?'paginator':e.closest('table')?'table':'panel';
+ const kindOf=e=>({INPUT:'input',TEXTAREA:'textarea',SELECT:'select','UI-DROPDOWN':'dropdown',
+   'P-DROPDOWN':'dropdown','P-CHECKBOX':'checkbox','P-RADIOBUTTON':'radio','P-CALENDAR':'calendar'})[e.tagName]||'other';
+ const refuse=(reason,e)=>({refusal:reason,location:locationOf(e),kind:kindOf(e)});
+ // Branch ID Summary uses a plain table, not the ui-grid wrapper that
+ // already excludes paginator controls in other attachments. Only ignore
+ // known navigation shapes owned by its single visible table widget.
+ // The reviewed L1 summary defines only NITKU as filterable. The main
+ // bundle renders its filter through ui-grid-offline-filter/p-columnFilter
+ // with a static text pInputText. Bind the omission to that exact owned
+ // final header row, not arbitrary inputs or values inside the table.
+ const branchFilter=child=>{
+   const filter=child.closest('ui-grid-offline-filter');
+   if(!branchSummary||!filter)return null;
+   const cell=filter.closest('th'),row=cell&&cell.parentElement;
+   const table=cell&&cell.closest('table'),widget=table&&table.closest('p-table');
+   const grid=widget&&widget.closest('ui-grid-offline');
+   const host=grid&&grid.closest('rshshr-branchid-summary-grid');
+   const tables=[...root.querySelectorAll('table')].filter(visible);
+   if(!host||!root.contains(host)||root.querySelectorAll('rshshr-branchid-summary-grid').length!==1||
+      host.querySelectorAll('ui-grid-offline').length!==1||grid.querySelectorAll('p-table').length!==1||
+      tables.length!==1||tables[0]!==table||!table.tHead||row.parentElement!==table.tHead||
+      row!==table.tHead.rows[table.tHead.rows.length-1]||row.cells.length!==17||
+      row.cells[1]!==cell||[...row.cells].some(c=>c.tagName!=='TH'||c.colSpan!==1||c.rowSpan!==1)||
+      filter.parentElement!==cell||cell.querySelectorAll('ui-grid-offline-filter').length!==1)
+     return false;
+   const columnFilter=child.closest('p-columnfilter');
+   const binding=child.closest('[formcontrolname],[name]');
+   return child.matches('input[type=text][pinputtext]')&&!!columnFilter&&filter.contains(columnFilter)&&
+     filter.querySelectorAll('p-columnfilter').length===1&&filter.querySelectorAll('input').length===1&&
+     !(binding&&cell.contains(binding));
+ };
+ // Pinned vendor: p-table renders its default bottom paginator inside
+ // the table's datatable div. p-dropdown's styleClass is applied to its
+ // own inner div (not the Angular host). Only its readonly accessibility
+ // input is expected; offline summary does not enable jump controls.
+ const branchNavigation=child=>{
+   const nav=child.closest('.p-paginator');
+   if(!branchSummary||!nav)return null;
+   const paginator=nav.parentElement;
+   const owner=paginator&&paginator.parentElement;
+   const widget=owner&&owner.parentElement;
+   const grid=widget&&widget.closest('ui-grid-offline');
+   const host=grid&&grid.closest('rshshr-branchid-summary-grid');
+   const tables=[...root.querySelectorAll('table')].filter(visible);
+   const table=tables[0],wrapper=table&&table.closest('.p-datatable-wrapper');
+   if(!paginator||!paginator.matches('p-paginator')||!nav.matches('div.p-paginator-bottom')||
+      !owner||!owner.matches('div.p-datatable')||!widget||!widget.matches('p-table')||
+      !host||!root.contains(host)||root.querySelectorAll('rshshr-branchid-summary-grid').length!==1||
+      host.querySelectorAll('ui-grid-offline').length!==1||grid.querySelectorAll('p-table').length!==1||
+      tables.length!==1||!wrapper||wrapper.parentElement!==owner||
+      table.closest('p-table')!==widget||table.contains(nav)||
+      widget.querySelectorAll('p-paginator').length!==1||
+      widget.querySelectorAll('.p-paginator').length!==1)
+     return false;
+   const size=child.closest('p-dropdown');
+   if(!size||size.parentElement!==nav||nav.querySelectorAll('p-dropdown').length!==1||
+      size.matches('[formcontrolname],[name]')||size.querySelector('[formcontrolname],[name]'))
+     return false;
+   const binding=child.closest('[formcontrolname],[name]');
+   if(binding&&nav.contains(binding))return false;
+   const markers=size.querySelectorAll(':scope > div.p-dropdown.p-paginator-rpp-options');
+   if(markers.length!==1||nav.querySelectorAll('.p-paginator-rpp-options').length!==1)return false;
+   const access=markers[0].querySelectorAll(':scope > div.p-hidden-accessible > input[type=text][readonly][role=combobox][aria-haspopup=listbox]');
+   if(access.length!==1||size.querySelectorAll('input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar').length!==1)
+     return false;
+   return child===size||child===access[0];
+ };
  for(const child of root.querySelectorAll('[formcontrolname],input,textarea,select,ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')){
   if(child.closest('ui-grid,[hidden],[aria-hidden="true"]')||child.matches('input[type=hidden],input[type=password]'))continue;
+  const filtering=branchFilter(child);
+  if(filtering!==null){
+   if(filtering===false&&visible(child))return refuse('branch_filter',child);
+   if(filtering===true)continue;
+  }
+  const navigation=branchNavigation(child);
+  if(navigation!==null){
+   // Never reclassify a rejected paginator descendant as a business field.
+   // Inspect ownership before visibility: a wrapper may have no own box
+   // while its interactive child is visible.
+   if(navigation===false&&visible(child.closest('.p-paginator')))
+     return refuse('branch_navigation',child);
+   continue;
+  }
   const dropdown=child.closest('ui-dropdown');
   if(dropdown&&seen.has(dropdown))continue;
   const control=child.closest('[formcontrolname]')||child.closest('ui-dropdown,p-dropdown,p-checkbox,p-radiobutton,p-calendar')||child;
@@ -67,17 +150,33 @@ _FIELDS = r'''root => {
   const groupName=group(control);
   let field=control.getAttribute('formcontrolname')||control.getAttribute('name')||control.id||'',label=field;
   if(!field&&control.matches('ui-dropdown')){
-   const row=control.closest('.form-group'),labels=row?[...row.querySelectorAll(':scope > label')]:[];
-   if(root.tagName!=='RSHSHR-ART2126-MAIN-FORM'||groupName!=='HEADER'||labels.length!==1||
-      row.querySelectorAll('ui-dropdown').length!==1||labels[0].innerText.trim()!=='Status SPT'||
-      fields.some(f=>f.field==='Status'))return null;
+   const row=control.closest('.form-group');
+   if(root.tagName!=='RSHSHR-ART2126-MAIN-FORM'||groupName!=='HEADER'||!row||
+      !root.contains(row)||row.querySelectorAll('ui-dropdown').length!==1)
+     return {refusal:'status_owner'};
+   // Allow only a unique static sibling label, directly owned by the same
+   // form group or wrapped once in its own immediate child. Never inspect
+   // the selected text or a label belonging to another field/dropdown.
+   const labels=[...row.querySelectorAll('label')].filter(l=>!l.closest('ui-dropdown,p-dropdown'));
+   if(labels.length!==1||!visible(labels[0])||labels[0].closest('[hidden],[aria-hidden="true"]'))
+     return {refusal:'status_label_ambiguous'};
+   const caption=labels[0],wrapper=caption.parentElement;
+   if(caption.closest('.form-group')!==row||
+      (wrapper!==row&&(wrapper.parentElement!==row||wrapper.contains(control)||
+        [...row.querySelectorAll('input,textarea,select,[formcontrolname],p-checkbox,p-radiobutton,p-calendar,p-dropdown')]
+          .some(e=>!control.contains(e)))))
+     return {refusal:'status_owner'};
+   if(caption.innerText.trim()!=='Status SPT')return {refusal:'status_caption'};
+   if(fields.some(f=>f.field==='Status'))return {refusal:'status_duplicate'};
    field='Status';label='Status SPT';
   }
-  if(!field)return null;
+  if(!field)return refuse('unnamed_control',control);
   fields.push({field,label,group:groupName,column_label:'',tag:control.tagName});
  }
  return fields;
 }'''
+_BRANCH_FIELDS = _FIELDS.replace('const branchSummary=false;', 'const branchSummary=true;')
+
 # Geometry references the catalog above; it is not another value projection.
 _INDUK_TABLE = r'''table => {
  const rows=[...table.rows];
@@ -123,6 +222,36 @@ def _gate(name):
     return None
 
 
+_FIELD_FORMS = {'Induk': 'induk', 'L-IA': 'l1a', 'L-IB': 'l1b', 'L-II': 'l2',
+                'L-III': 'l3', BRANCH_SUMMARY_NAME: 'branch_summary'}
+_FIELD_REFUSALS = frozenset({'status_owner', 'status_label_ambiguous', 'status_caption',
+                             'status_duplicate', 'unnamed_control', 'branch_navigation', 'branch_filter'})
+
+
+def _field_gate(name, result):
+    """Only fixed structural categories, never arbitrary DOM strings."""
+    reason = result.get('refusal') if type(result) is dict else None
+    if type(reason) is not str or reason not in _FIELD_REFUSALS:
+        reason = 'unknown'
+    diagnostics.record('pph21.observer_gate', pph21_observer_gate='fields',
+                       pph21_form=_FIELD_FORMS.get(name, 'unknown'),
+                       pph21_field_refusal=reason,
+                       pph21_field_location=result.get('location') if type(result) is dict else None,
+                       pph21_control_kind=result.get('kind') if type(result) is dict else None)
+    return None
+
+
+def _evaluation_gate(name, stage, error):
+    from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+
+    kind = ('timeout' if isinstance(error, (BrowserTimeout, TimeoutError)) else
+            'browser' if isinstance(error, BrowserError) else 'other')
+    diagnostics.record('pph21.observer_gate', pph21_observer_gate='evaluation_error',
+                       pph21_form=_FIELD_FORMS.get(name, 'unknown'),
+                       pph21_eval_stage=stage, pph21_eval_kind=kind)
+    return None
+
+
 def _reference_bindings(page, record, scope, capture, check_cancel, *, endpoints=PPH21_REFERENCE_URLS):
     from coretax_browser import _check_cancel, list_taxpayer_id, verify_detail_url
     taxpayer = list_taxpayer_id(record['list_url'])
@@ -154,26 +283,32 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
     from coretax_browser import GROUP_JS, _check_cancel, list_taxpayer_id, verify_detail_url
     _check_cancel(check_cancel)
     _observations(capture, record, scope)
+    name, stage = None, 'initial'
     try:
         if record.get('meta', {}).get('Jenis Pajak') != 'PPh Pasal 21/26' or type(max_pages) is not int or max_pages <= 0:
             return _gate('unsupported_tax')
         taxpayer = list_taxpayer_id(record['list_url'])
         verify_detail_url(page.url, taxpayer, record['record_id'])
+        stage = 'build'
         builds = _pph21_builds(page, check_cancel)
         if builds is None:
             return _gate('build_digest')
         verify_detail_url(page.url, taxpayer, record['record_id'])
+        stage = 'reference_order'
         reference_order = _reference_order_build(page, check_cancel)
+        stage = 'tabs'
         view, tabs = _tabs(page)
         canonical = {name.upper(): name for name in (*FORMS, BRANCH_SUMMARY_NAME)}
         names = [canonical.get(tabs.nth(i).inner_text().strip().upper()) for i in range(tabs.count())]
         if len(names) != len(set(names)) or set(names) not in (set(FORMS), {*FORMS, BRANCH_SUMMARY_NAME}):
             return _gate('tab_set')
+        stage = 'environment'
         environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
         if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
             return _gate('environment')
         forms = []
         for ordinal, name in enumerate(names):
+            stage = 'tab'
             _check_cancel(check_cancel)
             tab = tabs.nth(ordinal)
             if tab.evaluate('(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"'):
@@ -181,12 +316,14 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
             caption = tab.inner_text().strip()
             if canonical.get(caption.upper()) != name:
                 return _gate('tab_caption')
+            stage = 'panel'
             panel = _native_panel(page, view, tab, caption, record, check_cancel)
             if panel is None:
                 return _gate('panel')
             if name == BRANCH_SUMMARY_NAME:
                 # The directly owned panel is the scope. Only structural
                 # metadata is read: the body cells remain JSON-only.
+                stage = 'branch_table'
                 physical = panel.locator('table:visible')
                 if physical.count() != 1 or panel.locator('.p-tabview:visible').count():
                     return _gate('grid_structure')
@@ -203,9 +340,11 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 }''')
                 if type(count) is not int:
                     return _gate('table_shape')
-                fields = panel.evaluate(_FIELDS.replace('GROUP', GROUP_JS))
-                if fields is None:
-                    return _gate('fields')
+                stage = 'fields'
+                fields = panel.evaluate(_BRANCH_FIELDS.replace('GROUP', GROUP_JS))
+                if not isinstance(fields, list):
+                    return _field_gate(name, fields)
+                stage = 'branch_request'
                 requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
                                      record['record_id'], identity='ReturnSheetRecordId')
                 if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
@@ -215,17 +354,20 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                                           'endpoint': BRANCH_SUMMARY_ENDPOINT, 'requests': requests,
                                           'source_total': count}]})
                 continue
+            stage = 'form_root'
             selector, container, roles = FORMS[name]
             root = panel.locator(selector)
             if root.count() != 1 or not root.is_visible():
                 return _gate('form_root')
+            stage = 'fields'
             fields = root.evaluate(_FIELDS.replace('GROUP', GROUP_JS))
-            if fields is None:
-                return _gate('fields')
+            if not isinstance(fields, list):
+                return _field_gate(name, fields)
             binding = {'name': name, 'fields': fields, 'tables': [], 'builds': dict(builds), **environment}
             if name == 'Induk' and reference_order is not None:
                 binding['reference_order_build'] = reference_order
             if not roles:
+                stage = 'induk_tables'
                 if root.locator('ui-grid').count():
                     return _gate('grid_structure')
                 tables = root.locator('table:visible')
@@ -233,12 +375,14 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                     physical = tables.nth(index)
                     binding['tables'].append({'name': 'Tabel ' + str(index + 1),
                         **physical.evaluate(TABLE.replace('GROUP', GROUP_JS)), **physical.evaluate(_INDUK_TABLE)})
+                stage = 'primary_request'
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
                 requests = _requests(_observations(capture, record, scope), endpoint, record['record_id'])
                 if any(item['request_json'].get('onManualClick') is not False for item in requests):
                     return _gate('reference')
                 binding['primary'] = {'endpoint': endpoint, 'requests': requests}
             else:
+                stage = 'grid_structure'
                 wrapper = root.locator(container)
                 if wrapper.count() != 1 or root.locator('ui-grid').count() != len(roles):
                     return _gate('grid_structure')
@@ -246,10 +390,12 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 if grids.count() != len(roles) or root.locator('table:visible').count() != len(roles):
                     return _gate('grid_structure')
                 for index, (suffix, group) in enumerate(roles):
+                    stage = 'grid_navigation'
                     table = grids.nth(index).locator('p-table')
                     if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                         return _gate('grid_structure')
                     verify_detail_url(page.url, taxpayer, record['record_id'])
+                    stage = 'grid_metadata'
                     physical, marker = table.locator('table:visible'), table.locator('.p-paginator-current')
                     if physical.count() != 1 or marker.count() != 1:
                         return _gate('grid_structure')
@@ -260,11 +406,13 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                     metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
                     if metadata['group'] != group or not metadata['headers'] or not all(metadata['headers']):
                         return _gate('table_shape')
+                    stage = 'grid_requests'
                     endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
                     pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
                     binding['tables'].append({'name': suffix, **metadata, 'endpoint': endpoint,
                                                'pages': pages, 'source_total': total})
             forms.append(binding)
+        name, stage = 'Induk', 'reference_bindings'
         references = _reference_bindings(page, record, scope, capture, check_cancel)
         if references is None:
             return _gate('reference_bindings')
@@ -272,8 +420,8 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
         return forms
     except JsonSafetyError:
         raise
-    except Exception:
+    except Exception as exc:
         _check_cancel(check_cancel)
-        return _gate('evaluation_error')
+        return _evaluation_gate(name, stage, exc)
     finally:
         _observations(capture, record, scope)

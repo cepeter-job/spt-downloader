@@ -252,6 +252,54 @@ MESSAGES = {
     "controller.output_invalid": MessageSpec(
         "worker.controller.output_invalid", "terminal", "*", "ERROR", "*", "none",
         "Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.", (), True),
+    "kkp.auth": MessageSpec(
+        "worker.kkp.auth", "login_required", "kkp", None, "kkp", "none",
+        "Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.", (), False),
+    "kkp.loading": MessageSpec(
+        "worker.kkp.loading", "progress", "kkp", None, "kkp", "none",
+        "Memuat pilihan Kertas Kerja dari Coretax…", (), False),
+    "kkp.verifying": MessageSpec(
+        "worker.kkp.verifying", "progress", "kkp", None, "kkp", "none",
+        "Memverifikasi Kertas Kerja di Coretax…", (), False),
+    "kkp.review": MessageSpec(
+        "worker.kkp.review", "kkp_required", "kkp", None, "kkp", "none",
+        "Tinjau pilihan dan pratinjau Kertas Kerja.", (), False),
+    "kkp.complete": MessageSpec(
+        "worker.kkp.complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Semua baris batch Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.catalog_complete": MessageSpec(
+        "worker.kkp.catalog_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.", (), False),
+    "kkp.catalog_blocked": MessageSpec(
+        "worker.kkp.catalog_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.", (), False),
+    "kkp.catalog_stale": MessageSpec(
+        "worker.kkp.catalog_stale", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.", (), False),
+    "kkp.cancelled": MessageSpec(
+        "worker.kkp.cancelled", "terminal", "kkp", "CANCELLED", "kkp", "none",
+        "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), False),
+    "kkp.auth_or_consent": MessageSpec(
+        "worker.kkp.auth_or_consent", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Login atau konfirmasi Kertas Kerja belum selesai.", (), False),
+    "kkp.partial": MessageSpec(
+        "worker.kkp.partial", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.", (), False),
+    "kkp.verifier_blocked": MessageSpec(
+        "worker.kkp.verifier_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.", (), False),
+    "kkp.blocked": MessageSpec(
+        "worker.kkp.blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),
+    "kkp.open_button_blocked": MessageSpec(
+        "worker.kkp.open_button_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.", (), False),
+    "kkp.controller.cancelled": MessageSpec(
+        "worker.kkp.cancelled", "terminal", "*", "CANCELLED", "kkp", "none",
+        "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), True),
+    "kkp.controller.error": MessageSpec(
+        "worker.kkp.controller_error", "terminal", "*", "ERROR", "kkp", "none",
+        "Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.", (), True),
 }
 
 UNKNOWN_CODE = 'message_unavailable'
@@ -274,7 +322,7 @@ def _values(event, spec):
 
 
 def _matches(event, spec, operation, local):
-    if (operation not in ('export', 'faktur') or spec.local != local
+    if (operation not in ('export', 'faktur', 'kkp') or spec.local != local
             or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status
@@ -294,7 +342,7 @@ def valid_message_code(event, operation, *, local=False):
         return False
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
-                                    'selection_required', 'overwrite_required', 'setup') and (
+                                    'selection_required', 'overwrite_required', 'kkp_required', 'setup') and (
             local or event.get('type') != 'setup')
     spec = MESSAGES.get(code)
     return spec is not None and _matches(event, spec, operation, local)

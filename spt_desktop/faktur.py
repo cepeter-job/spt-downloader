@@ -4,8 +4,9 @@ import csv
 import hashlib
 from io import StringIO
 from pathlib import Path
+import re
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
@@ -175,6 +176,50 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
     check_cancel()
 
 
+_SEARCH_FIELDS = ('thpj', 'masa', 'faktur', 'pkpm', 'status', 'npwp', 'kasus')
+
+
+def _record_search_shape(body, content_type):
+    """Observe structure only; never persist raw names, values or headers."""
+    media_type = (content_type or '').split(';', 1)[0].strip().lower()
+    encoding = {
+        'application/x-www-form-urlencoded': 'form',
+        'multipart/form-data': 'multipart',
+        'application/json': 'json',
+        'text/plain': 'text',
+        '': 'missing',
+    }.get(media_type, 'other')
+    fields = {'faktur_post_encoding': encoding}
+    if encoding == 'form':
+        if len(body) > 8192:
+            fields['faktur_post_shape_status'] = 'too_large'
+        else:
+            counts = dict.fromkeys(_SEARCH_FIELDS, 0)
+            unknown = missing_equals = empty_segments = 0
+            segments = body.split('&') if body else []
+            for segment in segments:
+                if not segment:
+                    empty_segments += 1
+                    continue
+                name, separator, _ = segment.partition('=')
+                if not separator:
+                    missing_equals += 1
+                    continue
+                name = unquote_plus(name)
+                if name in counts:
+                    counts[name] += 1
+                else:
+                    unknown += 1
+            fields.update(
+                faktur_post_fields=len(segments) - empty_segments,
+                faktur_post_unknown=unknown,
+                faktur_post_missing_equals=missing_equals,
+                faktur_post_empty_segments=empty_segments,
+                **{f'faktur_post_{name}': count for name, count in counts.items()},
+            )
+    diagnostics.record('faktur.search_shape', **fields)
+
+
 def _search(page, npwp, year, month, role, check_cancel):
     check_cancel()
     if not _same_document(page.url, _HOME):
@@ -204,10 +249,22 @@ def _search(page, npwp, year, month, role, check_cancel):
         response = event.value
         check_cancel()
         phase = 'response'
+        body = response.request.post_data or ''
         try:
-            posted = parse_qs(response.request.post_data or '', strict_parsing=True, max_num_fields=6)
+            if diagnostics.active():
+                _record_search_shape(body, response.request.header_value('content-type'))
+        except Exception:  # nosec B110 - Optional diagnostics only.
+            # Optional diagnostics must not change search acceptance.
+            pass
+        try:
+            posted = parse_qs(body, keep_blank_values=True, strict_parsing=True, max_num_fields=7)
         except ValueError:
             raise FakturRefused('Unexpected Appportal search fields') from None
+        # The current portal adds exactly one empty kasus field. Keep the
+        # previously reviewed six-field variant, but never accept a case filter
+        # or discard an unexpected empty/duplicate field before comparison.
+        if 'kasus' in posted:
+            expected['kasus'] = ['']
         if posted != expected or response.request.redirected_from or not _same_document(page.url, _HOME):
             raise FakturRefused('Appportal search binding changed')
         if response.status != 200 or response.headers.get('content-type', '').split(';')[0].strip().lower() != 'text/html':
@@ -226,7 +283,7 @@ def _search(page, npwp, year, month, role, check_cancel):
         except BrowserTimeout as error:
             raise FakturIncomplete('Expected Appportal result table was unavailable') from error
         check_cancel()
-        return _result(page, npwp, year, month)
+        return _result(page, npwp, year, month, role=role)
     except BrowserError as error:
         raise FakturSearchInterrupted(phase) from error
     finally:
@@ -234,7 +291,76 @@ def _search(page, npwp, year, month, role, check_cancel):
             handle.dispose()
 
 
-def _result(page, npwp, year, month):
+def _record_result_shape(cells, month, role):
+    # Only bounded structural counters and fixed caption categories leave the browser.
+    # Never return HTML, identity cells, arbitrary captions, URLs or token values.
+    observed = cells.evaluate_all('''(cells) => ({
+        count: cells.length,
+        cells: cells.slice(0, 12).map((cell, index) => {
+            const count = selector => Math.min(64, cell.querySelectorAll(selector).length);
+            let caption = 'identity';
+            if (index >= 6) {
+                const text = cell.innerText.trim();
+                const normalized = text.slice(0, 80).toLowerCase().replace(/\\s+/g, ' ');
+                if (!text) caption = 'blank';
+                else if (text === 'tidak ada data') caption = 'empty_exact';
+                else if (text.length <= 80 && normalized === 'tidak ada data') caption = 'empty_variant';
+                else if (text.length <= 80 && normalized === 'data tidak ditemukan') caption = 'data_not_found';
+                else if (text.length <= 80 && normalized === 'tidak ditemukan') caption = 'not_found';
+                else if (text.length <= 80 && normalized === 'no data') caption = 'no_data';
+                else if (text.length <= 80 && normalized === 'tidak ada faktur') caption = 'no_invoice';
+                else if (text.length <= 80 && normalized === 'kosong') caption = 'empty_word';
+                else if (text.length <= 80 && /^hanya ada di masa (?:0[1-9]|1[0-2])(?: *, *(?:0[1-9]|1[0-2]))*[.,]?$/.test(normalized)) caption = 'other_periods';
+                else if (text === 'Faktur Penjualan') caption = 'seller';
+                else if (text === 'Faktur Pembelian') caption = 'buyer';
+                else if (text === 'Detil Objek Faktur') caption = 'detail';
+                else caption = 'other';
+            }
+            return {
+                faktur_result_cell: index + 1,
+                faktur_result_colspan: cell.colSpan,
+                faktur_result_rowspan: cell.rowSpan,
+                faktur_result_caption: caption,
+                faktur_result_summary_self: Number(cell.matches('.tomawas1')),
+                faktur_result_detail_self: Number(cell.matches('.tomawas2')),
+                faktur_result_summary_nested: count('.tomawas1'),
+                faktur_result_detail_nested: count('.tomawas2'),
+                faktur_result_token_controls: Number(cell.hasAttribute('enwp1')) + count('[enwp1]'),
+                faktur_result_title_controls: Number(cell.matches('[title="klik untuk download detil"]'))
+                    + count('[title="klik untuk download detil"]'),
+                faktur_result_links: count('a'),
+                faktur_result_buttons: count('button, input[type="button"], input[type="submit"]')
+            };
+        })
+    })''')
+    scope = {'operation': 'faktur', 'faktur_result_role': {'1': 'seller', '2': 'buyer'}.get(role, 'unknown'),
+             'faktur_result_month': int(month)}
+    diagnostics.record('faktur.result_shape', **scope, faktur_result_cells=observed['count'])
+    for cell in observed['cells']:
+        diagnostics.record('faktur.result_cell_shape', **scope, **cell)
+
+
+_OTHER_PERIODS = re.compile(r'hanya ada di masa (?:0[1-9]|1[0-2])(?: *, *(?:0[1-9]|1[0-2]))*[.,]?', re.ASCII)
+
+
+def _other_period_empty(cell, month):
+    # The operator confirmed an explicit list of periods containing invoices.
+    # Never infer absence from arbitrary text, a contradictory list or controls.
+    caption = ' '.join(cell.inner_text(timeout=5000).split()).lower()
+    if len(caption) > 80 or not _OTHER_PERIODS.fullmatch(caption):
+        return False
+    periods = re.findall(r'[0-9]{2}', caption)
+    if len(set(periods)) != len(periods) or month in periods:
+        return False
+    return cell.evaluate("""cell => {
+        const controls = 'a,button,input,select,textarea,[role="button"],[role="link"],' +
+            '.tomawas1,.tomawas2,[enwp1],[onclick],[onmousedown],[onmouseup],[onkeydown],[tabindex]';
+        return cell.colSpan === 1 && cell.rowSpan === 1 &&
+            !cell.matches(controls) && !cell.querySelector(controls);
+    }""")
+
+
+def _result(page, npwp, year, month, *, role=None):
     section = page.locator('#output:visible')
     table = section.locator('#example:visible')
     heading = section.locator('.panel-heading:visible')
@@ -253,8 +379,15 @@ def _result(page, npwp, year, month):
     if count < 7 or cells.nth(0).inner_text(timeout=5000).strip() != npwp:
         raise FakturRefused('Appportal result does not match the requested taxpayer')
     taxpayer_name = cells.nth(1).inner_text(timeout=5000).strip()
-    if count == 7 and cells.nth(6).inner_text(timeout=5000).strip() == 'tidak ada data':
-        return taxpayer_name, None
+    try:
+        if diagnostics.active():
+            _record_result_shape(cells, month, role)
+    except Exception:  # nosec B110 - Optional diagnostics only.
+        pass
+    if count == 7:
+        status = cells.nth(6)
+        if status.inner_text(timeout=5000).strip() == 'tidak ada data' or _other_period_empty(status, month):
+            return taxpayer_name, None
     if count != 8:
         raise FakturRefused('Appportal CSV actions are ambiguous')
     return taxpayer_name, cells

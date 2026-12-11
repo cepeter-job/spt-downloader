@@ -30,10 +30,10 @@ Penulisan checkpoint saat Stop menggunakan file sementara yang di-flush sebelum 
 
 ### Tools
 
-Isi NPWP dan tahun pajak di jendela utama, lalu klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di tengah layar.
+Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di tengah layar. MPN dan Detail Faktur memakai input masing-masing, tanpa mengubah NPWP dan tahun pajak pada formulir SPT utama.
 
-- **Unduh MPN** mengambil pembayaran Accounting untuk scope tersebut. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
-- **Unduh detail faktur** menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
+- **Unduh MPN** meminta NPWP dan tahun pajak di dialog tersendiri, lalu mengambil pembayaran Accounting untuk lingkup tersebut. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
+- **Unduh detail faktur** meminta NPWP dan tahun pajak di dialog tersendiri, lalu menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
 
