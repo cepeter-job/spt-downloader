@@ -52,6 +52,7 @@ const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 window.formOpens = 0;
 window.worksheetFilters = 0;
+window.taxFilters = 0;
 window.panelsAtObjectOpen = [];
 window.worksheetSelectionAttempts = 0;
 const values = {
@@ -59,6 +60,7 @@ const values = {
     window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
     ...(window.mixedCatalogTypes ? ['SPT PPh Badan Rupiah'] : []),
     ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : []),
+    ...(window.pph21Duplicate ? ['SPT Masa PPh Pasal 21/26'] : []),
     ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
   ],
   TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
@@ -124,6 +126,9 @@ function dropdown(id, options) {
       for (const option of source.filter(s => s.includes(query))) {
         const element = document.createElement('li');
         element.setAttribute('role', 'option');
+        if (id === 'TaxReturnType' && option === 'SPT Masa  PPh Pasal 21/26' &&
+            window.pph21DifferentAccessibleName)
+          element.setAttribute('aria-label', 'Synthetic tax option label');
         element.textContent = option;
         element.addEventListener('click', () => {
           closePanel(panel);
@@ -139,6 +144,7 @@ function dropdown(id, options) {
     const filter = panel.querySelector('input');
     filter?.addEventListener('input', event => {
       if (id === 'WorkingPaperType') window.worksheetFilters++;
+      if (id === 'TaxReturnType') window.taxFilters++;
       show(event.target.value);
     });
     panel.append(listbox);
@@ -328,17 +334,26 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
     assert portal.frame.evaluate('window.clicks') == 0
 
 
-def test_kkp_previews_pph21_when_coretax_preserves_extra_caption_whitespace(context):
+@pytest.mark.parametrize('different_accessible_name', [False, True])
+def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_accessible_name):
     page = context.new_page()
+    setup = ('<script>window.pph21TaxCaption = true; window.pph21DifferentAccessibleName = '
+             + json.dumps(different_accessible_name) + '</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
-        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
-        '<script>window.pph21TaxCaption = true</script>' + _COMPONENT
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else setup + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
     portal = WorkingPaperPage(page, _CASE, lambda: None)
     caption = 'SPT Masa PPh Pasal 21/26'
     job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['pph21'],
                        'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
     previews = []
+    tax_diagnostics = []
+
+    def record(event, **fields):
+        if event == 'kkp.dropdown' and fields['kkp_dropdown'] == 'TaxReturnType':
+            tax_diagnostics.append(fields)
+
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', record)
 
     def reply(packet):
         assert packet['step'] == 'confirm'
@@ -350,9 +365,36 @@ def test_kkp_previews_pph21_when_coretax_preserves_extra_caption_whitespace(cont
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('verified a write during preview'),
                             lambda: pytest.fail('started verification before consent'))
-    assert [row['tax'] for row in previews[0]] == [caption]
+    assert previews == [[{
+        'tax': caption, 'period': 'Januari 2025', 'worksheet': 'Jenis lain',
+        'tax_object': 'Objek dua', 'exists': False,
+    }]]
+    assert tax_diagnostics == [{
+        'operation': 'kkp', 'kkp_dropdown': 'TaxReturnType', 'kkp_requested_label': caption,
+        'kkp_visible_options': ['SPT Masa PPN', 'SPT Masa  PPh Pasal 21/26'],
+        'kkp_displayed_label': 'SPT Masa  PPh Pasal 21/26',
+    }]
+    assert portal.frame.evaluate('window.taxFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
     portal.cancel_form()
+
+
+def test_kkp_refuses_two_visible_pph21_options_with_the_same_caption(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.pph21TaxCaption = window.pph21Duplicate = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+
+    with pytest.raises(KkpRefused, match='dropdown_option_ambiguous'):
+        run_confirmed_batch(portal, job, lambda _: pytest.fail('previewed an ambiguous option'), lambda: None,
+                            lambda *_: pytest.fail('verified a write during an ambiguous selection'),
+                            lambda: pytest.fail('started verification during an ambiguous selection'))
+    assert portal.frame.evaluate('window.taxFilters') == 0
+    assert portal.frame.evaluate('window.clicks') == 0
 
 
 def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):

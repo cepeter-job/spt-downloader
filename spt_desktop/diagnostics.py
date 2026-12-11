@@ -317,7 +317,7 @@ ENUMS = {
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
         'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
-        'dropdown_option_missing', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
+        'dropdown_option_missing', 'dropdown_option_ambiguous', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),

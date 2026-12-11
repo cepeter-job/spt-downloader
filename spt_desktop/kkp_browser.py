@@ -320,8 +320,62 @@ class WorkingPaperPage:
         self.select('TaxPeriod', matches[0])
         return matches[0]
 
+    def _visible_option_labels(self, options, visible_options):
+        if visible_options is None:
+            return
+        self.guard(creation=True)
+        try:
+            visible_options[:] = options.evaluate_all(
+                "items => items.slice(0, 20).map(item => item.innerText.trim())")
+        except BrowserError:
+            pass
+
+    def _rendered_pph21_option(self, options, caption, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            self.guard(creation=True)
+            matches = options.evaluate_all(r"""(items, caption) =>
+                items.flatMap((item, index) =>
+                    item.innerText.trim().replace(/\s+/g, ' ') === caption ? [index] : [])
+            """, caption)
+            if len(matches) > 1:
+                raise KkpRefused('dropdown_option_ambiguous')
+            if matches:
+                remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                # Pin the observed row so a later reorder cannot retarget the click.
+                try:
+                    target = options.nth(matches[0]).element_handle(timeout=remaining)
+                except BrowserTimeout:
+                    return None
+                if target and self._dropdown_label_matches('TaxReturnType', target.inner_text(), caption):
+                    return target
+            if time.monotonic() >= deadline:
+                return None
+            self.page.wait_for_timeout(100)
+
+    def _click_pph21_option(self, options, caption, visible_options):
+        try:
+            target = self._rendered_pph21_option(options, caption, 1.5)
+        finally:
+            self._visible_option_labels(options, visible_options)
+        if target is None:
+            # The suffix remains searchable when the option's source text contains extra spaces.
+            filtered = self._options('TaxReturnType', 'PPh Pasal 21/26')
+            target = self._rendered_pph21_option(filtered, caption, 5)
+        if target is None:
+            raise KkpRefused('dropdown_option_missing')
+        self.guard(creation=True)
+        try:
+            target.click(timeout=5000)
+        except BrowserTimeout as error:
+            self.guard(creation=True)
+            raise KkpRefused('dropdown_option_click_timeout') from error
+
     def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
+        if field == 'TaxReturnType' and caption == TAXES['pph21']:
+            self._click_pph21_option(options, caption, visible_options)
+            return
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
         use_filter = False
         try:
@@ -329,18 +383,9 @@ class WorkingPaperPage:
             expected.first.wait_for(state='visible', timeout=1500)
         except BrowserTimeout:
             use_filter = True
-        self.guard(creation=True)
-        if visible_options is not None:
-            try:
-                visible_options[:] = options.evaluate_all(
-                    "items => items.slice(0, 20).map(item => item.innerText.trim())")
-            except BrowserError:
-                pass
+        self._visible_option_labels(options, visible_options)
         if use_filter:
-            # The PPh 21 source caption contains an extra space that Coretax's
-            # filter preserves, even though the exact accessible name matches.
-            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
-            self._options(field, query)
+            self._options(field, caption)
         self.guard(creation=True)
         try:
             expected.click(timeout=5000)
