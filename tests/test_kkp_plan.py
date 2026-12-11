@@ -135,6 +135,56 @@ def test_reviewed_period_spelling_does_not_allow_duplicate_creation():
     assert preview_batch([target], Counter({grid_row(alternate): 1}))[0]['exists']
 
 
+@pytest.mark.parametrize('mode, reads, differences, reason', [
+    ('recovered', 2, [('verification_retry', 0, 1, 0, 0, '')], 'before_dispatch'),
+    ('short', 2, [('verification_retry', 0, 1, 0, 0, ''),
+                  ('verification', 0, 1, 0, 0, '')], 'inventory_changed'),
+    ('identifier', 1, [('verification', 1, 0, 0, 1, '')], 'inventory_changed'),
+    ('changed', 1, [('verification', 1, 1, 1, 0, 'tax_object')], 'inventory_changed'),
+    ('added', 1, [('verification', 2, 0, 1, 0, '')], 'inventory_changed'),
+])
+def test_first_kkp_verification_rereads_only_a_shorter_subset(
+        mode, reads, differences, reason, monkeypatch):
+    from spt_desktop import kkp_plan
+
+    existing = KkpRow('SPT Masa PPN', 'Januari 2025', 'Worksheet', 'Object')
+    missing = KkpRow('SPT Masa PPN', 'Februari 2025', 'Worksheet', 'Object')
+    baseline = Counter({grid_row(existing, 'synthetic-primary'): 1})
+    changed = KkpRow(existing.tax, existing.period, existing.worksheet, 'Different object')
+    first = {
+        'recovered': Counter(),
+        'short': Counter(),
+        'identifier': Counter({grid_row(existing, 'synthetic-verifier'): 1}),
+        'changed': Counter({grid_row(changed, 'synthetic-primary'): 1}),
+        'added': baseline + Counter({grid_row(missing): 1}),
+    }[mode]
+    observed = []
+    log = []
+
+    def snapshot():
+        observed.append('read')
+        return baseline if mode == 'recovered' and len(observed) == 2 else first
+
+    def record(event, **fields):
+        assert event == 'kkp.inventory_difference'
+        assert fields['kkp_expected_rows'] == 1
+        log.append(tuple(fields[name] for name in (
+            'kkp_inventory_stage', 'kkp_observed_rows', 'kkp_missing_rows',
+            'kkp_extra_rows', 'kkp_identifier_only_rows', 'kkp_different_columns')))
+
+    def before_dispatch(row, expected):
+        assert mode == 'recovered'
+        assert row == missing and expected == baseline
+        raise KkpRefused('before_dispatch')
+
+    monkeypatch.setattr(kkp_plan.diagnostics, 'record', record)
+    with pytest.raises(KkpRefused, match=reason):
+        kkp_plan.execute_batch([missing], baseline, True, snapshot, before_dispatch,
+                               lambda: None, lambda _: pytest.fail('verified a write'))
+    assert len(observed) == reads
+    assert log == differences
+
+
 def test_stop_after_inventory_read_prevents_the_next_write():
     from spt_desktop.kkp_plan import execute_batch
 

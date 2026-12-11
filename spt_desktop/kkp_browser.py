@@ -13,7 +13,7 @@ from .credentials import LOGIN_ORIGIN
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     WORKING_PAPER_PATH, GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest,
-    select_tax_objects, valid_catalog_label,
+    require_inventory, select_tax_objects, valid_catalog_label,
 )
 
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
@@ -590,8 +590,7 @@ class WorkingPaperPage:
         ).scroll_into_view_if_needed(timeout=5000)
         # Refresh the same case/component in a separate owned, read-only tab
         # while the original tab still holds the prepared form.
-        if read_latest() != baseline:
-            raise KkpRefused('inventory_changed')
+        require_inventory(baseline, read_latest(), 'before_create')
         self.guard(creation=True)
         self.check_cancel()
         # This is the only write. An exception can mean Coretax received the
@@ -650,8 +649,7 @@ class WorkingPaperPage:
         while time.monotonic() < deadline:
             observed = self.snapshot()
             if observed != baseline:
-                if read_latest() != observed:
-                    raise KkpRefused('result')
+                require_inventory(observed, read_latest(), 'result_verification', reason='result')
                 return observed
             self.page.wait_for_timeout(200)
         raise KkpRefused('result')
@@ -674,8 +672,7 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
 
     original = portal.snapshot()
     rows = portal.prepare(job, choose)
-    if portal.snapshot() != original:
-        raise KkpRefused('inventory_changed')
+    require_inventory(original, portal.snapshot(), 'before_preview')
     preview = preview_batch(rows, original)
     pending = next((row for row, item in zip(rows, preview, strict=True) if not item['exists']), None)
     check_cancel()

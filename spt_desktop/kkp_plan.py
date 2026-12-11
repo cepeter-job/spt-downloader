@@ -1,8 +1,11 @@
 """Validate the private KKP batch and reconcile the visible result inventory."""
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 import json
 import re
+
+from . import diagnostics
 
 ORIGIN = 'https://coretax.intranet.pajak.go.id'
 GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
@@ -218,14 +221,49 @@ def verify_created(before, after, row):
         raise KkpRefused('result')
 
 
+def record_inventory_difference(expected, observed, stage):
+    # Pair exact visible rows first. Only report counts of changes and fixed
+    # column names. Neither the DOM row identifiers nor the cells leave memory.
+    removed = expected - observed
+    added = observed - expected
+    before_cells = Counter(row.cells for row in removed.elements())
+    after_cells = Counter(row.cells for row in added.elements())
+    missing = before_cells - after_cells
+    extra = after_cells - before_cells
+    changed_columns = []
+    if missing and extra and all(len(cells) == len(diagnostics.KKP_GRID_COLUMNS)
+                                 for cells in (*missing, *extra)):
+        for index, name in enumerate(diagnostics.KKP_GRID_COLUMNS):
+            if (Counter(cells[index] for cells in missing.elements())
+                    != Counter(cells[index] for cells in extra.elements())):
+                changed_columns.append(name)
+    diagnostics.record('kkp.inventory_difference', level='WARNING', operation='kkp',
+                       kkp_inventory_stage=stage, kkp_expected_rows=expected.total(),
+                       kkp_observed_rows=observed.total(), kkp_missing_rows=missing.total(),
+                       kkp_extra_rows=extra.total(), kkp_identifier_only_rows=(before_cells & after_cells).total(),
+                       kkp_different_columns=','.join(changed_columns))
+
+
+def require_inventory(expected, observed, stage, *, reason='inventory_changed'):
+    if observed != expected:
+        record_inventory_difference(expected, observed, stage)
+        raise KkpRefused(reason)
+
+
 def execute_batch(rows, baseline, confirmed, snapshot, create, check_cancel, on_verified):
     """Carry the exact reviewed inventory through one attempt per new row."""
     if confirmed is not True:
         raise KkpRefused('consent')
     for index, row in enumerate(rows, 1):
         check_cancel()
-        if snapshot() != baseline:
-            raise KkpRefused('inventory_changed')
+        observed = snapshot()
+        if index == 1 and observed < baseline:
+            # The first view can be short while the new tab loads the grid.
+            # Re-read once without adopting a different baseline.
+            record_inventory_difference(baseline, observed, 'verification_retry')
+            check_cancel()
+            observed = snapshot()
+        require_inventory(baseline, observed, 'verification')
         if not _match_count(baseline, row):
             check_cancel()
             observed = create(row, baseline)

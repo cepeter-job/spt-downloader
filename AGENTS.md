@@ -1665,7 +1665,12 @@ Log only the fixed route category if the tab lands elsewhere. If the first
 verification tab cannot be prepared, report that creation did not start.
 Compare the complete
 exact-case grid with the preview baseline before dispatch and keep that tab
-through execution. Use the read-only grid while the primary tab holds the
+through execution. If the first verification read is an exact strict subset
+of the preview inventory, read once more and still require the full original
+inventory. All other mismatches at that gate stop immediately. Record only the
+comparison stage, aggregate row counts, identifier-only difference counts,
+and fixed names of columns whose unmatched values differ. Keep identifiers
+and cell contents in worker memory. Use the read-only grid while the primary tab holds the
 first prepared form. On
 the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized

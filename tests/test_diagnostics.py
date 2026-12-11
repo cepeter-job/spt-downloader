@@ -84,6 +84,26 @@ def test_kkp_diagnostics_only_record_reviewed_generic_dropdown_captions(tmp_path
     assert private not in json.dumps(records(tmp_path))
 
 
+def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):
+    d = diagnostics()
+    private = 'SYNTHETIC_PRIVATE_ROW_ID'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.inventory_difference', operation='kkp', kkp_inventory_stage='verification',
+                 kkp_expected_rows=4, kkp_observed_rows=4, kkp_missing_rows=1, kkp_extra_rows=1,
+                 kkp_identifier_only_rows=0, kkp_different_columns='period,tax_object', row_id=private)
+        d.record('kkp.inventory_difference', kkp_inventory_stage=private, kkp_observed_rows=501,
+                 kkp_different_columns='period,' + private)
+        assert log.flush()
+    first, second = [row for row in records(tmp_path) if row['event'] == 'kkp.inventory_difference']
+    assert first['kkp_inventory_stage'] == 'verification'
+    assert first['kkp_different_columns'] == 'period,tax_object'
+    assert first['kkp_expected_rows'] == first['kkp_observed_rows'] == 4
+    assert first['kkp_missing_rows'] == first['kkp_extra_rows'] == 1
+    assert first['kkp_identifier_only_rows'] == 0
+    assert not any(field.startswith('kkp_') for field in second)
+    assert private not in json.dumps(records(tmp_path))
+
+
 @pytest.mark.parametrize('field', ['table_advance_renderer_ms', 'table_dom_renderer_ms'])
 def test_renderer_timing_schema_drops_invalid_private_values_without_coercion(field, tmp_path):
     d = diagnostics()

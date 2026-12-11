@@ -48,7 +48,7 @@ const open = document.querySelector('button');
 const creation = document.querySelector('cswp-wp-creation');
 const listUrl = location.href;
 const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
-const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
+const rows = window.shortVerifier ? [] : JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
 window.formOpens = 0;
 window.worksheetFilters = 0;
@@ -394,6 +394,60 @@ def test_kkp_refuses_two_visible_pph21_options_with_the_same_caption(context):
                             lambda *_: pytest.fail('verified a write during an ambiguous selection'),
                             lambda: pytest.fail('started verification during an ambiguous selection'))
     assert portal.frame.evaluate('window.taxFilters') == 0
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+@pytest.mark.parametrize('drift_at_dispatch', [False, True])
+def test_kkp_rechecks_a_short_first_verifier_grid_without_dispatching(
+        context, monkeypatch, drift_at_dispatch):
+    page = context.new_page()
+    verifier_page = context.new_page()
+    existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Pasal 21/26',
+                 'Januari 2025', 'Jenis lain', 'Objek dua']]
+    stored = ('<script>localStorage.setItem("kkp-test-rows", '
+              + json.dumps(json.dumps(existing)) + ')</script>')
+    verifier_reads = []
+
+    def route_case(route):
+        if route.request.url == _CASE:
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            short = json.dumps(len(verifier_reads) == 1
+                               or (len(verifier_reads) == 4 and drift_at_dispatch))
+            route.fulfill(content_type='text/html', body=stored + (
+                '<script>window.pph21TaxCaption = true; window.shortVerifier = ' + short + '</script>'
+            ) + _COMPONENT)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+
+    def read_latest():
+        verifier_reads.append(None)
+        snapshot = WorkingPaperPage(verifier_page, _CASE, lambda: None,
+                                    expected_frame=portal.frame_url).snapshot()
+        verifier_reads[-1] = snapshot.total()
+        return snapshot
+
+    def prevent_dispatch(*args, **kwargs):
+        assert not drift_at_dispatch
+        raise KkpRefused('before_dispatch')
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        assert [item['exists'] for item in packet['rows']] == [True, False]
+        monkeypatch.setattr(portal.form, 'evaluate', prevent_dispatch)
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    processed = []
+    with pytest.raises(KkpRefused, match='inventory_changed' if drift_at_dispatch else 'before_dispatch'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda count, _total: processed.append(count), read_latest)
+    assert verifier_reads == [0, 1, 1, 0 if drift_at_dispatch else 1]
+    assert processed == [1]
     assert portal.frame.evaluate('window.clicks') == 0
 
 

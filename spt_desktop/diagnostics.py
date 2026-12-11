@@ -54,7 +54,7 @@ EVENTS = frozenset({
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
     'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
-    'kkp.dropdown', 'kkp.verifier_route',
+    'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -321,6 +321,8 @@ ENUMS = {
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
+    'kkp_inventory_stage': frozenset({'before_preview', 'verification_retry', 'verification',
+                                      'before_create', 'result_verification'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -530,6 +532,24 @@ def _kkp_dropdown_fields(fields):
     return result
 
 
+KKP_GRID_COLUMNS = ('action', 'process', 'owner', 'tax', 'period', 'worksheet', 'tax_object')
+
+
+def _kkp_inventory_fields(fields):
+    result = {}
+    for name in ('kkp_expected_rows', 'kkp_observed_rows', 'kkp_missing_rows', 'kkp_extra_rows',
+                 'kkp_identifier_only_rows'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 500:
+            result[name] = value
+    columns = fields.get('kkp_different_columns')
+    if type(columns) is str and len(columns) <= len(','.join(KKP_GRID_COLUMNS)):
+        names = columns.split(',') if columns else []
+        if names == [name for name in KKP_GRID_COLUMNS if name in names]:
+            result['kkp_different_columns'] = columns
+    return result
+
+
 class DiagnosticLog:
     """One bounded queue and one file-owning daemon thread per process session."""
 
@@ -599,6 +619,8 @@ class DiagnosticLog:
                        'frozen': bool(getattr(sys, 'frozen', False)), **_safe_fields(fields), **self._build}
                 if self.role == 'worker' and event == 'kkp.dropdown':
                     row.update(_kkp_dropdown_fields(fields))
+                if self.role == 'worker' and event == 'kkp.inventory_difference':
+                    row.update(_kkp_inventory_fields(fields))
                 if self.role == 'worker' and event in _RUN_PROBE_LABEL_EVENTS:
                     # A fixed run-level flag, not a browser observation and not
                     # an assertion about source completeness. It cannot be
