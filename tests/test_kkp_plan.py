@@ -41,6 +41,41 @@ def test_cross_year_range_keeps_both_years_and_includes_end_month():
     ]
 
 
+def test_upfront_unifikasi_choices_bind_all_three_independent_objects():
+    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
+               'Pajak Penghasilan Pasal 26']
+    job = parse_input(config(taxes=['unifikasi'], choices={
+        'unifikasi': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': objects},
+    }))
+    assert len(job.periods()) == 12
+    assert job.choices[0].tax_kind == 'unifikasi'
+    assert job.choices[0].tax_objects == tuple(objects)
+    assert not job.catalog_refresh
+
+
+@pytest.mark.parametrize('overrides', [
+    {'taxes': ['ppn'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A']}}},
+    {'taxes': ['ppn'], 'choices': {'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
+    {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
+    {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet',
+        'tax_objects': ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 23']}}},
+    {'taxes': ['ppn'], 'choices': {}},
+    {'taxes': ['ppn'], 'choices': None},
+    {'taxes': ['ppn'], 'catalog_refresh': False},
+    {'taxes': ['ppn'], 'catalog_refresh': True, 'choices': {
+        'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['Object']}}},
+])
+def test_catalog_refresh_and_upfront_choices_cannot_widen_checked_tax_scope(overrides):
+    with pytest.raises(KkpRefused):
+        parse_input(config(**overrides))
+
+
+def test_catalog_refresh_has_no_creation_selection():
+    job = parse_input(config(taxes=['unifikasi'], catalog_refresh=True))
+    assert job.catalog_refresh is True
+    assert job.choices == ()
+
+
 @pytest.mark.parametrize('overrides', [
     {'url': CASE + '?extra=1'}, {'url': CASE + '#extra'}, {'url': CASE + '?'},
     {'url': CASE.replace('https:', 'http:')}, {'url': CASE.replace('.go.id', '.go.id.example')},

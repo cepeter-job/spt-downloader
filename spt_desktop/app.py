@@ -25,6 +25,7 @@ from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
 from .paths import downloads_folder
 from .build_info import read_build_info
+from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
 from . import update_notice
 
@@ -239,6 +240,7 @@ class App:
         self._tools_dialog = None
         self._tool_scope_dialog = None
         self._kkp_dialog = None
+        self._kkp_catalog_dialog = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
@@ -345,7 +347,7 @@ class App:
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
                                    or self._tools_dialog is not None or self._tool_scope_dialog is not None
-                                   or self._kkp_dialog is not None
+                                   or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -909,19 +911,33 @@ class App:
     def start_mpn(self):
         self._show_tool_scope(faktur=False)
 
-    def show_kkp(self):
+    def show_kkp(self, *, catalog_refresh=False):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
                 or self._tool_scope_dialog is not None):
             return
         self._close_tools()
-        if self._kkp_dialog is not None:
+        if self._kkp_catalog_dialog is not None:
+            self._kkp_catalog_dialog.lift()
+            return
+        if not catalog_refresh and self._kkp_dialog is not None:
+            self._kkp_dialog.set_catalog(load_catalog(self.workspace))
             self._kkp_dialog.lift()
+            return
+        parent = self._settings_dialog if catalog_refresh else self.root
+        if parent is None:
             return
         year = self.year.get()
         if not re.fullmatch(r'[0-9]{4}', year):
             year = str(date.today().year)
-        self._kkp_dialog = KkpWindow(self.root, year, self._start_kkp,
-                                     self._reply_kkp, self._close_kkp)
+        dialog = KkpWindow(self.root, year, self._start_kkp, self._reply_kkp,
+                           lambda: self._close_kkp(catalog_refresh=catalog_refresh),
+                           catalog=None if catalog_refresh else load_catalog(self.workspace),
+                           catalog_refresh=catalog_refresh, parent=parent)
+        if catalog_refresh:
+            self._kkp_catalog_dialog = dialog
+            dialog.grab_set()
+        else:
+            self._kkp_dialog = dialog
 
     def _start_kkp(self, config):
         if self._closing or self._disposed or self._manual_prune_busy:
@@ -931,26 +947,37 @@ class App:
         self._poll_failed = False
         self.open_button.state(['disabled'])
         self.view.set_busy(True)
+        if self._settings_refresh is not None:
+            self._settings_refresh(preserve_status=True)
 
     def _reply_kkp(self, request_id, payload):
         return self.controller.respond('kkp', request_id, payload)
 
-    def _close_kkp(self):
-        if self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
+    def _close_kkp(self, *, catalog_refresh=False):
+        dialog = self._kkp_catalog_dialog if catalog_refresh else self._kkp_dialog
+        if dialog is None:
+            return
+        current = self._kkp_catalog_dialog or self._kkp_dialog
+        if dialog is current and self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
             if not self._disposed:
                 self.stop()
                 return
             self.controller.stop()
-        dialog, self._kkp_dialog = self._kkp_dialog, None
-        if dialog is not None:
-            try:
-                dialog.destroy()
-            except tk.TclError:
-                # Root teardown may already have destroyed the dialog.
-                pass
+        if catalog_refresh:
+            self._kkp_catalog_dialog = None
+        else:
+            self._kkp_dialog = None
+        try:
+            dialog.destroy()
+            if catalog_refresh and self._settings_dialog is not None and not self._disposed:
+                self._settings_dialog.grab_set()
+                self._settings_dialog.focus_set()
+        except tk.TclError:
+            # Root teardown may already have destroyed the dialog.
+            pass
 
     def _on_kkp_event(self, event):
-        dialog = self._kkp_dialog
+        dialog = self._kkp_catalog_dialog or self._kkp_dialog
         kind = event['type']
         if kind == 'kkp_required':
             if dialog is None:
@@ -967,6 +994,11 @@ class App:
             dialog.update_job({**event, 'message': display_message[:500]})
         if kind == 'terminal':
             self.view.render(self._ui_state, active=False)
+            if self._settings_refresh is not None:
+                self._settings_refresh(preserve_status=True)
+            if (self._kkp_catalog_dialog is not None and event.get('status') == 'COMPLETE'
+                    and self._kkp_dialog is not None):
+                self._kkp_dialog.set_catalog(load_catalog(self.workspace))
 
     def download_faktur(self):
         self._show_tool_scope(faktur=True)
@@ -1112,10 +1144,13 @@ class App:
             return
         if getattr(self.controller, 'operation', '') == 'kkp':
             self.controller.stop()
-            self.status.set(copy_text('kkp.stopping'))
+            catalog_refresh = self._kkp_catalog_dialog is not None
+            message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
+            self.status.set(message)
             self.view.set_busy(True, stopping=True)
-            if self._kkp_dialog is not None:
-                self._kkp_dialog.update_job({'type': 'stopping', 'message': copy_text('kkp.stopping')})
+            dialog = self._kkp_catalog_dialog or self._kkp_dialog
+            if dialog is not None:
+                dialog.update_job({'type': 'stopping', 'message': message})
             return
         if self._interaction_stopped_job == job_id:
             return
@@ -1209,6 +1244,7 @@ class App:
         self._close_tools()
         self._close_tool_scope_dialog()
         self._close_kkp()
+        self._close_kkp(catalog_refresh=True)
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:
             try:
@@ -1256,11 +1292,13 @@ class App:
         if self._disposed or self._manual_prune_busy:
             return  # Keep the window and its worker alive until cleanup finishes.
         if self._settings_close is not None and not self.controller.active:
+            if self._kkp_catalog_dialog is not None:
+                self._close_kkp(catalog_refresh=True)
             self._settings_close(on_closed=self.request_close)
             return
         if self.controller.active:
             if not messagebox.askyesno(copy_text('main.dialog.title.hentikan.pekerjaan'), copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
-                                       parent=self.root, default='no'):
+                                       parent=self._kkp_catalog_dialog or self.root, default='no'):
                 return
             self._closing = True
             self.stop()
@@ -1997,8 +2035,13 @@ class App:
         buttons=ttk.Frame(frame);buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
-        ttk.Button(frame, text=copy_text('settings.widget.cek.pembaruan'), command=lambda:self.check_updates(manual=True)).grid(
-            row=12,column=0,columnspan=2,sticky='w',pady=(4,0))
+        update_actions = ttk.Frame(frame)
+        update_actions.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ttk.Button(update_actions, text=copy_text('settings.widget.cek.pembaruan'),
+                   command=lambda: self.check_updates(manual=True)).pack(side='left', padx=(0, 8))
+        catalog_button = ttk.Button(update_actions, text=copy_text('settings.kkp.catalog.refresh'),
+                                    command=lambda: self.show_kkp(catalog_refresh=True))
+        catalog_button.pack(side='left')
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
         storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
@@ -2037,7 +2080,7 @@ class App:
         def refresh(*args,preserve_status=False):
             active=self.controller.active
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
-                    prune_button,incomplete_button,storage_refresh_button]:
+                    prune_button,incomplete_button,storage_refresh_button,catalog_button]:
                 widget.state(['disabled' if active or self._manual_prune_busy else '!disabled'])
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))
@@ -2053,7 +2096,7 @@ class App:
                 shutdown_request()
         def close(*, on_closed=None):
             nonlocal decision_dialog, shutdown_request
-            if self._manual_prune_busy:
+            if self._manual_prune_busy or self._kkp_catalog_dialog is not None:
                 return
             if on_closed is not None:
                 shutdown_request = on_closed

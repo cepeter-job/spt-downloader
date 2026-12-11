@@ -144,8 +144,11 @@ class JobController:
         parse_input(config)
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise ValueError('Akun login tidak valid.')
-        return self._start_worker(['--kkp'], browser, headless, 'kkp',
-                                  start_payload={'input': config, 'account': account})
+        payload = {'input': config, 'account': account}
+        # Leave room for the command and job ID within the worker's 8192-byte frame.
+        if len(json.dumps(payload)) > 8000:
+            raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
+        return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')

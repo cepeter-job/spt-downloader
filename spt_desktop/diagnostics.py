@@ -292,7 +292,7 @@ ENUMS = {
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
         'open_button_signature', 'open_button_unavailable',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
-        'dropdown_option_missing', 'dropdown_option_click_timeout',
+        'dropdown_option_missing', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
@@ -368,7 +368,8 @@ MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_b
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'events', 'interaction',
-        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur', 'kkp_browser', 'kkp_plan'))})
+        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
+        'kkp_browser', 'kkp_plan', 'kkp_catalog'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',

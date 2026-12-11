@@ -25,6 +25,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage, run_confirmed_batch
+from .kkp_catalog import save_catalog
 from .kkp_plan import KkpRefused, parse_input, preview_digest
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
@@ -328,9 +329,11 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
 
 
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
-    """Authenticate, preview, and verify the confirmed KKP batch in one owned session."""
+    """Refresh the dropdown catalog or run the confirmed batch in one owned session."""
     percent = 0
     confirmed = False
+    catalog_refresh = False
+    catalog_entries = None
     processed = total_rows = 0
 
     def send(kind, message, **fields):
@@ -342,7 +345,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             send(kind, 'Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.')
 
     def ask(packet):
-        nonlocal confirmed
+        nonlocal confirmed, total_rows
+        if packet['step'] == 'confirm':
+            total_rows = len(packet['rows'])
         reply = requests.request('kkp', packet, percent)
         if (packet['step'] == 'confirm' and set(reply) == {'confirm', 'digest'}
                 and reply['confirm'] is True and reply['digest'] == preview_digest(packet)):
@@ -356,7 +361,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         send('progress', 'Memverifikasi Kertas Kerja di Coretax…', processed=done, total=total)
 
     def finish(status, message, code):
-        diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status)
+        diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,
+                           processed=processed, total=total_rows)
         send('terminal', message, status=status, processed=processed, total=total_rows)
         return code
 
@@ -365,6 +371,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         if not isinstance(payload, dict) or set(payload) != {'input', 'account'}:
             raise KkpRefused('input')
         job = parse_input(payload['input'])
+        catalog_refresh = job.catalog_refresh
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise KkpRefused('account')
@@ -377,22 +384,37 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 percent = 5
                 send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
                 portal = WorkingPaperPage(page, job.url, check_cancel)
-                verification_page = None
-
-                def read_latest():
-                    nonlocal verification_page
+                if catalog_refresh:
+                    catalog_entries = portal.read_catalog(job)
+                else:
                     check_cancel()
-                    if verification_page is None:
-                        verification_page = context.new_page()
-                    return WorkingPaperPage(verification_page, job.url, check_cancel,
-                                            expected_frame=portal.frame_url).snapshot()
+                    verification_page = context.new_page()
+                    verifier = WorkingPaperPage.open_verifier(
+                        verification_page, job.url, check_cancel, expected_frame=portal.frame_url)
+                    initial_verification = verifier.snapshot()
+                    check_cancel()
+                    page.bring_to_front()
+                    if initial_verification != portal.snapshot():
+                        raise KkpRefused('inventory_changed')
 
-                run_confirmed_batch(portal, job, ask, check_cancel, verified, read_latest)
+                    def read_latest():
+                        check_cancel()
+                        snapshot = WorkingPaperPage(verification_page, job.url, check_cancel,
+                                                    expected_frame=portal.frame_url).snapshot()
+                        check_cancel()
+                        page.bring_to_front()
+                        return snapshot
+
+                    run_confirmed_batch(portal, job, ask, check_cancel, verified, read_latest)
             finally:
                 context.close()
         check_cancel()
+        message = 'Semua baris batch Kertas Kerja terverifikasi di Coretax.'
+        if catalog_refresh:
+            save_catalog(root, catalog_entries)
+            message = 'Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.'
         percent = 100
-        return finish('COMPLETE', 'Semua baris batch Kertas Kerja terverifikasi di Coretax.', 0)
+        return finish('COMPLETE', message, 0)
     except CaptureCancelled:
         return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
     except (AuthBlocked, ConsentTimeout):
@@ -400,7 +422,11 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     except Exception as error:
         reason = error.reason if isinstance(error, KkpRefused) else None
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR',
-                           kkp_refusal_reason=reason)
+                           kkp_refusal_reason=reason, processed=processed, total=total_rows)
+        if catalog_refresh:
+            return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
+        if not confirmed and reason == 'catalog_stale':
+            return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.', 3)
         if not confirmed and reason in OPEN_BUTTON_REFUSALS:
             return finish('BLOCKED', 'Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.', 3)
         return finish('PARTIAL' if confirmed else 'BLOCKED',

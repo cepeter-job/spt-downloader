@@ -521,6 +521,7 @@ def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, m
 
 @pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED'])
 def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
+    from spt_desktop.kkp_catalog import save_catalog
     from spt_desktop.kkp_plan import preview_digest
 
     root, app, controller, messages = window
@@ -550,6 +551,7 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     monkeypatch.setattr(controller, 'respond', respond, raising=False)
     monkeypatch.setattr(controller, 'read_request', lambda event: request_packets[event['request_id']],
                         raising=False)
+    save_catalog(app.workspace, {'ppn': {'Synthetic A': ['One'], 'Synthetic B': ['Synthetic object']}})
     app.preferences.update(browser='chrome', headless=False, identifier='Synthetic account')
     app.year.set('2025')
     app.view.tools_button.invoke()
@@ -568,19 +570,16 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     dialog.load.invoke()
     assert dialog.status.get() == copy_text('kkp.error.route')
     dialog.url.set(case_url)
+    worksheet = dialog.choice_fields['ppn'].worksheet
+    worksheet.current(1)
+    worksheet.event_generate('<<ComboboxSelected>>')
+    root.update()
     dialog.load.invoke()
-    assert starts == [({'url': case_url, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']},
+    assert starts == [({'url': case_url, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn'],
+                        'choices': {'ppn': {'worksheet': 'Synthetic B', 'tax_objects': ['Synthetic object']}}},
                        'chrome', False, 'Synthetic account')]
     assert dialog.load.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-
-    choose = {'step': 'worksheet', 'tax': 'SPT Masa PPN', 'options': ['Synthetic A', 'Synthetic B']}
-    send_request('worksheet', choose)
-    assert dialog.advance.instate(['disabled'])
-    dialog.option.current(1)
-    dialog.option.event_generate('<<ComboboxSelected>>')
-    root.update()
-    assert dialog.advance.instate(['!disabled'])
-    dialog.advance.invoke()
+    assert not dialog.advance.winfo_ismapped()
 
     choices = {'tax': 'SPT Masa PPN', 'worksheet': 'Synthetic B', 'tax_object': 'Synthetic object'}
     review = {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan', 'rows': [
@@ -589,14 +588,14 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
         {**choices, 'period': 'Maret 2025', 'exists': False},
     ]}
     send_request('confirm', review)
-    assert replies == [('kkp', 'worksheet', {'option': 'Synthetic B'})]
+    assert replies == []
     assert dialog.preview.get_children() == ('1', '2', '3')
     assert dialog.preview.set('1', 'status') == copy_text('kkp.row.existing')
     assert dialog.preview.set('2', 'status') == copy_text('kkp.row.planned')
     dialog.advance.invoke()
     dialog.advance.invoke()
     assert replies[-1] == ('kkp', 'confirm', {'confirm': True, 'digest': preview_digest(review)})
-    assert len(replies) == 2 and dialog.confirmed
+    assert len(replies) == 1 and dialog.confirmed
 
     app.on_event({'job_id': controller.job_id, 'type': 'progress', 'percent': 68,
                   'processed': 2, 'total': 3, 'message': 'Synthetic verified rows'})
@@ -614,3 +613,95 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert dialog.load.instate(['!disabled'])
     dialog.close_button.invoke()
     assert app._kkp_dialog is None and not messages
+
+
+def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
+    from spt_desktop.kkp_catalog import save_catalog
+
+    root, app, controller, messages = window
+    case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+            'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
+               'Pajak Penghasilan Pasal 26']
+    worksheet = 'Kertas Kerja Pemotongan Pajak'
+    starts = []
+
+    def start_kkp(config, browser, headless, *, account):
+        starts.append((config, browser, headless, account))
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = f'kkp-{len(starts)}'
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp', start_kkp, raising=False)
+    app.preferences.update(browser='chrome', headless=False, identifier='Saved account')
+    app.year.set('2025')
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set(case)
+    dialog.taxes['unifikasi'].set(True)
+    root.update()
+    dialog.load.invoke()
+    assert not starts and dialog.status.get() == copy_text('kkp.catalog.missing')
+
+    settings = app.settings()
+    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
+    root.update()
+    refresh = app._kkp_catalog_dialog
+    assert refresh is not None and root.grab_current() is refresh
+    refresh.url.set(case)
+    refresh.taxes['unifikasi'].set(True)
+    refresh.load.invoke()
+    scope = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['unifikasi']}
+    assert starts == [({**scope, 'catalog_refresh': True}, 'chrome', False, 'Saved account')]
+    assert not refresh.advance.winfo_ismapped() and not refresh.confirmed
+    save_catalog(app.workspace, {'unifikasi': {worksheet: objects}})
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'processed': 0, 'total': 0,
+                  'message': copy_text('worker.kkp.catalog_complete')})
+    assert refresh.status.get() == copy_text('worker.kkp.catalog_complete')
+    refresh.close_button.invoke()
+    assert app._kkp_catalog_dialog is None and root.grab_current() is settings
+    app._settings_close()
+    root.update()
+
+    fields = dialog.choice_fields['unifikasi']
+    assert fields.worksheet.get() == worksheet and fields.objects.curselection() == ()
+    assert dialog.url.get() == case
+    fields.objects.selection_set(0, 2)
+    chosen = [fields.objects.get(index) for index in fields.objects.curselection()]
+    assert set(chosen) == set(objects)
+    dialog.load.invoke()
+    assert starts[-1] == ({**scope, 'choices': {'unifikasi': {'worksheet': worksheet, 'tax_objects': chosen}}},
+                          'chrome', False, 'Saved account')
+    assert len(starts) == 2 and not dialog.confirmed and not messages
+
+
+def test_kkp_controller_refuses_choices_that_exceed_the_worker_frame(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda _event: None)
+    monkeypatch.setattr(controller, '_start_worker', lambda *_args, **_kwargs: pytest.fail('started worker'))
+    caption = 'é' * 350
+    taxes = ['rupiah', 'ppn']
+    with pytest.raises(ValueError, match='Batch Kertas Kerja belum dapat dimulai'):
+        controller.start_kkp({
+            'url': ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                    'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+            'start': '2025-01', 'end': '2025-12', 'taxes': taxes,
+            'choices': {kind: {'worksheet': caption, 'tax_objects': [caption]} for kind in taxes},
+        })
+
+
+def test_request_close_releases_idle_kkp_catalog_and_settings_dialogs(window):
+    root, app, controller, messages = window
+    settings = app.settings()
+    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
+    root.update()
+    assert root.grab_current() is app._kkp_catalog_dialog
+
+    app.request_close()
+
+    assert app._disposed and app._kkp_catalog_dialog is None and app._settings_dialog is None
+    assert controller.closes == 1 and not messages

@@ -20,6 +20,12 @@ _FORM = ('https://coretax.intranet.pajak.go.id/case-components-working-paper/id-
          '?componentId=cccccccc-cccc-cccc-cccc-cccccccccccc')
 _HOST = ('<csm-case-pinned-components><iframe class="connector-iframe" src="{frame}" '
          'componentrecordid="cccccccc-cccc-cccc-cccc-cccccccccccc"></iframe></csm-case-pinned-components>')
+_UNIFIKASI_WORKSHEET = 'Kertas Kerja Pemotongan Pajak'
+_UNIFIKASI_OBJECTS = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
+                     'Pajak Penghasilan Pasal 26']
+_UNIFIKASI_FIXTURE = '<script>window.unifikasiFixture = ' + json.dumps({
+    'tax': 'SPT Masa PPh Unifikasi', 'worksheet': _UNIFIKASI_WORKSHEET, 'objects': _UNIFIKASI_OBJECTS,
+}) + '</script>'
 _COMPONENT = '''
 <style>
   p-dropdown, p-table, cswp-wp-creation {display:block} [hidden]{display:none!important}
@@ -48,11 +54,13 @@ window.panelsAtObjectOpen = [];
 const values = {
   TaxReturnType: [
     window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
-    ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : [])
+    ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : []),
+    ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
   ],
   TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
-  WorkingPaperType: ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
-  TaxObjectType: ['Objek satu', 'Objek dua'],
+  WorkingPaperType: window.unifikasiFixture ? [window.unifikasiFixture.worksheet] :
+    ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
+  TaxObjectType: window.unifikasiFixture ? window.unifikasiFixture.objects : ['Objek satu', 'Objek dua'],
   WorkingPaperOwner: ['Audit']
 };
 function closeForm() {
@@ -317,6 +325,68 @@ def test_kkp_selects_exact_visible_pph21_caption_with_extra_source_whitespace(co
     portal.cancel_form()
 
 
+def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context):
+    page = context.new_page()
+    existing = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Unifikasi', 'Januari 2025',
+                 _UNIFIKASI_WORKSHEET, _UNIFIKASI_OBJECTS[0]]]
+    stored = '<script>localStorage.setItem("kkp-test-rows", ' + json.dumps(json.dumps(existing)) + ')</script>'
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else stored + _UNIFIKASI_FIXTURE + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['unifikasi'],
+                       'choices': {'unifikasi': {'worksheet': _UNIFIKASI_WORKSHEET,
+                                                 'tax_objects': _UNIFIKASI_OBJECTS}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    previews = []
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        previews.append(packet['rows'])
+        return {'confirm': False, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'), portal.snapshot)
+    assert len(previews) == 1
+    assert [(row['period'], row['tax_object']) for row in previews[0]] == [
+        (period, obj) for period in ('Januari 2025', 'Februari 2025') for obj in _UNIFIKASI_OBJECTS
+    ]
+    assert [row['exists'] for row in previews[0]] == [True, False, False, False, False, False]
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _UNIFIKASI_FIXTURE + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02',
+                       'taxes': ['unifikasi'], 'catalog_refresh': True})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    assert portal.read_catalog(job) == {'unifikasi': {_UNIFIKASI_WORKSHEET: _UNIFIKASI_OBJECTS}}
+    assert portal.frame.evaluate('window.clicks') == 0
+    assert not portal.form.is_visible()
+
+
+@pytest.mark.parametrize(('worksheet', 'objects'), [
+    ('Worksheet disappeared', [_UNIFIKASI_OBJECTS[0]]),
+    (_UNIFIKASI_WORKSHEET, ['Object disappeared']),
+])
+def test_stale_upfront_catalog_choice_is_blocked_before_preview(context, worksheet, objects):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _UNIFIKASI_FIXTURE + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['unifikasi'],
+                       'choices': {'unifikasi': {'worksheet': worksheet, 'tax_objects': objects}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+
+    with pytest.raises(KkpRefused, match='catalog_stale'):
+        run_confirmed_batch(portal, job, lambda *_: pytest.fail('Stale choices reached preview'),
+                            lambda: None, lambda *_: pytest.fail('Stale choices completed a row'), portal.snapshot)
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
 @pytest.mark.parametrize(('page_changes', 'refusal'), [
     ("open.hidden = true; setTimeout(() => { open.hidden = false; }, 450);", None),
     ("open.type = 'button';", None),
@@ -451,3 +521,59 @@ def test_kkp_starts_the_owned_worker_with_case_and_account_in_the_private_comman
     assert controller.start_kkp(settings, 'chrome', False, account='synthetic') == 'synthetic'
     assert captured == [(['--kkp'], 'chrome', False, 'kkp',
                          {'input': settings, 'account': 'synthetic'})]
+
+
+@pytest.mark.parametrize('mode', [
+    'authorized_home', 'authorized_search', 'login_required', 'repeated_home', 'different_case',
+])
+def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, mode):
+    from spt_desktop.auth import CORETAX_ORIGIN, HOME_PATH, SEARCH_URL
+
+    home = CORETAX_ORIGIN + HOME_PATH
+    unrelated = _CASE.replace('aaaaaaaa', 'bbbbbbbb', 1)
+    sign_in = 'https://example.invalid/login'
+    landing = {'authorized_search': SEARCH_URL, 'different_case': unrelated}.get(mode, home)
+    page = context.new_page()
+    visits = []
+
+    def redirect(route, target):
+        # A separate navigation is intercepted again. Chromium can follow an
+        # HTTP redirect outside the synthetic route handler.
+        route.fulfill(content_type='text/html', body=(
+            f'<script>setTimeout(() => location.replace({json.dumps(target)}), 100);</script>'
+        ))
+
+    def serve(route):
+        url = route.request.url
+        if route.request.is_navigation_request():
+            visits.append(url)
+        if url == _CASE and (visits.count(_CASE) == 1 or mode == 'repeated_home'):
+            redirect(route, landing)
+        elif url == _CASE:
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif url == SEARCH_URL and mode == 'login_required':
+            redirect(route, sign_in)
+        elif url == SEARCH_URL:
+            route.fulfill(content_type='text/html', body='<input id="ObjectPermitNumber">')
+        elif url == _FRAME:
+            route.fulfill(content_type='text/html', body=_COMPONENT)
+        else:
+            route.fulfill(content_type='text/html', body='<p>Synthetic route</p>')
+
+    context.route('**/*', serve)
+    if mode in {'authorized_home', 'authorized_search'}:
+        portal = WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
+        assert page.url == _CASE
+        assert not portal.snapshot()
+        assert portal.frame.evaluate('window.clicks') == 0
+        expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
+        assert visits == expected + [SEARCH_URL, _CASE, _FRAME]
+    else:
+        with pytest.raises(KkpRefused, match='route_changed'):
+            WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
+        expected = {
+            'login_required': [_CASE, home, SEARCH_URL, sign_in],
+            'repeated_home': [_CASE, home, SEARCH_URL, _CASE, home],
+            'different_case': [_CASE, unrelated],
+        }
+        assert visits == expected[mode]
