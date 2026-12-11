@@ -108,8 +108,9 @@ def shard_for(nodeid, count):
 
 # Checked-in, synthetic per-node setup/call/teardown medians from complete
 # successful six/eight-shard runs. Digests avoid retaining raw parameter labels.
-# Only manual experimental modes read this file; automatic four-shard routing
-# remains unchanged. A missing or malformed manifest must fail closed.
+# The automatic eight-shard mode and manual six/eight-shard modes read this
+# file. Manual four/two-shard routing is unchanged. Missing or malformed
+# timing evidence must fail closed.
 _EXPERIMENTAL_WEIGHTS_PATH = Path(__file__).with_name('ci_experimental_weights.json')
 _UNKNOWN_EXPERIMENTAL_WEIGHT_MS = 750
 

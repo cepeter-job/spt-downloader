@@ -1,6 +1,6 @@
 # CI performance experiment (stacked on #446)
 
-Baseline: [48707003537](https://github.com/cepeter-job/spt-downloader/actions/runs/48707003537) on `7aebd23`: 23m27s full workflow; Windows shard 0–3: 1139, 1230, 1306, 1268s. No production behavior changes. Four shards remain the automatic default.
+Baseline: [48707003537](https://github.com/cepeter-job/spt-downloader/actions/runs/48707003537) on `7aebd23`: 23m27s full workflow; Windows shard 0–3: 1139, 1230, 1306, 1268s. No production behavior changes in the baseline. The initial default was four shards; see the adoption decision below.
 
 ## Five-stage validation plan
 
@@ -8,7 +8,7 @@ Baseline: [48707003537](https://github.com/cepeter-job/spt-downloader/actions/ru
 2. **Timing-based scheduling:** experimental six/eight modes use deterministic LPT over the complete collected inventory, using the pinned median setup/call/teardown measurements from the two full successful runs listed below. The manifest stores SHA-256 node IDs and integer milliseconds; unknown nodes receive an explicitly estimated 0.75s weight with stable tie ordering. Four-/two-way routing is unchanged. Use the newly retained exact node/phase durations from successful complete attempts to review and refresh weights; no network-derived routing or automatic unreviewed update. Test duplicate/missing partition rejection and coverage/provenance gates.
 3. **KKP browser profiling:** use exact node durations (setup/call/teardown), and investigate navigation, grid stability and creation verification waits. Preserve live production timeout and ownership/confirmation semantics; add deterministic fixtures and boundary regressions in a subsequent commit only once the dominant wait is proven. Do not shorten production deadlines or remove cases.
 4. **Synthetic timing and portable workload audit:** rank repeat slow tests by median phase duration; distinguish intentional delayed-response assertions from avoidable waits. Evaluate Linux portability separately with no Windows exclusions, because current coverage policy requires the complete suite on Windows. Any Windows workload migration requires independent evidence and reviewed policy changes. No migration or timeout changes in the initial commit.
-5. **Packaging and adoption:** measure inventory/download/coverage, packaging and final gate times; retain all exact producer and payload checks. Do not parallelize build across the coverage gate or adopt larger paid runners before measurements. Choose the lowest stable wall-clock mode that passes all checks, with no missing/duplicate tests, no increased flakiness and documented runner cost. Keep default four until a reviewed follow-up.
+5. **Packaging and adoption:** measure inventory/download/coverage, packaging and final gate times; retain all exact producer and payload checks. Do not parallelize build across the coverage gate or adopt larger paid runners before measurements. Choose the lowest stable wall-clock mode that passes all checks, with no missing/duplicate tests, no increased flakiness and documented runner cost. Keep default four until a reviewed follow-up (see adoption decision below).
 
 Run links, attempt-specific job timestamps, synthetic timings and gate evidence must be recorded before marking any stage accepted. Manual dispatch uses the workflow on the experiment branch; do not create real-account artifacts or attach assertion text. Estimated targets: six shards 16–18m, eight shards 13–15m; these are hypotheses, not measured results.
 
@@ -62,3 +62,18 @@ Leave-one-run-out replay trains on the other two runs and evaluates the actual h
 | 48740512072 | 635.29 / 102.53 | 605.33 / 32.13 |
 
 The median held-out critical phase workload falls from 635.29s to 577.48s (~9.1%), and median spread from 148.70s to 32.13s (~78.4%). This is a retrospective simulation, not a hosted job duration prediction; shared module setup, runner performance and the changed grouping can affect timings. The 14m01s median complete workflow exceeds the proposed sub-13-minute target, so retain automatic four-shard routing and every package/coverage gate. Revalidate the new eight-way assignment independently before proposing adoption. The branch is synchronized to green #446 `14f8048` (exact PPh 21 tax option); its new regression receives the existing unknown-node fallback until measured. The timing seed is from the earlier exact commit, not the synchronized branch's unmeasured inventory.
+
+
+## Phase 5 adoption decision
+
+All three independent restore-cache eight-shard workflows on `facd618` passed the complete Windows/portable inventory, coverage, locked dependency audit, verified package readback, bootstrap and final gate.
+
+| Run | Full CI | Slowest shard | Spread | Package |
+|---|---:|---:|---:|---:|
+| [48743107240](https://github.com/cepeter-job/spt-downloader/actions/runs/48743107240) | 13m01s | 666s | 100s | 90s |
+| [48745210232](https://github.com/cepeter-job/spt-downloader/actions/runs/48745210232) | 13m07s | 669s | 178s | 85s |
+| [48749862837](https://github.com/cepeter-job/spt-downloader/actions/runs/48749862837) | 13m07s | 637s | 118s | 117s |
+
+Median 13m07s is 54s faster than the preceding 14m01s median and 44.1% faster than the original 23m27s baseline. The 6s full-workflow range is stable across these repeats. The proposed sub-13m median and sub-90s median spread targets were missed by 7s and 28s respectively; the maintainer approved moving to eight despite these misses. The adoption change intentionally retains the exact validated three-run seed rather than combining promotion with another redistribution. New or renamed nodes retain the explicit 750ms fallback until reviewed measurements exist.
+
+Synchronize with green #446 `39edcae` (catalog refresh, upfront Unifikasi choices and verifier recovery). Full automatic PR/main-push routing now selects eight isolated shards with restored caches, as does an unspecified manual dispatch. Manual serial, two, four and six remain available; explicitly choose four for fallback. Docs-only and main schedule audit-only routing are unchanged. No coverage, provenance, artifact readback, security, dependency or bootstrap checks are removed. The final gate rejects a forged four-shard or incomplete/duplicate eight-shard automatic matrix. Run the full default-input dispatch on the synchronized adoption commit and validate the actual eight producers; run automatic PR validation after #446 merges and #449 targets main. No claim of automatic main-push acceptance until the corresponding event is actually tested.

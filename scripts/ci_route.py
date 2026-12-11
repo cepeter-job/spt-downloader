@@ -10,6 +10,7 @@ import subprocess
 MAIN_REF = 'refs/heads/main'
 DOC_FILES = frozenset({'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md'})
 JOBS = frozenset({'route', 'portable', 'windows', 'package', 'dependency-audit', 'attest'})
+DEFAULT_WINDOWS_MODE = 'eight-shards'
 
 
 def is_documentation(path):
@@ -34,12 +35,12 @@ def choose_mode(event, paths, ref):
 
 
 def execution_plan(event, profiles, windows_mode='', cache_mode=''):
-    """Use four isolated Windows shards; dispatch alone may override mode or cache."""
-    windows_mode = windows_mode or 'four-shards'
+    """Use eight isolated Windows shards; dispatch alone may override mode or cache."""
+    windows_mode = windows_mode or DEFAULT_WINDOWS_MODE
     cache_mode = cache_mode or 'restore'
     if windows_mode not in {'serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'} or cache_mode not in {'restore', 'cold'}:
         raise ValueError('Unknown Windows execution or cache mode.')
-    if event != 'workflow_dispatch' and (windows_mode != 'four-shards' or cache_mode != 'restore'):
+    if event != 'workflow_dispatch' and (windows_mode != DEFAULT_WINDOWS_MODE or cache_mode != 'restore'):
         raise ValueError('Only workflow_dispatch may override the production Windows execution plan.')
     if (not isinstance(profiles, dict) or not profiles
             or any(not isinstance(value, str) or not value

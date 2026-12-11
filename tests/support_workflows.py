@@ -282,7 +282,7 @@ def validate_production(document):
     inputs = triggers['workflow_dispatch']['inputs']
     assert set(inputs) == {'windows_mode', 'cache_mode'}
     for name, default, options in (
-            ('windows_mode', 'four-shards', ['serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards']),
+            ('windows_mode', 'eight-shards', ['serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards']),
             ('cache_mode', 'restore', ['restore', 'cold'])):
         assert inputs[name]['type'] == 'choice' and inputs[name]['default'] == default
         assert inputs[name]['options'] == options

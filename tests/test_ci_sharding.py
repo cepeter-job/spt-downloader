@@ -588,9 +588,9 @@ def test_experimental_manifest_refuses_invalid_weights(bad):
         ci_tests.parse_experimental_weights(document)
 
 
-def test_measured_routing_is_not_used_for_automatic_four_shards(monkeypatch):
+def test_measured_routing_is_not_used_for_manual_four_or_two_shards(monkeypatch):
     def unavailable():
-        raise AssertionError('automatic routing must not read experimental timings')
+        raise AssertionError('manual four/two-shard routing must not read measured timings')
 
     monkeypatch.setattr(ci_tests, 'experimental_weights', unavailable)
     nodes = [f'tests/test_synthetic.py::test_case[{i}]' for i in range(100)]

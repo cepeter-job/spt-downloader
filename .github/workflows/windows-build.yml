@@ -10,7 +10,7 @@ on:
       windows_mode:
         description: Full Windows validation mode for a same-commit pipeline comparison
         type: choice
-        default: four-shards
+        default: eight-shards
         options: [serial, two-shards, four-shards, six-shards, eight-shards]
       cache_mode:
         description: Restore available caches or measure a cold full pipeline
