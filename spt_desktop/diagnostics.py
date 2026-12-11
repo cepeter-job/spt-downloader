@@ -291,7 +291,7 @@ ENUMS = {
         'account', 'input', 'period', 'route', 'taxes', 'case_binding', 'frame', 'frame_changed',
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
         'open_button_signature', 'open_button_unavailable',
-        'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'selected_label',
+        'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
         'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),

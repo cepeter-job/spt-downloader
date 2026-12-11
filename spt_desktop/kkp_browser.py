@@ -16,6 +16,7 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_VISIBLE_DROPDOWN_PANEL = '.p-dropdown-panel:visible'
 _OPEN_BUTTON_NAME = 'Buat Kertas Kerja'
 _OPEN_BUTTON_TEXT = re.compile(r'^\s*Buat\s+Kertas\s+Kerja\s*$')
 OPEN_BUTTON_REFUSALS = frozenset({
@@ -185,7 +186,7 @@ class WorkingPaperPage:
     def _options(self, field, query=None):
         self.guard(creation=True)
         control = self.dropdown(field)
-        panel = control.locator('.p-dropdown-panel:visible')
+        panel = control.locator(_VISIBLE_DROPDOWN_PANEL)
         if not panel.is_visible():
             self.check_cancel()
             control.locator('.p-dropdown-trigger').click(timeout=5000)
@@ -197,11 +198,24 @@ class WorkingPaperPage:
                 search.fill(query, timeout=5000)
         return panel.locator('li[role="option"]:visible')
 
+    def _wait_dropdown_closed(self, control):
+        # Coretax can keep two visible panels under the same control during
+        # its exit animation. Closing is a zero-match condition.
+        panels = control.locator(_VISIBLE_DROPDOWN_PANEL)
+        deadline = time.monotonic() + 5
+        while True:
+            self.guard(creation=True)
+            if panels.count() == 0:
+                return
+            if time.monotonic() >= deadline:
+                raise KkpRefused('dropdown_close')
+            self.page.wait_for_timeout(100)
+
     def _close_dropdown(self, field):
         self.guard(creation=True)
         control = self.dropdown(field)
         control.locator('.p-dropdown-trigger').click(timeout=5000)
-        control.locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
+        self._wait_dropdown_closed(control)
 
     def catalog(self, field):
         options = self._options(field)
@@ -233,8 +247,9 @@ class WorkingPaperPage:
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
         self.guard(creation=True)
         expected.click(timeout=5000)
-        self.dropdown(field).locator('.p-dropdown-panel:visible').wait_for(state='hidden', timeout=5000)
-        if self.dropdown(field).locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
+        control = self.dropdown(field)
+        self._wait_dropdown_closed(control)
+        if control.locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
             raise KkpRefused('selected_label')
 
     def _grid_page(self, expected_first=None):
