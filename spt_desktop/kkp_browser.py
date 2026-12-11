@@ -16,6 +16,8 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_OPEN_BUTTON_NAME = 'Buat Kertas Kerja'
+_OPEN_BUTTON_TEXT = re.compile(r'^\s*Buat\s+Kertas\s+Kerja\s*$')
 OPEN_BUTTON_REFUSALS = frozenset({
     'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
     'open_button_signature', 'open_button_unavailable',
@@ -110,16 +112,23 @@ class WorkingPaperPage:
             raise KkpRefused('frame_changed')
 
     def _open_button_parts(self):
-        return (self.frame.locator('button[id="createWorkingPaper"]'),
-                self.frame.get_by_role('button', name='Buat Kertas Kerja', exact=True, include_hidden=True))
+        by_id = self.frame.locator('button[id="createWorkingPaper"]')
+        by_name = self.frame.get_by_role('button', name=_OPEN_BUTTON_NAME, exact=True, include_hidden=True)
+        # The inspected list action is a native non-submit button. Require
+        # its exact caption beside the visible working-paper grid if Coretax
+        # supplies a different automation ID or accessible name.
+        body = self.frame.locator('body').filter(has=self.table.filter(visible=True))
+        by_caption = body.locator('button[type="button"]:not(form button, [form], [formaction])').filter(
+            has_text=_OPEN_BUTTON_TEXT, visible=True)
+        return by_id, by_name, by_caption
 
     def _open_button(self):
-        by_id, by_name = self._open_button_parts()
-        return by_id.and_(by_name)
+        by_id, by_name, by_caption = self._open_button_parts()
+        return by_id.and_(by_name).or_(by_caption)
 
     def _wait_open_button(self, seconds):
-        by_id, by_name = self._open_button_parts()
-        button = by_id.and_(by_name)
+        by_id, by_name, by_caption = self._open_button_parts()
+        button = by_id.and_(by_name).or_(by_caption)
         ready = button.and_(self.frame.locator('button:enabled:not([aria-disabled="true"]):visible'))
         deadline = time.monotonic() + seconds
         while True:
@@ -134,13 +143,15 @@ class WorkingPaperPage:
                     raise KkpRefused('open_button_unavailable')
                 if by_id.count() or by_name.count():
                     raise KkpRefused('open_button_signature')
-                if self.table.and_(self.frame.locator(':visible')).count() != 1:
+                if self.table.filter(visible=True).count() != 1:
                     raise KkpRefused('open_button_grid_missing')
                 raise KkpRefused('open_button_missing')
             self.page.wait_for_timeout(150)
 
     def open_form(self):
         self.guard()
+        if self.table.filter(visible=True).count() != 1:
+            raise KkpRefused('grid')
         self._open_button().click(timeout=5000)
         self.form.wait_for(state='visible', timeout=5000)
         # Coretax navigates inside the original iframe. Its host src remains

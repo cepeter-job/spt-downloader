@@ -252,13 +252,22 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
 
 @pytest.mark.parametrize(('page_changes', 'refusal'), [
     ("open.hidden = true; setTimeout(() => { open.hidden = false; }, 450);", None),
+    ("open.type = 'button';", None),
+    ("open.type = 'button'; open.id = 'renderedCreateAction';", None),
+    ("open.type = 'button'; open.setAttribute('aria-label', 'Create');", None),
     ("open.remove();", 'open_button_missing'),
     ("open.remove(); list.hidden = true;", 'open_button_grid_missing'),
     ("open.textContent = 'Other action';", 'open_button_signature'),
     ("open.id = 'otherAction';", 'open_button_signature'),
+    ("open.type = 'button'; open.id = 'otherAction'; list.hidden = true;", 'open_button_signature'),
+    ("open.type = 'button'; open.id = 'otherAction'; "
+     "const wrapper = document.createElement('form'); open.before(wrapper); wrapper.append(open);",
+     'open_button_signature'),
     ("open.hidden = true;", 'open_button_unavailable'),
     ("open.disabled = true;", 'open_button_unavailable'),
     ("open.after(open.cloneNode(true));", 'open_button_ambiguous'),
+    ("const other = open.cloneNode(true); other.type = 'button'; other.id = 'alternate'; open.after(other);",
+     'open_button_ambiguous'),
 ])
 def test_list_waits_only_for_the_exact_owned_create_button(context, monkeypatch, page_changes, refusal):
     monkeypatch.setattr(kkp_browser, '_OPEN_BUTTON_READY_SECONDS', 1.5)

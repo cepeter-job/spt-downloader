@@ -1586,8 +1586,11 @@ operator selects no tax type. Bind the reviewed same-origin
 closing-conference working-paper iframe to the same case UUID and component
 record. Wait up to 45 seconds for one exact visible and enabled
 **Buat Kertas Kerja** button within that bound iframe, checking Stop and
-ownership throughout. If the list action cannot be verified before consent,
-show an action-specific blocked message. Log only the requested browser mode
+ownership throughout. Accept the reviewed ID and accessible name, or the
+exact visible caption on a native non-submit button outside a form beside the
+reviewed visible list grid. Refuse ambiguous candidates and require one visible
+grid before opening the creation form. If the list action cannot be verified
+before consent, show an action-specific blocked message. Log the requested browser mode
 and fixed refusal reasons for a missing grid or action, a mismatched action
 signature, an unavailable action or ambiguous matches.
 **Buat Kertas Kerja** navigates that same iframe to the reviewed
