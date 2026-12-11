@@ -56,6 +56,10 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             with pytest.raises(ValueError, match='Invalid KKP confirmation'):
                 controller.respond('kkp', request_id, {'confirm': True, 'digest': 'stale'})
             reply = {'confirm': mode != 'declined', 'digest': preview_digest(request)}
+        elif request['step'] == 'tax_objects':
+            with pytest.raises(KkpRefused, match='selection'):
+                controller.respond('kkp', request_id, {'options': ['Synthetic object', 'Missing']})
+            reply = {'options': request['options'][:1]}
         else:
             with pytest.raises(ValueError, match='Invalid KKP option'):
                 controller.respond('kkp', request_id, {'option': 'Missing'})
@@ -133,12 +137,20 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         def prepare(self, job, choose):
             assert not verifier_attempts
             worksheet = choose('worksheet', 'SPT Masa PPN', ['Synthetic worksheet', 'Other worksheet'])
-            tax_object = choose('tax_object', 'SPT Masa PPN', ['Synthetic object'])
+            tax_object, = choose('tax_objects', 'SPT Masa PPN', ['Synthetic object', 'Other object'])
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
+
+        def stage_preview(self, row):
+            assert not verifier_attempts and not attempts
+            self.staged = row
+
+        def execution_snapshot(self, read_latest):
+            return read_latest() if self.staged is not None else self.snapshot()
 
         def create(self, row, baseline, read_latest):
             nonlocal stopped
             assert read_latest() == baseline
+            self.staged = None
             attempts.append(row)
             obj = 'Unmatched' if mode == 'uncertain' else row.tax_object
             inventory[GridRow(str(len(attempts)), ('', 'Pemeriksaan', *row.key[:-1], obj))] += 1

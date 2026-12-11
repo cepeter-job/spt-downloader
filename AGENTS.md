@@ -1619,12 +1619,14 @@ catalog entries. Open the first checked tax pane when no tab is selected.
 If a choice is incomplete, show its pane and focus the relevant control.
 For a selected tax without entries, show its live worksheet
 and object options through the existing worker choice requests before the
-batch preview. Refreshing the catalog in Settings is optional. Before preview,
-select the exact saved worksheet and objects directly in every requested
-period and verify the committed labels. Enumerate full option lists only
-for refresh or when live choices are needed. A stale or ambiguous selection
-blocks preview. Use live
-period captions. Look for the exact displayed option
+batch preview. Refreshing the catalog in Settings is optional. Construct the
+preview from confirmed local/live choices and the requested periods without
+cycling through every form. Fill and retain the first missing row in the
+primary tab before requesting batch consent. Open other forms only as each
+confirmed missing row is reached. Enumerate full option lists only for
+refresh or when live choices are needed. On every actual form, resolve the
+reviewed period captions and choose the precise worksheet and object.
+A stale or ambiguous value blocks progression. Look for the exact displayed option
 before filtering. The live PPh 21 source caption contains an extra space, so
 its filter fallback uses the reviewed suffix. The clicked option and committed
 caption must still match the requested tax type. Coretax can render multiple
@@ -1636,8 +1638,9 @@ repeat the exact worksheet selection at most once if its dropdown closed
 with the original label still displayed. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
 Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
-and Pasal 26 objects under one worksheet. Other objects remain single
-selections. Use Pemeriksaan business process, Audit owner and blank comment.
+and Pasal 26 objects under one worksheet. PPh 21 and PPN permit combining
+their available objects under one worksheet. Badan forms use one object.
+Use Pemeriksaan business process, Audit owner and blank comment.
 The approved range is at most 12 months. The complete preview shows exact
 captions and already present matches. A single explicit confirmation is bound by digest to its displayed
 batch. Distinct approval is required for another batch.
@@ -1651,8 +1654,9 @@ from the approved Satu origin or reopen Search once from the exact Indonesian
 Coretax Home. Never enter credentials in the verifier. Require the exact
 Search route and authenticated search marker before continuing. Log the fixed
 observed origin category if the wait is refused. Compare the complete
-exact-case grid with the preview baseline
-before opening a form for dispatch and keep that tab through execution. On
+exact-case grid with the preview baseline before dispatch and keep that tab
+through execution. Use the read-only grid while the primary tab holds the
+first prepared form. On
 the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized
 search marker before one return to the exact case. Refuse all other redirects

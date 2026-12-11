@@ -3,35 +3,47 @@ from datetime import date
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .kkp_plan import TAXES, UNIFIKASI_MULTI_OBJECTS, KkpRefused, parse_input, preview_digest
+from .kkp_plan import (
+    MULTI_OBJECT_TAXES, TAXES, KkpRefused, parse_input, preview_digest, select_tax_objects, valid_tax_objects,
+)
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
+
+
+def _object_picker(parent):
+    holder = ttk.Frame(parent)
+    holder.columnconfigure(0, weight=1)
+    objects = tk.Listbox(holder, selectmode='multiple', exportselection=False, height=4, font='SPTBody')
+    objects.grid(row=0, column=0, sticky='ew')
+    scrollbar = ttk.Scrollbar(holder, orient='vertical', command=objects.yview)
+    scrollbar.grid(row=0, column=1, sticky='ns')
+    objects.configure(yscrollcommand=scrollbar.set)
+    return holder, objects
+
+
+def _selected_items(listbox):
+    return [listbox.get(index) for index in listbox.curselection()]
 
 
 class _CatalogChoice(ttk.Frame):
     """Worksheet and object selections for one checked SPT."""
 
-    def __init__(self, parent, *, multiple, scale):
+    def __init__(self, parent, *, kind, scale):
         super().__init__(parent, padding=dip_to_px(8, scale), style='SPT.Card.TFrame')
         self.columnconfigure(0, weight=1)
-        self._multiple = multiple
+        self._kind = kind
+        self._multiple = kind in MULTI_OBJECT_TAXES
         self._worksheets = {}
         ttk.Label(self, text=copy_text('kkp.column.worksheet'), style='SPT.TLabel').grid(row=0, sticky='w')
         self.worksheet = ttk.Combobox(self, state='readonly', width=34)
         self.worksheet.grid(row=1, sticky='ew', pady=(0, dip_to_px(4, scale)))
         self.worksheet.bind('<<ComboboxSelected>>', lambda _event: self._load_objects())
         ttk.Label(self, text=copy_text('kkp.column.object'), style='SPT.TLabel').grid(row=2, sticky='w')
-        if multiple:
-            choices = ttk.Frame(self)
-            choices.columnconfigure(0, weight=1)
+        if self._multiple:
+            choices, self.objects = _object_picker(self)
             choices.grid(row=3, sticky='ew')
-            self.objects = tk.Listbox(choices, selectmode='multiple', exportselection=False, height=4,
-                                      font='SPTBody')
-            self.objects.grid(row=0, column=0, sticky='ew')
-            bar = ttk.Scrollbar(choices, orient='vertical', command=self.objects.yview)
-            bar.grid(row=0, column=1, sticky='ns')
-            self.objects.configure(yscrollcommand=bar.set)
-            ttk.Label(self, text=copy_text('kkp.catalog.unifikasi.help'), style='SPT.Caption.TLabel',
+            help_key = 'kkp.catalog.unifikasi.help' if kind == 'unifikasi' else 'kkp.catalog.multi.help'
+            ttk.Label(self, text=copy_text(help_key), style='SPT.Caption.TLabel',
                       wraplength=dip_to_px(490, scale)).grid(row=4, sticky='w')
         else:
             self.objects = ttk.Combobox(self, state='readonly', width=34)
@@ -42,7 +54,7 @@ class _CatalogChoice(ttk.Frame):
 
     def _selected_objects(self):
         if self._multiple:
-            return [self.objects.get(index) for index in self.objects.curselection()]
+            return _selected_items(self.objects)
         return [self.objects.get()] if self.objects.get() else []
 
     def _load_objects(self, previous=()):
@@ -77,9 +89,8 @@ class _CatalogChoice(ttk.Frame):
             return None
         worksheet = self.worksheet.get()
         objects = self._selected_objects()
-        if not objects or any(option not in self._worksheets.get(worksheet, ()) for option in objects):
-            raise KkpRefused('choices')
-        if len(objects) > 1 and not UNIFIKASI_MULTI_OBJECTS.issuperset(objects):
+        if (not valid_tax_objects(self._kind, objects)
+                or not set(objects).issubset(self._worksheets.get(worksheet, ()))):
             raise KkpRefused('choices')
         return {'worksheet': worksheet, 'tax_objects': objects}
 
@@ -144,7 +155,7 @@ class KkpWindow(tk.Toplevel):
                 check = ttk.Checkbutton(checks, text=label, variable=variable)
                 check.grid(row=0, column=column, padx=(0, px(14)))
                 self.settings.append(check)
-                choice = _CatalogChoice(self._choice_tabs, multiple=kind == 'unifikasi', scale=scale)
+                choice = _CatalogChoice(self._choice_tabs, kind=kind, scale=scale)
                 self.choice_fields[kind] = choice
                 self._choice_tabs.add(choice, text=label)
                 self._choice_tabs.hide(choice)
@@ -166,6 +177,9 @@ class KkpWindow(tk.Toplevel):
         self.option = ttk.Combobox(review, state='readonly', textvariable=self.selection)
         self.option.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
         self.option.bind('<<ComboboxSelected>>', self._choice_changed)
+        self.live_picker, self.live_objects = _object_picker(review)
+        self.live_picker.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
+        self.live_objects.bind('<<ListboxSelect>>', self._choice_changed)
         self.advance = ttk.Button(review, command=self._reply, style='SPT.Primary.TButton')
         self.advance.grid(row=1, column=1, padx=(px(8), 0), pady=(px(4), px(8)))
         self._hide_request()
@@ -305,11 +319,14 @@ class KkpWindow(tk.Toplevel):
         self.digest = None
         self.prompt.set('')
         self.option.grid_remove()
+        self.live_picker.grid_remove()
+        self._live_request = None
         self.advance.grid_remove()
 
     def _choice_changed(self, _event):
-        if self.pending is not None and self.selection.get():
-            self.advance.state(['!disabled'])
+        if self.pending is not None and self.pending[1] != 'confirm':
+            selected = self.live_objects.curselection() if self._live_request else self.selection.get()
+            self.advance.state(['!disabled' if selected else 'disabled'])
 
     def _show_row(self, _event):
         selected = self.preview.selection()
@@ -319,10 +336,19 @@ class KkpWindow(tk.Toplevel):
         if self.pending is None:
             return
         request_id, step = self.pending
-        payload = ({'confirm': True, 'digest': self.digest} if step == 'confirm'
-                   else {'option': self.selection.get()})
-        if step != 'confirm' and not payload['option']:
-            return
+        if step == 'confirm':
+            payload = {'confirm': True, 'digest': self.digest}
+        elif step == 'tax_objects':
+            payload = {'options': _selected_items(self.live_objects)}
+            try:
+                select_tax_objects(self._live_request, payload)
+            except KkpRefused:
+                self.status.set(copy_text('kkp.catalog.multi.invalid'))
+                return
+        else:
+            payload = {'option': self.selection.get()}
+            if not payload['option']:
+                return
         self._hide_request()
         try:
             accepted = self.respond(request_id, payload)
@@ -357,12 +383,19 @@ class KkpWindow(tk.Toplevel):
             self.preview.focus_set()
         else:
             labels = {'worksheet': copy_text('kkp.column.worksheet'),
-                      'tax_object': copy_text('kkp.column.object')}
+                      'tax_object': copy_text('kkp.column.object'), 'tax_objects': copy_text('kkp.column.object')}
             self.prompt.set(labels[step] + ' • ' + payload['tax'])
-            self.selection.set('')
-            self.option.configure(values=payload['options'])
-            self.option.grid()
-            self.option.focus_set()
+            if step == 'tax_objects':
+                self._live_request = payload
+                self.live_objects.delete(0, 'end')
+                self.live_objects.insert('end', *payload['options'])
+                self.live_picker.grid()
+                self.live_objects.focus_set()
+            else:
+                self.selection.set('')
+                self.option.configure(values=payload['options'])
+                self.option.grid()
+                self.option.focus_set()
             self.advance.configure(text=copy_text('kkp.choose'))
             self.advance.state(['disabled'])
             self.advance.grid()

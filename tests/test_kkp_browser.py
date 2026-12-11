@@ -50,6 +50,7 @@ const listUrl = location.href;
 const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
+window.formOpens = 0;
 window.panelsAtObjectOpen = [];
 window.worksheetSelectionAttempts = 0;
 const values = {
@@ -140,6 +141,7 @@ function dropdown(id, options) {
   return box;
 }
 open.addEventListener('click', () => {
+  window.formOpens++;
   history.pushState(null, '', window.formOverride ?? formUrl);
   open.hidden = list.hidden = true;
   creation.hidden = false;
@@ -220,6 +222,8 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
 
     def reply(payload):
         if payload['step'] != 'confirm':
+            if payload['step'] == 'tax_objects':
+                return {'options': payload['options'][:1]}
             return {'option': payload['options'][0]}
         assert portal.frame.evaluate('window.clicks') == 0
         confirm_packets.append(payload)
@@ -252,12 +256,14 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
         run(reply)
         assert counts == [1, 2]
         assert portal.frame.evaluate('window.clicks') == 2
+        assert portal.frame.evaluate('window.formOpens') == 3
 
         def confirm_existing(payload):
             if payload['step'] == 'confirm':
                 assert all(row['exists'] for row in payload['rows'])
                 return {'confirm': True, 'digest': preview_digest(payload)}
-            return {'option': payload['options'][0]}
+            return {'options': payload['options'][:1]} if payload['step'] == 'tax_objects' else {
+                'option': payload['options'][0]}
 
         run(confirm_existing)
         assert portal.frame.evaluate('window.clicks') == 2
@@ -346,6 +352,9 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
 
     def reply(packet):
         assert packet['step'] == 'confirm'
+        assert portal.form.is_visible()
+        assert portal.frame.evaluate('window.formOpens') == 1
+        assert portal.dropdown('TaxObjectType').locator('.p-dropdown-label').inner_text() == _UNIFIKASI_OBJECTS[1]
         previews.append(packet['rows'])
         return {'confirm': False, 'digest': preview_digest(packet)}
 
@@ -397,15 +406,18 @@ def test_kkp_previews_bundled_choice_with_live_choices_for_uncatalogued_tax(cont
         if packet['step'] == 'confirm':
             return {'confirm': False, 'digest': preview_digest(packet)}
         assert packet['tax'] == 'SPT Masa PPN'
+        if packet['step'] == 'tax_objects':
+            return {'options': packet['options']}
         return {'option': packet['options'][0]}
 
     with pytest.raises(KkpRefused, match='consent'):
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('verified a write during preview'), portal.snapshot)
-    assert [packet['step'] for packet in packets] == ['worksheet', 'tax_object', 'confirm']
+    assert [packet['step'] for packet in packets] == ['worksheet', 'tax_objects', 'confirm']
     assert [(row['tax'], row['period'], row['worksheet'], row['tax_object']) for row in packets[-1]['rows']] == [
         ('SPT PPh Badan Rupiah', 'Januari 2025', 'Jenis lain', 'Objek dua'),
         ('SPT Masa PPN', 'Januari 2025', 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek satu'),
+        ('SPT Masa PPN', 'Januari 2025', 'Kertas Kerja Pajak Pertambahan Nilai', 'Objek dua'),
     ]
     assert portal.frame.evaluate('window.clicks') == 0
 

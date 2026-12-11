@@ -735,6 +735,33 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     assert len(starts) == 2 and not dialog.confirmed and not messages
 
 
+@pytest.mark.parametrize('kind', ['pph21', 'ppn'])
+def test_kkp_masa_pane_submits_multiple_tax_objects(window, monkeypatch, kind):
+    from spt_desktop.kkp_catalog import save_catalog
+
+    root, app, controller, messages = window
+    seed = {kind: {'Synthetic worksheet': ['Synthetic A', 'Synthetic B', 'Synthetic C']}}
+    save_catalog(app.workspace, seed)
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                   'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    dialog.taxes[kind].set(True)
+    root.update()
+    objects = dialog.choice_fields[kind].objects
+    assert objects.winfo_viewable()
+    objects.selection_set(0)
+    objects.selection_set(2)
+    dialog.load.invoke()
+    assert starts[0]['choices'] == {kind: {
+        'worksheet': 'Synthetic worksheet', 'tax_objects': ['Synthetic A', 'Synthetic C'],
+    }}
+    assert not messages and not dialog.confirmed
+
+
 def test_kkp_controller_refuses_choices_that_exceed_the_worker_frame(tmp_path, monkeypatch):
     from spt_desktop.controller import JobController
 
