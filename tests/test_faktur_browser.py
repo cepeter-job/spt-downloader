@@ -60,7 +60,7 @@ HEAD = ('<th>NPWP</th><th>Nama WP</th><th>Jalan</th><th>Telp</th><th>Kd KLU</th>
         '<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>')
 
 
-def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD):
+def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD, other_periods=False):
     queries, downloads = [], []
 
     def handle(route):
@@ -76,7 +76,8 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
                 cells = (f'<td class="tomawas1" title="klik untuk download detil" enwp1="summary{role}">{caption}</td>'
                          f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail{role}">Detil Objek Faktur</td>')
             else:
-                cells = '<td>tidak ada data</td>'
+                cells = (f'<td>hanya ada di masa {populated_month}</td>' if other_periods
+                         else '<td>tidak ada data</td>')
             result = (f'<div class="panel-heading">Hasil Pencarian : Tahun Pajak 2025  Masa Pajak {month}</div>'
                       f'<table id="example"><thead><tr>{headers}</tr></thead>'
                       f'<tbody><tr><td>{npwp}</td>{"<td>synthetic</td>" * 5}{cells}</tr></tbody></table>')
@@ -286,3 +287,20 @@ def test_search_error_identifies_control_phase_and_keeps_audit_partial(context, 
         audit = list(csv.DictReader(stream))
     assert audit[0]['Keterangan'] == 'Pencarian terhenti saat pengisian NPWP'
     assert [row['Status'] for row in audit] == ['PARTIAL'] + ['BELUM DIPROSES'] * 23
+
+
+def test_other_period_status_keeps_all_24_searches_and_downloads(context, tmp_path):
+    queries, downloads = invoice_routes(context, populated_month='02', other_periods=True)
+    page = context.new_page()
+    page.goto(HOME)
+    complete, digests, taxpayer_name = capture_faktur(
+        page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    assert complete and taxpayer_name == 'synthetic'
+    assert len(queries) == 24
+    assert [(q['masa'][0], q['faktur'][0]) for q in queries] == [
+        (f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')]
+    assert downloads == ['summary1', 'detail1', 'summary2', 'detail2']
+    assert len(digests) == 5
+    with (tmp_path / 'Audit_Faktur.csv').open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row['Status'] for row in rows] == ['KOSONG'] * 2 + ['LENGKAP'] * 2 + ['KOSONG'] * 20

@@ -59,6 +59,46 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
         _result(page, NPWP, 2025, '01')
 
 
+@pytest.mark.parametrize('caption', [
+    'hanya ada di masa 02',
+    'hanya ada di masa 02, 03, 12',
+    'Hanya ada di masa 02,03,12.',
+    'hanya ada di masa 02, 03, 12,',
+    'hanya ada di masa 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12',
+])
+@pytest.mark.parametrize('role', ['1', '2'])
+def test_other_period_list_certifies_only_requested_empty_month(context, caption, role):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('tidak ada data', caption)
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    assert _result(page, NPWP, 2025, '01', role=role) == ('synthetic', None)
+
+
+@pytest.mark.parametrize('status_cell', [
+    '<td>hanya ada di masa 01, 02</td>',
+    '<td>hanya ada di masa 02, 02</td>',
+    '<td>hanya ada di masa 00, 02</td>',
+    '<td>hanya ada di masa 02, 13</td>',
+    '<td>hanya ada di masa 02, 03, dst...</td>',
+    '<td>hanya ada di masa 02, 03 tetapi gagal</td>',
+    '<td>hanya ada di masa</td>',
+    '<td colspan="2">hanya ada di masa 02</td>',
+    '<td rowspan="2">hanya ada di masa 02</td>',
+    '<td class="tomawas1" enwp1="synthetic">hanya ada di masa 02</td>',
+    '<td><a href="#">hanya ada di masa 02</a></td>',
+    '<td onclick="void(0)">hanya ada di masa 02</td>',
+    '<td><button>hanya ada di masa 02</button></td>',
+])
+def test_other_period_list_refuses_conflicts_and_unreviewed_controls(context, status_cell):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('<td>tidak ada data</td>', status_cell)
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    with pytest.raises(FakturRefused, match='actions'):
+        _result(page, NPWP, 2025, '01', role='1')
+
+
 def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):
     private = 'SYNTHETIC_PRIVATE_TAXPAYER'
     token = 'SYNTHETIC_PRIVATE_TOKEN'
