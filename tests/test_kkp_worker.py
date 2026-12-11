@@ -23,8 +23,8 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('declined', 'BLOCKED', 3, 0),
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
-    ('route_changed', 'BLOCKED', 3, 0),
-    ('inventory_changed', 'BLOCKED', 3, 0),
+    ('route_changed', 'PARTIAL', 2, 0),
+    ('inventory_changed', 'PARTIAL', 2, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -35,6 +35,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     prepared_page = SimpleNamespace(bring_to_front=lambda: None)
     verification_page = object()
     calls, events, attempts = [], [], []
+    previews, verifier_attempts = [], []
     inventory = Counter()
     stopped = False
 
@@ -48,7 +49,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request = controller.read_request(event)
         request_id = event['request_id']
         if request['step'] == 'confirm':
-            assert calls.count(verification_page) == 1
+            assert not verifier_attempts
+            previews.append(request)
             assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
             assert attempts == []
             with pytest.raises(ValueError, match='Invalid KKP confirmation'):
@@ -117,6 +119,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
 
         @classmethod
         def open_verifier(cls, page, url, check, *, expected_frame):
+            assert previews and not attempts
+            verifier_attempts.append(page)
             if mode == 'route_changed':
                 raise KkpRefused(mode)
             return cls(page, url, check, expected_frame=expected_frame)
@@ -127,7 +131,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return inventory.copy()
 
         def prepare(self, job, choose):
-            assert calls.count(verification_page) == 1
+            assert not verifier_attempts
             worksheet = choose('worksheet', 'SPT Masa PPN', ['Synthetic worksheet', 'Other worksheet'])
             tax_object = choose('tax_object', 'SPT Masa PPN', ['Synthetic object'])
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
@@ -174,7 +178,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     if mode in {'open_button_missing', 'route_changed', 'inventory_changed'}:
         failure = next(row for row in rows if row['event'] == 'operation.failed')
         assert failure['kkp_refusal_reason'] == mode
-        assert not any(event['type'] == 'kkp_required' for event in events)
+        assert bool(previews) is (mode != 'open_button_missing')
+    assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)

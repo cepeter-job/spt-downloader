@@ -113,6 +113,9 @@ class WorkingPaperPage:
         """Warm the read-only tab in the already authenticated browser context."""
         if not expected_frame:
             raise KkpRefused('frame_changed')
+        check_cancel()
+        page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
+        cls._wait_for_authenticated_search(page, check_cancel)
         return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
 
     def _return_from_session_landing(self):
@@ -120,18 +123,22 @@ class WorkingPaperPage:
         self.check_cancel()
         if self.page.url == CORETAX_ORIGIN + HOME_PATH:
             self.page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=10000)
+        self._wait_for_authenticated_search(self.page, self.check_cancel)
+        self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
+
+    @staticmethod
+    def _wait_for_authenticated_search(page, check_cancel):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            self.check_cancel()
-            if self.page.url != SEARCH_URL:
+            check_cancel()
+            if page.url != SEARCH_URL:
                 raise KkpRefused('route_changed')
-            if authenticated(self.page):
-                self.check_cancel()
-                if self.page.url != SEARCH_URL:
+            if authenticated(page):
+                check_cancel()
+                if page.url != SEARCH_URL:
                     raise KkpRefused('route_changed')
-                self.page.goto(self.url, wait_until='domcontentloaded', timeout=30000)
                 return
-            self.page.wait_for_timeout(150)
+            page.wait_for_timeout(150)
         raise KkpRefused('route_changed')
 
     def guard_route(self):
@@ -544,6 +551,10 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
     reply = request(packet)
     if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
         raise KkpRefused('consent')
+    if reply['confirm'] is True and any(not row['exists'] for row in preview):
+        check_cancel()
+        if read_latest() != original:
+            raise KkpRefused('inventory_changed')
     execute_batch(rows, original, reply['confirm'], portal.snapshot,
                   lambda row, baseline: portal.create(row, baseline, read_latest), check_cancel,
                   lambda count: on_verified(count, len(rows)))

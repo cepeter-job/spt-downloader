@@ -387,20 +387,19 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 if catalog_refresh:
                     catalog_entries = portal.read_catalog(job)
                 else:
-                    check_cancel()
-                    verification_page = context.new_page()
-                    verifier = WorkingPaperPage.open_verifier(
-                        verification_page, job.url, check_cancel, expected_frame=portal.frame_url)
-                    initial_verification = verifier.snapshot()
-                    check_cancel()
-                    page.bring_to_front()
-                    if initial_verification != portal.snapshot():
-                        raise KkpRefused('inventory_changed')
+                    verification_page = None
 
                     def read_latest():
+                        nonlocal verification_page
                         check_cancel()
-                        snapshot = WorkingPaperPage(verification_page, job.url, check_cancel,
-                                                    expected_frame=portal.frame_url).snapshot()
+                        if verification_page is None:
+                            verification_page = context.new_page()
+                            verifier = WorkingPaperPage.open_verifier(
+                                verification_page, job.url, check_cancel, expected_frame=portal.frame_url)
+                        else:
+                            verifier = WorkingPaperPage(verification_page, job.url, check_cancel,
+                                                        expected_frame=portal.frame_url)
+                        snapshot = verifier.snapshot()
                         check_cancel()
                         page.bring_to_front()
                         return snapshot

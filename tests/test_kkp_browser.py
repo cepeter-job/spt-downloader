@@ -234,9 +234,9 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
             ]))""")
         snapshot = WorkingPaperPage(verification, job.url, lambda: None,
                                     expected_frame=portal.frame_url).snapshot()
-        if mode == 'form_drift':
+        if mode == 'form_drift' and portal.form.is_visible():
             portal.frame.locator('#TaxObjectType span').evaluate("label => label.textContent = 'Changed'")
-        if mode == 'covered_button':
+        if mode == 'covered_button' and portal.form.is_visible():
             portal.frame.evaluate("""() => {
                 const cover = document.createElement('div');
                 cover.style.cssText = 'position:fixed;inset:0;z-index:100;pointer-events:auto';
@@ -608,13 +608,13 @@ def test_kkp_verifier_only_recovers_once_via_an_exact_authorized_route(context, 
         assert not portal.snapshot()
         assert portal.frame.evaluate('window.clicks') == 0
         expected = [_CASE, home] if mode == 'authorized_home' else [_CASE]
-        assert visits == expected + [SEARCH_URL, _CASE, _FRAME]
+        assert visits == [SEARCH_URL] + expected + [SEARCH_URL, _CASE, _FRAME]
     else:
         with pytest.raises(KkpRefused, match='route_changed'):
             WorkingPaperPage.open_verifier(page, _CASE, lambda: None, expected_frame=_FRAME)
         expected = {
-            'login_required': [_CASE, home, SEARCH_URL, sign_in],
-            'repeated_home': [_CASE, home, SEARCH_URL, _CASE, home],
-            'different_case': [_CASE, unrelated],
+            'login_required': [SEARCH_URL, sign_in],
+            'repeated_home': [SEARCH_URL, _CASE, home, SEARCH_URL, _CASE, home],
+            'different_case': [SEARCH_URL, _CASE, unrelated],
         }
         assert visits == expected[mode]

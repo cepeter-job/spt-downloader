@@ -1580,10 +1580,12 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login
-and an owned browser. **Update Daftar Jenis KKP SPT** in Settings uses the same
-owned login and case checks in a separate read-only mode. It verifies and
-caches worksheet/object captions for the selected taxes using the first
-selected period per tax. It closes the form with **Batal**, saves only the
+and an owned browser. **Update Daftar Jenis KKP SPT** in Settings asks for the
+case URL only and uses the same owned login and case checks in a separate
+read-only mode. The desktop submits all supported taxes for the current
+calendar year independently of the Generator's tax and year selections.
+It verifies and caches worksheet/object captions using the first requested
+period per tax. It closes the form with **Batal**, saves only the
 complete refreshed options, and never requests creation consent or creates a
 working paper. Ship the reviewed generic captions as a versioned bundled
 catalog. A successful refresh replaces the complete list for each selected
@@ -1613,7 +1615,9 @@ read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
 control. Bind the exact loaded values and refuse a changed identity on a later
 form. Keep these values in worker memory and check them at dispatch.
 Choose the worksheet and tax objects upfront in Tools for selected taxes with
-catalog entries. For a selected tax without entries, show its live worksheet
+catalog entries. Open the first checked tax pane when no tab is selected.
+If a choice is incomplete, show its pane and focus the relevant control.
+For a selected tax without entries, show its live worksheet
 and object options through the existing worker choice requests before the
 batch preview. Refreshing the catalog in Settings is optional. Before preview,
 verify the saved choices against the live form for every
@@ -1637,10 +1641,12 @@ captions and already present matches. A single explicit confirmation is bound by
 batch. Distinct approval is required for another batch.
 
 The KKP worker may click the inspected **Membuat** button once for each
-confirmed missing row. Warm one read-only tab in the already authenticated
-owned context, compare its complete exact-case grid with the primary tab
-before preparing the preview, and keep that tab through execution. On the
-initial warm only, a landing on the exact reviewed Coretax Home or Search
+confirmed missing row. Prepare and display the batch using the bound primary
+tab. After valid confirmation of pending creation, warm one read-only tab
+through the exact authorized Search page in the already authenticated owned
+context. Compare the complete exact-case grid with the preview baseline
+before opening a form for dispatch and keep that tab through execution. On
+the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized
 search marker before one return to the exact case. Refuse all other redirects
 and any later changed route. Refresh the same case and component in that tab

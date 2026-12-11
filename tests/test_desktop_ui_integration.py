@@ -567,9 +567,27 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert app._kkp_dialog is dialog
     assert dialog.url.get() == '' and not starts
     dialog.taxes['ppn'].set(True)
+    root.update()
+    fields = dialog.choice_fields['ppn']
+    assert dialog._choice_tabs.select() == str(fields)
+    assert fields.worksheet.winfo_viewable()
+    dialog.taxes['ppn'].set(False)
+    root.update()
+    assert not fields.winfo_viewable()
+    dialog.taxes['ppn'].set(True)
+    root.update()
+    assert fields.worksheet.winfo_viewable()
     dialog.load.invoke()
     assert dialog.status.get() == copy_text('kkp.error.route')
     dialog.url.set(case_url)
+    dialog.taxes['rupiah'].set(True)
+    dialog._choice_tabs.select(dialog.choice_fields['rupiah'])
+    dialog.load.invoke()
+    root.update()
+    assert not starts and dialog._choice_tabs.select() == str(fields)
+    assert fields.worksheet.winfo_viewable()
+    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.ppn'))
+    dialog.taxes['rupiah'].set(False)
     worksheet = dialog.choice_fields['ppn'].worksheet
     worksheet.current(1)
     worksheet.event_generate('<<ComboboxSelected>>')
@@ -643,7 +661,10 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
 
 
 def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
+    from datetime import date
+
     from spt_desktop.kkp_catalog import save_catalog
+    from spt_desktop.kkp_plan import TAXES
 
     root, app, controller, messages = window
     case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
@@ -670,18 +691,25 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     root.update()
     assert dialog.choice_fields['unifikasi'].worksheet.get() == worksheet
     dialog.load.invoke()
-    assert not starts and dialog.status.get() == copy_text('kkp.catalog.choices')
+    assert not starts
+    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.unifikasi'))
 
     settings = app.settings()
     tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
     root.update()
     refresh = app._kkp_catalog_dialog
     assert refresh is not None and root.grab_current() is refresh
-    refresh.url.set(case)
-    refresh.taxes['unifikasi'].set(True)
+    assert len(refresh.settings) == 1 and refresh.settings[0].winfo_viewable()
+    assert not refresh.dates and not refresh.taxes
     refresh.load.invoke()
+    assert not starts and refresh.status.get() == copy_text('kkp.error.route')
+    refresh.url.set(case)
+    refresh.load.invoke()
+    year = date.today().year
+    assert starts == [({
+        'url': case, 'start': f'{year}-01', 'end': f'{year}-12', 'taxes': list(TAXES), 'catalog_refresh': True,
+    }, 'chrome', False, 'Saved account')]
     scope = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['unifikasi']}
-    assert starts == [({**scope, 'catalog_refresh': True}, 'chrome', False, 'Saved account')]
     assert not refresh.advance.winfo_ismapped() and not refresh.confirmed
     save_catalog(app.workspace, {'unifikasi': {worksheet: objects}})
     controller.active = False
@@ -696,6 +724,7 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
 
     fields = dialog.choice_fields['unifikasi']
     assert fields.worksheet.get() == worksheet and fields.objects.curselection() == ()
+    assert fields.objects.winfo_viewable()
     assert dialog.url.get() == case
     fields.objects.selection_set(0, 2)
     chosen = [fields.objects.get(index) for index in fields.objects.curselection()]

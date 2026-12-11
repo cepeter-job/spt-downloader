@@ -61,9 +61,9 @@
   <string id="kkp.catalog.load">Perbarui dari Coretax</string>
   <string id="kkp.catalog.stopping">Menghentikan pembaruan daftar Jenis KKP SPT…</string>
   <string id="kkp.catalog.missing">Pilihan untuk SPT ini dimuat dari Coretax saat menyiapkan pratinjau.</string>
-  <string id="kkp.catalog.choices">Lengkapi pilihan kertas kerja dan objek pajak yang tersedia di formulir ini.</string>
+  <string id="kkp.catalog.choices">Lengkapi pilihan jenis kertas kerja dan objek pajak di tab {tax}.</string>
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
-  <string id="kkp.catalog.unifikasi.help">Klik untuk memilih objek. Pilihan jamak berlaku untuk Pasal 23, Pasal 4 Ayat (2) Final, dan Pasal 26.</string>
+  <string id="kkp.catalog.unifikasi.help">untuk unifikasi, bisa pilih lebih dari satu SPT</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="kkp.error.route">Masukkan URL Komponen yang Disematkan dari Coretax.</string>
