@@ -4,6 +4,7 @@ import json
 import pytest
 
 from support_isolated_browser import browser as browser, context as context
+from spt_desktop import kkp_browser
 from spt_desktop.controller import JobController, parse_event
 from spt_desktop.kkp_browser import WorkingPaperPage, run_confirmed_batch
 from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest
@@ -111,6 +112,15 @@ open.addEventListener('click', () => {
     '<input id="TaxPayerTIN" value="0000000000000000" disabled><textarea id="Comments"></textarea></form>' +
     '<button type="submit" id="createWorkingPaper">Membuat</button><button type="submit">Batal</button>';
   const form = creation.querySelector('form');
+  if (window.identityMode === 'blank') form.querySelector('#TaxPayerTIN').value = ' ';
+  if (window.identityMode === 'editable') form.querySelector('#TaxPayerTIN').disabled = false;
+  if (window.delayedIdentity) {
+    const name = form.querySelector('#TaxPayerName');
+    const tin = form.querySelector('#TaxPayerTIN');
+    name.value = tin.value = '';
+    setTimeout(() => { name.value = 'Synthetic taxpayer'; }, 450);
+    setTimeout(() => { tin.value = '0000000000000000'; }, 900);
+  }
   for (const [id, options] of Object.entries(values)) form.append(dropdown(id, options));
   const [create, cancel] = creation.querySelectorAll('button');
   cancel.addEventListener('click', closeForm);
@@ -266,6 +276,35 @@ def test_create_form_navigation_keeps_the_owned_case_and_component(context, chan
     else:
         with pytest.raises(KkpRefused, match='frame_changed'):
             portal.open_form()
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_visible_kkp_form_waits_for_both_disabled_taxpayer_controls(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.delayedIdentity = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    portal.open_form()
+    assert portal.identity == ['Synthetic taxpayer', '0000000000000000']
+    assert portal.frame.evaluate('window.clicks') == 0
+    portal.cancel_form()
+    assert not portal.snapshot()
+
+
+@pytest.mark.parametrize('mode', ['blank', 'editable'])
+def test_visible_kkp_form_refuses_unverified_taxpayer_after_readiness_budget(context, monkeypatch, mode):
+    monkeypatch.setattr(kkp_browser, '_IDENTITY_READY_SECONDS', 0.5)
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        f'<script>window.identityMode = {json.dumps(mode)}</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    with pytest.raises(KkpRefused, match='taxpayer'):
+        portal.open_form()
+    assert portal.identity is None
     assert portal.frame.evaluate('window.clicks') == 0
 
 

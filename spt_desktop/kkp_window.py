@@ -24,9 +24,9 @@ class KkpWindow(tk.Toplevel):
         body.columnconfigure(0, weight=1)
         body.rowconfigure(6, weight=1)
         self.url = tk.StringVar(self)
+        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=0, sticky='w', pady=(0, px(4)))
         url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
-        url_entry.grid(row=0, column=0, sticky='ew')
-        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=1, sticky='w')
+        url_entry.grid(row=1, column=0, sticky='ew')
 
         dates = ttk.Frame(body, style='SPT.Card.TFrame')
         dates.grid(row=2, sticky='w', pady=px(10))

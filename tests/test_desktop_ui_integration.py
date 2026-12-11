@@ -536,6 +536,10 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     root.update()
     dialog = app._kkp_dialog
     assert dialog.winfo_viewable() and app._tools_dialog is None
+    url_entry = dialog.settings[0]
+    url_label = next(widget for widget in url_entry.master.winfo_children()
+                     if widget.winfo_class() == 'TLabel' and widget.cget('text') == copy_text('kkp.url'))
+    assert url_label.winfo_rooty() < url_entry.winfo_rooty()
     app.show_kkp()
     assert app._kkp_dialog is dialog
     assert dialog.url.get() == '' and not starts

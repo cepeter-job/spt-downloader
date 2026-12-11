@@ -16,6 +16,15 @@ _HEADERS = ['', 'Proses Bisnis', 'Pemilik Kertas Kerja', 'Jenis Surat Pemberitah
             'Masa Pajak', 'Jenis Kertas Kerja Pemeriksaan', 'Jenis Objek Pajak']
 _DEFAULT_FILTERS = ['', 'Semua', '', 'Semua', 'Semua', 'Semua', 'Semua']
 _FIELDS = ('TaxReturnType', 'TaxPeriod', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_IDENTITY_READY_SECONDS = 5
+_READ_IDENTITY = """form => {
+    const names = form.querySelectorAll('input#TaxPayerName');
+    const tins = form.querySelectorAll('input#TaxPayerTIN');
+    if (names.length !== 1 || tins.length !== 1) return null;
+    const [name] = names, [tin] = tins;
+    return name.disabled && tin.disabled && name.value.trim() && tin.value.trim()
+        ? [name.value, tin.value] : null;
+}"""
 _FRAME_BINDING = """(frame, expected) => {
     const url = new URL(expected);
     const hosts = [...frame.ownerDocument.querySelectorAll(
@@ -105,15 +114,18 @@ class WorkingPaperPage:
         self.form.wait_for(state='visible', timeout=5000)
         # Coretax navigates inside the original iframe. Its host src remains
         # the list URL even while the child document is on the creation route.
-        self.guard(creation=True)
-        identity = self.form.evaluate("""form => {
-            const name = form.querySelector('input#TaxPayerName');
-            const tin = form.querySelector('input#TaxPayerTIN');
-            return name?.disabled && tin?.disabled ? [name.value, tin.value] : null;
-        }""", timeout=5000)
-        if not identity or not all(identity) or (self.identity is not None and identity != self.identity):
-            raise KkpRefused('taxpayer')
-        self.identity = identity
+        # The form can render before Coretax supplies the taxpayer values.
+        deadline = time.monotonic() + _IDENTITY_READY_SECONDS
+        while time.monotonic() < deadline:
+            self.guard(creation=True)
+            identity = self.form.evaluate(_READ_IDENTITY, timeout=5000)
+            if identity is not None:
+                if self.identity is not None and identity != self.identity:
+                    raise KkpRefused('taxpayer')
+                self.identity = identity
+                return
+            self.page.wait_for_timeout(100)
+        raise KkpRefused('taxpayer')
 
     def cancel_form(self):
         self.guard(creation=True)
@@ -297,8 +309,9 @@ class WorkingPaperPage:
                 return false;
             const buttons = owner.querySelectorAll('button[id="createWorkingPaper"]');
             const button = buttons[0];
-            const name = owner.querySelector('input#TaxPayerName');
-            const tin = owner.querySelector('input#TaxPayerTIN');
+            const names = owner.querySelectorAll('input#TaxPayerName');
+            const tins = owner.querySelectorAll('input#TaxPayerTIN');
+            const [name] = names, [tin] = tins;
             const comments = owner.querySelector('textarea#Comments');
             if (!owner.isConnected || buttons.length !== 1
                 || !button.checkVisibility({opacityProperty: true, visibilityProperty: true}))
@@ -315,7 +328,8 @@ class WorkingPaperPage:
                 && button.getAttribute('aria-disabled') !== 'true' && button.getClientRects().length === 1
                 && !button.hasAttribute('formaction')
                 && button.innerText.trim() === 'Membuat'
-                && name?.disabled && tin?.disabled && name.value === expected.identity[0]
+                && names.length === 1 && tins.length === 1 && name.disabled && tin.disabled
+                && name.value === expected.identity[0]
                 && tin.value === expected.identity[1] && comments?.value === ''
                 && expected.fields.every((id, i) => {
                     const labels = owner.querySelectorAll('p-dropdown#' + id + ' .p-dropdown-label');

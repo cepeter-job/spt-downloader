@@ -1588,7 +1588,10 @@ record. **Buat Kertas Kerja** navigates that same iframe to the reviewed
 `componentId` query. Its host `src` still identifies the list. Require the
 creation route while editing and dispatching, and the original list route
 after **Batal** or before result reconciliation. An altered host, case,
-component, or route remains a refusal. Bind the disabled taxpayer controls.
+component, or route remains a refusal. After the form appears, allow a bounded
+read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
+control. Bind the exact loaded values and refuse a changed identity on a later
+form. Keep these values in worker memory and check them at dispatch.
 Use live worksheet, period and tax-object choices. Preview one Badan form for
 the chosen period range and one form per inclusive month for each selected
 Masa type, with Pemeriksaan business process, Audit owner and blank comment.
