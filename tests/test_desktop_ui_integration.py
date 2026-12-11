@@ -498,6 +498,27 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     assert root.focus_get() is not app.npwp_entry
 
 
+def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, monkeypatch):
+    from spt_desktop import kkp_window
+
+    root, app, controller, _ = window
+    warnings, starts = [], []
+    monkeypatch.setattr(kkp_window.messagebox, 'showwarning',
+                        lambda title, message, *, parent: warnings.append((title, message, parent)))
+    monkeypatch.setattr(controller, 'start_kkp', lambda *args, **kwargs: starts.append(args), raising=False)
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    for url in ('', 'https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                    'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'):
+        dialog.url.set(url)
+        dialog.load.invoke()
+        assert warnings[-1] == (copy_text('tools.kkp'), copy_text('kkp.error.taxes'), dialog)
+        assert dialog.status.get() == copy_text('kkp.error.taxes')
+        assert dialog.load.instate(['!disabled'])
+    assert len(warnings) == 2 and not starts and not controller.active
+
+
 @pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED'])
 def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
     from spt_desktop.kkp_plan import preview_digest
@@ -543,10 +564,10 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     app.show_kkp()
     assert app._kkp_dialog is dialog
     assert dialog.url.get() == '' and not starts
+    dialog.taxes['ppn'].set(True)
     dialog.load.invoke()
     assert dialog.status.get() == copy_text('kkp.error.route')
     dialog.url.set(case_url)
-    dialog.taxes['ppn'].set(True)
     dialog.load.invoke()
     assert starts == [({'url': case_url, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']},
                        'chrome', False, 'Synthetic account')]
