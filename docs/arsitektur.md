@@ -46,7 +46,12 @@ kontrol nonaktif. **Buat Kertas Kerja** berpindah ke `create-working-paper`
 pada iframe yang sama, dengan UUID kasus dan `componentId` yang sama.
 Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
 rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
-Katalog diambil dari pilihan Coretax yang ditampilkan.
+Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
+tersedia di Tools. Pembaruan di Pengaturan mengganti daftar untuk jenis pajak
+yang dipilih setelah pembacaan berhasil. Saat jenis pajak belum tercantum di
+katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
+pratinjau. Worker memeriksa ulang pilihan di form Coretax sebelum menampilkan
+pratinjau.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan untuk setiap jenis Masa. Operator memilih jenis kertas kerja dan objek

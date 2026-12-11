@@ -73,7 +73,7 @@ class _CatalogChoice(ttk.Frame):
 
     def selection(self):
         if not self._worksheets:
-            raise KkpRefused('catalog_missing')
+            return None
         worksheet = self.worksheet.get()
         objects = self._selected_objects()
         if not objects or any(option not in self._worksheets.get(worksheet, ()) for option in objects):
@@ -249,13 +249,18 @@ class KkpWindow(tk.Toplevel):
             if self.catalog_refresh:
                 config['catalog_refresh'] = True
             else:
-                config['choices'] = {kind: self.choice_fields[kind].selection() for kind in taxes}
+                choices = {}
+                for kind in taxes:
+                    selected = self.choice_fields[kind].selection()
+                    if selected is not None:
+                        choices[kind] = selected
+                if choices:
+                    config['choices'] = choices
             parse_input(config)
             self.start_batch(config)
         except KkpRefused as error:
             messages = {'route': copy_text('kkp.error.route'), 'period': copy_text('kkp.error.period'),
-                        'taxes': copy_text('kkp.error.taxes'), 'choices': copy_text('kkp.catalog.choices'),
-                        'catalog_missing': copy_text('kkp.catalog.missing')}
+                        'taxes': copy_text('kkp.error.taxes'), 'choices': copy_text('kkp.catalog.choices')}
             self.status.set(messages.get(error.reason, copy_text('kkp.error.start')))
             return
         except (ValueError, RuntimeError):

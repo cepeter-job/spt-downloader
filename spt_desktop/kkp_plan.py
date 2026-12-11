@@ -82,10 +82,12 @@ def valid_catalog_label(value):
 
 
 def _choices(raw, taxes):
-    if not isinstance(raw, dict) or set(raw) != set(taxes):
+    if not isinstance(raw, dict) or not raw or not set(raw).issubset(taxes):
         raise KkpRefused('choices')
     result = []
     for kind in taxes:
+        if kind not in raw:
+            continue
         choice = raw[kind]
         if not isinstance(choice, dict) or set(choice) != {'worksheet', 'tax_objects'}:
             raise KkpRefused('choices')

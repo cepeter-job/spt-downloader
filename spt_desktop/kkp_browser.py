@@ -276,14 +276,13 @@ class WorkingPaperPage:
             raise KkpRefused('period_option')
         return matches[0]
 
-    def select(self, field, caption):
-        tax_type = field == 'TaxReturnType'
-        options = self._options(field, None if tax_type else caption)
+    def _click_dropdown_option(self, field, caption):
+        options = self._options(field)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
-        if tax_type and expected.count() == 0:
+        if expected.count() == 0:
             # The PPh 21 source caption contains an extra space that Coretax's
             # filter preserves, even though the exact accessible name matches.
-            query = 'PPh Pasal 21/26' if caption == TAXES['pph21'] else caption
+            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
             self._options(field, query)
         self.guard(creation=True)
         try:
@@ -292,9 +291,32 @@ class WorkingPaperPage:
             self.guard(creation=True)
             reason = 'dropdown_option_missing' if expected.count() == 0 else 'dropdown_option_click_timeout'
             raise KkpRefused(reason) from error
-        control = self.dropdown(field)
+
+    def _settled_dropdown_label(self, control, caption):
         self._wait_dropdown_closed(control)
-        if control.locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
+        label = control.locator('.p-dropdown-label')
+        deadline = time.monotonic() + 5
+        while True:
+            self.guard(creation=True)
+            observed = label.inner_text(timeout=5000).strip()
+            if observed == caption or time.monotonic() >= deadline:
+                return observed
+            self.page.wait_for_timeout(100)
+
+    def select(self, field, caption, *, retry_unchanged=False):
+        control = self.dropdown(field)
+        original = None
+        if retry_unchanged:
+            self.guard(creation=True)
+            original = control.locator('.p-dropdown-label').inner_text(timeout=5000).strip()
+        self._click_dropdown_option(field, caption)
+        observed = self._settled_dropdown_label(control, caption)
+        if retry_unchanged and observed != caption and observed == original:
+            # Catalog refresh can repeat a read-only selection once if the
+            # control closed without changing its label.
+            self._click_dropdown_option(field, caption)
+            observed = self._settled_dropdown_label(control, caption)
+        if observed != caption:
             raise KkpRefused('selected_label')
 
     def _grid_page(self, expected_first=None):
@@ -372,7 +394,7 @@ class WorkingPaperPage:
             self.select('TaxPeriod', self.exact_period(first))
             worksheets = {}
             for worksheet in self.catalog('WorkingPaperType'):
-                self.select('WorkingPaperType', worksheet)
+                self.select('WorkingPaperType', worksheet, retry_unchanged=True)
                 worksheets[worksheet] = self.catalog('TaxObjectType')
             self.cancel_form()
             entries[tax_kind] = worksheets

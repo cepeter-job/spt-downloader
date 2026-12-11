@@ -1,14 +1,16 @@
-"""Local cache of dropdown captions from the authorized KKP form."""
+"""Bundled KKP captions and locally refreshed per-tax overrides."""
 
 import json
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+from .build_info import resource_root
 from .kkp_plan import KkpRefused, MAX_CATALOG_OPTIONS, TAXES, valid_catalog_label
 
 
 _FILE = 'kkp-catalog.json'
+_BUNDLED_FILE = 'resources/kkp-catalog-default.json'
 _VERSION = 1
 _MAX_BYTES = 1024 * 1024
 
@@ -26,10 +28,9 @@ def _validate(entries):
                 raise KkpRefused('catalog')
 
 
-def load_catalog(root):
-    """Return no selectable captions when the cache is missing or unrecognized."""
+def _read_catalog(path):
     try:
-        with (Path(root) / _FILE).open('rb') as stream:
+        with path.open('rb') as stream:
             raw = stream.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
             return {}
@@ -42,6 +43,11 @@ def load_catalog(root):
         return entries
     except (OSError, ValueError, RecursionError):
         return {}
+
+
+def load_catalog(root):
+    """Use the complete local list for each refreshed tax, with bundled defaults."""
+    return {**_read_catalog(resource_root() / _BUNDLED_FILE), **_read_catalog(Path(root) / _FILE)}
 
 
 def save_catalog(root, entries):
@@ -59,7 +65,7 @@ def save_catalog(root, entries):
         else:
             import fcntl
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        data = json.dumps({'version': _VERSION, 'entries': {**load_catalog(folder), **entries}},
+        data = json.dumps({'version': _VERSION, 'entries': {**_read_catalog(folder / _FILE), **entries}},
                           ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(data) > _MAX_BYTES:
             raise KkpRefused('catalog')
