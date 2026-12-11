@@ -44,8 +44,9 @@ const listUrl = location.href;
 const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
 const rows = JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
 window.clicks = 0;
+window.panelsAtObjectOpen = [];
 const values = {
-  TaxReturnType: ['SPT Masa PPN'],
+  TaxReturnType: [window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN'],
   TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
   WorkingPaperType: ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
   TaxObjectType: ['Objek satu', 'Objek dua'],
@@ -75,9 +76,23 @@ function dropdown(id, options) {
   box.innerHTML = '<span class="p-dropdown-label">Pilih</span>' +
     '<div role="button" class="p-dropdown-trigger">▼</div>';
   const trigger = box.querySelector('.p-dropdown-trigger');
+  function closePanel(panel) {
+    if (id !== 'WorkingPaperType' || !window.worksheetExitAnimation) {
+      panel.remove();
+      return;
+    }
+    const exiting = panel.cloneNode(true);
+    box.append(exiting);
+    setTimeout(() => panel.remove(), 450);
+    setTimeout(() => exiting.remove(), 900);
+  }
   trigger.addEventListener('click', () => {
     const old = box.querySelector('.p-dropdown-panel');
-    if (old) { old.remove(); return; }
+    if (old) { closePanel(old); return; }
+    if (window.worksheetExitAnimation && id === 'TaxObjectType') {
+      window.panelsAtObjectOpen.push(
+        creation.querySelectorAll('#WorkingPaperType .p-dropdown-panel').length);
+    }
     const panel = document.createElement('div');
     panel.className = 'p-dropdown-panel';
     if (['TaxReturnType', 'TaxPeriod', 'TaxObjectType'].includes(id))
@@ -92,7 +107,7 @@ function dropdown(id, options) {
         element.textContent = option;
         element.addEventListener('click', () => {
           box.querySelector('.p-dropdown-label').textContent = option;
-          panel.remove();
+          closePanel(panel);
         });
         listbox.append(element);
       }
@@ -253,6 +268,34 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
     )) if route.request.url in (_CASE, wrong_frame) else route.abort())
     with pytest.raises(KkpRefused, match='case_binding'):
         WorkingPaperPage(page, _CASE, lambda: None)
+
+
+def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.worksheetExitAnimation = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-12', 'taxes': ['rupiah']})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    previews = []
+
+    def reply(packet):
+        if packet['step'] == 'confirm':
+            previews.append(packet['rows'])
+            return {'confirm': False, 'digest': preview_digest(packet)}
+        return {'option': packet['options'][0]}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'),
+                            lambda: pytest.fail('attempted a write during preview'))
+    assert previews == [[{
+        'tax': 'SPT PPh Badan Rupiah', 'period': 'Januari - Desember 2025',
+        'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai', 'tax_object': 'Objek satu', 'exists': False,
+    }]]
+    assert portal.frame.evaluate('window.panelsAtObjectOpen') == [0, 0]
+    assert portal.frame.evaluate('window.clicks') == 0
 
 
 @pytest.mark.parametrize(('page_changes', 'refusal'), [
