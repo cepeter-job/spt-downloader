@@ -1585,8 +1585,11 @@ owned login and case checks in a separate read-only mode. It verifies and
 caches worksheet/object captions for the selected taxes using the first
 selected period per tax. It closes the form with **Batal**, saves only the
 complete refreshed options, and never requests creation consent or creates a
-working paper. A failed refresh keeps the previous catalog. Do not put case
-URLs, taxpayer identities or credentials in the local catalog. Authenticate
+working paper. Ship the reviewed generic captions as a versioned bundled
+catalog. A successful refresh replaces the complete list for each selected
+tax in the local cache. Missing or unreadable entries fall back to the
+bundled list. A failed refresh keeps the previous choices. Do not put case
+URLs, taxpayer identities or credentials in either catalog. Authenticate
 before visiting the exact operator-provided HTTPS
 Komponen yang Disematkan case route. Warn before starting a worker when the
 operator selects no tax type. Bind the reviewed same-origin
@@ -1612,14 +1615,14 @@ form. Keep these values in worker memory and check them at dispatch.
 Choose the worksheet and tax objects upfront in Tools from the local catalog.
 Before preview, verify the saved choices against the live form for every
 selected period. A stale or ambiguous selection blocks preview. Use live
-period captions. Look for the exact tax type
+period captions. Look for the exact displayed option
 before filtering. The live PPh 21 source caption contains an extra space, so
 its filter fallback uses the reviewed suffix. The clicked option and committed
 caption must still match the requested tax type. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
-creation route on each poll. The exact selected caption and unique option
-click remain required. Preview one Badan form for the chosen period range and
+creation route on each poll. Require a unique option click and a bounded
+read of the exact committed caption. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
 Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
 and Pasal 26 objects under one worksheet. Other objects remain single

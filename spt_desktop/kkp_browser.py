@@ -277,13 +277,12 @@ class WorkingPaperPage:
         return matches[0]
 
     def select(self, field, caption):
-        tax_type = field == 'TaxReturnType'
-        options = self._options(field, None if tax_type else caption)
+        options = self._options(field)
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
-        if tax_type and expected.count() == 0:
+        if expected.count() == 0:
             # The PPh 21 source caption contains an extra space that Coretax's
             # filter preserves, even though the exact accessible name matches.
-            query = 'PPh Pasal 21/26' if caption == TAXES['pph21'] else caption
+            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
             self._options(field, query)
         self.guard(creation=True)
         try:
@@ -294,8 +293,15 @@ class WorkingPaperPage:
             raise KkpRefused(reason) from error
         control = self.dropdown(field)
         self._wait_dropdown_closed(control)
-        if control.locator('.p-dropdown-label').inner_text(timeout=5000).strip() != caption:
-            raise KkpRefused('selected_label')
+        label = control.locator('.p-dropdown-label')
+        deadline = time.monotonic() + 5
+        while True:
+            self.guard(creation=True)
+            if label.inner_text(timeout=5000).strip() == caption:
+                return
+            if time.monotonic() >= deadline:
+                raise KkpRefused('selected_label')
+            self.page.wait_for_timeout(100)
 
     def _grid_page(self, expected_first=None):
         deadline = time.monotonic() + 10

@@ -212,6 +212,7 @@ def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_
     from spt_desktop.kkp_catalog import load_catalog
 
     calls, events = [], []
+    bundled = load_catalog(tmp_path)
     selected = {'unifikasi': {'Worksheet': ['Object']}}
     folder = tmp_path / 'jobs' / 'synthetic'
     folder.mkdir(parents=True)
@@ -229,7 +230,7 @@ def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_
 
         def read_catalog(self, job):
             assert job.catalog_refresh and job.taxes == ('unifikasi',)
-            assert load_catalog(tmp_path) == {}
+            assert not (tmp_path / 'kkp-catalog.json').exists()
             calls.append('read')
             return selected
 
@@ -248,7 +249,7 @@ def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_
 
     assert worker.run_kkp(packet, tmp_path, 'synthetic', 'msedge', False, events.append,
                           lambda: None, requests) == (3 if disk_error else 0)
-    assert load_catalog(tmp_path) == ({} if disk_error else selected)
+    assert load_catalog(tmp_path) == (bundled if disk_error else {**bundled, **selected})
     assert calls == ['read', 'closed'] and not folder.exists()
     assert events[-1]['status'] == ('BLOCKED' if disk_error else 'COMPLETE')
     assert (events[-1]['percent'] == 100) is not disk_error

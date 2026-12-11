@@ -131,6 +131,9 @@ def self_test(report=None):
             require(kkp is not None and kkp.winfo_ismapped()
                     and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
                     and not app.controller.active, "KKP form opens offline")
+            require(bool(kkp.choice_fields['rupiah'].worksheet.get())
+                    and kkp.choice_fields['unifikasi'].objects.size() >= 3,
+                    "bundled KKP catalog available offline")
             app._close_kkp()
             app.view.tools_button.invoke()
             root.update_idletasks()

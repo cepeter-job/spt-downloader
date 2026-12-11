@@ -106,19 +106,24 @@ function dropdown(id, options) {
     }
     const panel = document.createElement('div');
     panel.className = 'p-dropdown-panel';
-    if (['TaxReturnType', 'TaxPeriod', 'TaxObjectType'].includes(id))
+    if (['TaxReturnType', 'TaxPeriod', 'TaxObjectType'].includes(id) ||
+        (id === 'WorkingPaperType' && window.catalogCaptionVariants))
       panel.innerHTML = '<input class="p-dropdown-filter">';
     const listbox = document.createElement('ul');
     listbox.setAttribute('role', 'listbox');
     function show(query) {
       listbox.replaceChildren();
-      for (const option of options.filter(s => s.includes(query))) {
+      const source = window.catalogCaptionVariants && id === 'WorkingPaperType' ?
+        options.map(option => option.replace('Kertas Kerja', 'Kertas  Kerja')) : options;
+      for (const option of source.filter(s => s.includes(query))) {
         const element = document.createElement('li');
         element.setAttribute('role', 'option');
         element.textContent = option;
         element.addEventListener('click', () => {
-          box.querySelector('.p-dropdown-label').textContent = option;
           closePanel(panel);
+          const commitLabel = () => { box.querySelector('.p-dropdown-label').textContent = option; };
+          if (id === 'TaxReturnType' && window.catalogCaptionVariants) setTimeout(commitLabel, 350);
+          else commitLabel();
         });
         listbox.append(element);
       }
@@ -350,10 +355,13 @@ def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing
     assert portal.frame.evaluate('window.clicks') == 0
 
 
-def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(context):
+@pytest.mark.parametrize('caption_variants', [False, True])
+def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(context, caption_variants):
     page = context.new_page()
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
-        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _UNIFIKASI_FIXTURE + _COMPONENT
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.catalogCaptionVariants = ' + json.dumps(caption_variants) + '</script>' +
+        _UNIFIKASI_FIXTURE + _COMPONENT
     )) if route.request.url in (_CASE, _FRAME) else route.abort())
     job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02',
                        'taxes': ['unifikasi'], 'catalog_refresh': True})

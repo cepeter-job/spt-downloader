@@ -641,8 +641,9 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     dialog.url.set(case)
     dialog.taxes['unifikasi'].set(True)
     root.update()
+    assert dialog.choice_fields['unifikasi'].worksheet.get() == worksheet
     dialog.load.invoke()
-    assert not starts and dialog.status.get() == copy_text('kkp.catalog.missing')
+    assert not starts and dialog.status.get() == copy_text('kkp.catalog.choices')
 
     settings = app.settings()
     tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
