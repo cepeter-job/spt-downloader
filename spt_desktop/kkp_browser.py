@@ -358,6 +358,8 @@ class WorkingPaperPage:
             visible_options[:] = options.evaluate_all(
                 "items => items.slice(0, 20).map(item => item.innerText.trim())")
         except BrowserError:
+            # Diagnostics only: an unreadable option list leaves the logged
+            # labels empty and must not change the guarded selection below.
             pass
 
     def _select_rendered_option(self, options, field, caption, seconds):

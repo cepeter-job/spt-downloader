@@ -1085,6 +1085,8 @@ class App:
             if not self._disposed:
                 self.view.tools_button.focus_set()
         except tk.TclError:
+            # Closing is best effort: the dialog or the Tools button can
+            # already be destroyed while the main window shuts down.
             pass
 
     def start(self, *, mpn_only=False):
