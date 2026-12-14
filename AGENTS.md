@@ -1776,13 +1776,17 @@ portal document using its authenticated same-origin session. Require the loaded
 module to offer the selected filters. Encode the six reviewed scope fields
 and exactly one empty `kasus` field. Parse only that response's inert HTML and
 bind the NPWP, period, ordered headers, and both reviewed CSV controls before
-sending either CSV GET. Use the exact two inspected routes with the original
+sending either CSV GET. Refuse hidden or unreviewed descendant markup in
+bound identity, heading, header, status and action text; allow only plain
+inline formatting. Use the exact two inspected routes with the original
 opaque control tokens. Reject redirects, changed documents or routes, and
 recognized filenames that contradict the requested type, NPWP, period, or role.
 Recognize only the reviewed attachment filename patterns. Keep the POST and
 GETs sequential, check Stop while transfers are pending and while writing
 chunks, and enforce the 45-second/1-MiB search and 300-second/256-MiB
-download transfer bounds. No search clicks, download popups, fallback probes,
+download transfer bounds. Use one monotonic download deadline from request
+start through chunk extraction, writing and CSV validation; do not publish
+a file that exceeds the deadline. No search clicks, download popups, fallback probes,
 or cookie export are needed for capture.
 Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`

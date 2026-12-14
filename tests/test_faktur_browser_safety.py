@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import csv
 import hashlib
 import json
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -55,6 +56,18 @@ def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tm
                  FakturRefused, 'actions', id='empty-caption-with-control'),
     pytest.param('<td>tidak ada data</td>', '<td hidden>tidak ada data</td>',
                  FakturRefused, 'actions', id='hidden-empty-caption'),
+    pytest.param('<td>tidak ada data</td>', '<td><span hidden>tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='hidden-descendant'),
+    pytest.param('<td>tidak ada data</td>', '<td><span style="display:none">tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='styled-hidden-descendant'),
+    pytest.param('<td>tidak ada data</td>', '<td><span class="unknown">tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='unreviewed-descendant-class'),
+    pytest.param(f'<td>{NPWP}</td>', f'<td><span hidden>{NPWP}</span></td>',
+                 FakturRefused, 'taxpayer', id='hidden-identity'),
+    pytest.param('<td>synthetic</td>', '<td><span aria-hidden="true">synthetic</span></td>',
+                 FakturRefused, 'taxpayer', id='hidden-name'),
+    pytest.param('<th>Nama WP</th>', '<th><span hidden>Nama WP</span></th>',
+                 FakturRefused, 'headers', id='hidden-header'),
     pytest.param('</tr></tbody>', '<td>x</td><td>y</td></tr></tbody>', FakturRefused, 'actions', id='extra-action'),
 ])
 def test_unknown_result_structure_cannot_certify_an_empty_month(context, original, replacement, error, message):
@@ -96,6 +109,8 @@ def test_other_period_list_certifies_only_requested_empty_month(context, caption
     '<td><a href="#">hanya ada di masa 02</a></td>',
     '<td onclick="void(0)">hanya ada di masa 02</td>',
     '<td><button>hanya ada di masa 02</button></td>',
+    '<td><span hidden>hanya ada di masa 02</span></td>',
+    '<td><span style="visibility:hidden">hanya ada di masa 02</span></td>',
 ])
 def test_other_period_list_refuses_conflicts_and_unreviewed_controls(context, status_cell):
     page = context.new_page()
@@ -104,6 +119,33 @@ def test_other_period_list_refuses_conflicts_and_unreviewed_controls(context, st
                              f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
     with pytest.raises(FakturRefused, match='actions'):
         _result(observed, NPWP, 2025, '01', role='1')
+
+
+@pytest.mark.parametrize('action', ['summary', 'detail'])
+def test_hidden_action_caption_refuses_both_downloads(context, action):
+    page = context.new_page()
+    captions = {'summary': 'Faktur Penjualan', 'detail': 'Detil Objek Faktur'}
+    cells = []
+    for kind, cls in [('summary', 'tomawas1'), ('detail', 'tomawas2')]:
+        caption = captions[kind]
+        if kind == action:
+            caption = f'<span hidden>{caption}</span>'
+        cells.append(f'<td class="{cls}" title="klik untuk download detil" enwp1="{kind}">{caption}</td>')
+    row = f'<tr>{TAXPAYER_CELLS}{"".join(cells)}</tr>'
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    _, bound = _result(observed, NPWP, 2025, '01', role='1')
+    index, cls = (6, 'tomawas1') if action == 'summary' else (7, 'tomawas2')
+    with pytest.raises(FakturRefused, match='could not be verified'):
+        faktur._bind_control(bound[index], cls, captions[action])
+
+
+def test_plain_inline_formatting_preserves_reviewed_empty_caption(context):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('tidak ada data', '<strong>tidak ada data</strong>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    assert _result(observed, NPWP, 2025, '01') == ('synthetic', None)
 
 
 def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):
@@ -317,3 +359,53 @@ def test_stop_during_csv_chunks_cleans_partial_file(tmp_path, monkeypatch):
                          check_cancel, npwp=NPWP, year=2025, month='01', role='1')
     assert chunks == [[0, 4]] and closed == [True]
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('expiry', ['fetch', 'chunk', 'validation'])
+def test_download_deadline_covers_fetch_chunks_and_validation(tmp_path, monkeypatch, expiry):
+    raw = b'Kind;Amount\r\nSynthetic;1\r\n'
+    clock = [0.0]
+    closed, chunks = [], []
+    monkeypatch.setattr(faktur, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(faktur, '_DOWNLOAD_TIMEOUT_MS', 1000)
+    monkeypatch.setattr(faktur, '_CHUNK', 8)
+
+    class Transfer:
+        def evaluate(self, _, byte_range):
+            chunks.append(byte_range)
+            offset, length = byte_range
+            if expiry == 'chunk':
+                clock[0] = 1.0
+            return base64.b64encode(raw[offset:offset + length])
+
+    @contextmanager
+    def transfer(_page, _method, _path, url, _body, _limit, timeout_ms, _check, deadline):
+        assert timeout_ms == 1000 and deadline == 1.0
+        clock[0] = 1.0 if expiry == 'fetch' else 0.5
+        state = {'phase': 'done', 'status': 200, 'url': url, 'type': 'basic', 'redirected': False,
+                 'size': len(raw), 'disposition': f'attachment; filename="{attachment_name("summary", "1")}"'}
+        try:
+            yield Transfer(), state
+        finally:
+            closed.append(True)
+
+    validate = faktur._validate_csv
+
+    def slow_validation(path, *, caption, check):
+        if expiry == 'validation':
+            clock[0] = 1.0
+        return validate(path, caption=caption, check=check)
+
+    monkeypatch.setattr(faktur, '_transfer', transfer)
+    monkeypatch.setattr(faktur, '_validate_csv', slow_validation)
+    with pytest.raises(faktur.FakturTransferInterrupted, match='timed out'):
+        faktur._download(None, 'synthetic', 'Faktur Penjualan', 'download_oracle1.php', tmp_path / 'faktur.csv',
+                         lambda: None, npwp=NPWP, year=2025, month='01', role='1')
+    assert closed == [True]
+    assert not list(tmp_path.iterdir())
+    if expiry == 'fetch':
+        assert not chunks
+    elif expiry == 'chunk':
+        assert chunks == [[0, 8]]
+    else:
+        assert sum(length for _, length in chunks) == len(raw)

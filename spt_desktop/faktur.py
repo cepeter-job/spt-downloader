@@ -209,12 +209,20 @@ _RESULT_JS = '''(html) => {
     const fragment = template.content;
     const hidden = (node) => {
         for (let owner = node; owner; owner = owner.parentElement) {
-            if (owner.hidden || owner.style.display === 'none' || owner.style.visibility === 'hidden') return true;
+            if (owner.hidden || owner.getAttribute('aria-hidden') === 'true'
+                    || owner.style.display === 'none' || ['hidden', 'collapse'].includes(owner.style.visibility)
+                    || owner.style.opacity === '0' || owner.style.contentVisibility === 'hidden'
+                    || owner.matches('.hidden,.d-none,.invisible,.sr-only,.visually-hidden')) return true;
         }
         return false;
     };
+    // Inert fragments cannot establish computed visibility. Allow only unadorned
+    // inline formatting in bound text; refuse hidden or unreviewed descendants.
+    const plainText = (node) => !hidden(node) && [...node.querySelectorAll('*')].every(
+        (child) => /^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U)$/.test(child.tagName)
+            && child.attributes.length === 0 && !hidden(child));
     const headings = [...fragment.querySelectorAll('.panel-heading')].filter((node) => !hidden(node)).slice(0, 2)
-        .map((heading) => heading.textContent);
+        .map((heading) => plainText(heading) ? heading.textContent : '');
     const tables = fragment.querySelectorAll('#example');
     if (tables.length !== 1 || tables[0].tagName !== 'TABLE' || hidden(tables[0])) {
         return {tables: 0, headings};
@@ -228,7 +236,7 @@ _RESULT_JS = '''(html) => {
     return {
         tables: 1, headings, rows: rows.length,
         headers: headers?.length === 1 ? [...headers[0].cells].slice(0, 8)
-            .map((header) => header.tagName === 'TH' && !hidden(header)
+            .map((header) => header.tagName === 'TH' && plainText(header)
                 && header.colSpan === 1 && header.rowSpan === 1 ? header.textContent : '') : [],
         cellCount: cells.length,
         cells: cells.slice(0, 12).map((cell, index) => {
@@ -237,7 +245,9 @@ _RESULT_JS = '''(html) => {
                 text: index === 0 || index === 1 || index >= 6 ? cell.textContent : '',
                 classes: [...cell.classList], title: cell.getAttribute('title'),
                 token: index === 6 || index === 7 ? cell.getAttribute('enwp1') : null,
-                plainCell: cell.tagName === 'TD' && !hidden(cell), colSpan: cell.colSpan, rowSpan: cell.rowSpan,
+                plainCell: cell.tagName === 'TD' && !hidden(cell)
+                    && ((index >= 2 && index < 6) || plainText(cell)),
+                colSpan: cell.colSpan, rowSpan: cell.rowSpan,
                 controls: cell.matches(controls) || cell.querySelector(controls) !== null,
                 shape: {
                     faktur_result_summary_self: Number(cell.matches('.tomawas1')),
@@ -323,37 +333,44 @@ _TRANSFER_JS = r'''(spec) => {
 }'''.replace('RESULT', _RESULT_JS)
 
 
-@contextmanager
-def _transfer(page, method, path, url, body, limit, timeout_ms, check_cancel):
-    """Run one bounded request in the portal document; Stop is checked while it is pending."""
+def _check_transfer_deadline(deadline, check_cancel):
     check_cancel()
-    deadline = time.monotonic() + timeout_ms / 1000
+    if time.monotonic() >= deadline:
+        raise FakturTransferInterrupted('Appportal request timed out')
+
+
+@contextmanager
+def _transfer(page, method, path, url, body, limit, timeout_ms, check_cancel, deadline=None):
+    """Run one bounded request; a download shares its deadline with file custody."""
+    if deadline is None:
+        deadline = time.monotonic() + timeout_ms / 1000
+    _check_transfer_deadline(deadline, check_cancel)
     transfer = page.evaluate_handle(_TRANSFER_JS, {
         'document': _HOME, 'method': method, 'path': path, 'url': url, 'body': body,
-        'limit': limit, 'timeoutMs': timeout_ms})
+        'limit': limit, 'timeoutMs': max(1, min(timeout_ms, int((deadline - time.monotonic()) * 1000)))})
     try:
-        while time.monotonic() < deadline:
-            check_cancel()
+        while True:
+            _check_transfer_deadline(deadline, check_cancel)
             state = transfer.evaluate('(transfer) => transfer.state()')
+            _check_transfer_deadline(deadline, check_cancel)
             if state['phase'] != 'pending':
                 break
             page.wait_for_timeout(_POLL_MS)
-        else:
-            check_cancel()
-            raise FakturTransferInterrupted('Appportal request timed out')
-        check_cancel()
         if state['phase'] in ('aborted', 'failed'):
             raise FakturTransferInterrupted('Appportal request did not complete')
         yield transfer, state
+        _check_transfer_deadline(deadline, check_cancel)
     finally:
         # Abort and release without masking Stop or the original failure.
         try:
             transfer.evaluate('(transfer) => transfer.close()')
         except BrowserError:
+            # A navigated or closed document has already lost the transfer.
             pass
         try:
             transfer.dispose()
         except BrowserError:
+            # A disconnected browser cannot release a handle explicitly.
             pass
 
 
@@ -529,11 +546,22 @@ def _csv_layout(sample, caption):
     return encoding, directive_present, candidates
 
 
-def _validate_csv(path, *, caption=''):
+def _validate_csv(path, *, caption='', check=None):
     with path.open('rb') as stream:
+        if check is not None:
+            check()
         _csv_layout(stream.read(8192), caption)
         stream.seek(0)
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        if check is None:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+        digest = hashlib.sha256()
+        while True:
+            check()
+            chunk = stream.read(_CHUNK)
+            check()
+            if not chunk:
+                return digest.hexdigest()
+            digest.update(chunk)
 
 
 @contextmanager
@@ -583,13 +611,19 @@ def _bind_control(cell, action_class, caption):
 
 def _download(page, token, caption, route, destination, check_cancel, *, npwp, year, month, role):
     check_cancel()
+    deadline = time.monotonic() + _DOWNLOAD_TIMEOUT_MS / 1000
+
+    def check():
+        _check_transfer_deadline(deadline, check_cancel)
+
     path = 'objekfakturct/' + route + '?enwp1=' + token
     expected = APPPORTAL_ORIGIN + _MODULE + route + '?enwp1=' + token
     pending = destination.with_suffix('.part')
     owns_pending = False
     try:
         with _transfer(page, 'GET', path, expected, None, _DOWNLOAD_LIMIT,
-                       _DOWNLOAD_TIMEOUT_MS, check_cancel) as (transfer, state):
+                       _DOWNLOAD_TIMEOUT_MS, check_cancel, deadline) as (transfer, state):
+            check()
             if state['phase'] == 'document':
                 raise FakturRefused('Appportal document changed')
             if state['phase'] == 'route':
@@ -605,21 +639,23 @@ def _download(page, token, caption, route, destination, check_cancel, *, npwp, y
                 owns_pending = True
                 offset = 0
                 while offset < state['size']:
-                    check_cancel()
+                    check()
                     length = min(_CHUNK, state['size'] - offset)
                     encoded = transfer.evaluate('(transfer, range) => transfer.chunk(range)', [offset, length])
+                    check()
                     try:
                         data = base64.b64decode(encoded, validate=True)
                     except (TypeError, binascii.Error):
                         raise FakturIncomplete('The Appportal CSV transfer was unreadable') from None
                     if len(data) != length:
                         raise FakturIncomplete('The Appportal CSV transfer was truncated')
-                    check_cancel()
+                    check()
                     stream.write(data)
+                    check()
                     offset += len(data)
-        check_cancel()
-        digest = _validate_csv(pending, caption=caption)
-        check_cancel()
+        check()
+        digest = _validate_csv(pending, caption=caption, check=check)
+        check()
         pending.rename(destination)
         return digest
     finally:
