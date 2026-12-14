@@ -121,6 +121,7 @@ class FakeApi:
     def save_working_paper_context(self):
         self.calls.append('context')
         self.contexts.append(True)
+        self.case = {**self.case, 'Context': case_payload()['Context']}
 
     def create(self, payload):
         self.calls.append('create')

@@ -133,7 +133,8 @@ def test_first_create_saves_the_default_working_paper_context_once():
     api = FakeApi(case=case_payload(client={}))
     _run(api, _job())
     assert len(api.creates) == 2 and api.contexts == [True]
-    assert api.calls.index('context') < api.calls.index('create')
+    context_index = api.calls.index('context')
+    assert api.calls[context_index + 1:context_index + 4] == ['case', 'list', 'create']
 
 
 def test_live_choices_are_requested_from_reference_catalog():
@@ -185,6 +186,73 @@ def test_inventory_change_after_preview_blocks_before_any_create():
         _run(api, _job())
     assert refused.value.inventory_stage == 'verification'
     assert not api.creates and not api.dispatch_attempted
+
+
+@pytest.mark.parametrize(('change', 'reason'), [
+    ({'MainTaxpayerIdentifier': 'cccccccc-cccc-cccc-cccc-cccccccccccc'}, 'case_taxpayer'),
+    ({'MainTaxpayerTin': '0000000000000001'}, 'case_taxpayer'),
+    ({'MainTaxpayerName': 'Another synthetic taxpayer'}, 'case_taxpayer'),
+    ({'BusinessProcessCode': 'TAX_SUPERVISORY'}, 'case_process'),
+    ({'Context': case_payload(client={'TIN': '0000000000000001'})['Context']}, 'case_taxpayer'),
+])
+def test_case_change_after_consent_blocks_before_any_write(change, reason):
+    api = FakeApi(case=case_payload(client={}))
+
+    def request(packet):
+        api.case.update(change)
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match=f'^{reason}$'):
+        run_api_batch(api, _job(), request, lambda: None, lambda *_: pytest.fail('verified a row'))
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+
+
+def test_case_change_between_rows_blocks_next_create():
+    api = FakeApi()
+
+    def change_case(fake):
+        fake.case['MainTaxpayerTin'] = '0000000000000001'
+
+    api.on_create = change_case
+    with pytest.raises(KkpRefused, match='^case_taxpayer$'):
+        _run(api, _job())
+    assert len(api.creates) == 1 and len(api.server) == 1
+
+
+def test_inventory_change_during_context_initialization_blocks_create(monkeypatch):
+    api = FakeApi(case=case_payload(client={}))
+    save_context = api.save_working_paper_context
+
+    def initialize():
+        save_context()
+        api.server.append(server_row('01012025'))
+
+    monkeypatch.setattr(api, 'save_working_paper_context', initialize)
+    with pytest.raises(KkpRefused, match='^inventory_changed$'):
+        _run(api, _job())
+    assert api.contexts == [True] and not api.creates and not api.dispatch_attempted
+
+
+def test_case_change_during_context_initialization_blocks_create(monkeypatch):
+    api = FakeApi(case=case_payload(client={}))
+    save_context = api.save_working_paper_context
+
+    def initialize():
+        save_context()
+        api.case['MainTaxpayerTin'] = '0000000000000001'
+
+    monkeypatch.setattr(api, 'save_working_paper_context', initialize)
+    with pytest.raises(KkpRefused, match='^case_taxpayer$'):
+        _run(api, _job())
+    assert api.contexts == [True] and not api.creates
+
+
+def test_context_initialization_without_visible_context_blocks_create(monkeypatch):
+    api = FakeApi(case=case_payload(client={}))
+    monkeypatch.setattr(api, 'save_working_paper_context', lambda: api.contexts.append(True))
+    with pytest.raises(KkpRefused, match='^api_shape$'):
+        _run(api, _job())
+    assert api.contexts == [True] and not api.creates
 
 
 def test_stop_after_the_pre_write_inventory_read_prevents_the_create():
@@ -245,6 +313,18 @@ def test_case_parser_rejects_malformed_taxpayer_and_context():
     assert case_id_from_url(CASE_URL) == CASE_ID
     with pytest.raises(KkpRefused, match='route'):
         case_id_from_url(CASE_URL + '/extra')
+
+
+@pytest.mark.parametrize('keys', [('Client', 'Client'), ('Client', 'PORTAL_CLIENT'),
+                                  ('PORTAL_CLIENT', 'PORTAL_CLIENT')])
+def test_case_parser_refuses_ambiguous_client_context(keys):
+    payload = case_payload()
+    payload['Context'] = json.dumps({'Items': [
+        {'Key': keys[0], 'Value': json.dumps({})},
+        {'Key': keys[1], 'Value': json.dumps({'TIN': '0000000000000001'})},
+    ]})
+    with pytest.raises(KkpRefused, match='^api_shape$'):
+        parse_case(payload)
 
 
 def _serve(context, captured, responses):
@@ -311,6 +391,8 @@ def test_page_call_signs_body_and_never_returns_the_session_token(context):
     ({**_TOKEN, 'expires_at': 1}, 200, {'IsSuccessful': True, 'Payload': []}, 'api_token'),
     (_TOKEN, 500, {'IsSuccessful': False}, 'api_unavailable'),
     (_TOKEN, 200, {'IsSuccessful': False, 'Payload': None}, 'api_rejected'),
+    (_TOKEN, 200, {'Payload': []}, 'api_unavailable'),
+    (_TOKEN, 200, {'IsSuccessful': 'false'}, 'api_unavailable'),
 ])
 def test_page_call_refuses_missing_session_and_unsuccessful_answers(context, token, status, document, reason):
     captured = []
@@ -324,6 +406,10 @@ def test_page_call_refuses_missing_session_and_unsuccessful_answers(context, tok
 @pytest.mark.parametrize(('status', 'document', 'outcome'), [
     (200, {'IsSuccessful': True, 'Payload': None}, 'ok'),
     (200, {'IsSuccessful': False, 'Payload': None}, 'rejected'),
+    (200, {}, 'uncertain'),
+    (200, {'IsSuccessful': None}, 'uncertain'),
+    (200, {'IsSuccessful': 0}, 'uncertain'),
+    (200, {'IsSuccessful': 'false'}, 'uncertain'),
     (400, {'IsSuccessful': False}, 'rejected'),
     (502, {'IsSuccessful': False}, 'uncertain'),
 ])

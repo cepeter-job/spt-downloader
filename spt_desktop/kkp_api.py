@@ -299,6 +299,8 @@ def parse_case(payload):
                 raise ValueError
             values = [item.get('Value') for item in items
                       if isinstance(item, dict) and item.get('Key') in ('Client', 'PORTAL_CLIENT')]
+            if len(values) > 1:
+                raise ValueError
             if values:
                 client = json.loads(values[0]) if isinstance(values[0], str) else None
                 if not isinstance(client, dict):
@@ -390,8 +392,12 @@ class KkpApi:
                 outcome = 'http_error'
             elif not isinstance(document, dict):
                 outcome = 'malformed'
+            elif document.get('IsSuccessful') is True:
+                outcome = 'ok'
+            elif document.get('IsSuccessful') is False:
+                outcome = 'rejected'
             else:
-                outcome = 'ok' if document.get('IsSuccessful') is True else 'rejected'
+                outcome = 'malformed'
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.monotonic() - started) * 1000)
@@ -563,20 +569,37 @@ def create_and_verify(api, item, baseline, case):
         api.wait(_RESULT_POLL_MS)
 
 
+def _require_case(api, expected):
+    current = api.read_case()  # parse_case also revalidates AUDIT and the client context.
+    if current.taxpayer != expected.taxpayer:
+        raise KkpRefused('case_taxpayer')
+    return current
+
+
 def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_verified):
     if confirmed is not True:
         raise KkpRefused('consent')
-    context_saved = case.has_working_paper_context
+    context_initialized = False
     for index, item in enumerate(planned, 1):
         with diagnostics.detail_context(ordinal=index):
             check_cancel()
+            missing = not any(row.key == item.key for row in baseline)
+            current = _require_case(api, case) if missing else None
             with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
                 _require_rows(baseline, api.list_rows(), 'verification')
-            if not any(row.key == item.key for row in baseline):
+            if current is not None:
                 check_cancel()
-                if not context_saved:
+                if not current.has_working_paper_context:
+                    if context_initialized:
+                        raise KkpRefused('api_shape')
                     api.save_working_paper_context()
-                    context_saved = True
+                    context_initialized = True
+                    check_cancel()
+                    if not _require_case(api, case).has_working_paper_context:
+                        raise KkpRefused('api_shape')
+                    with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
+                        _require_rows(baseline, api.list_rows(), 'verification')
+                check_cancel()
                 with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
                     baseline = create_and_verify(api, item, baseline, case)
             on_verified(index)

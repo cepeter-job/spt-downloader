@@ -1644,21 +1644,25 @@ permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final and Pasal 26
 objects under one worksheet; PPh 21 and PPN permit combining their available
 objects; Badan uses one object. Use Pemeriksaan business process, Audit owner
 and blank comment. Require the case business process `AUDIT`, owner `Audit`
-and the main case taxpayer; refuse the unreviewed client-context `TIN`
-taxpayer override. The approved range is at most 12 months. Coretax has no
+and the main case taxpayer; refuse ambiguous client-context entries and the
+unreviewed client-context `TIN` taxpayer override. The approved range is at most 12 months. Coretax has no
 server-side duplicate check for Audit, so mark existing rows by exact codes
 from the complete case inventory and refuse duplicates, rows of another
 taxpayer and same-code rows of another business process. A single explicit
 confirmation is bound by digest to the displayed batch; distinct approval is
 required for another batch.
 
-**Creation.** For each confirmed missing row, re-read the complete inventory
-and require it unchanged from the reviewed baseline, then send the exact form
-payload once with client GUIDs. Never retry a write. Accept the row only when
+**Creation.** For each confirmed missing row, re-read the case and require
+the confirmed taxpayer identity and AUDIT process, then re-read the complete
+inventory and require it unchanged from the reviewed baseline. If the default
+working-paper context is missing, initialize it once and revalidate both the
+case (including context presence) and complete inventory before creation.
+Then send the exact form payload once with client GUIDs. Never retry a write. Accept the row only when
 the next inventory differs by exactly one added row with the planned codes,
 the case taxpayer and AUDIT. An explicit refusal (HTTP 4xx or
 `IsSuccessful=false`) with an unchanged inventory is `create_rejected`; a
-server or transport error, an unreadable answer or any other inventory change
+server or transport error, an unreadable answer (including a missing or
+non-boolean `IsSuccessful` on HTTP 200) or any other inventory change
 stops as `result` after a bounded read-only reconciliation window. The server
 may replace the base record ID and has kept the owner record ID; neither is
 required for acceptance. Stop prevents further writes and does not undo a
