@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from support_financial_browser import browser as browser, routed as routed, attachments, downloaded, RECORD, DETAIL, PDF_URL
+from support_financial_browser import static_financial_discovery as static_financial_discovery
 
 
 CURRENT_LABEL = 'a. 1. Laporan Keuangan/Laporan Keuangan yang Telah Diaudit*'
@@ -109,6 +110,7 @@ def test_table_label_binding_cannot_escape_explicit_ownership(routed, tmp_path, 
 
 
 @pytest.mark.parametrize('header', ['', '<thead><tr><th>Other document</th></tr></thead>'])
+@pytest.mark.usefixtures('static_financial_discovery')
 def test_financial_text_does_not_bind_an_unrecognized_file_table(routed, tmp_path, header):
     html = f'<table><caption>{CURRENT_LABEL}</caption>{header}<tbody><tr><td>' + \
         f'<a href="{PDF_URL}">SYNTHETIC-PRIVATE-FILENAME.pdf</a></td></tr></tbody></table>'
@@ -118,6 +120,7 @@ def test_financial_text_does_not_bind_an_unrecognized_file_table(routed, tmp_pat
     assert requests == [('GET', DETAIL)] and not list(tmp_path.glob('*.pdf'))
 
 
+@pytest.mark.usefixtures('static_financial_discovery')
 def test_financial_link_outside_the_detail_content_is_not_downloaded(routed, tmp_path):
     page, requests = routed('<p>No financial control in this Induk.</p>')
     page.evaluate('''url => {

@@ -70,7 +70,7 @@ def resolve(fetch, *, mode='four-shards', attempts=1):
         current_attempt=attempts, python=VERSION, mode=mode)
 
 
-@pytest.mark.parametrize('mode', ['serial', 'two-shards', 'four-shards'])
+@pytest.mark.parametrize('mode', ['serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'])
 def test_original_full_run_uses_only_attempt_one(mode):
     fetch, _, _ = fake_run(mode)
     result = resolve(fetch, mode=mode)

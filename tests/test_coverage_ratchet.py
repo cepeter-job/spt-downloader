@@ -270,3 +270,16 @@ def test_both_real_raw_shards_contribute_to_the_published_gate(tmp_path, monkeyp
     assert result['measured']['totals']['line'] == 100
     combined = json.loads((tmp_path / 'proof' / 'coverage-windows.json').read_text(encoding='utf-8'))
     assert combined['files']['coretax_fixture.py']['executed_lines'] == [1, 2]
+
+
+@pytest.mark.parametrize('mode,count', [('six-shards', 6), ('eight-shards', 8)])
+def test_experimental_coverage_requires_each_exact_raw_slot(tmp_path, mode, count):
+    for i in range(count):
+        slot = f'shard-{i}'
+        folder = tmp_path / slot
+        folder.mkdir()
+        (folder / ('.coverage.' + slot)).write_bytes(b'synthetic')
+    assert len(gate().data_files(tmp_path, mode)) == count
+    (tmp_path / f'shard-{count - 1}' / f'.coverage.shard-{count - 1}').unlink()
+    with pytest.raises(ValueError):
+        gate().data_files(tmp_path, mode)

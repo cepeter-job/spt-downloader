@@ -1,6 +1,7 @@
 """Settings decisions exercise native Tk with synthetic credential boundaries."""
 import gc
 import json
+import time
 import tkinter as tk
 
 import pytest
@@ -1119,6 +1120,25 @@ def test_incomplete_cleanup_partial_scan_without_candidates_stops(
                    for w in widgets(root))
     assert not app._manual_prune_busy and not ctl.active
 
+def _wait_for_cleanup_ui(root, predicate):
+    """Pump real Tk callbacks until the expected UI state, with a test-only bound."""
+    deadline = time.monotonic() + 10
+    while True:
+        root.update()
+        result = predicate()
+        if result:
+            return result
+        if time.monotonic() >= deadline:
+            pytest.fail('The expected incomplete-cleanup UI state did not arrive')
+        time.sleep(0.01)
+
+
+def _cleanup_picker(root):
+    return next((w for w in widgets(root)
+                 if isinstance(w, tk.Toplevel) and w.title() ==
+                 copy_text('settings.window.title.pilih.job.partial.gagal')), None)
+
+
 def test_incomplete_cleanup_records_counts_without_job_identity(
         settings, monkeypatch):
     from types import SimpleNamespace
@@ -1149,28 +1169,16 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
                                           'rejected': ()})
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
 
-    def notify(title, *args, **kwargs):
-        notices.append(title)
-        root.quit()
-
-    monkeypatch.setattr(gui.messagebox, 'showinfo', notify)
+    monkeypatch.setattr(gui.messagebox, 'showinfo', lambda title, *a, **kw: notices.append(title))
     # Finalize stale Tk variables on their owning thread before creating the sink thread.
     gc.collect()
     with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
-        _pump_manual_prune(root)
-        picker = next(w for w in widgets(root)
-                      if isinstance(w, tk.Toplevel) and w.title() ==
-                      copy_text('settings.window.title.pilih.job.partial.gagal'))
+        picker = _wait_for_cleanup_ui(root, lambda: _cleanup_picker(root))
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(token)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        if not notices:
-            deadline = root.after(3000, root.quit)
-            try:
-                root.mainloop()
-            finally:
-                root.after_cancel(deadline)
+        _wait_for_cleanup_ui(root, lambda: notices and not app._manual_prune_busy)
         assert notices == [copy_text('settings.dialog.title.pembersihan.selesai')]
         assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
@@ -1213,20 +1221,22 @@ def test_incomplete_cleanup_counts_rejected_jobs_not_reason_rows(
                         lambda *a, **kw: calls.append(kw.get('report_reasons')) or
                         {'removed': 1, 'incomplete': True,
                          'rejected': ('changed', 'error')})
+    notices = []
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
-    monkeypatch.setattr(gui.messagebox, 'showwarning', lambda *a, **kw: None)
+    monkeypatch.setattr(gui.messagebox, 'showwarning', lambda title, *a, **kw: notices.append(title))
     monkeypatch.setattr(gui.messagebox, 'showinfo', lambda *a, **kw: None)
 
-    with diagnostics.session(path, 'gui'):
+    # Do not let the diagnostic sink thread finalize stale Tk variables.
+    gc.collect()
+    with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
-        _pump_manual_prune(root)
-        picker = next(w for w in widgets(root)
-                      if isinstance(w, tk.Toplevel) and w.title() ==
-                      copy_text('settings.window.title.pilih.job.partial.gagal'))
+        picker = _wait_for_cleanup_ui(root, lambda: _cleanup_picker(root))
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(*ids)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        _pump_manual_prune(root)
+        _wait_for_cleanup_ui(root, lambda: notices and not app._manual_prune_busy)
+        assert notices == [copy_text('settings.dialog.title.pembersihan.tidak.tuntas')]
+        assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
     assert calls == [True]
     rows = records(path)

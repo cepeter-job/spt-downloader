@@ -164,7 +164,13 @@ def test_large_pilot_guard_uses_one_owner_bound_label_read_without_remote_handle
 @pytest.mark.parametrize('label', ['1000', '501', '500x', '５００', '', None])
 def test_large_pilot_owner_read_rejects_invalid_or_missing_label_before_pagination(
         page, monkeypatch, label):
+    # This test proves semantic refusal, not a 500ms browser RPC deadline.
+    # Give the real locator acquisition headroom on loaded hosted runners;
+    # the separate production timeout/budget tests keep their original bounds.
+    page.set_default_timeout(3000)
     table = fixture(page, total=601, selected=500)
+    table.wait_for(state='attached', timeout=5000)
+    assert table.count() == 1
     monkeypatch.setattr(driver, 'maximize_page_size',
                         lambda *a, **kw: False)
     if label is None:

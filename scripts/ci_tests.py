@@ -1,5 +1,6 @@
 """Jalankan subset Linux yang ditinjau dan seluruh pengujian regresi Windows."""
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -105,13 +106,68 @@ def shard_for(nodeid, count):
     return int.from_bytes(digest[:8], 'big') % count
 
 
+# Checked-in, synthetic per-node setup/call/teardown medians from complete
+# successful six/eight-shard runs. Digests avoid retaining raw parameter labels.
+# The automatic eight-shard mode and manual six/eight-shard modes read this
+# file. Manual four/two-shard routing is unchanged. Missing or malformed
+# timing evidence must fail closed.
+_EXPERIMENTAL_WEIGHTS_PATH = Path(__file__).with_name('ci_experimental_weights.json')
+_UNKNOWN_EXPERIMENTAL_WEIGHT_MS = 750
+
+
+def parse_experimental_weights(document):
+    if (not isinstance(document, dict)
+            or set(document) != {'schema', 'source_commit', 'source_runs', 'weights_ms'}
+            or type(document['schema']) is not int or document['schema'] != 1):
+        raise ValueError('Invalid experimental timing manifest schema.')
+
+    def hex_digest(value, length):
+        return (isinstance(value, str) and len(value) == length
+                and all(c in '0123456789abcdef' for c in value))
+
+    runs, weights = document['source_runs'], document['weights_ms']
+    if (not hex_digest(document['source_commit'], 40)
+            or not isinstance(runs, list) or not runs
+            or any(not isinstance(run, str) or not run.isascii() or not run.isdecimal()
+                   or run.startswith('0') for run in runs)
+            or len(set(runs)) != len(runs)
+            or not isinstance(weights, dict) or not weights
+            or any(not hex_digest(key, 64) or type(value) is not int
+                   or not 1 <= value <= 3_600_000 for key, value in weights.items())):
+        raise ValueError('Invalid experimental timing manifest evidence.')
+    return weights
+
+
+@lru_cache(maxsize=1)
+def experimental_weights():
+    return parse_experimental_weights(json.loads(
+        _EXPERIMENTAL_WEIGHTS_PATH.read_text(encoding='utf-8')))
+
+
+def shard_assignments(nodes, count):
+    """Deterministic integer-weight LPT over the complete collection."""
+    if count not in (6, 8):
+        return {node: shard_for(node, count) for node in nodes}
+    measured = experimental_weights()
+    digests = {node: hashlib.sha256(node.encode('utf-8')).hexdigest() for node in nodes}
+    weights = {node: measured.get(digest, _UNKNOWN_EXPERIMENTAL_WEIGHT_MS)
+               for node, digest in digests.items()}
+    loads = [0] * count
+    assigned = {}
+    for node in sorted(weights, key=lambda n: (-weights[n], digests[n], n)):
+        target = min(range(count), key=lambda i: (loads[i], i))
+        assigned[node] = target
+        loads[target] += weights[node]
+    return assigned
+
+
 def pytest_addoption(parser):
     group = parser.getgroup('CI workload routing')
     group.addoption('--ci-workload', choices=('all', 'portable', 'windows'), default='all')
     group.addoption('--ci-manifest', help='Write synthetic node IDs and runner metadata.')
     group.addoption('--ci-benchmark', action='store_true',
                     help='Measure a separate full-suite benchmark without changing production.')
-    group.addoption('--ci-shard', choices=('0/2', '1/2', '0/4', '1/4', '2/4', '3/4'),
+    group.addoption('--ci-shard', choices=tuple(f'{index}/{count}' for count in (2, 4, 6, 8) for index in range(count)),
                     help='Run one Windows shard with an evidence manifest.')
 
 
@@ -129,11 +185,13 @@ class _OutcomeRecorder:
         # Lists deliberately preserve duplicate reports. A rerun or duplicate
         # call must not silently replace an earlier skipped or failed phase.
         outcomes.setdefault(report.nodeid, {}).setdefault(report.when, []).append(status)
+        self.config._ci_timings.setdefault(report.nodeid, {}).setdefault(report.when, []).append(report.duration)
 
 
 def pytest_configure(config):
     if config.getoption('--ci-manifest'):
         config._ci_outcomes = {}
+        config._ci_timings = {}
         config.pluginmanager.register(_OutcomeRecorder(config), 'ci-terminal-outcomes')
 
 
@@ -177,9 +235,10 @@ def pytest_collection_modifyitems(config, items):
     if shard:
         index = int(shard.split('/')[0])
         count = int(shard.split('/')[1])
+        assignments = shard_assignments(all_nodes, count)
         selected, excluded = [], []
         for item in items:
-            (selected if shard_for(item.nodeid, count) == index else excluded).append(item)
+            (selected if assignments[item.nodeid] == index else excluded).append(item)
         items[:] = selected
         config.hook.pytest_deselected(items=excluded)
     manifest = config.getoption('--ci-manifest')
@@ -213,6 +272,8 @@ def pytest_sessionfinish(session, exitstatus):
     report['exitstatus'] = int(exitstatus)
     report['elapsed_seconds'] = time.monotonic() - config._ci_started
     report['outcomes'] = dict(sorted(config._ci_outcomes.items()))
+    # Diagnostic only: exact synthetic identities and phase durations, never captured values.
+    report['timings'] = dict(sorted(config._ci_timings.items()))
     path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
 
@@ -251,8 +312,8 @@ def _checked_inventory(report, workload, target, python_version, commit, run_id,
 def check_windows_inventories(windows, python_version, commit, *, run_id, run_attempt, attempt_map=None):
     """Validate original serial or shard evidence and return its full collection."""
     reports = [windows] if isinstance(windows, dict) else windows
-    if not isinstance(reports, list) or len(reports) not in (1, 2, 4):
-        raise ValueError('Expected one serial Windows report or exactly two or four shard reports.')
+    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8):
+        raise ValueError('Expected one serial Windows report or exactly two, four, six or eight shard reports.')
     all_nodes = None
     for index, report in enumerate(reports):
         slot = 'serial' if len(reports) == 1 else f'shard-{index}'
@@ -275,7 +336,7 @@ def check_windows_inventories(windows, python_version, commit, *, run_id, run_at
             raise ValueError(f'Expected ordered Windows shard identities 0/{count}..{count - 1}/{count}.')
         # Shard harus cocok dengan partisi identitas masing-masing; jumlah
         # total yang sama saja masih dapat menyembunyikan duplikasi dan celah.
-        expected = {node for node in full if shard_for(node, count) == index}
+        expected = {node for node, target in shard_assignments(full, count).items() if target == index}
         if not expected or selected != expected:
             raise ValueError('Shard evidence does not match its exact Windows test partition.')
     return all_nodes
@@ -306,7 +367,7 @@ def main(argv=None):
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--run-attempt', required=True)
-    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards'))
+    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'))
     parser.add_argument('--producer-manifest', type=Path)
     args = parser.parse_args(argv)
     attempt_map = None
