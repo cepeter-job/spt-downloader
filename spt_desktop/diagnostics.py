@@ -55,6 +55,7 @@ EVENTS = frozenset({
     'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
+    'kkp.grid_readiness', 'kkp.result_read_refresh',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -325,6 +326,8 @@ ENUMS = {
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',
                                       'before_create', 'result_verification'}),
+    'kkp_grid_state': frozenset({'loading', 'read_timeout', 'page_position', 'page_bounds',
+                                 'body_count', 'body_shape', 'unsettled'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -376,6 +379,7 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',

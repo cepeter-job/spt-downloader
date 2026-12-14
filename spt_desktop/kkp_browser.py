@@ -32,6 +32,7 @@ OPEN_BUTTON_REFUSALS = frozenset({
 })
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
+_GRID_READY_SECONDS = 10
 _READ_IDENTITY = """form => {
     const names = form.querySelectorAll('input#TaxPayerName');
     const tins = form.querySelectorAll('input#TaxPayerTIN');
@@ -460,8 +461,10 @@ class WorkingPaperPage:
                                    kkp_displayed_label=observed)
 
     def _grid_page(self, expected_first=None):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + _GRID_READY_SECONDS
         previous = None
+        grid_state = 'loading'
+        grid_counts = {}
         while time.monotonic() < deadline:
             self.guard()
             remaining = max(1, int((deadline - time.monotonic()) * 1000))
@@ -470,6 +473,7 @@ class WorkingPaperPage:
             except BrowserTimeout:
                 self.guard()
                 previous = None
+                grid_state = 'read_timeout'
                 self.page.wait_for_timeout(150)
                 continue
             if snapshot:
@@ -479,25 +483,40 @@ class WorkingPaperPage:
                         or snapshot['filtered'] or position is None):
                     raise KkpRefused('grid')
                 first, last, total = (int(value) for value in position.groups())
+                rows = snapshot['rows']
+                grid_counts = {'kkp_grid_first': first, 'kkp_grid_last': last,
+                               'kkp_grid_total': total, 'kkp_grid_rows': len(rows)}
                 if expected_first is None or first == expected_first or (expected_first == 1 and total == 0):
-                    rows = snapshot['rows']
                     settled = snapshot == previous
                     previous = snapshot
                     if total == 0:
-                        if (settled and first == last == 0
-                                and (not rows or [row['cells'] for row in rows] ==
-                                     [['Tidak ada data untuk ditampilkan.']])):
-                            return first, last, total, []
-                    elif (settled and 1 <= first <= last <= total <= MAX_GRID_ROWS
-                          and len(rows) == last - first + 1
-                          and all(len(row['cells']) == len(_HEADERS) for row in rows)):
+                        empty_body = not rows or [row['cells'] for row in rows] == [
+                            ['Tidak ada data untuk ditampilkan.']]
+                        grid_state = 'unsettled' if empty_body else 'body_count'
+                        if first != 0 or last != 0:
+                            grid_state = 'page_bounds'
+                        elif settled and empty_body:
+                            return 0, 0, 0, []
+                    elif not 1 <= first <= last <= total <= MAX_GRID_ROWS:
+                        grid_state = 'page_bounds'
+                    elif len(rows) != last - first + 1:
+                        grid_state = 'body_count'
+                    elif not all(len(row['cells']) == len(_HEADERS) for row in rows):
+                        grid_state = 'body_shape'
+                    elif settled:
                         return first, last, total, [GridRow(row['identifier'], tuple(row['cells']))
                                                     for row in rows]
+                    else:
+                        grid_state = 'unsettled'
                 else:
                     previous = None
+                    grid_state = 'page_position'
             else:
                 previous = None
+                grid_state = 'loading'
             self.page.wait_for_timeout(200)
+        diagnostics.record('kkp.grid_readiness', level='WARNING', operation='kkp',
+                           kkp_grid_state=grid_state, kkp_grid_expected_first=expected_first, **grid_counts)
         raise KkpRefused('grid_incomplete')
 
     def snapshot(self):
@@ -678,13 +697,28 @@ class WorkingPaperPage:
         if not clicked:
             self.dispatch_attempted = previously_dispatched
             raise KkpRefused('form_changed')
+        return self._observe_created_result(baseline, read_latest)
+
+    def _observe_created_result(self, baseline, read_latest):
         self._open_button().wait_for(state='visible', timeout=15000)
         self.guard()
         if self.form.is_visible():
             raise KkpRefused('result')
         deadline = time.monotonic() + 25
+        refreshed = False
         while time.monotonic() < deadline:
-            observed = self.snapshot()
+            try:
+                observed = self.snapshot()
+            except KkpRefused as error:
+                if refreshed or error.reason != 'grid_incomplete':
+                    raise
+                self.guard()
+                # The form already closed. Rebuild the list document once,
+                # leaving the click and both full-inventory checks intact.
+                refreshed = True
+                diagnostics.record('kkp.result_read_refresh', level='WARNING', operation='kkp')
+                self._load_case(self.frame_url)
+                observed = self.snapshot()
             if observed != baseline:
                 require_inventory(observed, read_latest(), 'result_verification', reason='result')
                 return observed

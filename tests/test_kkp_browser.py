@@ -1,4 +1,5 @@
 """Exercise the KKP UI boundary with a fully synthetic routed Edge frame."""
+from collections import Counter
 import json
 
 import pytest
@@ -7,7 +8,7 @@ from support_isolated_browser import browser as browser, context as context
 from spt_desktop import kkp_browser
 from spt_desktop.controller import JobController, parse_event
 from spt_desktop.kkp_browser import WorkingPaperPage, run_confirmed_batch
-from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest
+from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest, verify_created
 
 
 _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
@@ -613,6 +614,92 @@ def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):
     monkeypatch.setattr(portal.table, 'evaluate', sample)
     assert not portal.snapshot()
     assert expired and portal.frame.evaluate('window.clicks') == 0
+
+
+@pytest.mark.parametrize('verifier_has_may', [True, False])
+def test_kkp_reloads_incomplete_primary_result_across_page_boundary_without_writing(
+        context, monkeypatch, verifier_has_may):
+    page = context.new_page()
+    verifier_page = context.new_page()
+    worksheet = 'Kertas Kerja Pemotongan Pajak'
+    tax_object = 'Pajak Penghasilan Pasal 21'
+    tax = 'SPT Masa PPh Pasal 21/26'
+    badan = ['', 'Pemeriksaan', 'Audit', 'SPT PPh Badan Rupiah', 'Januari - Desember 2025',
+             'Synthetic worksheet', 'Synthetic tax object']
+    existing = [badan] + [['', 'Pemeriksaan', 'Audit', tax, f'{month} 2025', worksheet, tax_object]
+                          for month in ('Januari', 'Februari', 'Maret', 'April')]
+    may = ['', 'Pemeriksaan', 'Audit', tax, 'Mei 2025', worksheet, tax_object]
+    baseline = Counter(kkp_browser.GridRow('', tuple(row)) for row in existing)
+    visits = 0
+    rereads = []
+    readiness = []
+    paginate = """
+    <script>
+    function displayPage(first) {
+      const tbody = list.querySelector('tbody');
+      tbody.replaceChildren();
+      const last = Math.min(first + 5, rows.length);
+      for (const cells of rows.slice(first, last)) {
+        const row = tbody.insertRow();
+        for (const cell of cells) row.insertCell().textContent = cell;
+      }
+      const reportedLast = window.incompletePage ? rows.length : last;
+      list.querySelector('.p-paginator-current').textContent =
+        'Menampilkan ' + (first + 1) + ' sampai ' + reportedLast + ' dari ' + rows.length + ' entri';
+    }
+    const controls = document.createElement('div');
+    controls.innerHTML = '<button class="p-paginator-first">First</button>' +
+                         '<button class="p-paginator-next">Next</button>';
+    list.append(controls);
+    controls.querySelector('.p-paginator-first').onclick = () => displayPage(0);
+    controls.querySelector('.p-paginator-next').onclick = () => displayPage(5);
+    displayPage(0);
+    </script>
+    """
+
+    def route_case(route):
+        nonlocal visits
+        if route.request.url == _CASE:
+            visits += 1
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            rows = existing + ([may] if visits < 3 or verifier_has_may else [])
+            setup = ('<script>window.verificationFixtureRows = ' + json.dumps(rows)
+                     + '; window.incompletePage = ' + json.dumps(visits == 1) + '</script>')
+            route.fulfill(content_type='text/html', body=setup + _COMPONENT + paginate)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    monkeypatch.setattr(kkp_browser, '_GRID_READY_SECONDS', 1.5)
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+
+    def record(event, **fields):
+        if event == 'kkp.result_read_refresh':
+            rereads.append(event)
+        if event == 'kkp.grid_readiness':
+            readiness.append((fields['kkp_grid_state'], fields['kkp_grid_total'], fields['kkp_grid_rows']))
+
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', record)
+
+    def read_latest():
+        return WorkingPaperPage(verifier_page, _CASE, lambda: None,
+                                expected_frame=portal.frame_url).snapshot()
+
+    if verifier_has_may:
+        observed = portal._observe_created_result(baseline, read_latest)
+        may_row = kkp_browser.KkpRow(tax, 'Mei 2025', worksheet, tax_object)
+        june_row = kkp_browser.KkpRow(tax, 'Juni 2025', worksheet, tax_object)
+        verify_created(baseline, observed, may_row)
+        assert [item['exists'] for item in kkp_browser.preview_batch([may_row, june_row], observed)] == [True, False]
+    else:
+        with pytest.raises(KkpRefused, match='^result$'):
+            portal._observe_created_result(baseline, read_latest)
+    assert visits == 3
+    assert rereads == ['kkp.result_read_refresh']
+    assert readiness == [('body_count', 6, 5)]
+    assert portal.frame.evaluate('window.clicks') == 0
+    assert portal.dispatch_attempted is False
 
 
 def test_unifikasi_upfront_choices_preview_all_objects_per_month_without_writing(context, monkeypatch):

@@ -1693,6 +1693,12 @@ Retain the case/frame and taxpayer binding and check final form values within
 the renderer task that dispatches the click. Reconcile exactly one matching
 new row with the full before/after inventories in the original and freshly
 loaded read-only tabs.
+If the primary list fails to settle into a complete inventory after the
+form closes following a dispatch, reload the exact same case and component
+in the primary tab once, for read-only result verification. Require the
+same full-inventory agreement and exact one-row result evidence. Record
+only bounded paginator/body counts and fixed readiness categories on an
+incomplete read, and the fact of the read-only reload.
 Skip one exact existing match; ambiguous duplicates, changed inventories,
 unrecognized layouts, a failed click or an uncertain result stop the batch.
 Never retry a write or infer success from a closed form alone. Stop prevents
