@@ -348,6 +348,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     def ask(packet):
         nonlocal confirmed, total_rows
         if packet['step'] == 'confirm':
+            confirmed = False
             total_rows = len(packet['rows'])
         reply = requests.request('kkp', packet, percent)
         if (packet['step'] == 'confirm' and set(reply) == {'confirm', 'digest'}
@@ -429,6 +430,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
         if verifier_opening:
             return finish('BLOCKED', 'Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.', 3)
+        if reason == 'inventory_changed' and processed == 0:
+            return finish(
+                'BLOCKED', 'Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.', 3)
         if not confirmed and reason == 'catalog_stale':
             return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.', 3)
         if not confirmed and reason in OPEN_BUTTON_REFUSALS:

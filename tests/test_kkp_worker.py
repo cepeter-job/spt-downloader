@@ -24,7 +24,7 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
     ('route_changed', 'BLOCKED', 3, 0),
-    ('inventory_changed', 'PARTIAL', 2, 0),
+    ('inventory_changed', 'BLOCKED', 3, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -151,6 +151,11 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         def execution_snapshot(self, read_latest):
             return read_latest() if self.staged is not None else self.snapshot()
 
+        def refresh_preview_inventory(self):
+            assert mode == 'inventory_changed' and not attempts
+            self.staged = None
+            return self.snapshot()
+
         def create(self, row, baseline, read_latest):
             nonlocal stopped
             assert read_latest() == baseline
@@ -198,7 +203,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
-    if mode == 'route_changed':
+    if mode in {'route_changed', 'inventory_changed'}:
         assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None

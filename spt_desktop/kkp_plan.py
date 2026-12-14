@@ -37,9 +37,10 @@ _MONTH = '(' + '|'.join((*MONTHS, 'Mai')) + ')'
 class KkpRefused(ValueError):
     """An input or Coretax observation cannot safely authorize the next write."""
 
-    def __init__(self, reason):
+    def __init__(self, reason, *, inventory_stage=None):
         super().__init__(reason)
         self.reason = reason
+        self.inventory_stage = inventory_stage
 
 
 @dataclass(frozen=True)
@@ -247,7 +248,7 @@ def record_inventory_difference(expected, observed, stage):
 def require_inventory(expected, observed, stage, *, reason='inventory_changed'):
     if observed != expected:
         record_inventory_difference(expected, observed, stage)
-        raise KkpRefused(reason)
+        raise KkpRefused(reason, inventory_stage=stage)
 
 
 def execute_batch(rows, baseline, confirmed, snapshot, create, check_cancel, on_verified):

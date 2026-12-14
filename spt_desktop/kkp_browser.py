@@ -13,7 +13,7 @@ from .credentials import LOGIN_ORIGIN
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     WORKING_PAPER_PATH, GridRow, KkpRefused, KkpRow, execute_batch, preview_batch, preview_digest,
-    require_inventory, select_tax_objects, valid_catalog_label,
+    record_inventory_difference, require_inventory, select_tax_objects, valid_catalog_label,
 )
 
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + WORKING_PAPER_PATH) + '(' + GUID + ')'
@@ -75,12 +75,18 @@ class WorkingPaperPage:
         self.page = page
         self.url = url
         self.check_cancel = check_cancel
-        check_cancel()
+        self.identity = None
+        self._prepared_row = None
+        self._load_case(expected_frame, _recover_session_landing)
+
+    def _load_case(self, expected_frame, recover_session_landing=False):
+        page, url = self.page, self.url
+        self.check_cancel()
         page.goto(url, wait_until='domcontentloaded', timeout=30000)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            if _recover_session_landing and page.url in (CORETAX_ORIGIN + HOME_PATH, SEARCH_URL):
-                _recover_session_landing = False
+            if recover_session_landing and page.url in (CORETAX_ORIGIN + HOME_PATH, SEARCH_URL):
+                recover_session_landing = False
                 self._return_from_session_landing()
                 deadline = time.monotonic() + 30
                 continue
@@ -106,8 +112,6 @@ class WorkingPaperPage:
                 self.frame_element = self.frame.frame_element()
                 self.form = self.frame.locator('cswp-wp-creation')
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
-                self.identity = None
-                self._prepared_row = None
                 self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
                 self.guard()
@@ -575,6 +579,14 @@ class WorkingPaperPage:
             self.open_form()
             self.cancel_form()
 
+    def refresh_preview_inventory(self):
+        # Discard the prepared form and rebind the exact same document. The
+        # previously verified taxpayer identity still governs the next form.
+        self.cancel_form()
+        self._prepared_row = None
+        self._load_case(self.frame_url)
+        return self.snapshot()
+
     def execution_snapshot(self, read_latest):
         if self._prepared_row is None:
             return self.snapshot()
@@ -675,22 +687,50 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
             raise KkpRefused('selection')
         return reply['option']
 
+    def present(baseline):
+        preview = preview_batch(rows, baseline)
+        pending = next((row for row, item in zip(rows, preview, strict=True) if not item['exists']), None)
+        check_cancel()
+        portal.stage_preview(pending)
+        tin = re.sub(r'[^0-9]', '', portal.identity[1])
+        if len(tin) < 4:
+            raise KkpRefused('taxpayer')
+        packet = {'step': 'confirm', 'rows': preview, 'tin_suffix': tin[-4:],
+                  'process': BUSINESS_PROCESS}
+        fingerprint = preview_digest(packet)
+        reply = request(packet)
+        if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
+            raise KkpRefused('consent')
+        return pending, reply['confirm']
+
+    advanced = False
+
+    def verified(count):
+        nonlocal advanced
+        advanced = True
+        on_verified(count, len(rows))
+
+    def run(baseline, confirmed):
+        execute_batch(rows, baseline, confirmed, lambda: portal.execution_snapshot(read_latest),
+                      lambda row, previous: portal.create(row, previous, read_latest), check_cancel, verified)
+
     original = portal.snapshot()
     rows = portal.prepare(job, choose)
-    require_inventory(original, portal.snapshot(), 'before_preview')
-    preview = preview_batch(rows, original)
-    pending = next((row for row, item in zip(rows, preview, strict=True) if not item['exists']), None)
-    check_cancel()
-    portal.stage_preview(pending)
-    tin = re.sub(r'[^0-9]', '', portal.identity[1])
-    if len(tin) < 4:
-        raise KkpRefused('taxpayer')
-    packet = {'step': 'confirm', 'rows': preview, 'tin_suffix': tin[-4:],
-              'process': BUSINESS_PROCESS}
-    fingerprint = preview_digest(packet)
-    reply = request(packet)
-    if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
-        raise KkpRefused('consent')
-    execute_batch(rows, original, reply['confirm'], lambda: portal.execution_snapshot(read_latest),
-                  lambda row, baseline: portal.create(row, baseline, read_latest), check_cancel,
-                  lambda count: on_verified(count, len(rows)))
+    baseline = portal.snapshot()
+    if baseline != original:
+        record_inventory_difference(original, baseline, 'before_preview')
+        require_inventory(baseline, portal.snapshot(), 'preview_refresh')
+    pending, confirmed = present(baseline)
+    try:
+        run(baseline, confirmed)
+    except KkpRefused as error:
+        # Only the first comparison can recover. It runs before any create
+        # call or any completed row, so no dispatch can have taken place.
+        if (advanced or pending is None or error.reason != 'inventory_changed'
+                or error.inventory_stage != 'verification'):
+            raise
+        check_cancel()
+        refreshed = portal.refresh_preview_inventory()
+        require_inventory(refreshed, read_latest(), 'verification_refresh')
+        _, confirmed = present(refreshed)
+        run(refreshed, confirmed)

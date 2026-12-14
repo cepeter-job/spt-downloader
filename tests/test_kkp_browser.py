@@ -48,7 +48,9 @@ const open = document.querySelector('button');
 const creation = document.querySelector('cswp-wp-creation');
 const listUrl = location.href;
 const formUrl = listUrl.replace('/closing-conference/', '/create-working-paper/');
-const rows = window.shortVerifier ? [] : JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]');
+const rows = window.shortVerifier ? [] : (
+  window.verificationFixtureRows ?? JSON.parse(localStorage.getItem('kkp-test-rows') ?? '[]')
+);
 window.clicks = 0;
 window.formOpens = 0;
 window.worksheetFilters = 0;
@@ -244,7 +246,7 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
             return {'option': payload['options'][0]}
         assert portal.frame.evaluate('window.clicks') == 0
         confirm_packets.append(payload)
-        return {'confirm': mode != 'declined',
+        return {'confirm': mode != 'declined' and (mode != 'grid_drift' or len(confirm_packets) == 1),
                 'digest': 'wrong' if mode == 'tampered' else preview_digest(payload)}
 
     def read_latest():
@@ -286,7 +288,7 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
         assert portal.frame.evaluate('window.clicks') == 2
     else:
         reasons = {'uncertain': 'result', 'declined': 'consent', 'tampered': 'consent',
-                   'grid_drift': 'inventory_changed', 'form_drift': 'form_changed',
+                   'grid_drift': 'consent', 'form_drift': 'form_changed',
                    'covered_button': 'form_changed', 'optimistic_only': 'result',
                    'wrong_process': 'grid_process'}
         with pytest.raises(KkpRefused, match=reasons[mode]):
@@ -294,7 +296,9 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
         assert counts == []
         assert portal.frame.evaluate('window.clicks') == (
             1 if mode in ('uncertain', 'optimistic_only', 'wrong_process') else 0)
-    assert len(confirm_packets) == 1
+    assert len(confirm_packets) == (2 if mode == 'grid_drift' else 1)
+    if mode == 'grid_drift':
+        assert [row['exists'] for row in confirm_packets[1]['rows']] == [True, False]
     assert [row['period'] for row in confirm_packets[0]['rows']] == ['Januari 2025', 'Februari 2025']
 
 
@@ -452,6 +456,60 @@ def test_kkp_rechecks_a_short_first_verifier_grid_without_dispatching(
                             lambda count, _total: processed.append(count), read_latest)
     assert verifier_reads == [0, 1, 1, 0 if drift_at_dispatch else 1]
     assert processed == [1]
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+@pytest.mark.parametrize('converges', [True, False])
+def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(context, converges):
+    page = context.new_page()
+    verifier_page = context.new_page()
+    first = [['', 'Pemeriksaan', 'Audit', 'SPT PPh Badan Rupiah', 'Januari - Desember 2025',
+              'Jenis lain', 'Objek dua']]
+    latest = [['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Pasal 21/26', 'Januari 2025',
+               'Jenis lain', 'Objek dua']]
+    verifier_reads = 0
+    reading_verifier = False
+
+    def route_case(route):
+        if route.request.url == _CASE:
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            rows = latest if reading_verifier or (converges and verifier_reads) else first
+            setup = ('<script>window.pph21TaxCaption = true; window.verificationFixtureRows = '
+                     + json.dumps(rows) + '</script>')
+            route.fulfill(content_type='text/html', body=setup + _COMPONENT)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    previews = []
+
+    def read_latest():
+        nonlocal verifier_reads, reading_verifier
+        verifier_reads += 1
+        reading_verifier = True
+        try:
+            return WorkingPaperPage(verifier_page, _CASE, lambda: None,
+                                    expected_frame=portal.frame_url).snapshot()
+        finally:
+            reading_verifier = False
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        previews.append([item['exists'] for item in packet['rows']])
+        assert portal.frame.evaluate('window.clicks') == 0
+        return {'confirm': len(previews) == 1, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='consent' if converges else 'inventory_changed') as refused:
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('processed a row without fresh consent'), read_latest)
+    assert previews == ([[False, False], [True, False]] if converges else [[False, False]])
+    assert verifier_reads == 2
+    if not converges:
+        assert refused.value.inventory_stage == 'verification_refresh'
     assert portal.frame.evaluate('window.clicks') == 0
 
 

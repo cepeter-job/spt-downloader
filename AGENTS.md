@@ -1665,9 +1665,16 @@ Log only the fixed route category if the tab lands elsewhere. If the first
 verification tab cannot be prepared, report that creation did not start.
 Compare the complete
 exact-case grid with the preview baseline before dispatch and keep that tab
-through execution. If the first verification read is an exact strict subset
-of the preview inventory, read once more and still require the full original
-inventory. All other mismatches at that gate stop immediately. Record only the
+through execution. If the inventory changes before the first preview, require
+two matching current snapshots before asking for consent. After consent,
+if the first verification read is an exact strict subset of the preview
+inventory, first read it once more. If the first execution check still
+disagrees before any processed row, discard the prepared form and reload the
+exact case in both tabs once. Proceed to a replacement preview only if
+both complete inventories match and the original form identity still binds.
+Require fresh consent for the replacement preview and retain all execution
+and dispatch checks. No batch retry follows a later mismatch or dispatch.
+Record only the
 comparison stage, aggregate row counts, identifier-only difference counts,
 and fixed names of columns whose unmatched values differ. Keep identifiers
 and cell contents in worker memory. Use the read-only grid while the primary tab holds the
