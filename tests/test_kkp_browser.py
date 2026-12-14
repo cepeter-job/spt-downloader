@@ -556,7 +556,6 @@ def test_kkp_preview_recovers_existing_january_and_fills_february_and_march_with
                        'choices': {'pph21': {'worksheet': worksheet, 'tax_objects': [tax_object]}}})
     portal = WorkingPaperPage(page, _CASE, lambda: None)
     processed = []
-    original_evaluate = portal.form.evaluate
 
     def read_latest():
         nonlocal verifier, read_count
@@ -567,17 +566,19 @@ def test_kkp_preview_recovers_existing_january_and_fills_february_and_march_with
         return WorkingPaperPage(verifier, _CASE, lambda: None,
                                 expected_frame=portal.frame_url).snapshot()
 
-    def read_or_prevent_dispatch(script, *args, **kwargs):
-        if 'button.click()' in script:
-            assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Februari 2025'
-            assert read_count >= 5
-            raise KkpRefused('before_dispatch')
-        return original_evaluate(script, *args, **kwargs)
-
     def reply(packet):
         assert packet['step'] == 'confirm'
         assert [row['exists'] for row in packet['rows']] == [True, False, False]
         assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Februari 2025'
+        evaluate = portal.form.evaluate
+
+        def read_or_prevent_dispatch(script, *args, **kwargs):
+            if 'button.click()' in script:
+                assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Februari 2025'
+                assert read_count >= 5
+                raise KkpRefused('before_dispatch')
+            return evaluate(script, *args, **kwargs)
+
         monkeypatch.setattr(portal.form, 'evaluate', read_or_prevent_dispatch)
         return {'confirm': True, 'digest': preview_digest(packet)}
 
