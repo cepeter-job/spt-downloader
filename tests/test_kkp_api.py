@@ -187,6 +187,25 @@ def test_inventory_change_after_preview_blocks_before_any_create():
     assert not api.creates and not api.dispatch_attempted
 
 
+def test_stop_after_the_pre_write_inventory_read_prevents_the_create():
+    api = FakeApi()
+    stopped = False
+
+    def stop_on_verification_read(fake):
+        nonlocal stopped
+        stopped = fake.calls.count('list') == 2
+
+    def check_cancel():
+        if stopped:
+            raise KkpRefused('stopped')
+
+    api.on_list = stop_on_verification_read
+    with pytest.raises(KkpRefused, match='^stopped$'):
+        run_api_batch(api, _job(end='2025-01'), lambda packet: {'confirm': True, 'digest': preview_digest(packet)},
+                      check_cancel, lambda *_: pytest.fail('verified a row after Stop'))
+    assert not api.creates and not api.dispatch_attempted
+
+
 def test_declined_consent_never_creates():
     api = FakeApi()
     with pytest.raises(KkpRefused, match='^consent$'):

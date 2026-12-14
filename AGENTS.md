@@ -1585,196 +1585,90 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login
-and an owned browser.
+and an owned browser. Since the owner-approved change of 14 Dec 2026 the
+worker creates and reconciles rows only through Coretax's own working-paper
+API (`spt_desktop/kkp_api.py`); the former click-based Membuat path, its
+verifier tab and grid scraping were removed. The decision followed a live
+read-only inspection and one owner-authorized live create.
 
-**Owner-approved API path (14 Dec 2026, `spt_desktop/kkp_api.py`).** After a
-live read-only inspection and one owner-authorized live create, the worker
-creates and reconciles rows through Coretax's own working-paper API instead of
-clicking Membuat; the Settings catalog refresh reads reference data instead of
-cycling dropdowns. The owned browser still authenticates and binds the exact
-case and closing-conference iframe (`WorkingPaperPage`). Every call runs in
-that bound iframe through one fixed page script limited to the reviewed
-routes: `generalInformation/view`, reference data
-(`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`, `WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`
-and requested `PERIOD` codes only), `workingpaper/getByCase`,
-`casecontext/update` (only the form's default `WORKING_PAPER_CONTEXT` when the
-case lacks it) and `workingpaper/create`. The script reads the same-origin
-session bearer token in the page and computes Coretax's `X-DGT-CODE` body
-checksum exactly as its interceptor does (verified against live headers); the
-token never reaches Python, logs, files or process arguments. Require the case
-business process `AUDIT`, owner `Audit`, the main case taxpayer, and refuse the
-unreviewed client-context `TIN` taxpayer override. Build worksheet/object
-choices with the form's own filters (tax-return list, worksheet code, valid
-dates), whitespace-normalized captions and unique exact codes; period codes are
-`MMMMYYYY` and must exist with the previewed caption. Coretax has no
-server-side duplicate check for Audit, so preview by exact codes from the
-complete inventory, refuse duplicates, foreign taxpayers and other business
-processes, and require the full inventory unchanged before every create. Send
-the exact form payload once per missing row with client GUIDs; never retry.
-Accept a row only when the next inventory differs by exactly one added row with
-the planned codes, case taxpayer and AUDIT; a refused answer with an unchanged
-inventory is `create_rejected`, anything else stops as `result`. The server may
-replace the base record ID and has kept the owner record ID; neither is
-required for acceptance. Consent, Stop, the preview digest and the GUI protocol
-are unchanged. The UI-click paragraphs below describe binding and the legacy
-`kkp_browser` creation path, which is retained but no longer dispatched by the
-worker. Live API acceptance on an exact build is still required. **Update Daftar Jenis KKP SPT** in Settings asks for the
-case URL only and uses the same owned login and case checks in a separate
-read-only mode. The desktop submits all supported taxes for the current
-calendar year independently of the Generator's tax and year selections.
-It verifies and caches worksheet/object captions using the first requested
-period per tax. It closes the form with **Batal**, saves only the
-complete refreshed options, and never requests creation consent or creates a
-working paper. Ship the reviewed generic captions as a versioned bundled
-catalog. A successful refresh replaces the complete list for each selected
-tax in the local cache. Missing or unreadable entries fall back to the
-bundled list. A failed refresh keeps the previous choices. Do not put case
-URLs, taxpayer identities or credentials in either catalog. Authenticate
-before visiting the exact operator-provided HTTPS
-Komponen yang Disematkan case route. Warn before starting a worker when the
-operator selects no tax type. Bind the reviewed same-origin
-closing-conference working-paper iframe to the same case UUID and component
-record. Wait up to 45 seconds for one exact visible and enabled
-**Buat Kertas Kerja** button within that bound iframe, checking Stop and
-ownership throughout. Accept the reviewed ID and accessible name, or the
-exact visible caption on a native non-submit button outside a form beside the
-reviewed visible list grid. Refuse ambiguous candidates and require one visible
-grid before opening the creation form. If the list action cannot be verified
-before consent, show an action-specific blocked message. Log the requested browser mode
-and fixed refusal reasons for a missing grid or action, a mismatched action
-signature, an unavailable action or ambiguous matches.
-**Buat Kertas Kerja** navigates that same iframe to the reviewed
-`create-working-paper` route with the same exact case UUID and
-`componentId` query. Its host `src` still identifies the list. Require the
-creation route while editing and dispatching, and the original list route
-after **Batal** or before result reconciliation. An altered host, case,
-component, or route remains a refusal. After the form appears, allow a bounded
-read-only wait for one disabled, nonblank name and one disabled, nonblank TIN
-control. Bind the exact loaded values and refuse a changed identity on a later
-form. Keep these values in worker memory and check them at dispatch.
-Wait for actionability without dispatch before a single **Buat Kertas Kerja**
-click. Retry a timed-out read-only grid sample inside its existing deadline
-and require two matching complete snapshots. Never retry the actual button
-click after timeout.
-Choose the worksheet and tax objects upfront in Tools for selected taxes with
-catalog entries. Open the first checked tax pane when no tab is selected.
-If a choice is incomplete, show its pane and focus the relevant control.
-For a selected tax without entries, show its live worksheet
-and object options through the existing worker choice requests before the
-batch preview. Refreshing the catalog in Settings is optional. Construct the
-preview from confirmed local/live choices and the requested periods without
-cycling through every form. Fill and retain the first missing row in the
-primary tab before requesting batch consent. Open other forms only as each
-confirmed missing row is reached. Enumerate full option lists only for
-refresh or when live choices are needed. On every actual form, resolve the
-reviewed period captions and choose the precise worksheet and object.
-A stale or ambiguous value blocks progression. For Jenis SPT, Jenis Kertas
-Kerja and Jenis Objek Pajak, require one visible option with the exact
-rendered caption in the bound dropdown. Wait briefly for the exact option
-before filtering and refuse duplicate matches. The object list depends on the
-committed worksheet: if its exact option is absent, close and reopen that
-same object panel once, then filter within a bounded wait before reporting a
-stale catalog choice. For the reviewed PPh 21 caption, allow equivalent
-whitespace in the option, committed label, and final dispatch check. Use
-its reviewed suffix only as the filter fallback. Coretax can render multiple
-visible panels under one dropdown during its exit animation. Wait for zero
-visible panels on that same control before proceeding, checking Stop and the
-creation route on each poll. Require a unique option click and a bounded
-read of the committed caption. Repeat the tax type, worksheet, or Generator's
-owner selection at most once when its dropdown closed with the original
-label still displayed. Resolve and select the unique actionable exact-text
-tax, worksheet, or owner option in one renderer task within the bound
-dropdown so an intervening render cannot replace the observed option.
-This selection does not dispatch Membuat. Worker diagnostics for these four dropdowns
-may include the requested caption, up to 20 visible options, and
-the committed caption. Only reviewed fixed generic captions are recorded
-verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
-one row per inclusive month and selected object for each selected Masa type.
-Unifikasi permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final
-and Pasal 26 objects under one worksheet. PPh 21 and PPN permit combining
-their available objects under one worksheet. Badan forms use one object.
-Use Pemeriksaan business process, Audit owner and blank comment.
-The approved range is at most 12 months. The complete preview shows exact
-captions and already present matches. A single explicit confirmation is bound by digest to its displayed
-batch. Distinct approval is required for another batch.
+**Binding (`spt_desktop/kkp_browser.py`).** Authenticate before visiting the
+exact operator-provided HTTPS Komponen yang Disematkan case route. Bind the
+reviewed same-origin closing-conference working-paper iframe to the same case
+UUID and component record, and refuse another case, a second iframe or a
+changed route. Wait up to 45 seconds for one exact visible and enabled
+**Buat Kertas Kerja** action in that iframe as evidence that the component is
+ready: accept the reviewed ID and accessible name, or the exact visible caption
+on a native non-submit button outside a form beside the visible list grid.
+Refuse ambiguous candidates and show an action-specific blocked message when
+it cannot be verified. Never click it. Recheck the case route and the iframe
+binding before and after every API call. Log only fixed load-step timings and
+fixed refusal reasons.
 
-The KKP worker may click the inspected **Membuat** button once for each
-confirmed missing row. Before displaying a preview, open one browser-owned
-read-only tab from the bound primary tab in the same authenticated context.
-Require both complete lists to agree before presenting existing/planned rows.
-On an initial pre-preview disagreement, reload the exact case in both tabs
-once and compare the full inventories again before presenting the preview.
-Require the browser-reported opener and context, detach the opener while the
-tab is blank, then request the exact case. Do not read or transfer session
-storage in application code. Never enter credentials in the verifier.
-Log only the fixed route category if the tab lands elsewhere. If the first
-verification tab cannot be prepared, report that creation did not start.
-Compare the complete
-exact-case grid with the preview baseline before dispatch and keep that tab
-through execution. If the inventory changes before the first preview, require
-two matching current snapshots before asking for consent. After consent,
-if the first verification read is an exact strict subset of the preview
-inventory, first read it once more. If the first execution check still
-disagrees before any processed row, discard the prepared form and reload the
-exact case in both tabs once. Proceed to a replacement preview only if
-both complete inventories match and the original form identity still binds.
-Require fresh consent for the replacement preview and retain all execution
-and dispatch checks. No batch retry follows a later mismatch or dispatch.
-Record only the
-comparison stage, aggregate row counts, identifier-only difference counts,
-and fixed names of columns whose unmatched values differ. Keep identifiers
-and cell contents in worker memory. Use the read-only grid while the primary tab holds the
-first prepared form. On
-the initial case load only, a landing on the exact reviewed Coretax Home or Search
-route may recover through the fixed Search page and its existing authorized
-search marker before one return to the exact case. Refuse all other redirects
-and any later changed route. Refresh the same case and component in that tab
-immediately before dispatch.
-Retain the case/frame and taxpayer binding and check final form values within
-the renderer task that dispatches the click. Reconcile exactly one matching
-new row with the full before/after inventories in the original and freshly
-loaded read-only tabs.
-For a multipage grid, retain two complete independently settled scans.
-Use a backward second scan only from a verified last page with one visible
-enabled Previous and one visible disabled Next control. Re-read the last
-page, require the same ranges and total throughout, and finish with the
-complementary first-page controls. Otherwise retain two forward scans.
-Bind Next to the exact settled source marker. After a navigation timeout,
-read the expected destination before considering a retry. Retry Next at
-most once and only from the same complete source page. An unsettled Next
-in the read-only verifier may reload that same case and component once and
-repeat both full scans. A confirmed change in counts or contents still
-blocks. Record recovery categories and paginator counts only. No write is
-dispatched by this recovery.
-Log row-ordinal Audit-to-click and click-to-verified durations, with the
-latter emitted after exact row reconciliation. A renderer timestamp bounded
-by its host call identifies the click. Record confirmation, verifier
-navigation, and grid-read timings separately using fixed stages and counts.
-If the primary list fails to settle into a complete inventory after the
-form closes following a dispatch, reload the exact same case and component
-in the primary tab once, for read-only result verification. Require the
-same full-inventory agreement and exact one-row result evidence. Record
-only bounded paginator/body counts and fixed readiness categories on an
-incomplete read, and the fact of the read-only reload.
-Coretax can briefly render an empty or partial list while it reloads after
-Membuat. A primary sample missing any baseline row is not result evidence:
-keep reading within the existing result deadline, record one
-`result_transient` difference, and share the same single read-only reload.
-Compare with the read-only tab only once every baseline row is present; the
-exact one-new-row check is unchanged. Each read-only grid sample has a
-30-second readiness budget. A list that does not become visible is an
-incomplete read, never an unclassified error. The verifier, and the primary
-tab before the preview, may reload the same case and component once for an
-incomplete read. These reloads never repeat Buat Kertas Kerja or Membuat.
-Log case-load step durations only as fixed step categories.
-Skip one exact existing match; ambiguous duplicates, changed inventories,
-unrecognized layouts, a failed click or an uncertain result stop the batch.
-Never retry a write or infer success from a closed form alone. Stop prevents
-further writes and does not undo a request already sent. The case URL and
-credentials must stay out of logs, process arguments and source control. This
-exception grants no additional write, endpoint or release permissions. Gate
-runtime with synthetic tests and require a separately authorized live write
-acceptance before treating the result reconciliation as established live.
+**API calls.** Every call runs in the bound iframe through one fixed page
+script limited to the reviewed routes: `generalInformation/view`, reference
+data (`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`,
+`WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`, and only the requested `PERIOD` codes),
+`workingpaper/getByCase`, `casecontext/update` (only the form's default
+`WORKING_PAPER_CONTEXT` when the case lacks it) and `workingpaper/create`. The
+script reads the same-origin session bearer token in the page and computes
+Coretax's `X-DGT-CODE` body checksum exactly as its interceptor does (verified
+against live headers). The token never reaches Python, logs, files or process
+arguments; a missing or expiring session blocks before anything is sent. No
+other Coretax API write is permitted.
+
+**Settings refresh.** **Update Daftar Jenis KKP SPT** asks for the case URL
+only and uses the same owned login and binding in a read-only mode. The desktop
+submits all supported taxes for the current calendar year independently of the
+Generator's selections. Build worksheet/object captions from reference data
+with the creation form's own filters (tax-return list, worksheet code, valid
+dates), whitespace-normalized and unique; skip worksheets without objects and
+refuse malformed or ambiguous data. Save only the complete refreshed options and
+never request consent or create a working paper. Ship the reviewed generic
+captions as a versioned bundled catalog; a successful refresh replaces the
+complete list per selected tax in the local cache, missing or unreadable
+entries fall back to the bundled list and a failed refresh keeps the previous
+choices. Do not put case URLs, taxpayer identities or credentials in either
+catalog.
+
+**Choices and preview.** Choose the worksheet and tax objects upfront in Tools
+for selected taxes with catalog entries; open the first checked tax pane when
+none is selected and focus an incomplete choice. For a selected tax without
+entries, offer the live reference options through the existing worker choice
+requests. Warn before starting a worker when no tax type is selected. Resolve
+every caption to exact codes from the current reference data; a saved choice
+that no longer exists is a stale catalog choice and blocks. Preview one Badan
+row for the chosen period range and one row per inclusive month and selected
+object for each selected Masa type; period codes are `MMMMYYYY` and must exist
+with the previewed caption (a range across years is refused). Unifikasi
+permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final and Pasal 26
+objects under one worksheet; PPh 21 and PPN permit combining their available
+objects; Badan uses one object. Use Pemeriksaan business process, Audit owner
+and blank comment. Require the case business process `AUDIT`, owner `Audit`
+and the main case taxpayer; refuse the unreviewed client-context `TIN`
+taxpayer override. The approved range is at most 12 months. Coretax has no
+server-side duplicate check for Audit, so mark existing rows by exact codes
+from the complete case inventory and refuse duplicates, rows of another
+taxpayer and same-code rows of another business process. A single explicit
+confirmation is bound by digest to the displayed batch; distinct approval is
+required for another batch.
+
+**Creation.** For each confirmed missing row, re-read the complete inventory
+and require it unchanged from the reviewed baseline, then send the exact form
+payload once with client GUIDs. Never retry a write. Accept the row only when
+the next inventory differs by exactly one added row with the planned codes,
+the case taxpayer and AUDIT. An explicit refusal (HTTP 4xx or
+`IsSuccessful=false`) with an unchanged inventory is `create_rejected`; a
+server or transport error, an unreadable answer or any other inventory change
+stops as `result` after a bounded read-only reconciliation window. The server
+may replace the base record ID and has kept the owner record ID; neither is
+required for acceptance. Stop prevents further writes and does not undo a
+request already sent. Record only fixed route/outcome categories, HTTP status,
+durations, aggregate inventory counts and whether the owner record ID was
+preserved. The case URL and credentials must stay out of logs, process
+arguments and source control. This exception grants no additional write,
+endpoint or release permissions. Gate runtime with synthetic tests and require
+a separately authorized live acceptance on an exact build before treating the
+API reconciliation as established live.
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.

@@ -41,46 +41,34 @@ GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prose
 Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
 dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
 Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
-mengikat iframe daftar `closing-conference` dan identitas wajib pajak di
-kontrol nonaktif. **Buat Kertas Kerja** berpindah ke `create-working-paper`
-pada iframe yang sama, dengan UUID kasus dan `componentId` yang sama.
-Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
-rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
+mengikat iframe daftar `closing-conference` milik kasus dan komponen yang sama
+serta menunggu tombol **Buat Kertas Kerja** sebagai tanda komponen siap.
+Tombol itu tidak pernah diklik. Sejak 14 Desember 2026 seluruh pembacaan dan
+pembuatan memakai API working-paper Coretax sendiri (`spt_desktop/kkp_api.py`)
+di dalam iframe tersebut dengan sesi operator; token tidak pernah keluar dari
+halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
+dihapus.
+
 Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
 tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
-Disematkan dan membaca daftar semua jenis SPT yang didukung untuk tahun
-kalender berjalan. Saat jenis pajak belum tercantum di
-katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
-pratinjau. Worker memakai pilihan yang sudah tersimpan untuk menyusun batch
-dan mengisi formulir pertama yang belum ada sebelum meminta konfirmasi.
-Formulir itu dipakai kembali setelah konfirmasi. Formulir lainnya diisi saat
-masing-masing baris diproses.
-Pilihan SPT tampil di kiri dan daftar pratinjau serta hasil tetap di kanan.
+Disematkan dan membaca data referensi Coretax untuk semua jenis SPT yang
+didukung dengan filter yang sama seperti formulir, tanpa membuka dropdown.
+Saat jenis pajak belum tercantum di katalog, pilihannya diambil dari data
+referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
+pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
 mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
-Pemeriksaan, pemilik Audit, dan
-komentar kosong berlaku untuk seluruh batch. Satu konfirmasi pada daftar lengkap mengizinkan klik pada
-**Membuat** untuk setiap baris yang belum ada. Pencocokan tepat menghindari
-pembuatan ulang baris yang sudah ada. Jika ada baris yang perlu dibuat,
-worker membuka tab baca dari tab kasus yang sudah aktif setelah konfirmasi
-dan membandingkan daftar dengan pratinjau. Tab baca memuat kembali kasus yang sama sebelum klik untuk
-memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
-daftar lengkap dengan tab utama. Perubahan lain, hasil ambigu, atau Stop
-mengakhiri batch. Periksa
-baris yang belum terverifikasi di Coretax sebelum mencoba lagi. Status
-COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan workbook.
-
-Sejak 14 Desember 2026 worker membuat dan merekonsiliasi baris lewat API
-working-paper Coretax sendiri (`spt_desktop/kkp_api.py`), bukan klik
-**Membuat**. Browser milik aplikasi tetap melakukan login dan mengikat kasus
-serta iframe Kertas Kerja; semua panggilan berjalan di iframe itu memakai sesi
-operator, dan token tidak pernah keluar dari halaman. Pratinjau memakai kode
-persis dari daftar lengkap kasus, satu konfirmasi tetap wajib, dan setiap
-`create` dikirim sekali lalu dicocokkan dengan tepat satu baris baru.
-Pembaruan daftar Jenis KKP SPT di Pengaturan membaca data referensi Coretax
-dengan filter yang sama seperti formulir, tanpa membuka dropdown.
+Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
+Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
+Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk
+setiap baris yang belum ada. Sebelum setiap permintaan, daftar lengkap harus
+tetap sama; sesudahnya harus bertambah tepat satu baris yang cocok. Tidak ada
+pengulangan permintaan. Perubahan lain, hasil ambigu, atau Stop mengakhiri
+batch. Periksa baris yang belum terverifikasi di Coretax sebelum mencoba lagi.
+Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
+workbook.
 
 ## Detail faktur Appportal
 
