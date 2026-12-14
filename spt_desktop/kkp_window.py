@@ -380,6 +380,11 @@ class KkpWindow(tk.Toplevel):
         step = payload['step']
         self.pending = (request_id, step)
         if step == 'confirm':
+            review = copy_text('kkp.review.refreshed' if self.confirmed else 'kkp.review')
+            self.confirmed = False
+            self.existing.clear()
+            self.preview.delete(*self.preview.get_children())
+            self.row_detail.set('')
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
                 exists = row['exists']
@@ -388,7 +393,7 @@ class KkpWindow(tk.Toplevel):
                     copy_text('kkp.row.existing' if exists else 'kkp.row.planned')))
                 if exists:
                     self.existing.add(index)
-            self.prompt.set(copy_text('kkp.review') + ' • ' + copy_text('kkp.identity')
+            self.prompt.set(review + ' • ' + copy_text('kkp.identity')
                             + ' ' + payload['tin_suffix'] + ' • ' + copy_text('kkp.process')
                             + ' ' + payload['process'] + ' • ' + copy_text('kkp.owner'))
             self.advance.configure(text=copy_text('kkp.confirm'))

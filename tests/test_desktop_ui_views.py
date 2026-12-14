@@ -65,6 +65,36 @@ def test_shell_has_one_real_heading_and_downloads_hint(shell):
     assert calls == ['start']
 
 
+def test_kkp_replacement_preview_replaces_rows_and_requests_consent_again(shell):
+    from spt_desktop.kkp_window import KkpWindow
+
+    root, _, _ = shell
+    replies = []
+
+    def respond(request_id, payload):
+        replies.append((request_id, payload))
+        return True
+
+    window = KkpWindow(root, '2025', lambda _: None, respond, lambda: None)
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet',
+           'tax_object': 'Synthetic object', 'exists': False}
+    preview = {'step': 'confirm', 'rows': [row], 'tin_suffix': '0000', 'process': 'Pemeriksaan'}
+    try:
+        window.present('first', preview)
+        window.advance.invoke()
+        assert window.confirmed and len(replies) == 1
+        window.present('next', {**preview, 'rows': [{**row, 'exists': True}]})
+        assert not window.confirmed and len(replies) == 1
+        assert window.preview.get_children() == ('1',)
+        assert window.preview.set('1', 'status') == copy_text('kkp.row.existing')
+        assert window.prompt.get().startswith(copy_text('kkp.review.refreshed'))
+        window.advance.invoke()
+        assert window.confirmed and [request_id for request_id, _ in replies] == ['first', 'next']
+        assert replies[0][1]['digest'] != replies[1][1]['digest']
+    finally:
+        window.destroy()
+
+
 def test_compact_reorders_summary_without_hiding_it(shell):
     root, view, _ = shell
     from spt_desktop.ui_state import begin_export

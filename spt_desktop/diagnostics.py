@@ -54,7 +54,9 @@ EVENTS = frozenset({
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
     'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
-    'kkp.dropdown', 'kkp.verifier_route',
+    'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
+    'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
+    'kkp.pagination_recovery', 'kkp.load_timing',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -78,6 +80,16 @@ _KKP_DROPDOWN_LABELS = {
         'Pilih Jenis Surat Pemberitahuan Pajak', 'Pilih',
     }),
     'WorkingPaperType': _KKP_WORKSHEET_LABELS,
+    'TaxObjectType': frozenset({
+        'Pajak Penghasilan Badan Bank Konvensional', 'Pajak Penghasilan Badan Bank Syariah',
+        'Pajak Penghasilan Badan Dana Pensiun dan Asuransi',
+        'Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa', 'Pajak Penghasilan Badan Manufaktur',
+        'Pajak Penghasilan Badan Sekuritas dan Keuangan',
+        'Pajak Penghasilan Badan Properti dan Infrastruktur', 'Pajak Pasal 19 Final',
+        'Pajak Penghasilan Pasal 15', 'Pajak Penghasilan Pasal 15 Final', 'Pajak Penghasilan Pasal 21',
+        'Pajak Penghasilan Pasal 22', 'Pajak Penghasilan Pasal 22 Final', 'Pajak Penghasilan Pasal 23',
+        'Pajak Penghasilan Pasal 26', 'Pajak Penghasilan Pasal 4 Ayat (2) Final', 'Pilih',
+    }),
     'WorkingPaperOwner': frozenset({'Audit', 'Pilih Pemilik Kertas Kerja', 'Pilih'}),
 }
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
@@ -317,10 +329,21 @@ ENUMS = {
         'open_button_ambiguous', 'open_button_grid_missing', 'open_button_missing',
         'open_button_signature', 'open_button_unavailable', 'open_button_click_timeout',
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
-        'dropdown_option_missing', 'dropdown_option_ambiguous', 'dropdown_option_click_timeout', 'choices', 'catalog_stale',
-        'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
+        'dropdown_option_missing', 'dropdown_option_ambiguous', 'dropdown_option_click_timeout',
+        'dropdown_option_click_failed', 'dropdown_option_detached', 'choices', 'catalog_stale',
+        'grid', 'grid_incomplete', 'grid_changed', 'grid_next_unsettled', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
+    'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
+                                      'verification_retry', 'verification', 'verification_refresh',
+                                      'before_create', 'result_verification', 'result_transient'}),
+    'kkp_grid_state': frozenset({'loading', 'read_timeout', 'page_position', 'page_bounds',
+                                 'body_count', 'body_shape', 'unsettled', 'table_hidden'}),
+    'kkp_grid_scan_path': frozenset({'single_page', 'forward_twice', 'forward_reverse'}),
+    'kkp_pagination_recovery': frozenset({'already_advanced', 'retry_next', 'verifier_reload',
+                                          'primary_reload'}),
+    'kkp_load_step': frozenset({'navigation', 'frame', 'open_button', 'network_idle'}),
+    'kkp_row_timing_step': frozenset({'audit_to_click', 'click_to_verified'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -338,7 +361,9 @@ ENUMS = {
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'list_restore_navigation', 'list_restore_response',
                        'list_restore_page_size', 'list_restore_pagination', 'open_detail', 'json_observe', 'json_project',
-                       'panel_ready', 'accordion_expand', 'panel_extract'}),
+                       'panel_ready', 'accordion_expand', 'panel_extract', 'kkp_confirmation',
+                       'kkp_pre_row_inventory', 'kkp_pre_dispatch_inventory', 'kkp_post_dispatch_inventory',
+                       'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
     'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp'}),
@@ -372,6 +397,8 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
+    'kkp_grid_pages', 'kkp_grid_read_timeouts',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',
@@ -530,6 +557,24 @@ def _kkp_dropdown_fields(fields):
     return result
 
 
+KKP_GRID_COLUMNS = ('action', 'process', 'owner', 'tax', 'period', 'worksheet', 'tax_object')
+
+
+def _kkp_inventory_fields(fields):
+    result = {}
+    for name in ('kkp_expected_rows', 'kkp_observed_rows', 'kkp_missing_rows', 'kkp_extra_rows',
+                 'kkp_identifier_only_rows'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 500:
+            result[name] = value
+    columns = fields.get('kkp_different_columns')
+    if type(columns) is str and len(columns) <= len(','.join(KKP_GRID_COLUMNS)):
+        names = columns.split(',') if columns else []
+        if names == [name for name in KKP_GRID_COLUMNS if name in names]:
+            result['kkp_different_columns'] = columns
+    return result
+
+
 class DiagnosticLog:
     """One bounded queue and one file-owning daemon thread per process session."""
 
@@ -599,6 +644,8 @@ class DiagnosticLog:
                        'frozen': bool(getattr(sys, 'frozen', False)), **_safe_fields(fields), **self._build}
                 if self.role == 'worker' and event == 'kkp.dropdown':
                     row.update(_kkp_dropdown_fields(fields))
+                if self.role == 'worker' and event == 'kkp.inventory_difference':
+                    row.update(_kkp_inventory_fields(fields))
                 if self.role == 'worker' and event in _RUN_PROBE_LABEL_EVENTS:
                     # A fixed run-level flag, not a browser observation and not
                     # an assertion about source completeness. It cannot be

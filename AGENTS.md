@@ -1634,19 +1634,25 @@ primary tab before requesting batch consent. Open other forms only as each
 confirmed missing row is reached. Enumerate full option lists only for
 refresh or when live choices are needed. On every actual form, resolve the
 reviewed period captions and choose the precise worksheet and object.
-A stale or ambiguous value blocks progression. Give the exact displayed
-option a bounded ready wait before filtering. For the reviewed PPh 21 caption,
-require one visible option with an exact rendered label after whitespace
-normalization. Use the reviewed suffix filter only if that option is absent.
-Refuse duplicate matches. Allow equivalent whitespace in the committed
-label and the final dispatch check only for that caption. Coretax can render multiple
+A stale or ambiguous value blocks progression. For Jenis SPT, Jenis Kertas
+Kerja and Jenis Objek Pajak, require one visible option with the exact
+rendered caption in the bound dropdown. Wait briefly for the exact option
+before filtering and refuse duplicate matches. The object list depends on the
+committed worksheet: if its exact option is absent, close and reopen that
+same object panel once, then filter within a bounded wait before reporting a
+stale catalog choice. For the reviewed PPh 21 caption, allow equivalent
+whitespace in the option, committed label, and final dispatch check. Use
+its reviewed suffix only as the filter fallback. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
 read of the committed caption. Repeat the tax type, worksheet, or Generator's
 owner selection at most once when its dropdown closed with the original
-label still displayed. Worker diagnostics for these three dropdowns
-may include the requested caption, up to 20 initially visible options, and
+label still displayed. Resolve and select the unique actionable exact-text
+tax, worksheet, or owner option in one renderer task within the bound
+dropdown so an intervening render cannot replace the observed option.
+This selection does not dispatch Membuat. Worker diagnostics for these four dropdowns
+may include the requested caption, up to 20 visible options, and
 the committed caption. Only reviewed fixed generic captions are recorded
 verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
@@ -1659,9 +1665,11 @@ captions and already present matches. A single explicit confirmation is bound by
 batch. Distinct approval is required for another batch.
 
 The KKP worker may click the inspected **Membuat** button once for each
-confirmed missing row. Prepare and display the batch using the bound primary
-tab. After valid confirmation of pending creation, open one browser-owned
+confirmed missing row. Before displaying a preview, open one browser-owned
 read-only tab from the bound primary tab in the same authenticated context.
+Require both complete lists to agree before presenting existing/planned rows.
+On an initial pre-preview disagreement, reload the exact case in both tabs
+once and compare the full inventories again before presenting the preview.
 Require the browser-reported opener and context, detach the opener while the
 tab is blank, then request the exact case. Do not read or transfer session
 storage in application code. Never enter credentials in the verifier.
@@ -1669,7 +1677,19 @@ Log only the fixed route category if the tab lands elsewhere. If the first
 verification tab cannot be prepared, report that creation did not start.
 Compare the complete
 exact-case grid with the preview baseline before dispatch and keep that tab
-through execution. Use the read-only grid while the primary tab holds the
+through execution. If the inventory changes before the first preview, require
+two matching current snapshots before asking for consent. After consent,
+if the first verification read is an exact strict subset of the preview
+inventory, first read it once more. If the first execution check still
+disagrees before any processed row, discard the prepared form and reload the
+exact case in both tabs once. Proceed to a replacement preview only if
+both complete inventories match and the original form identity still binds.
+Require fresh consent for the replacement preview and retain all execution
+and dispatch checks. No batch retry follows a later mismatch or dispatch.
+Record only the
+comparison stage, aggregate row counts, identifier-only difference counts,
+and fixed names of columns whose unmatched values differ. Keep identifiers
+and cell contents in worker memory. Use the read-only grid while the primary tab holds the
 first prepared form. On
 the initial case load only, a landing on the exact reviewed Coretax Home or Search
 route may recover through the fixed Search page and its existing authorized
@@ -1680,6 +1700,39 @@ Retain the case/frame and taxpayer binding and check final form values within
 the renderer task that dispatches the click. Reconcile exactly one matching
 new row with the full before/after inventories in the original and freshly
 loaded read-only tabs.
+For a multipage grid, retain two complete independently settled scans.
+Use a backward second scan only from a verified last page with one visible
+enabled Previous and one visible disabled Next control. Re-read the last
+page, require the same ranges and total throughout, and finish with the
+complementary first-page controls. Otherwise retain two forward scans.
+Bind Next to the exact settled source marker. After a navigation timeout,
+read the expected destination before considering a retry. Retry Next at
+most once and only from the same complete source page. An unsettled Next
+in the read-only verifier may reload that same case and component once and
+repeat both full scans. A confirmed change in counts or contents still
+blocks. Record recovery categories and paginator counts only. No write is
+dispatched by this recovery.
+Log row-ordinal Audit-to-click and click-to-verified durations, with the
+latter emitted after exact row reconciliation. A renderer timestamp bounded
+by its host call identifies the click. Record confirmation, verifier
+navigation, and grid-read timings separately using fixed stages and counts.
+If the primary list fails to settle into a complete inventory after the
+form closes following a dispatch, reload the exact same case and component
+in the primary tab once, for read-only result verification. Require the
+same full-inventory agreement and exact one-row result evidence. Record
+only bounded paginator/body counts and fixed readiness categories on an
+incomplete read, and the fact of the read-only reload.
+Coretax can briefly render an empty or partial list while it reloads after
+Membuat. A primary sample missing any baseline row is not result evidence:
+keep reading within the existing result deadline, record one
+`result_transient` difference, and share the same single read-only reload.
+Compare with the read-only tab only once every baseline row is present; the
+exact one-new-row check is unchanged. Each read-only grid sample has a
+30-second readiness budget. A list that does not become visible is an
+incomplete read, never an unclassified error. The verifier, and the primary
+tab before the preview, may reload the same case and component once for an
+incomplete read. These reloads never repeat Buat Kertas Kerja or Membuat.
+Log case-load step durations only as fixed step categories.
 Skip one exact existing match; ambiguous duplicates, changed inventories,
 unrecognized layouts, a failed click or an uncertain result stop the batch.
 Never retry a write or infer success from a closed form alone. Stop prevents

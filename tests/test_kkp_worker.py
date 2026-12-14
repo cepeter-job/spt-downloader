@@ -24,7 +24,8 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
     ('route_changed', 'BLOCKED', 3, 0),
-    ('inventory_changed', 'PARTIAL', 2, 0),
+    ('inventory_changed', 'BLOCKED', 3, 0),
+    ('replacement_option_failed', 'BLOCKED', 3, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -49,7 +50,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request = controller.read_request(event)
         request_id = event['request_id']
         if request['step'] == 'confirm':
-            assert not verifier_attempts
+            assert verifier_attempts
             previews.append(request)
             assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
             assert attempts == []
@@ -113,6 +114,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             assert url == _CASE
             check()
             self.page = page
+            self.dispatch_attempted = False
             if page is prepared_page:
                 assert expected_frame is None
             else:
@@ -123,20 +125,30 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
 
         @classmethod
         def open_verifier(cls, page, url, check, *, expected_frame):
-            assert previews and not attempts
+            assert not previews and not attempts
             verifier_attempts.append(page)
             if mode == 'route_changed':
                 raise KkpRefused(mode)
             return cls(page, url, check, expected_frame=expected_frame)
 
         def open_verifier_tab(self):
-            assert previews and not attempts
+            assert not previews and not attempts
             return verification_page
 
         def snapshot(self):
-            if self.page is verification_page and mode == 'inventory_changed':
+            if self.page is verification_page and (
+                    (mode == 'inventory_changed' and calls.count(verification_page) >= 2)
+                    or (mode == 'replacement_option_failed' and calls.count(verification_page) == 2)):
                 return Counter({GridRow('other', ()): 1})
             return inventory.copy()
+
+        def snapshot_with_reload(self, recovery):
+            # The pre-preview primary reads may reload once; this stub never needs to.
+            assert recovery == 'primary_reload' and self.page is prepared_page
+            return self.snapshot()
+
+        def verifier_snapshot(self):
+            return self.snapshot()
 
         def prepare(self, job, choose):
             assert not verifier_attempts
@@ -145,22 +157,33 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
 
         def stage_preview(self, row):
-            assert not verifier_attempts and not attempts
+            if mode == 'replacement_option_failed' and previews:
+                raise KkpRefused('dropdown_option_click_failed')
+            assert verifier_attempts and not attempts
             self.staged = row
 
         def execution_snapshot(self, read_latest):
             return read_latest() if self.staged is not None else self.snapshot()
 
+        def refresh_preview_inventory(self):
+            assert mode in {'inventory_changed', 'replacement_option_failed'} and not attempts
+            self.staged = None
+            return self.snapshot()
+
         def create(self, row, baseline, read_latest):
             nonlocal stopped
             assert read_latest() == baseline
             self.staged = None
+            self.dispatch_attempted = True
             attempts.append(row)
             obj = 'Unmatched' if mode == 'uncertain' else row.tax_object
             inventory[GridRow(str(len(attempts)), ('', 'Pemeriksaan', *row.key[:-1], obj))] += 1
             assert read_latest() == inventory
             stopped = mode == 'stopped'
             return inventory.copy()
+
+        def record_verified_dispatch(self):
+            pass
 
     monkeypatch.setattr(worker, 'temporary_profile', temporary_profile)
     monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(engine))
@@ -194,12 +217,15 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     if mode in {'open_button_missing', 'route_changed', 'inventory_changed'}:
         failure = next(row for row in rows if row['event'] == 'operation.failed')
         assert failure['kkp_refusal_reason'] == mode
-        assert bool(previews) is (mode != 'open_button_missing')
-    assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
+        assert bool(previews) is (mode == 'inventory_changed')
+    assert len(verifier_attempts) == (0 if mode in {'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
-    if mode == 'route_changed':
+    if mode in {'route_changed', 'inventory_changed', 'replacement_option_failed'}:
         assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
+    if mode == 'replacement_option_failed':
+        assert next(row for row in rows if row['event'] == 'operation.failed')[
+            'kkp_refusal_reason'] == 'dropdown_option_click_failed'
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
