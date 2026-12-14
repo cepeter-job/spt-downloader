@@ -82,12 +82,12 @@ menampilkan fragmen HTML. Field lingkup pencarian adalah `thpj`, `masa`,
 `faktur`, `pkpm`, `status`, dan `npwp`. Probe struktur live 10 Desember
 2026 pada dua peran mengonfirmasi satu field tambahan `kasus` yang kosong.
 Probe memakai identitas sintetis dan membatalkan POST sebelum dikirim.
-Kontrak menerima enam field yang telah ditinjau atau tujuh field dengan
-`kasus` tepat satu kali dan kosong; field lain, duplikat, atau nilai
-`kasus` yang tidak kosong ditolak. Diagnostik hanya mencatat jumlah dan
-kategori encoding, bukan nilai atau nama field yang belum ditinjau.
-Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
-diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
+Worker memeriksa bahwa modul menawarkan filter yang diminta, lalu mengirim
+enam field tersebut dan satu `kasus` kosong melalui sesi browser milik worker.
+Setiap POST berjalan sendiri dari dokumen portal yang sudah diverifikasi.
+Worker memeriksa status, tipe dan URL respons tanpa mengikuti redirect.
+Fragmen tidak dipasang ke halaman. Parser mencocokkan NPWP, judul masa,
+dan teks sumber judul kolom dalam urutan yang diperiksa.
 
 Setelah identitas dan periode hasil terverifikasi, diagnostik
 `faktur.result_shape` dan `faktur.result_cell_shape` mencatat jumlah sel,
@@ -107,12 +107,14 @@ Label tak dikenal, daftar bertentangan atau kontrol tak terverifikasi tetap
 ditolak. Bukti ini berasal dari konfirmasi operator, bukan penerimaan
 live atas implementasi baru.
 
-Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
-kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
-dari masing-masing kontrol dan tetap di memori selama pengikatan unduhan.
-Pencarian dan unduhan memakai klik UI yang sudah diperiksa. Audit membedakan
-unduhan lengkap, hasil kosong terverifikasi, hasil PARTIAL, dan scope yang belum
-diproses. Bukti struktur portal tidak menyatakan penerimaan live aplikasi.
+Worker memeriksa kedua kontrol sebelum mengambil CSV lewat
+`download_oracle1.php` dan `download_oracle_detil.php`. Nilai `enwp1` berasal
+dari masing-masing kontrol dan hanya dipegang di memori. Nama lampiran harus
+mengikat jenis berkas, NPWP, tahun, masa, dan peran. Worker mengambil kedua CSV
+secara berurutan dengan byte asli, batas ukuran dan waktu, serta pemeriksaan
+Stop. Audit membedakan unduhan lengkap, hasil kosong terverifikasi, hasil
+PARTIAL, dan scope yang belum diproses. Penerimaan live transport ini
+memerlukan pengujian EXE dari revisi yang sama.
 
 Jika mode background memerlukan login manual, worker memverifikasi sesi yang
 baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
