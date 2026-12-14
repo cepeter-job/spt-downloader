@@ -1,16 +1,20 @@
 """Synthetic refusal cases for Appportal result and CSV custody."""
+import base64
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Error as BrowserError
 
+from coretax_browser import CaptureCancelled
 from support_isolated_browser import browser as browser, context as context
 from spt_desktop import diagnostics, faktur
 from spt_desktop.faktur import FakturIncomplete, FakturRefused, _result, _search, _validate_csv, capture_faktur
-from test_faktur_browser import HEAD, HOME, NPWP, PORTAL, SITE, invoice_routes
+from test_faktur_browser import HEAD, HOME, NPWP, SITE, attachment_name, invoice_routes
 
 
 RESULT_TITLE = 'Hasil Pencarian : Tahun Pajak 2025 Masa Pajak 01'
@@ -48,15 +52,31 @@ def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tm
     pytest.param(EMPTY_ROW, EMPTY_ROW * 2, FakturRefused, 'ambiguous', id='duplicate-taxpayer-rows'),
     pytest.param('<td>tidak ada data</td>', '', FakturRefused, 'taxpayer', id='missing-result-cell'),
     pytest.param('tidak ada data', 'belum tersedia', FakturRefused, 'actions', id='unreviewed-empty-caption'),
+    pytest.param('<td>tidak ada data</td>', '<td><button>tidak ada data</button></td>',
+                 FakturRefused, 'actions', id='empty-caption-with-control'),
+    pytest.param('<td>tidak ada data</td>', '<td hidden>tidak ada data</td>',
+                 FakturRefused, 'actions', id='hidden-empty-caption'),
+    pytest.param('<td>tidak ada data</td>', '<td><span hidden>tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='hidden-descendant'),
+    pytest.param('<td>tidak ada data</td>', '<td><span style="display:none">tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='styled-hidden-descendant'),
+    pytest.param('<td>tidak ada data</td>', '<td><span class="unknown">tidak ada data</span></td>',
+                 FakturRefused, 'actions', id='unreviewed-descendant-class'),
+    pytest.param(f'<td>{NPWP}</td>', f'<td><span hidden>{NPWP}</span></td>',
+                 FakturRefused, 'taxpayer', id='hidden-identity'),
+    pytest.param('<td>synthetic</td>', '<td><span aria-hidden="true">synthetic</span></td>',
+                 FakturRefused, 'taxpayer', id='hidden-name'),
+    pytest.param('<th>Nama WP</th>', '<th><span hidden>Nama WP</span></th>',
+                 FakturRefused, 'headers', id='hidden-header'),
     pytest.param('</tr></tbody>', '<td>x</td><td>y</td></tr></tbody>', FakturRefused, 'actions', id='extra-action'),
 ])
 def test_unknown_result_structure_cannot_certify_an_empty_month(context, original, replacement, error, message):
     result = (f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
               f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{EMPTY_ROW}</tbody></table></div>')
     page = context.new_page()
-    page.set_content(result.replace(original, replacement, 1))
+    observed = page.evaluate(faktur._RESULT_JS, result.replace(original, replacement, 1))
     with pytest.raises(error, match=message):
-        _result(page, NPWP, 2025, '01')
+        _result(observed, NPWP, 2025, '01')
 
 
 @pytest.mark.parametrize('caption', [
@@ -70,9 +90,9 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
 def test_other_period_list_certifies_only_requested_empty_month(context, caption, role):
     page = context.new_page()
     row = EMPTY_ROW.replace('tidak ada data', caption)
-    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
-                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
-    assert _result(page, NPWP, 2025, '01', role=role) == ('synthetic', None)
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    assert _result(observed, NPWP, 2025, '01', role=role) == ('synthetic', None)
 
 
 @pytest.mark.parametrize('status_cell', [
@@ -89,14 +109,43 @@ def test_other_period_list_certifies_only_requested_empty_month(context, caption
     '<td><a href="#">hanya ada di masa 02</a></td>',
     '<td onclick="void(0)">hanya ada di masa 02</td>',
     '<td><button>hanya ada di masa 02</button></td>',
+    '<td><span hidden>hanya ada di masa 02</span></td>',
+    '<td><span style="visibility:hidden">hanya ada di masa 02</span></td>',
 ])
 def test_other_period_list_refuses_conflicts_and_unreviewed_controls(context, status_cell):
     page = context.new_page()
     row = EMPTY_ROW.replace('<td>tidak ada data</td>', status_cell)
-    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
-                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
     with pytest.raises(FakturRefused, match='actions'):
-        _result(page, NPWP, 2025, '01', role='1')
+        _result(observed, NPWP, 2025, '01', role='1')
+
+
+@pytest.mark.parametrize('action', ['summary', 'detail'])
+def test_hidden_action_caption_refuses_both_downloads(context, action):
+    page = context.new_page()
+    captions = {'summary': 'Faktur Penjualan', 'detail': 'Detil Objek Faktur'}
+    cells = []
+    for kind, cls in [('summary', 'tomawas1'), ('detail', 'tomawas2')]:
+        caption = captions[kind]
+        if kind == action:
+            caption = f'<span hidden>{caption}</span>'
+        cells.append(f'<td class="{cls}" title="klik untuk download detil" enwp1="{kind}">{caption}</td>')
+    row = f'<tr>{TAXPAYER_CELLS}{"".join(cells)}</tr>'
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    _, bound = _result(observed, NPWP, 2025, '01', role='1')
+    index, cls = (6, 'tomawas1') if action == 'summary' else (7, 'tomawas2')
+    with pytest.raises(FakturRefused, match='could not be verified'):
+        faktur._bind_control(bound[index], cls, captions[action])
+
+
+def test_plain_inline_formatting_preserves_reviewed_empty_caption(context):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('tidak ada data', '<strong>tidak ada data</strong>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    assert _result(observed, NPWP, 2025, '01') == ('synthetic', None)
 
 
 def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):
@@ -107,11 +156,11 @@ def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_
                     f'<td rowspan="2"><button class="tomawas2" enwp1="{token}">Detil Objek Faktur</button></td>')
     row = f'<tr><td>{NPWP}</td><td>{private}</td>' + '<td>synthetic</td>' * 4 + action_cells + '</tr>'
     page = context.new_page()
-    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
-                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
     with diagnostics.session(tmp_path, 'worker') as log:
         with pytest.raises(FakturRefused, match='actions'):
-            _result(page, NPWP, 2025, '01', role='1')
+            _result(observed, NPWP, 2025, '01', role='1')
         assert log.flush()
     data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
     assert all(value not in data for value in (NPWP, private, token, 'Tidak Ada Data'))
@@ -138,77 +187,13 @@ def test_optional_result_shape_failure_cannot_change_result_validation(context, 
     monkeypatch.setattr(faktur, '_record_result_shape', broken_recorder)
     page = context.new_page()
     row = EMPTY_ROW if valid else EMPTY_ROW.replace('tidak ada data', 'unreviewed')
-    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
-                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
     if valid:
-        assert _result(page, NPWP, 2025, '01') == ('synthetic', None)
+        assert _result(observed, NPWP, 2025, '01') == ('synthetic', None)
     else:
         with pytest.raises(FakturRefused, match='actions'):
-            _result(page, NPWP, 2025, '01')
-
-
-@pytest.mark.parametrize(('body_change', 'error', 'field_count', 'status_count', 'kasus_count'), [
-    ("body.set('faktur', '2');", 'binding changed', 7, 1, 1),
-    ("body.delete('status');", 'binding changed', 6, 0, 1),
-    ("body.append('status', '2');", 'Unexpected Appportal search fields', 8, 2, 1),
-    ("body.set('kasus', 'synthetic');", 'binding changed', 7, 1, 1),
-    ("body.append('kasus', '');", 'Unexpected Appportal search fields', 8, 1, 2),
-    ("body.delete('kasus'); body.append('unknown', '');", 'binding changed', 7, 1, 0),
-    ("body.set('npwp', '');", 'binding changed', 7, 1, 1),
-])
-def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error, field_count, status_count, kasus_count, monkeypatch):
-    portal = PORTAL.replace('const response = await fetch', body_change + '\n    const response = await fetch')
-    posts = []
-    shapes = []
-    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
-    monkeypatch.setattr(faktur.diagnostics, 'record', lambda event, **fields: shapes.append((event, fields)))
-
-    def handle(route):
-        path = urlsplit(route.request.url).path
-        if path == '/portal/index.php':
-            route.fulfill(content_type='text/html', body=portal)
-        elif path == '/portal/objekfakturct/hasil_oracle.php':
-            posts.append(route.request.method)
-            route.fulfill(content_type='text/html', body='<div>synthetic search</div>')
-        else:
-            route.abort()
-
-    context.route(SITE + '/**', handle)
-    page = context.new_page()
-    page.goto(HOME)
-    with pytest.raises(FakturRefused, match=error):
-        _search(page, NPWP, 2025, '01', '1', lambda: None)
-    assert posts == ['POST']
-    event, shape = shapes[-1]
-    assert event == 'faktur.search_shape'
-    assert shape['faktur_post_encoding'] == 'form'
-    assert shape['faktur_post_status'] == status_count
-    assert shape['faktur_post_kasus'] == kasus_count
-    assert shape['faktur_post_fields'] == field_count
-    assert NPWP not in str(shapes)
-
-
-@pytest.mark.parametrize('valid', [True, False])
-def test_optional_shape_failure_cannot_change_search_acceptance(context, monkeypatch, valid):
-    attempts = []
-
-    def broken_recorder(*_args):
-        attempts.append(True)
-        raise TypeError('synthetic diagnostic failure')
-
-    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
-    monkeypatch.setattr(faktur, '_record_search_shape', broken_recorder)
-    portal = PORTAL if valid else PORTAL.replace("body.append('kasus', '');", "body.append('kasus', 'wrong');")
-    queries, downloads = invoice_routes(context, portal=portal, populated_month='02')
-    page = context.new_page()
-    page.goto(HOME)
-    if valid:
-        _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
-        assert cells is None
-    else:
-        with pytest.raises(FakturRefused, match='binding changed'):
-            _search(page, NPWP, 2025, '01', '1', lambda: None)
-    assert attempts == [True] and len(queries) == 1 and downloads == []
+            _result(observed, NPWP, 2025, '01')
 
 
 def test_unavailable_search_option_prevents_dispatch(context):
@@ -267,18 +252,19 @@ def test_csv_header_diagnostics_emit_only_separator_categories(tmp_path, monkeyp
     })]
 
 
-@pytest.mark.parametrize(('failed', 'filename', 'body'), [
-    ('detail', 'synthetic.txt', b'Kind;Amount\r\nSynthetic;1\r\n'),
-    ('detail', 'synthetic.csv', b'<strong>synthetic error</strong>'),
-    ('summary', 'synthetic.csv', b'Synthetic error\r\nKind;Amount\r\n'),
+@pytest.mark.parametrize(('failed', 'use_scoped_name', 'body'), [
+    ('detail', False, b'Kind;Amount\r\nSynthetic;1\r\n'),
+    ('detail', True, b'<strong>synthetic error</strong>'),
+    ('summary', True, b'Synthetic error\r\nKind;Amount\r\n'),
 ])
 def test_rejected_csv_keeps_verified_companion_and_marks_only_affected_role_partial(
-        context, tmp_path, failed, filename, body):
+        context, tmp_path, failed, use_scoped_name, body):
     queries, downloads = invoice_routes(context)
     rejected = []
 
     def rejected_attachment(route):
         rejected.append(urlsplit(route.request.url).path)
+        filename = attachment_name(failed, '1') if use_scoped_name else 'synthetic.txt'
         route.fulfill(headers={'content-type': 'text/csv',
                                'content-disposition': f'attachment; filename="{filename}"'}, body=body)
 
@@ -305,3 +291,121 @@ def test_rejected_csv_keeps_verified_companion_and_marks_only_affected_role_part
         'Audit_Faktur.csv', companion, '2025-01-Pembeli-Faktur.csv', '2025-01-Pembeli-Detail.csv',
     }
     assert digests[companion] == hashlib.sha256(f'Kind;Amount\r\n{kept}1;1\r\n'.encode()).hexdigest()
+
+
+@pytest.mark.parametrize('filename', [
+    attachment_name('detail', '1'),
+    attachment_name('summary', '2'),
+    attachment_name('summary', '1', '02'),
+    attachment_name('summary', '1', npwp='0000000000000002'),
+])
+def test_foreign_attachment_is_fatal_before_saving_or_requesting_companion(context, tmp_path, filename):
+    queries, downloads = invoice_routes(context)
+    context.route(SITE + '/portal/objekfakturct/download_oracle1.php?enwp1=summary1', lambda route: route.fulfill(
+        headers={'content-type': 'text/csv', 'content-disposition': f'attachment; filename="{filename}"'},
+        body=b'Kind;Amount\r\nSynthetic;1\r\n'))
+    page = context.new_page()
+    page.goto(HOME)
+    with pytest.raises(FakturRefused, match='different scope'):
+        capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    assert len(queries) == 1 and not downloads and not list(tmp_path.iterdir())
+
+
+def test_oversize_csv_is_partial_and_preserves_companion_original_bytes(context, tmp_path, monkeypatch):
+    monkeypatch.setattr(faktur, '_CHUNK', 4)
+    monkeypatch.setattr(faktur, '_DOWNLOAD_LIMIT', 40)
+    queries, downloads = invoice_routes(context)
+    context.route(SITE + '/portal/objekfakturct/download_oracle_detil.php?enwp1=detail1',
+                  lambda route: route.fulfill(
+                      headers={'content-type': 'text/csv', 'content-disposition':
+                               f'attachment; filename="{attachment_name("detail", "1")}"'},
+                      body=b'Kind;Amount\r\nSynthetic;' + b'1' * 64 + b'\r\n'))
+    page = context.new_page()
+    page.goto(HOME)
+    complete, digests, _ = capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    kept = tmp_path / '2025-01-Penjual-Faktur.csv'
+    raw = b'Kind;Amount\r\nsummary1;1\r\n'
+    assert not complete and len(queries) == 24 and downloads == ['summary1', 'summary2', 'detail2']
+    assert kept.read_bytes() == raw and digests[kept.name] == hashlib.sha256(raw).hexdigest()
+    assert not (tmp_path / '2025-01-Penjual-Detail.csv').exists()
+    assert not list(tmp_path.glob('*.part'))
+
+
+def test_stop_during_csv_chunks_cleans_partial_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(faktur, '_CHUNK', 4)
+    chunks, closed = [], []
+
+    class Transfer:
+        def evaluate(self, _, byte_range):
+            chunks.append(byte_range)
+            return base64.b64encode(b'Kind')
+
+    @contextmanager
+    def transfer(_page, _method, _path, url, *_args):
+        state = {'phase': 'done', 'status': 200, 'url': url, 'type': 'basic', 'redirected': False, 'size': 10,
+                 'disposition': f'attachment; filename="{attachment_name("summary", "1")}"'}
+        try:
+            yield Transfer(), state
+        finally:
+            closed.append(True)
+
+    def check_cancel():
+        if chunks:
+            raise CaptureCancelled('Stop requested')
+
+    monkeypatch.setattr(faktur, '_transfer', transfer)
+    with pytest.raises(CaptureCancelled):
+        faktur._download(None, 'synthetic', 'Faktur Penjualan', 'download_oracle1.php', tmp_path / 'faktur.csv',
+                         check_cancel, npwp=NPWP, year=2025, month='01', role='1')
+    assert chunks == [[0, 4]] and closed == [True]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('expiry', ['fetch', 'chunk', 'validation'])
+def test_download_deadline_covers_fetch_chunks_and_validation(tmp_path, monkeypatch, expiry):
+    raw = b'Kind;Amount\r\nSynthetic;1\r\n'
+    clock = [0.0]
+    closed, chunks = [], []
+    monkeypatch.setattr(faktur, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(faktur, '_DOWNLOAD_TIMEOUT_MS', 1000)
+    monkeypatch.setattr(faktur, '_CHUNK', 8)
+
+    class Transfer:
+        def evaluate(self, _, byte_range):
+            chunks.append(byte_range)
+            offset, length = byte_range
+            if expiry == 'chunk':
+                clock[0] = 1.0
+            return base64.b64encode(raw[offset:offset + length])
+
+    @contextmanager
+    def transfer(_page, _method, _path, url, _body, _limit, timeout_ms, _check, deadline):
+        assert timeout_ms == 1000 and deadline == 1.0
+        clock[0] = 1.0 if expiry == 'fetch' else 0.5
+        state = {'phase': 'done', 'status': 200, 'url': url, 'type': 'basic', 'redirected': False,
+                 'size': len(raw), 'disposition': f'attachment; filename="{attachment_name("summary", "1")}"'}
+        try:
+            yield Transfer(), state
+        finally:
+            closed.append(True)
+
+    validate = faktur._validate_csv
+
+    def slow_validation(path, *, caption, check):
+        if expiry == 'validation':
+            clock[0] = 1.0
+        return validate(path, caption=caption, check=check)
+
+    monkeypatch.setattr(faktur, '_transfer', transfer)
+    monkeypatch.setattr(faktur, '_validate_csv', slow_validation)
+    with pytest.raises(faktur.FakturTransferInterrupted, match='timed out'):
+        faktur._download(None, 'synthetic', 'Faktur Penjualan', 'download_oracle1.php', tmp_path / 'faktur.csv',
+                         lambda: None, npwp=NPWP, year=2025, month='01', role='1')
+    assert closed == [True]
+    assert not list(tmp_path.iterdir())
+    if expiry == 'fetch':
+        assert not chunks
+    elif expiry == 'chunk':
+        assert chunks == [[0, 8]]
+    else:
+        assert sum(length for _, length in chunks) == len(raw)

@@ -1703,12 +1703,23 @@ CAPTCHA/MFA automation or cookie export is supported. Coretax and Appportal use
 separate saved usernames with a single Coretax/Satu password in Windows
 Credential Manager. Hapus login removes both entries. Legacy Appportal passwords
 are unused. Open Detil e-Faktur CTAS through its inspected portal menu.
-For each month and both roles, bind the observed read-only search POST to its
-exact fields, the rendered same-NPWP and period result, and the reviewed CSV
-controls. Accept the six reviewed scope fields or those six plus one empty
-`kasus` field (observed in both live role probes). Preserve blank values for
-strict equality; refuse unknown fields, duplicate fields, and non-empty
-`kasus`. Optional POST shape diagnostics must not change search acceptance.
+For each month and both roles, send one read-only search POST from the owned
+portal document using its authenticated same-origin session. Require the loaded
+module to offer the selected filters. Encode the six reviewed scope fields
+and exactly one empty `kasus` field. Parse only that response's inert HTML and
+bind the NPWP, period, ordered headers, and both reviewed CSV controls before
+sending either CSV GET. Refuse hidden or unreviewed descendant markup in
+bound identity, heading, header, status and action text; allow only plain
+inline formatting. Use the exact two inspected routes with the original
+opaque control tokens. Reject redirects, changed documents or routes, and
+recognized filenames that contradict the requested type, NPWP, period, or role.
+Recognize only the reviewed attachment filename patterns. Keep the POST and
+GETs sequential, check Stop while transfers are pending and while writing
+chunks, and enforce the 45-second/1-MiB search and 300-second/256-MiB
+download transfer bounds. Use one monotonic download deadline from request
+start through chunk extraction, writing and CSV validation; do not publish
+a file that exceeds the deadline. No search clicks, download popups, fallback probes,
+or cookie export are needed for capture.
 Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
@@ -1725,9 +1736,10 @@ literal row fingerprints before suppressing the public invoice/detail CSV
 copies for COMPLETE captures. Always publish the audit CSV. PARTIAL jobs keep
 the verified CSVs eligible for publication, including on workbook failure.
 Audit-only destinations do not receive a workbook.
-Never guess opaque
-download arguments, probe alternate endpoints, or treat an unknown table as
-empty. A verified `tidak ada data` row is the only empty-result claim. Publish
+Never guess opaque download arguments, probe alternate endpoints, or treat an
+unknown table as empty. An empty claim requires a verified control-free
+`tidak ada data` cell or a reviewed explicit list of other periods with unique
+valid months that excludes the requested month. Publish
 under `Detail Faktur/<job-id>` within the latest same-NPWP/year SPT result after
 checking the held `resume.xlsx`. When no result exists, use the regular SPT
 taxpayer/year tree with an invoice-only timestamped run folder. Keep its suffix
@@ -1735,7 +1747,10 @@ outside the SPT overwrite/recovery namespace. If no positively bound name is
 available, the explicitly unverified name folder receives only the audit with
 PARTIAL status. Keep any captured CSVs private in that case. An incomplete CSV
 or interrupted search cannot make the year COMPLETE. Record only fixed failure
-stages and sanitized classes in diagnostics. The
+stages, bounded structural categories, and sanitized classes in diagnostics.
+Keep HTML, tokens, attachment names, and taxpayer values out of logs. Hosted
+synthetic tests and exact-build live acceptance must establish their own
+evidence for the direct transport. The
 Coretax login, selection, workbook, and publication contracts remain separate.
 
 Owned Windows Playwright driver startup temporarily defaults

@@ -85,14 +85,21 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
         elif url.path.split('/')[-1] in ('download_oracle1.php', 'download_oracle_detil.php'):
             token = parse_qs(url.query)['enwp1'][0]
             downloads.append(token)
+            name = attachment_name(token[:-1], token[-1], populated_month)
             route.fulfill(headers={'content-type': 'text/csv',
-                                   'content-disposition': 'attachment; filename="fixture.csv"'},
+                                   'content-disposition': f'attachment; filename="{name}"'},
                           body=f'Kind;Amount\r\n{token};1\r\n'.encode())
         else:
             route.abort()
 
     context.route(SITE + '/**', handle)
     return queries, downloads
+
+
+def attachment_name(kind, role, month='01', npwp=NPWP):
+    prefix = 'objekfakturdetil' if kind == 'detail' else 'objekfaktur'
+    role_name = {'1': 'penjual', '2': 'pembeli'}[role]
+    return f'{prefix}_{npwp}_tahun_2025{month}_{role_name}_semua.csv'
 
 
 @pytest.mark.parametrize('saved', [True, False])
@@ -184,7 +191,8 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     counts = []
     complete, digests, taxpayer_name = capture_faktur(page, tmp_path, NPWP, 2025, lambda *count: counts.append(count), lambda: None)
     assert complete and taxpayer_name == 'synthetic'
-    assert '\n' in page.locator('#output #example thead th').last.inner_text()
+    assert not page.locator('#output #example').count()
+    assert context.pages == [page]
     assert [(q['masa'], q['faktur']) for q in queries] == [
         ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
     assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']
@@ -200,16 +208,6 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     assert digests == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in tmp_path.iterdir()}
 
 
-def test_reviewed_six_field_search_remains_supported(context):
-    portal = PORTAL.replace("body.append('kasus', '');", '')
-    queries, _ = invoice_routes(context, portal=portal, populated_month='02')
-    page = context.new_page()
-    page.goto(HOME)
-    _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
-    assert cells is None
-    assert len(queries) == 1 and 'kasus' not in queries[0]
-
-
 def test_refuses_download_when_result_belongs_to_another_taxpayer(context, tmp_path):
     _, downloads = invoice_routes(context, npwp='0000000000000002')
     page = context.new_page()
@@ -220,26 +218,25 @@ def test_refuses_download_when_result_belongs_to_another_taxpayer(context, tmp_p
 
 
 def test_search_does_not_use_empty_seller_result_for_buyer_of_same_month(context):
-    portal = PORTAL.replace("field('output').replaceChildren();", "").replace(
-        "field('output').innerHTML = await response.text();",
-        "const result = await response.text(); if (field('ddfaktur').value === '1') field('output').innerHTML = result;")
-    queries, _ = invoice_routes(context, portal=portal, populated_month='02')
+    queries, _ = invoice_routes(context, populated_month='02')
+    buyer = []
+
+    def omit_buyer_table(route):
+        fields = parse_qs(route.request.post_data, keep_blank_values=True)
+        if fields['faktur'] == ['2']:
+            buyer.append(fields['masa'])
+            route.fulfill(content_type='text/html', body='<div>synthetic incomplete response</div>')
+        else:
+            route.fallback()
+
+    context.route(SITE + '/portal/objekfakturct/hasil_oracle.php', omit_buyer_table)
     page = context.new_page()
     page.goto(HOME)
     assert _search(page, NPWP, 2025, '01', '1', lambda: None) == ('synthetic', None)
-    with pytest.raises(FakturIncomplete, match='earlier search'):
+    with pytest.raises(FakturIncomplete, match='table was unavailable'):
         _search(page, NPWP, 2025, '01', '2', lambda: None)
-    assert [query['faktur'] for query in queries] == [['1'], ['2']]
-
-
-def test_search_waits_for_module_result_with_an_additional_hidden_portal_loader(context):
-    portal = PORTAL.replace('<div id="output"></div>', '<div id="output"></div><div id="loading" hidden></div>')
-    queries, downloads = invoice_routes(context, portal=portal, populated_month='02')
-    page = context.new_page()
-    page.goto(HOME)
-
-    assert _search(page, NPWP, 2025, '01', '1', lambda: None) == ('synthetic', None)
-    assert len(queries) == 1 and not downloads
+    assert [query['faktur'] for query in queries] == [['1']]
+    assert buyer == [['01']]
 
 
 def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
@@ -269,9 +266,9 @@ def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
     assert (published / csv_name).read_bytes() == first
 
 
-def test_search_error_identifies_control_phase_and_keeps_audit_partial(context, tmp_path, monkeypatch):
-    portal = PORTAL.replace('<input id="txtNPWP">', '<input id="txtNPWP"><input id="txtNPWP">')
-    queries, downloads = invoice_routes(context, portal=portal)
+def test_search_interruption_keeps_audit_partial_and_remaining_scopes_pending(context, tmp_path, monkeypatch):
+    queries, downloads = invoice_routes(context)
+    context.route(SITE + '/portal/objekfakturct/hasil_oracle.php', lambda route: route.abort())
     page = context.new_page()
     page.goto(HOME)
     captured = []
@@ -282,10 +279,10 @@ def test_search_error_identifies_control_phase_and_keeps_audit_partial(context, 
     assert not complete and not name and not queries and not downloads
     assert set(digests) == {'Audit_Faktur.csv'}
     event, fields = captured[0]
-    assert (event, fields['faktur_step'], fields['faktur_search_phase']) == ('capture.partial', 'search', 'identifier')
+    assert (event, fields['faktur_step'], fields['faktur_search_phase']) == ('capture.partial', 'search', 'request')
     with (tmp_path / 'Audit_Faktur.csv').open(encoding='utf-8-sig', newline='') as stream:
         audit = list(csv.DictReader(stream))
-    assert audit[0]['Keterangan'] == 'Pencarian terhenti saat pengisian NPWP'
+    assert audit[0]['Keterangan'] == 'Pencarian terhenti saat pengiriman Cari'
     assert [row['Status'] for row in audit] == ['PARTIAL'] + ['BELUM DIPROSES'] * 23
 
 
