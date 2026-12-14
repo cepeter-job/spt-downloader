@@ -66,10 +66,12 @@ const values = {
     ...(window.pph21Duplicate ? ['SPT Masa PPh Pasal 21/26'] : []),
     ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
   ],
-  TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025'],
+  TaxPeriod: ['Januari - Desember 2025', 'Januari 2025', 'Februari 2025', 'Maret 2025'],
   WorkingPaperType: window.unifikasiFixture ? [window.unifikasiFixture.worksheet] :
-    ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
-  TaxObjectType: window.unifikasiFixture ? window.unifikasiFixture.objects : ['Objek satu', 'Objek dua'],
+    window.pph21WorksheetFixture ? ['Kertas Kerja Pemotongan Pajak'] :
+      ['Kertas Kerja Pajak Pertambahan Nilai', 'Jenis lain'],
+  TaxObjectType: window.unifikasiFixture ? window.unifikasiFixture.objects :
+    window.pph21WorksheetFixture ? ['Pajak Penghasilan Pasal 21'] : ['Objek satu', 'Objek dua'],
   WorkingPaperOwner: ['Audit']
 };
 function closeForm() {
@@ -252,7 +254,7 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
                 'digest': 'wrong' if mode == 'tampered' else preview_digest(payload)}
 
     def read_latest():
-        if mode == 'grid_drift':
+        if mode == 'grid_drift' and confirm_packets:
             portal.frame.evaluate("""() => localStorage.setItem('kkp-test-rows', JSON.stringify([
                 ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', 'Januari 2025',
                  'Kertas Kerja Pajak Pertambahan Nilai', 'Objek satu']
@@ -334,7 +336,7 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
     with pytest.raises(KkpRefused, match='consent'):
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('verified a write during preview'),
-                            lambda: pytest.fail('attempted a write during preview'))
+                            portal.snapshot)
     assert previews == [[{
         'tax': 'SPT PPh Badan Rupiah', 'period': 'Januari - Desember 2025',
         'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai', 'tax_object': 'Objek satu', 'exists': False,
@@ -374,7 +376,7 @@ def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_
     with pytest.raises(KkpRefused, match='consent'):
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('verified a write during preview'),
-                            lambda: pytest.fail('started verification before consent'))
+                            portal.snapshot)
     assert previews == [[{
         'tax': caption, 'period': 'Januari 2025', 'worksheet': 'Jenis lain',
         'tax_object': 'Objek dua', 'exists': False,
@@ -403,7 +405,7 @@ def test_kkp_refuses_two_visible_pph21_options_with_the_same_caption(context):
     with pytest.raises(KkpRefused, match='dropdown_option_ambiguous'):
         run_confirmed_batch(portal, job, lambda _: pytest.fail('previewed an ambiguous option'), lambda: None,
                             lambda *_: pytest.fail('verified a write during an ambiguous selection'),
-                            lambda: pytest.fail('started verification during an ambiguous selection'))
+                            portal.snapshot)
     assert portal.frame.evaluate('window.taxFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
 
@@ -423,8 +425,8 @@ def test_kkp_rechecks_a_short_first_verifier_grid_without_dispatching(
         if route.request.url == _CASE:
             route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
         elif route.request.url == _FRAME:
-            short = json.dumps(len(verifier_reads) == 1
-                               or (len(verifier_reads) == 4 and drift_at_dispatch))
+            short = json.dumps(len(verifier_reads) == 2
+                               or (len(verifier_reads) == 5 and drift_at_dispatch))
             route.fulfill(content_type='text/html', body=stored + (
                 '<script>window.pph21TaxCaption = true; window.shortVerifier = ' + short + '</script>'
             ) + _COMPONENT)
@@ -457,7 +459,7 @@ def test_kkp_rechecks_a_short_first_verifier_grid_without_dispatching(
     with pytest.raises(KkpRefused, match='inventory_changed' if drift_at_dispatch else 'before_dispatch'):
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda count, _total: processed.append(count), read_latest)
-    assert verifier_reads == [0, 1, 1, 0 if drift_at_dispatch else 1]
+    assert verifier_reads == [1, 0, 1, 1, 0 if drift_at_dispatch else 1]
     assert processed == [1]
     assert portal.frame.evaluate('window.clicks') == 0
 
@@ -477,7 +479,7 @@ def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(cont
         if route.request.url == _CASE:
             route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
         elif route.request.url == _FRAME:
-            rows = latest if reading_verifier or (converges and verifier_reads) else first
+            rows = latest if verifier_reads >= 2 and (reading_verifier or converges) else first
             setup = ('<script>window.pph21TaxCaption = true; window.verificationFixtureRows = '
                      + json.dumps(rows) + '</script>')
             route.fulfill(content_type='text/html', body=setup + _COMPONENT)
@@ -494,7 +496,7 @@ def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(cont
 
     def redraw_after_read(options, labels):
         capture_labels(options, labels)
-        if (verifier_reads == 2 and not detached_options
+        if (verifier_reads == 3 and not detached_options
                 and portal.dropdown('WorkingPaperType').locator('.p-dropdown-panel').is_visible()):
             detached_options.append(True)
             portal.frame.evaluate('window.redrawWorksheetOptions()')
@@ -521,11 +523,74 @@ def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(cont
         run_confirmed_batch(portal, job, reply, lambda: None,
                             lambda *_: pytest.fail('processed a row without fresh consent'), read_latest)
     assert previews == ([[False, False], [True, False]] if converges else [[False, False]])
-    assert verifier_reads == 2
+    assert verifier_reads == 3
     assert detached_options == ([True] if converges else [])
     if not converges:
         assert refused.value.inventory_stage == 'verification_refresh'
     assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_kkp_preview_recovers_existing_january_and_fills_february_and_march_without_dispatch(context, monkeypatch):
+    page = context.new_page()
+    worksheet = 'Kertas Kerja Pemotongan Pajak'
+    tax_object = 'Pajak Penghasilan Pasal 21'
+    january = ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPh Pasal 21/26', 'Januari 2025', worksheet, tax_object]
+    badan = ['', 'Pemeriksaan', 'Audit', 'SPT PPh Badan Rupiah', 'Januari - Desember 2025',
+             'Synthetic worksheet', 'Synthetic tax object']
+    verifier = None
+    read_count = 0
+
+    def route_case(route):
+        if route.request.url == _CASE:
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            rows = [badan, january] if read_count else [badan]
+            setup = ('<script>window.pph21TaxCaption = window.pph21WorksheetFixture = true; '
+                     'window.verificationFixtureRows = ' + json.dumps(rows) + '</script>')
+            route.fulfill(content_type='text/html', body=setup + _COMPONENT)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-03', 'taxes': ['pph21'],
+                       'choices': {'pph21': {'worksheet': worksheet, 'tax_objects': [tax_object]}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    processed = []
+    original_evaluate = portal.form.evaluate
+
+    def read_latest():
+        nonlocal verifier, read_count
+        read_count += 1
+        if verifier is None:
+            assert not portal.form.is_visible()
+            verifier = portal.open_verifier_tab()
+        return WorkingPaperPage(verifier, _CASE, lambda: None,
+                                expected_frame=portal.frame_url).snapshot()
+
+    def read_or_prevent_dispatch(script, *args, **kwargs):
+        if 'button.click()' in script:
+            assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Februari 2025'
+            assert read_count >= 5
+            raise KkpRefused('before_dispatch')
+        return original_evaluate(script, *args, **kwargs)
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        assert [row['exists'] for row in packet['rows']] == [True, False, False]
+        assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Februari 2025'
+        monkeypatch.setattr(portal.form, 'evaluate', read_or_prevent_dispatch)
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='before_dispatch'):
+        run_confirmed_batch(portal, job, reply, lambda: None, lambda done, _total: processed.append(done), read_latest)
+    assert processed == [1]
+    portal.cancel_form()
+    portal._open_filled_form(kkp_browser.KkpRow('SPT Masa PPh Pasal 21/26', 'Maret 2025', worksheet, tax_object))
+    assert portal.dropdown('WorkingPaperType').locator('.p-dropdown-label').inner_text() == worksheet
+    assert portal.dropdown('TaxPeriod').locator('.p-dropdown-label').inner_text() == 'Maret 2025'
+    assert portal.frame.evaluate('window.clicks') == 0
+    assert verifier is not None
+    assert WorkingPaperPage(verifier, _CASE, lambda: None).snapshot().total() == 2
 
 
 def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):

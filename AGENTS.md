@@ -1641,9 +1641,10 @@ visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
 read of the committed caption. Repeat the tax type, worksheet, or Generator's
 owner selection at most once when its dropdown closed with the original
-label still displayed. For a detached tax or worksheet option, resolve it
-once more by exact text only while the same dropdown remains open and its
-selection is unchanged. This is a form selection retry only. Worker diagnostics for these three dropdowns
+label still displayed. Resolve and select the unique actionable exact-text
+tax, worksheet, or owner option in one renderer task within the bound
+dropdown so an intervening render cannot replace the observed option.
+This selection does not dispatch Membuat. Worker diagnostics for these three dropdowns
 may include the requested caption, up to 20 initially visible options, and
 the committed caption. Only reviewed fixed generic captions are recorded
 verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
@@ -1657,9 +1658,11 @@ captions and already present matches. A single explicit confirmation is bound by
 batch. Distinct approval is required for another batch.
 
 The KKP worker may click the inspected **Membuat** button once for each
-confirmed missing row. Prepare and display the batch using the bound primary
-tab. After valid confirmation of pending creation, open one browser-owned
+confirmed missing row. Before displaying a preview, open one browser-owned
 read-only tab from the bound primary tab in the same authenticated context.
+Require both complete lists to agree before presenting existing/planned rows.
+On an initial pre-preview disagreement, reload the exact case in both tabs
+once and compare the full inventories again before presenting the preview.
 Require the browser-reported opener and context, detach the opener while the
 tab is blank, then request the exact case. Do not read or transfer session
 storage in application code. Never enter credentials in the verifier.

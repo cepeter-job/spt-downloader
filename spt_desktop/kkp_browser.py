@@ -128,7 +128,7 @@ class WorkingPaperPage:
         return cls(page, url, check_cancel, expected_frame=expected_frame, _recover_session_landing=True)
 
     def open_verifier_tab(self):
-        self.guard(creation=True)
+        self.guard(creation=self.frame.url == self.form_url)
         with self.page.expect_popup(timeout=5000) as popup:
             self.page.evaluate("""url => {
                 if (location.href === url) window.open('about:blank', '_blank');
@@ -335,72 +335,70 @@ class WorkingPaperPage:
         except BrowserError:
             pass
 
-    def _rendered_dropdown_option(self, options, field, caption, seconds):
-        normalize_whitespace = field == 'TaxReturnType' and caption == TAXES['pph21']
+    def _select_rendered_option(self, options, field, caption, seconds):
+        expected = {'caption': caption, 'field': field, 'caseUrl': self.url, 'formUrl': self.form_url,
+                    'frameUrl': self.frame_url, 'normalize': field == 'TaxReturnType' and caption == TAXES['pph21']}
         deadline = time.monotonic() + seconds
+        waiting_for_action = False
         while True:
             self.guard(creation=True)
-            matches = options.evaluate_all(r"""(items, { caption, normalizeWhitespace }) =>
-                items.flatMap((item, index) => {
+            state = options.evaluate_all(r"""(items, expected) => {
+                const host = window.frameElement;
+                if (!host?.isConnected || host.src !== expected.frameUrl
+                    || location.href !== expected.formUrl || parent.location.href !== expected.caseUrl)
+                    return 'unbound';
+                const matches = items.filter(item => {
                     const text = item.innerText.trim();
-                    const label = normalizeWhitespace ? text.replace(/\s+/g, ' ') : text;
-                    return label === caption ? [index] : [];
-                })
-            """, {'caption': caption, 'normalizeWhitespace': normalize_whitespace})
-            if len(matches) > 1:
+                    return (expected.normalize ? text.replace(/\s+/g, ' ') : text) === expected.caption;
+                });
+                if (matches.length !== 1) return matches.length ? 'ambiguous' : 'missing';
+                const [option] = matches;
+                const panel = option.closest('.p-dropdown-panel');
+                const dropdown = panel?.closest('p-dropdown');
+                if (dropdown?.id !== expected.field || !dropdown.closest('cswp-wp-creation')
+                    || !option.isConnected) return 'unbound';
+                if (option.closest('[disabled], [aria-disabled="true"]')) return 'unavailable';
+                option.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+                const box = option.getBoundingClientRect();
+                const x = box.left + box.width / 2;
+                const y = box.top + box.height / 2;
+                const frameBox = host.getBoundingClientRect();
+                if (!option.contains(document.elementFromPoint(x, y))
+                    || host.ownerDocument.elementFromPoint(
+                        frameBox.left + host.clientLeft + x, frameBox.top + host.clientTop + y) !== host)
+                    return 'unavailable';
+                // Resolve and select the option in the same renderer task.
+                // This path can only select an option in the reviewed dropdown.
+                option.click();
+                return 'selected';
+            }""", expected)
+            if state == 'selected':
+                return True
+            if state == 'unbound':
+                raise KkpRefused('frame_changed')
+            if state == 'ambiguous':
                 raise KkpRefused('dropdown_option_ambiguous')
-            if matches:
-                remaining = max(1, int((deadline - time.monotonic()) * 1000))
-                # Pin the observed row so a later reorder cannot retarget the click.
-                try:
-                    target = options.nth(matches[0]).element_handle(timeout=remaining)
-                except BrowserTimeout:
-                    return None
-                if target and self._dropdown_label_matches(field, target.inner_text().strip(), caption):
-                    return target
+            if state == 'unavailable' and not waiting_for_action:
+                waiting_for_action = True
+                deadline = time.monotonic() + 5
             if time.monotonic() >= deadline:
-                return None
+                if state == 'unavailable':
+                    raise KkpRefused('dropdown_option_click_timeout')
+                return False
             self.page.wait_for_timeout(100)
 
     def _click_rendered_dropdown_option(self, options, field, caption, visible_options):
-        try:
-            target = self._rendered_dropdown_option(options, field, caption, 1.5)
-        finally:
-            self._visible_option_labels(options, visible_options)
-        if target is None:
-            # The suffix remains searchable when the option's source text contains extra spaces.
-            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
-            filtered = self._options(field, query)
-            target = self._rendered_dropdown_option(filtered, field, caption, 5)
-        if target is None:
+        self._visible_option_labels(options, visible_options)
+        if self._select_rendered_option(options, field, caption, 1.5):
+            return
+        # The suffix remains searchable when the option's source text contains extra spaces.
+        query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
+        if not self._select_rendered_option(self._options(field, query), field, caption, 5):
             raise KkpRefused('dropdown_option_missing')
-        control = self.dropdown(field)
-        label = control.locator('.p-dropdown-label')
-        panel = control.locator(_VISIBLE_DROPDOWN_PANEL)
-        original = label.inner_text(timeout=5000).strip()
-        for attempt in range(2):
-            self.guard(creation=True)
-            try:
-                target.click(timeout=5000)
-                return
-            except BrowserTimeout as error:
-                self.guard(creation=True)
-                raise KkpRefused('dropdown_option_click_timeout') from error
-            except BrowserError as error:
-                self.guard(creation=True)
-                # A same-document rerender can replace the pinned option.
-                # A closed panel or changed selection cannot authorize a retry.
-                if (attempt or panel.count() != 1 or target.evaluate('option => option.isConnected')
-                        or label.inner_text(timeout=5000).strip() != original):
-                    raise KkpRefused('dropdown_option_click_failed') from error
-                target = self._rendered_dropdown_option(
-                    panel.locator('li[role="option"]:visible'), field, caption, 1.5)
-                if target is None:
-                    raise KkpRefused('dropdown_option_detached') from error
 
     def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
-        if field in ('TaxReturnType', 'WorkingPaperType'):
+        if field in ('TaxReturnType', 'WorkingPaperType', 'WorkingPaperOwner'):
             self._click_rendered_dropdown_option(options, field, caption, visible_options)
             return
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
@@ -600,8 +598,9 @@ class WorkingPaperPage:
     def refresh_preview_inventory(self):
         # Discard the prepared form and rebind the exact same document. The
         # previously verified taxpayer identity still governs the next form.
-        self.cancel_form()
-        self._prepared_row = None
+        if self._prepared_row is not None:
+            self.cancel_form()
+            self._prepared_row = None
         self._load_case(self.frame_url)
         return self.snapshot()
 
@@ -741,6 +740,11 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
     if baseline != original:
         record_inventory_difference(original, baseline, 'before_preview')
         require_inventory(baseline, portal.snapshot(), 'preview_refresh')
+    observed = read_latest()
+    if observed != baseline:
+        record_inventory_difference(baseline, observed, 'preview_verification')
+        baseline = portal.refresh_preview_inventory()
+        require_inventory(baseline, read_latest(), 'preview_refresh')
     pending, confirmed = present(baseline)
     try:
         run(baseline, confirmed)

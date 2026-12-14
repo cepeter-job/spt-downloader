@@ -50,7 +50,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request = controller.read_request(event)
         request_id = event['request_id']
         if request['step'] == 'confirm':
-            assert not verifier_attempts
+            assert verifier_attempts
             previews.append(request)
             assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
             assert attempts == []
@@ -125,20 +125,20 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
 
         @classmethod
         def open_verifier(cls, page, url, check, *, expected_frame):
-            assert previews and not attempts
+            assert not previews and not attempts
             verifier_attempts.append(page)
             if mode == 'route_changed':
                 raise KkpRefused(mode)
             return cls(page, url, check, expected_frame=expected_frame)
 
         def open_verifier_tab(self):
-            assert previews and not attempts
+            assert not previews and not attempts
             return verification_page
 
         def snapshot(self):
             if self.page is verification_page and (
-                    mode == 'inventory_changed' or (mode == 'replacement_option_failed'
-                                                     and calls.count(verification_page) == 1)):
+                    (mode == 'inventory_changed' and calls.count(verification_page) >= 2)
+                    or (mode == 'replacement_option_failed' and calls.count(verification_page) == 2)):
                 return Counter({GridRow('other', ()): 1})
             return inventory.copy()
 
@@ -149,9 +149,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
 
         def stage_preview(self, row):
-            if mode == 'replacement_option_failed' and verifier_attempts:
+            if mode == 'replacement_option_failed' and previews:
                 raise KkpRefused('dropdown_option_click_failed')
-            assert not verifier_attempts and not attempts
+            assert verifier_attempts and not attempts
             self.staged = row
 
         def execution_snapshot(self, read_latest):
@@ -206,8 +206,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     if mode in {'open_button_missing', 'route_changed', 'inventory_changed'}:
         failure = next(row for row in rows if row['event'] == 'operation.failed')
         assert failure['kkp_refusal_reason'] == mode
-        assert bool(previews) is (mode != 'open_button_missing')
-    assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
+        assert bool(previews) is (mode == 'inventory_changed')
+    assert len(verifier_attempts) == (0 if mode in {'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
     if mode in {'route_changed', 'inventory_changed', 'replacement_option_failed'}:
