@@ -32,8 +32,18 @@ OPEN_BUTTON_REFUSALS = frozenset({
 })
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
-_GRID_READY_SECONDS = 10
+# Read-only grid samples. Live Coretax pages twice exhausted a 10-second
+# budget with two consecutive 5-second read timeouts on a healthy list.
+_GRID_READY_SECONDS = 30
 _NEXT_SETTLE_SECONDS = 1.5
+# After Membuat, the original list can briefly show an empty or partial body
+# while Coretax reloads it. Such a sample is not result evidence.
+_RESULT_TRANSIENT_SECONDS = 10
+_RESULT_SECONDS = 25
+# Dependent object options can load after their panel first opened.
+_DEPENDENT_OPTION_SECONDS = 8
+_RENDERED_FIELDS = ('TaxReturnType', 'WorkingPaperType', 'TaxObjectType', 'WorkingPaperOwner')
+_GRID_RELOAD_REASONS = ('grid_incomplete', 'grid_next_unsettled')
 _READ_IDENTITY = """form => {
     const names = form.querySelectorAll('input#TaxPayerName');
     const tins = form.querySelectorAll('input#TaxPayerTIN');
@@ -84,10 +94,18 @@ class WorkingPaperPage:
         self._clicked_at = None
         self._load_case(expected_frame, _recover_session_landing)
 
+    @staticmethod
+    def _record_load_step(step, started):
+        diagnostics.record('kkp.load_timing', operation='kkp', kkp_load_step=step,
+                           duration_ms=(time.monotonic() - started) * 1000)
+        return time.monotonic()
+
     def _load_case(self, expected_frame, recover_session_landing=False):
         page, url = self.page, self.url
         self.check_cancel()
+        started = time.monotonic()
         page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        started = self._record_load_step('navigation', started)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if recover_session_landing and page.url in (CORETAX_ORIGIN + HOME_PATH, SEARCH_URL):
@@ -117,8 +135,11 @@ class WorkingPaperPage:
                 self.frame_element = self.frame.frame_element()
                 self.form = self.frame.locator('cswp-wp-creation')
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
+                started = self._record_load_step('frame', started)
                 self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
+                started = self._record_load_step('open_button', started)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
+                self._record_load_step('network_idle', started)
                 self.guard()
                 return
             page.wait_for_timeout(150)
@@ -397,12 +418,22 @@ class WorkingPaperPage:
             return
         # The suffix remains searchable when the option's source text contains extra spaces.
         query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
-        if not self._select_rendered_option(self._options(field, query), field, caption, 5):
+        seconds = 5
+        if field == 'TaxObjectType':
+            # The object list depends on the committed worksheet and can arrive
+            # after this panel opened. Reopen it once so it renders the current
+            # list, then filter. This remains a read-only selection retry.
+            control = self.dropdown(field)
+            if control.locator(_VISIBLE_DROPDOWN_PANEL).count():
+                self._close_dropdown(field)
+            self._visible_option_labels(self._options(field), visible_options)
+            seconds = _DEPENDENT_OPTION_SECONDS
+        if not self._select_rendered_option(self._options(field, query), field, caption, seconds):
             raise KkpRefused('dropdown_option_missing')
 
     def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
-        if field in ('TaxReturnType', 'WorkingPaperType', 'WorkingPaperOwner'):
+        if field in _RENDERED_FIELDS:
             self._click_rendered_dropdown_option(options, field, caption, visible_options)
             return
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
@@ -442,7 +473,7 @@ class WorkingPaperPage:
 
     def select(self, field, caption, *, retry_unchanged=False):
         control = self.dropdown(field)
-        visible_options = [] if field in ('TaxReturnType', 'WorkingPaperType', 'WorkingPaperOwner') else None
+        visible_options = [] if field in _RENDERED_FIELDS else None
         observed = None
         original = None
         if retry_unchanged:
@@ -468,6 +499,7 @@ class WorkingPaperPage:
         previous = None
         grid_state = 'loading'
         grid_counts = {}
+        read_timeouts = 0
         while time.monotonic() < deadline:
             self.guard()
             remaining = max(1, int((deadline - time.monotonic()) * 1000))
@@ -476,6 +508,7 @@ class WorkingPaperPage:
             except BrowserTimeout:
                 self.guard()
                 previous = None
+                read_timeouts += 1
                 grid_state = 'read_timeout'
                 self.page.wait_for_timeout(150)
                 continue
@@ -520,7 +553,8 @@ class WorkingPaperPage:
             self.page.wait_for_timeout(200)
         if budget is None:
             diagnostics.record('kkp.grid_readiness', level='WARNING', operation='kkp',
-                               kkp_grid_state=grid_state, kkp_grid_expected_first=expected_first, **grid_counts)
+                               kkp_grid_state=grid_state, kkp_grid_expected_first=expected_first,
+                               kkp_grid_read_timeouts=read_timeouts, **grid_counts)
         raise KkpRefused('grid_incomplete')
 
     def snapshot(self):
@@ -544,7 +578,15 @@ class WorkingPaperPage:
 
     def _scan_grid(self, *, restart=False):
         self.guard()
-        self.table.wait_for(state='visible', timeout=5000)
+        try:
+            self.table.wait_for(state='visible', timeout=5000)
+        except BrowserTimeout as error:
+            # A list that is not visible yet is an incomplete read-only sample,
+            # not an unclassified failure. Callers decide whether to reload.
+            self.guard()
+            diagnostics.record('kkp.grid_readiness', level='WARNING', operation='kkp',
+                               kkp_grid_state='table_hidden')
+            raise KkpRefused('grid_incomplete') from error
         if restart:
             first_control = self.table.locator('button.p-paginator-first:visible')
             restart = first_control.count() == 1 and first_control.is_enabled()
@@ -630,17 +672,25 @@ class WorkingPaperPage:
         # The source position remains part of the locator if it re-resolves.
         control.click(timeout=5000)
 
-    def verifier_snapshot(self):
+    def snapshot_with_reload(self, recovery):
+        """Read the list, reloading the same case/component once if incomplete.
+
+        Only call this while the list route is shown. The reload is read-only:
+        it never repeats a click on Buat Kertas Kerja or Membuat.
+        """
         try:
             return self.snapshot()
         except KkpRefused as error:
-            if error.reason != 'grid_next_unsettled':
+            if error.reason not in _GRID_RELOAD_REASONS:
                 raise
             self.guard()
             diagnostics.record('kkp.pagination_recovery', operation='kkp',
-                               kkp_pagination_recovery='verifier_reload')
+                               kkp_pagination_recovery=recovery)
             self._load_case(self.frame_url)
             return self.snapshot()
+
+    def verifier_snapshot(self):
+        return self.snapshot_with_reload('verifier_reload')
 
     def _paginator_at_edge(self, *, first):
         self.guard()
@@ -843,24 +893,49 @@ class WorkingPaperPage:
         self.guard()
         if self.form.is_visible():
             raise KkpRefused('result')
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + _RESULT_SECONDS
         refreshed = False
+        transient_since = None
+        transient_recorded = False
+
+        def refresh():
+            nonlocal refreshed
+            self.guard()
+            # The form already closed. Rebuild the list document once,
+            # leaving the click and both full-inventory checks intact.
+            refreshed = True
+            diagnostics.record('kkp.result_read_refresh', level='WARNING', operation='kkp')
+            self._load_case(self.frame_url)
+
         while time.monotonic() < deadline:
             try:
                 observed = self.snapshot()
             except KkpRefused as error:
-                if refreshed or error.reason not in ('grid_incomplete', 'grid_next_unsettled'):
+                if refreshed or error.reason not in _GRID_RELOAD_REASONS:
                     raise
-                self.guard()
-                # The form already closed. Rebuild the list document once,
-                # leaving the click and both full-inventory checks intact.
-                refreshed = True
-                diagnostics.record('kkp.result_read_refresh', level='WARNING', operation='kkp')
-                self._load_case(self.frame_url)
+                refresh()
                 observed = self.snapshot()
             if observed != baseline:
-                require_inventory(observed, read_latest(), 'result_verification', reason='result')
-                return observed
+                if observed >= baseline:
+                    # Every earlier row is still present. Only now compare with
+                    # the read-only tab; verify_created still requires one new row.
+                    require_inventory(observed, read_latest(), 'result_verification', reason='result')
+                    return observed
+                # Coretax can briefly render an empty or partial list while it
+                # reloads after the form closes. Missing rows are not a result:
+                # keep reading within the same deadline, then reload once.
+                now = time.monotonic()
+                if transient_since is None:
+                    transient_since = now
+                    if not transient_recorded:
+                        transient_recorded = True
+                        record_inventory_difference(baseline, observed, 'result_transient')
+                elif not refreshed and now - transient_since >= _RESULT_TRANSIENT_SECONDS:
+                    refresh()
+                    transient_since = None
+                    continue
+            else:
+                transient_since = None
             self.page.wait_for_timeout(200)
         raise KkpRefused('result')
 
@@ -909,9 +984,11 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
         execute_batch(rows, baseline, confirmed, lambda: portal.execution_snapshot(read_latest),
                       lambda row, previous: portal.create(row, previous, read_latest), check_cancel, verified)
 
-    original = portal.snapshot()
+    # Both reads precede any form, consent and Membuat dispatch. An incomplete
+    # list may reload the same case once; a confirmed change still blocks.
+    original = portal.snapshot_with_reload('primary_reload')
     rows = portal.prepare(job, choose)
-    baseline = portal.snapshot()
+    baseline = portal.snapshot_with_reload('primary_reload')
     if baseline != original:
         record_inventory_difference(original, baseline, 'before_preview')
         require_inventory(baseline, portal.snapshot(), 'preview_refresh')

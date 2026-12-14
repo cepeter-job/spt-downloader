@@ -56,7 +56,7 @@ EVENTS = frozenset({
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
-    'kkp.pagination_recovery',
+    'kkp.pagination_recovery', 'kkp.load_timing',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -80,6 +80,16 @@ _KKP_DROPDOWN_LABELS = {
         'Pilih Jenis Surat Pemberitahuan Pajak', 'Pilih',
     }),
     'WorkingPaperType': _KKP_WORKSHEET_LABELS,
+    'TaxObjectType': frozenset({
+        'Pajak Penghasilan Badan Bank Konvensional', 'Pajak Penghasilan Badan Bank Syariah',
+        'Pajak Penghasilan Badan Dana Pensiun dan Asuransi',
+        'Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa', 'Pajak Penghasilan Badan Manufaktur',
+        'Pajak Penghasilan Badan Sekuritas dan Keuangan',
+        'Pajak Penghasilan Badan Properti dan Infrastruktur', 'Pajak Pasal 19 Final',
+        'Pajak Penghasilan Pasal 15', 'Pajak Penghasilan Pasal 15 Final', 'Pajak Penghasilan Pasal 21',
+        'Pajak Penghasilan Pasal 22', 'Pajak Penghasilan Pasal 22 Final', 'Pajak Penghasilan Pasal 23',
+        'Pajak Penghasilan Pasal 26', 'Pajak Penghasilan Pasal 4 Ayat (2) Final', 'Pilih',
+    }),
     'WorkingPaperOwner': frozenset({'Audit', 'Pilih Pemilik Kertas Kerja', 'Pilih'}),
 }
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
@@ -326,11 +336,13 @@ ENUMS = {
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',
-                                      'before_create', 'result_verification'}),
+                                      'before_create', 'result_verification', 'result_transient'}),
     'kkp_grid_state': frozenset({'loading', 'read_timeout', 'page_position', 'page_bounds',
-                                 'body_count', 'body_shape', 'unsettled'}),
+                                 'body_count', 'body_shape', 'unsettled', 'table_hidden'}),
     'kkp_grid_scan_path': frozenset({'single_page', 'forward_twice', 'forward_reverse'}),
-    'kkp_pagination_recovery': frozenset({'already_advanced', 'retry_next', 'verifier_reload'}),
+    'kkp_pagination_recovery': frozenset({'already_advanced', 'retry_next', 'verifier_reload',
+                                          'primary_reload'}),
+    'kkp_load_step': frozenset({'navigation', 'frame', 'open_button', 'network_idle'}),
     'kkp_row_timing_step': frozenset({'audit_to_click', 'click_to_verified'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
@@ -386,7 +398,7 @@ ENUMS = {
 }
 COUNTERS = frozenset({
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
-    'kkp_grid_pages',
+    'kkp_grid_pages', 'kkp_grid_read_timeouts',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',

@@ -126,10 +126,14 @@ function dropdown(id, options) {
       panel.innerHTML = '<input class="p-dropdown-filter">';
     const listbox = document.createElement('ul');
     listbox.setAttribute('role', 'listbox');
+    // A dependent object panel opened before its list arrived keeps that
+    // stale (empty) list, even when filtered, until it is reopened.
+    const loaded = id !== 'TaxObjectType' || !window.deferObjectOptions ||
+      Date.now() >= (window.objectsReadyAt ?? 0) ? options : [];
     function show(query) {
       listbox.replaceChildren();
       const source = window.catalogCaptionVariants && id === 'WorkingPaperType' ?
-        options.map(option => option.replace('Kertas Kerja', 'Kertas  Kerja')) : options;
+        options.map(option => option.replace('Kertas Kerja', 'Kertas  Kerja')) : loaded;
       for (const option of source.filter(s => s.includes(query))) {
         const element = document.createElement('li');
         element.setAttribute('role', 'option');
@@ -142,7 +146,11 @@ function dropdown(id, options) {
           closePanel(panel);
           if (id === 'WorkingPaperType' && window.ignoreFirstWorksheetSelection &&
               ++window.worksheetSelectionAttempts === 1) return;
-          const commitLabel = () => { box.querySelector('.p-dropdown-label').textContent = option; };
+          const commitLabel = () => {
+            box.querySelector('.p-dropdown-label').textContent = option;
+            if (id === 'WorkingPaperType' && window.deferObjectOptions)
+              window.objectsReadyAt = Date.now() + 1000;
+          };
           if (id === 'TaxReturnType' && window.catalogCaptionVariants) setTimeout(commitLabel, 350);
           else commitLabel();
         });
@@ -663,6 +671,144 @@ def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):
     monkeypatch.setattr(portal.table, 'evaluate', sample)
     assert not portal.snapshot()
     assert expired and portal.frame.evaluate('window.clicks') == 0
+
+
+def _ppn_grid_row(period):
+    return kkp_browser.GridRow('', ('', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', period, 'Jenis lain', 'Objek dua'))
+
+
+@pytest.mark.parametrize('settles', [True, False])
+def test_kkp_result_waits_through_a_transient_empty_primary_list(context, monkeypatch, settles):
+    # Live Coretax rendered "0 entri" twice right after Membuat on a six-row
+    # list. That sample must not be compared with the verifier as a result.
+    page = context.new_page()
+    visits = 0
+
+    def route_case(route):
+        nonlocal visits
+        if route.request.url == _CASE:
+            visits += 1
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            route.fulfill(content_type='text/html', body=_COMPONENT)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    monkeypatch.setattr(kkp_browser, '_RESULT_TRANSIENT_SECONDS', 0.3)
+    monkeypatch.setattr(kkp_browser, '_RESULT_SECONDS', 2)
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    baseline = Counter([_ppn_grid_row('Januari 2025'), _ppn_grid_row('Februari 2025')])
+    created = baseline + Counter([_ppn_grid_row('Maret 2025')])
+    samples = [Counter(), Counter([_ppn_grid_row('Januari 2025')])]
+    verifier_reads = []
+    events = []
+
+    def primary_snapshot():
+        if samples:
+            return samples.pop(0)
+        return created if settles else Counter()
+
+    def read_latest():
+        verifier_reads.append(None)
+        return created
+
+    monkeypatch.setattr(portal, 'snapshot', primary_snapshot)
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    if settles:
+        observed = portal._observe_created_result(baseline, read_latest)
+        assert observed == created
+        verify_created(baseline, observed, kkp_browser.KkpRow('SPT Masa PPN', 'Maret 2025', 'Jenis lain', 'Objek dua'))
+        assert len(verifier_reads) == 1
+        assert visits == 1
+    else:
+        with pytest.raises(KkpRefused, match='^result$'):
+            portal._observe_created_result(baseline, read_latest)
+        assert verifier_reads == []
+        assert visits == 2
+    transient = [fields for event, fields in events
+                 if event == 'kkp.inventory_difference' and fields['kkp_inventory_stage'] == 'result_transient']
+    assert len(transient) == 1
+    assert [event for event, _ in events].count('kkp.result_read_refresh') == (0 if settles else 1)
+    assert portal.frame.evaluate('window.clicks') == 0
+    assert portal.dispatch_attempted is False
+
+
+@pytest.mark.parametrize(('recovery', 'hidden_visits', 'recovers'), [
+    ('verifier_reload', {1}, True),
+    ('primary_reload', {1}, True),
+    ('verifier_reload', {1, 2}, False),
+])
+def test_kkp_hidden_list_is_incomplete_and_reloads_the_same_case_once(
+        context, monkeypatch, recovery, hidden_visits, recovers):
+    # A list that never becomes visible used to escape as an unclassified
+    # Playwright timeout after a dispatched row, without a read-only reload.
+    page = context.new_page()
+    visits = 0
+
+    def route_case(route):
+        nonlocal visits
+        if route.request.url == _CASE:
+            visits += 1
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            hide = '<script>list.hidden = true</script>' if visits in hidden_visits else ''
+            route.fulfill(content_type='text/html', body=_COMPONENT + hide)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    events = []
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    if recovers:
+        assert portal.snapshot_with_reload(recovery) == Counter()
+    else:
+        with pytest.raises(KkpRefused, match='^grid_incomplete$'):
+            portal.snapshot_with_reload(recovery)
+    assert visits == 2
+    assert [fields['kkp_pagination_recovery'] for event, fields in events
+            if event == 'kkp.pagination_recovery'] == [recovery]
+    assert [fields['kkp_grid_state'] for event, fields in events
+            if event == 'kkp.grid_readiness'] == ['table_hidden'] * len(hidden_visits)
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_kkp_reopens_a_stale_dependent_object_list_before_refusing_a_saved_choice(context, monkeypatch):
+    # The saved object choice exists, but the object panel was opened before
+    # Coretax loaded the list for the committed worksheet.
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else
+        '<script>window.deferObjectOptions = true</script>' + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    events = []
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    assert [fields['kkp_load_step'] for event, fields in events if event == 'kkp.load_timing'] == [
+        'navigation', 'frame', 'open_button', 'network_idle']
+    assert all(fields['duration_ms'] >= 0 for event, fields in events if event == 'kkp.load_timing')
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['ppn'],
+                       'choices': {'ppn': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    previews = []
+
+    def reply(packet):
+        assert packet['step'] == 'confirm'
+        assert portal.dropdown('TaxObjectType').locator('.p-dropdown-label').inner_text() == 'Objek dua'
+        previews.append(packet['rows'])
+        return {'confirm': False, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='consent'):
+        run_confirmed_batch(portal, job, reply, lambda: None,
+                            lambda *_: pytest.fail('verified a write during preview'), portal.snapshot)
+    assert [row['tax_object'] for row in previews[0]] == ['Objek dua']
+    assert [fields for event, fields in events
+            if event == 'kkp.dropdown' and fields['kkp_dropdown'] == 'TaxObjectType'] == [{
+        'operation': 'kkp', 'kkp_dropdown': 'TaxObjectType', 'kkp_requested_label': 'Objek dua',
+        'kkp_visible_options': ['Objek satu', 'Objek dua'], 'kkp_displayed_label': 'Objek dua',
+    }]
+    assert portal.frame.evaluate('window.clicks') == 0
+    portal.cancel_form()
 
 
 @pytest.mark.parametrize('verifier_has_may', [True, False])

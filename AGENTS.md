@@ -1630,10 +1630,13 @@ primary tab before requesting batch consent. Open other forms only as each
 confirmed missing row is reached. Enumerate full option lists only for
 refresh or when live choices are needed. On every actual form, resolve the
 reviewed period captions and choose the precise worksheet and object.
-A stale or ambiguous value blocks progression. For Jenis SPT and Jenis Kertas
-Kerja, require one visible option with the exact rendered caption in the
-bound dropdown. Wait briefly for the exact option before filtering and
-refuse duplicate matches. For the reviewed PPh 21 caption, allow equivalent
+A stale or ambiguous value blocks progression. For Jenis SPT, Jenis Kertas
+Kerja and Jenis Objek Pajak, require one visible option with the exact
+rendered caption in the bound dropdown. Wait briefly for the exact option
+before filtering and refuse duplicate matches. The object list depends on the
+committed worksheet: if its exact option is absent, close and reopen that
+same object panel once, then filter within a bounded wait before reporting a
+stale catalog choice. For the reviewed PPh 21 caption, allow equivalent
 whitespace in the option, committed label, and final dispatch check. Use
 its reviewed suffix only as the filter fallback. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
@@ -1644,8 +1647,8 @@ owner selection at most once when its dropdown closed with the original
 label still displayed. Resolve and select the unique actionable exact-text
 tax, worksheet, or owner option in one renderer task within the bound
 dropdown so an intervening render cannot replace the observed option.
-This selection does not dispatch Membuat. Worker diagnostics for these three dropdowns
-may include the requested caption, up to 20 initially visible options, and
+This selection does not dispatch Membuat. Worker diagnostics for these four dropdowns
+may include the requested caption, up to 20 visible options, and
 the committed caption. Only reviewed fixed generic captions are recorded
 verbatim. Other values are redacted. Preview one Badan form for the chosen period range and
 one row per inclusive month and selected object for each selected Masa type.
@@ -1715,6 +1718,17 @@ in the primary tab once, for read-only result verification. Require the
 same full-inventory agreement and exact one-row result evidence. Record
 only bounded paginator/body counts and fixed readiness categories on an
 incomplete read, and the fact of the read-only reload.
+Coretax can briefly render an empty or partial list while it reloads after
+Membuat. A primary sample missing any baseline row is not result evidence:
+keep reading within the existing result deadline, record one
+`result_transient` difference, and share the same single read-only reload.
+Compare with the read-only tab only once every baseline row is present; the
+exact one-new-row check is unchanged. Each read-only grid sample has a
+30-second readiness budget. A list that does not become visible is an
+incomplete read, never an unclassified error. The verifier, and the primary
+tab before the preview, may reload the same case and component once for an
+incomplete read. These reloads never repeat Buat Kertas Kerja or Membuat.
+Log case-load step durations only as fixed step categories.
 Skip one exact existing match; ambiguous duplicates, changed inventories,
 unrecognized layouts, a failed click or an uncertain result stop the batch.
 Never retry a write or infer success from a closed form alone. Stop prevents

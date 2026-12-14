@@ -84,6 +84,39 @@ def test_kkp_diagnostics_only_record_reviewed_generic_dropdown_captions(tmp_path
     assert private not in json.dumps(records(tmp_path))
 
 
+def test_kkp_object_and_load_diagnostics_keep_reviewed_values_only(tmp_path):
+    d = diagnostics()
+    tax_object = 'Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa'
+    private = 'SYNTHETIC_PRIVATE_OBJECT_TEXT'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.dropdown', kkp_dropdown='TaxObjectType', kkp_requested_label=tax_object,
+                 kkp_visible_options=[tax_object, private], kkp_displayed_label=private)
+        d.record('kkp.load_timing', operation='kkp', kkp_load_step='open_button', duration_ms=12.5)
+        d.record('kkp.load_timing', operation='kkp', kkp_load_step=private, duration_ms=1)
+        d.record('kkp.grid_readiness', operation='kkp', kkp_grid_state='table_hidden',
+                 kkp_grid_read_timeouts=3)
+        d.record('kkp.pagination_recovery', operation='kkp', kkp_pagination_recovery='primary_reload')
+        d.record('kkp.inventory_difference', operation='kkp', kkp_inventory_stage='result_transient',
+                 kkp_expected_rows=6, kkp_observed_rows=0, kkp_missing_rows=6, kkp_extra_rows=0)
+        assert log.flush()
+    rows = records(tmp_path)
+    [dropdown] = [row for row in rows if row['event'] == 'kkp.dropdown']
+    assert dropdown['kkp_requested_label'] == tax_object
+    assert dropdown['kkp_visible_options'] == [tax_object, '<unreviewed>']
+    assert dropdown['kkp_displayed_label'] == '<unreviewed>'
+    reviewed, unreviewed = [row for row in rows if row['event'] == 'kkp.load_timing']
+    assert reviewed['kkp_load_step'] == 'open_button' and reviewed['duration_ms'] == 12.5
+    assert 'kkp_load_step' not in unreviewed
+    [readiness] = [row for row in rows if row['event'] == 'kkp.grid_readiness']
+    assert readiness['kkp_grid_state'] == 'table_hidden' and readiness['kkp_grid_read_timeouts'] == 3
+    [recovery] = [row for row in rows if row['event'] == 'kkp.pagination_recovery']
+    assert recovery['kkp_pagination_recovery'] == 'primary_reload'
+    [difference] = [row for row in rows if row['event'] == 'kkp.inventory_difference']
+    assert difference['kkp_inventory_stage'] == 'result_transient'
+    assert difference['kkp_missing_rows'] == 6
+    assert private not in json.dumps(rows)
+
+
 def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):
     d = diagnostics()
     private = 'SYNTHETIC_PRIVATE_ROW_ID'
