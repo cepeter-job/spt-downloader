@@ -1693,6 +1693,15 @@ Retain the case/frame and taxpayer binding and check final form values within
 the renderer task that dispatches the click. Reconcile exactly one matching
 new row with the full before/after inventories in the original and freshly
 loaded read-only tabs.
+For a multipage grid, retain two complete independently settled scans.
+Use a backward second scan only from a verified last page with one visible
+enabled Previous and one visible disabled Next control. Re-read the last
+page, require the same ranges and total throughout, and finish with the
+complementary first-page controls. Otherwise retain two forward scans.
+Log row-ordinal Audit-to-click and click-to-verified durations, with the
+latter emitted after exact row reconciliation. A renderer timestamp bounded
+by its host call identifies the click. Record confirmation, verifier
+navigation, and grid-read timings separately using fixed stages and counts.
 If the primary list fails to settle into a complete inventory after the
 form closes following a dispatch, reload the exact same case and component
 in the primary tab once, for read-only result verification. Require the

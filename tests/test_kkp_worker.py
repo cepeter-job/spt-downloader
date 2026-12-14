@@ -174,6 +174,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             stopped = mode == 'stopped'
             return inventory.copy()
 
+        def record_verified_dispatch(self):
+            pass
+
     monkeypatch.setattr(worker, 'temporary_profile', temporary_profile)
     monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(engine))
     monkeypatch.setattr(worker, 'authenticate_owned', authenticate)

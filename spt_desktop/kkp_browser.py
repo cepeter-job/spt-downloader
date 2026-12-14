@@ -79,6 +79,8 @@ class WorkingPaperPage:
         self.identity = None
         self._prepared_row = None
         self.dispatch_attempted = False
+        self._audit_selected_at = None
+        self._clicked_at = None
         self._load_case(expected_frame, _recover_session_landing)
 
     def _load_case(self, expected_frame, recover_session_landing=False):
@@ -520,20 +522,38 @@ class WorkingPaperPage:
         raise KkpRefused('grid_incomplete')
 
     def snapshot(self):
-        rows, multipage = self._scan_grid()
-        if multipage and self._scan_grid() != (rows, True):
-            raise KkpRefused('grid_changed')
+        started = time.monotonic()
+        rows, pages = self._scan_grid()
+        scan_path = 'single_page'
+        if len(pages) > 1:
+            if self._paginator_at_edge(first=False):
+                repeated = self._scan_grid_backward(pages, rows.total())
+                scan_path = 'forward_reverse'
+            else:
+                repeated, repeated_pages = self._scan_grid(restart=True)
+                if repeated_pages != pages:
+                    raise KkpRefused('grid_changed')
+                scan_path = 'forward_twice'
+            if repeated != rows:
+                raise KkpRefused('grid_changed')
+        diagnostics.record('kkp.grid_timing', operation='kkp', duration_ms=(time.monotonic() - started) * 1000,
+                           kkp_grid_pages=len(pages), count=rows.total(), kkp_grid_scan_path=scan_path)
         return rows
 
-    def _scan_grid(self):
+    def _scan_grid(self, *, restart=False):
         self.guard()
         self.table.wait_for(state='visible', timeout=5000)
-        first, last, total, page_rows = self._grid_page()
+        if restart:
+            first_control = self.table.locator('button.p-paginator-first:visible')
+            restart = first_control.count() == 1 and first_control.is_enabled()
+        if restart:
+            self._paginate('first')
+        first, last, total, page_rows = self._grid_page(1 if restart else None)
         if first > 1:
             self._paginate('first')
             first, last, total, page_rows = self._grid_page(1)
         original_total = total
-        multipage = last < original_total
+        pages = [(first, last)]
         rows = Counter(page_rows)
         while last < original_total:
             self._paginate('next')
@@ -541,9 +561,32 @@ class WorkingPaperPage:
             if total != original_total or first == 0:
                 raise KkpRefused('grid_changed')
             rows.update(page_rows)
+            pages.append((first, last))
         if sum(rows.values()) != original_total:
             raise KkpRefused('grid_incomplete')
-        return rows, multipage
+        return rows, pages
+
+    def _paginator_at_edge(self, *, first):
+        self.guard()
+        previous = self.table.locator('button.p-paginator-prev:visible')
+        following = self.table.locator('button.p-paginator-next:visible')
+        return (previous.count() == following.count() == 1
+                and previous.is_enabled() == (not first) and following.is_enabled() == first)
+
+    def _scan_grid_backward(self, pages, total):
+        # Re-read even the current last page. Its previous samples belong
+        # to the forward scan, so they cannot also prove the reverse scan.
+        rows = Counter()
+        for index, (first, last) in enumerate(reversed(pages)):
+            if index:
+                self._paginate('prev')
+            actual_first, actual_last, actual_total, page_rows = self._grid_page(first)
+            if (actual_first, actual_last, actual_total) != (first, last, total):
+                raise KkpRefused('grid_changed')
+            rows.update(page_rows)
+        if not self._paginator_at_edge(first=True) or rows.total() != total:
+            raise KkpRefused('grid_changed')
+        return rows
 
     def _paginate(self, direction):
         self.guard()
@@ -605,6 +648,7 @@ class WorkingPaperPage:
         self._select_saved_option('WorkingPaperType', row.worksheet)
         self._select_saved_option('TaxObjectType', row.tax_object)
         self.select('WorkingPaperOwner', OWNER, retry_unchanged=True)
+        self._audit_selected_at = time.monotonic()
         return replace(row, period=period)
 
     def stage_preview(self, pending):
@@ -643,13 +687,16 @@ class WorkingPaperPage:
         ).scroll_into_view_if_needed(timeout=5000)
         # Refresh the same case/component in a separate owned, read-only tab
         # while the original tab still holds the prepared form.
-        require_inventory(baseline, read_latest(), 'before_create')
+        with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
+            require_inventory(baseline, read_latest(), 'before_create')
         self.guard(creation=True)
         self.check_cancel()
         # This is the only write. An exception can mean Coretax received the
         # action. There is no retry, submit-key or endpoint fallback.
         previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
+        call_started = time.monotonic()
+        wall_start = time.time()
         clicked = self.form.evaluate("""(owner, expected) => {
             const host = window.frameElement;
             if (location.href !== expected.formUrl || parent.location.href !== expected.caseUrl
@@ -689,15 +736,31 @@ class WorkingPaperPage:
                 });
             if (!ready) return false;
             // Verify the final values and dispatch in one renderer task.
+            const clickedAt = Date.now();
             button.click();
-            return true;
+            return clickedAt;
         }""", {'identity': self.identity, 'labels': (*filled.key[1:], OWNER), 'fields': _FIELDS,
                'pph21': filled.tax == TAXES['pph21'],
                'frame': self.frame_url, 'formUrl': self.form_url, 'caseUrl': self.url}, timeout=5000)
         if not clicked:
             self.dispatch_attempted = previously_dispatched
             raise KkpRefused('form_changed')
-        return self._observe_created_result(baseline, read_latest)
+        # Translate the renderer's timestamp on this host to the monotonic
+        # interval of its call. A wall-clock adjustment cannot escape it.
+        call_finished = time.monotonic()
+        click_offset = clicked / 1000 - wall_start
+        self._clicked_at = min(call_finished, max(call_started, call_started + click_offset))
+        if self._audit_selected_at is not None:
+            diagnostics.record('kkp.row_timing', operation='kkp', kkp_row_timing_step='audit_to_click',
+                               duration_ms=(self._clicked_at - self._audit_selected_at) * 1000)
+        with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
+            return self._observe_created_result(baseline, read_latest)
+
+    def record_verified_dispatch(self):
+        if self._clicked_at is not None:
+            diagnostics.record('kkp.row_timing', operation='kkp', kkp_row_timing_step='click_to_verified',
+                               duration_ms=(time.monotonic() - self._clicked_at) * 1000)
+            self._clicked_at = None
 
     def _observe_created_result(self, baseline, read_latest):
         self._open_button().wait_for(state='visible', timeout=15000)
@@ -752,7 +815,8 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
         packet = {'step': 'confirm', 'rows': preview, 'tin_suffix': tin[-4:],
                   'process': BUSINESS_PROCESS}
         fingerprint = preview_digest(packet)
-        reply = request(packet)
+        with diagnostics.measure('kkp_confirmation', operation='kkp'):
+            reply = request(packet)
         if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
             raise KkpRefused('consent')
         return pending, reply['confirm']
@@ -762,6 +826,7 @@ def run_confirmed_batch(portal, job, request, check_cancel, on_verified, read_la
     def verified(count):
         nonlocal advanced
         advanced = True
+        portal.record_verified_dispatch()
         on_verified(count, len(rows))
 
     def run(baseline, confirmed):

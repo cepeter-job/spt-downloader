@@ -256,18 +256,19 @@ def execute_batch(rows, baseline, confirmed, snapshot, create, check_cancel, on_
     if confirmed is not True:
         raise KkpRefused('consent')
     for index, row in enumerate(rows, 1):
-        check_cancel()
-        observed = snapshot()
-        if index == 1 and observed < baseline:
-            # The first view can be short while the new tab loads the grid.
-            # Re-read once without adopting a different baseline.
-            record_inventory_difference(baseline, observed, 'verification_retry')
+        with diagnostics.detail_context(ordinal=index):
             check_cancel()
-            observed = snapshot()
-        require_inventory(baseline, observed, 'verification')
-        if not _match_count(baseline, row):
-            check_cancel()
-            observed = create(row, baseline)
-            verify_created(baseline, observed, row)
-            baseline = observed
-        on_verified(index)
+            with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
+                observed = snapshot()
+                if index == 1 and observed < baseline:
+                    # A new tab can initially show a strict subset while loading.
+                    record_inventory_difference(baseline, observed, 'verification_retry')
+                    check_cancel()
+                    observed = snapshot()
+                require_inventory(baseline, observed, 'verification')
+            if not _match_count(baseline, row):
+                check_cancel()
+                observed = create(row, baseline)
+                verify_created(baseline, observed, row)
+                baseline = observed
+            on_verified(index)

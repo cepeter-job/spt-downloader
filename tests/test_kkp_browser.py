@@ -1,6 +1,7 @@
 """Exercise the KKP UI boundary with a fully synthetic routed Edge frame."""
 from collections import Counter
 import json
+import time
 
 import pytest
 
@@ -595,6 +596,54 @@ def test_kkp_preview_recovers_existing_january_and_fills_february_and_march_with
     assert WorkingPaperPage(verifier, _CASE, lambda: None).snapshot().total() == 2
 
 
+@pytest.mark.parametrize('verified', [True, False])
+def test_kkp_records_both_row_intervals_only_after_their_boundaries(context, monkeypatch, tmp_path, verified):
+    page = context.new_page()
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-01', 'taxes': ['ppn'],
+                       'choices': {'ppn': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    progress = []
+
+    def confirm(packet):
+        assert packet['step'] == 'confirm'
+
+        def synthetic_dispatch_timestamp(script, *_args, **_kwargs):
+            assert 'button.click()' in script
+            assert portal.frame.evaluate('window.clicks') == 0
+            return int(time.time() * 1000)
+
+        monkeypatch.setattr(portal.form, 'evaluate', synthetic_dispatch_timestamp)
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    grid_row = kkp_browser.GridRow(
+        '', ('', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', 'Januari 2025', 'Jenis lain', 'Objek dua'))
+    final_grid = Counter({grid_row: 1}) if verified else Counter()
+    monkeypatch.setattr(portal, '_observe_created_result', lambda _baseline, _reader: final_grid)
+
+    def run():
+        run_confirmed_batch(portal, job, confirm, lambda: None, lambda count, _: progress.append(count), Counter)
+
+    with kkp_browser.diagnostics.session(tmp_path, 'worker') as log:
+        if verified:
+            run()
+        else:
+            with pytest.raises(KkpRefused, match='^result$'):
+                run()
+        assert log.flush()
+
+    events = [json.loads(line) for path in (tmp_path / 'logs').glob('diag-*.jsonl')
+              for line in path.read_text(encoding='utf-8').splitlines()]
+    timings = [event for event in events if event['event'] == 'kkp.row_timing']
+    assert [event['kkp_row_timing_step'] for event in timings] == (
+        ['audit_to_click', 'click_to_verified'] if verified else ['audit_to_click'])
+    assert all(event['ordinal'] == 1 and event['duration_ms'] >= 0 for event in timings)
+    assert progress == ([1] if verified else [])
+    assert portal.frame.evaluate('window.clicks') == 0
+
+
 def test_kkp_retries_a_timed_out_read_only_grid_sample(context, monkeypatch):
     page = context.new_page()
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
@@ -941,6 +990,59 @@ def test_complete_pagination_refuses_same_total_content_changes(context, drift):
             portal.snapshot()
     else:
         assert {row.identifier for row in portal.snapshot()} == {'synthetic-1', 'synthetic-2'}
+
+
+@pytest.mark.parametrize('drift', [False, True])
+def test_kkp_reverse_verification_reads_all_thirteen_rows_without_scrolling_back_to_first(context, drift):
+    page = context.new_page()
+    pager = """
+    <script>
+    const controls = document.createElement('div');
+    controls.innerHTML = '<button class="p-paginator-first">First</button>' +
+      '<button class="p-paginator-prev">Previous</button><button class="p-paginator-next">Next</button>';
+    list.append(controls);
+    const [firstButton, previous, next] = controls.querySelectorAll('button');
+    window.turns = [];
+    let offset = 0;
+    function display() {
+      const tbody = list.querySelector('tbody');
+      tbody.replaceChildren();
+      const end = Math.min(offset + 5, 13);
+      for (let index = offset; index < end; index++) {
+        const row = tbody.insertRow();
+        row.id = 'synthetic-' + index;
+        const object = window.drift && window.turns.includes('prev') && index === 5
+          ? 'Changed object' : 'Synthetic object';
+        for (const value of ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', 'Januari 2025', 'Worksheet', object])
+          row.insertCell().textContent = value;
+      }
+      list.querySelector('.p-paginator-current').textContent =
+        'Menampilkan ' + (offset + 1) + ' sampai ' + end + ' dari 13 entri';
+      previous.disabled = firstButton.disabled = offset === 0;
+      next.disabled = end === 13;
+    }
+    firstButton.onclick = () => { window.turns.push('first'); offset = 0; display(); };
+    previous.onclick = () => { window.turns.push('prev'); offset -= 5; display(); };
+    next.onclick = () => { window.turns.push('next'); offset += 5; display(); };
+    display();
+    </script>
+    """
+    setup = '<script>window.drift = ' + json.dumps(drift) + '</script>'
+    context.route('**/*', lambda route: route.fulfill(
+        content_type='text/html',
+        body=_HOST.format(frame=_FRAME) if route.request.url == _CASE else setup + _COMPONENT + pager,
+    ) if route.request.url in (_CASE, _FRAME) else route.abort())
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+
+    if drift:
+        with pytest.raises(KkpRefused, match='grid_changed'):
+            portal.snapshot()
+    else:
+        result = portal.snapshot()
+        assert result.total() == 13
+        assert {row.identifier for row in result} == {f'synthetic-{index}' for index in range(13)}
+    assert portal.frame.evaluate('window.turns') == ['next', 'next', 'prev', 'prev']
+    assert portal.frame.evaluate('window.clicks') == 0
 
 
 def test_kkp_confirmation_and_outputless_complete_cannot_cross_operation_protocols():

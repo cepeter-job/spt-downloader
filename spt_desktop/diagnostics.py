@@ -55,7 +55,7 @@ EVENTS = frozenset({
     'faktur.csv_header_rejected', 'faktur.search_shape', 'faktur.result_shape', 'faktur.result_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
-    'kkp.grid_readiness', 'kkp.result_read_refresh',
+    'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -328,6 +328,8 @@ ENUMS = {
                                       'before_create', 'result_verification'}),
     'kkp_grid_state': frozenset({'loading', 'read_timeout', 'page_position', 'page_bounds',
                                  'body_count', 'body_shape', 'unsettled'}),
+    'kkp_grid_scan_path': frozenset({'single_page', 'forward_twice', 'forward_reverse'}),
+    'kkp_row_timing_step': frozenset({'audit_to_click', 'click_to_verified'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),
     'faktur_post_encoding': frozenset({'form', 'multipart', 'json', 'text', 'missing', 'other'}),
@@ -345,7 +347,9 @@ ENUMS = {
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'list_restore_navigation', 'list_restore_response',
                        'list_restore_page_size', 'list_restore_pagination', 'open_detail', 'json_observe', 'json_project',
-                       'panel_ready', 'accordion_expand', 'panel_extract'}),
+                       'panel_ready', 'accordion_expand', 'panel_extract', 'kkp_confirmation',
+                       'kkp_pre_row_inventory', 'kkp_pre_dispatch_inventory', 'kkp_post_dispatch_inventory',
+                       'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
     'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp'}),
@@ -380,6 +384,7 @@ ENUMS = {
 }
 COUNTERS = frozenset({
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
+    'kkp_grid_pages',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',
