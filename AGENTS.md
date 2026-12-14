@@ -1641,7 +1641,9 @@ visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded
 read of the committed caption. Repeat the tax type, worksheet, or Generator's
 owner selection at most once when its dropdown closed with the original
-label still displayed. Worker diagnostics for these three dropdowns
+label still displayed. For a detached tax or worksheet option, resolve it
+once more by exact text only while the same dropdown remains open and its
+selection is unchanged. This is a form selection retry only. Worker diagnostics for these three dropdowns
 may include the requested caption, up to 20 initially visible options, and
 the committed caption. Only reviewed fixed generic captions are recorded
 verbatim. Other values are redacted. Preview one Badan form for the chosen period range and

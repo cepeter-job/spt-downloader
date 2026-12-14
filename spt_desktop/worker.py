@@ -335,6 +335,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     catalog_refresh = False
     verifier_opening = False
     catalog_entries = None
+    portal = None
     processed = total_rows = 0
 
     def send(kind, message, **fields):
@@ -430,9 +431,12 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
         if verifier_opening:
             return finish('BLOCKED', 'Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.', 3)
-        if reason == 'inventory_changed' and processed == 0:
+        if reason == 'inventory_changed' and (portal is None or not portal.dispatch_attempted):
             return finish(
                 'BLOCKED', 'Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.', 3)
+        if confirmed and portal is not None and not portal.dispatch_attempted:
+            return finish(
+                'BLOCKED', 'Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.', 3)
         if not confirmed and reason == 'catalog_stale':
             return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.', 3)
         if not confirmed and reason in OPEN_BUTTON_REFUSALS:

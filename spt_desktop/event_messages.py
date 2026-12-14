@@ -291,6 +291,9 @@ MESSAGES = {
     "kkp.inventory_blocked": MessageSpec(
         "worker.kkp.inventory_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.", (), False),
+    "kkp.preparation_blocked": MessageSpec(
+        "worker.kkp.preparation_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.", (), False),
     "kkp.blocked": MessageSpec(
         "worker.kkp.blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),

@@ -77,6 +77,7 @@ class WorkingPaperPage:
         self.check_cancel = check_cancel
         self.identity = None
         self._prepared_row = None
+        self.dispatch_attempted = False
         self._load_case(expected_frame, _recover_session_landing)
 
     def _load_case(self, expected_frame, recover_session_landing=False):
@@ -373,12 +374,29 @@ class WorkingPaperPage:
             target = self._rendered_dropdown_option(filtered, field, caption, 5)
         if target is None:
             raise KkpRefused('dropdown_option_missing')
-        self.guard(creation=True)
-        try:
-            target.click(timeout=5000)
-        except BrowserTimeout as error:
+        control = self.dropdown(field)
+        label = control.locator('.p-dropdown-label')
+        panel = control.locator(_VISIBLE_DROPDOWN_PANEL)
+        original = label.inner_text(timeout=5000).strip()
+        for attempt in range(2):
             self.guard(creation=True)
-            raise KkpRefused('dropdown_option_click_timeout') from error
+            try:
+                target.click(timeout=5000)
+                return
+            except BrowserTimeout as error:
+                self.guard(creation=True)
+                raise KkpRefused('dropdown_option_click_timeout') from error
+            except BrowserError as error:
+                self.guard(creation=True)
+                # A same-document rerender can replace the pinned option.
+                # A closed panel or changed selection cannot authorize a retry.
+                if (attempt or panel.count() != 1 or target.evaluate('option => option.isConnected')
+                        or label.inner_text(timeout=5000).strip() != original):
+                    raise KkpRefused('dropdown_option_click_failed') from error
+                target = self._rendered_dropdown_option(
+                    panel.locator('li[role="option"]:visible'), field, caption, 1.5)
+                if target is None:
+                    raise KkpRefused('dropdown_option_detached') from error
 
     def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
@@ -612,6 +630,8 @@ class WorkingPaperPage:
         self.check_cancel()
         # This is the only write. An exception can mean Coretax received the
         # action. There is no retry, submit-key or endpoint fallback.
+        previously_dispatched = self.dispatch_attempted
+        self.dispatch_attempted = True
         clicked = self.form.evaluate("""(owner, expected) => {
             const host = window.frameElement;
             if (location.href !== expected.formUrl || parent.location.href !== expected.caseUrl
@@ -657,6 +677,7 @@ class WorkingPaperPage:
                'pph21': filled.tax == TAXES['pph21'],
                'frame': self.frame_url, 'formUrl': self.form_url, 'caseUrl': self.url}, timeout=5000)
         if not clicked:
+            self.dispatch_attempted = previously_dispatched
             raise KkpRefused('form_changed')
         self._open_button().wait_for(state='visible', timeout=15000)
         self.guard()

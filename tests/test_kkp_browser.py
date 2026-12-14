@@ -146,6 +146,8 @@ function dropdown(id, options) {
       }
     }
     const filter = panel.querySelector('input');
+    if (id === 'WorkingPaperType')
+      window.redrawWorksheetOptions = () => show(filter?.value ?? '');
     filter?.addEventListener('input', event => {
       if (id === 'WorkingPaperType') window.worksheetFilters++;
       if (id === 'TaxReturnType') window.taxFilters++;
@@ -296,6 +298,7 @@ def test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row(context,
         assert counts == []
         assert portal.frame.evaluate('window.clicks') == (
             1 if mode in ('uncertain', 'optimistic_only', 'wrong_process') else 0)
+        assert portal.dispatch_attempted == (mode in ('uncertain', 'optimistic_only', 'wrong_process'))
     assert len(confirm_packets) == (2 if mode == 'grid_drift' else 1)
     if mode == 'grid_drift':
         assert [row['exists'] for row in confirm_packets[1]['rows']] == [True, False]
@@ -460,7 +463,7 @@ def test_kkp_rechecks_a_short_first_verifier_grid_without_dispatching(
 
 
 @pytest.mark.parametrize('converges', [True, False])
-def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(context, converges):
+def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(context, monkeypatch, converges):
     page = context.new_page()
     verifier_page = context.new_page()
     first = [['', 'Pemeriksaan', 'Audit', 'SPT PPh Badan Rupiah', 'Januari - Desember 2025',
@@ -486,6 +489,17 @@ def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(cont
                        'choices': {'pph21': {'worksheet': 'Jenis lain', 'tax_objects': ['Objek dua']}}})
     portal = WorkingPaperPage(page, _CASE, lambda: None)
     previews = []
+    detached_options = []
+    capture_labels = portal._visible_option_labels
+
+    def redraw_after_read(options, labels):
+        capture_labels(options, labels)
+        if (verifier_reads == 2 and not detached_options
+                and portal.dropdown('WorkingPaperType').locator('.p-dropdown-panel').is_visible()):
+            detached_options.append(True)
+            portal.frame.evaluate('window.redrawWorksheetOptions()')
+
+    monkeypatch.setattr(portal, '_visible_option_labels', redraw_after_read)
 
     def read_latest():
         nonlocal verifier_reads, reading_verifier
@@ -508,6 +522,7 @@ def test_kkp_same_count_verifier_drift_requires_fresh_agreement_and_consent(cont
                             lambda *_: pytest.fail('processed a row without fresh consent'), read_latest)
     assert previews == ([[False, False], [True, False]] if converges else [[False, False]])
     assert verifier_reads == 2
+    assert detached_options == ([True] if converges else [])
     if not converges:
         assert refused.value.inventory_stage == 'verification_refresh'
     assert portal.frame.evaluate('window.clicks') == 0

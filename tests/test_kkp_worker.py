@@ -25,6 +25,7 @@ _CASE = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
     ('open_button_missing', 'BLOCKED', 3, 0),
     ('route_changed', 'BLOCKED', 3, 0),
     ('inventory_changed', 'BLOCKED', 3, 0),
+    ('replacement_option_failed', 'BLOCKED', 3, 0),
 ])
 def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         tmp_path, monkeypatch, mode, status, exit_code, writes):
@@ -113,6 +114,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             assert url == _CASE
             check()
             self.page = page
+            self.dispatch_attempted = False
             if page is prepared_page:
                 assert expected_frame is None
             else:
@@ -134,7 +136,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return verification_page
 
         def snapshot(self):
-            if self.page is verification_page and mode == 'inventory_changed':
+            if self.page is verification_page and (
+                    mode == 'inventory_changed' or (mode == 'replacement_option_failed'
+                                                     and calls.count(verification_page) == 1)):
                 return Counter({GridRow('other', ()): 1})
             return inventory.copy()
 
@@ -145,6 +149,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return [KkpRow('SPT Masa PPN', period, worksheet, tax_object) for _, period in job.periods()]
 
         def stage_preview(self, row):
+            if mode == 'replacement_option_failed' and verifier_attempts:
+                raise KkpRefused('dropdown_option_click_failed')
             assert not verifier_attempts and not attempts
             self.staged = row
 
@@ -152,7 +158,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             return read_latest() if self.staged is not None else self.snapshot()
 
         def refresh_preview_inventory(self):
-            assert mode == 'inventory_changed' and not attempts
+            assert mode in {'inventory_changed', 'replacement_option_failed'} and not attempts
             self.staged = None
             return self.snapshot()
 
@@ -160,6 +166,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             nonlocal stopped
             assert read_latest() == baseline
             self.staged = None
+            self.dispatch_attempted = True
             attempts.append(row)
             obj = 'Unmatched' if mode == 'uncertain' else row.tax_object
             inventory[GridRow(str(len(attempts)), ('', 'Pemeriksaan', *row.key[:-1], obj))] += 1
@@ -203,8 +210,11 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert len(verifier_attempts) == (0 if mode in {'declined', 'login_blocked', 'open_button_missing'} else 1)
     if mode == 'open_button_missing':
         assert 'Buat Kertas Kerja' in terminal['message']
-    if mode in {'route_changed', 'inventory_changed'}:
+    if mode in {'route_changed', 'inventory_changed', 'replacement_option_failed'}:
         assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
+    if mode == 'replacement_option_failed':
+        assert next(row for row in rows if row['event'] == 'operation.failed')[
+            'kkp_refusal_reason'] == 'dropdown_option_click_failed'
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
