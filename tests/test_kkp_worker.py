@@ -142,6 +142,11 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
                 return Counter({GridRow('other', ()): 1})
             return inventory.copy()
 
+        def snapshot_with_reload(self, recovery):
+            # The pre-preview primary reads may reload once; this stub never needs to.
+            assert recovery == 'primary_reload' and self.page is prepared_page
+            return self.snapshot()
+
         def verifier_snapshot(self):
             return self.snapshot()
 
