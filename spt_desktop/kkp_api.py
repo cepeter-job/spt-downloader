@@ -39,7 +39,7 @@ _ROUTES = {
     'reference': ('GET', '/referencedata/api/currentreferencedata/id-ID/' + ','.join(REFERENCE_TYPES)),
     'period': ('GET', '/referencedata/api/currentreferencedata/id-ID/PERIOD'),
 }
-_TOKEN_KEY_PREFIX = 'cats-angular-clientuser:'
+_SESSION_STORAGE_PREFIX = 'cats-angular-clientuser:'
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _RESULT_SECONDS = 15
@@ -377,7 +377,7 @@ class KkpApi:
         self.portal.guard()
         started = time.monotonic()
         result = self.portal.frame.evaluate(_CALL, {
-            'origin': ORIGIN, 'tokenPrefix': _TOKEN_KEY_PREFIX, 'method': method, 'path': path, 'body': body,
+            'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
             'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes,
         })
         if not isinstance(result, dict):
