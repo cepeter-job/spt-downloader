@@ -420,5 +420,6 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.preparation_blocked">Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.</string>
   <string id="worker.kkp.blocked">Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.</string>
   <string id="worker.kkp.open_button_blocked">Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.</string>
+  <string id="worker.kkp.session_blocked">Sesi Coretax berakhir. Login ulang lalu jalankan kembali batch ini.</string>
   <string id="worker.kkp.controller_error">Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.</string>
 </resources>

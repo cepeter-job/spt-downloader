@@ -24,7 +24,8 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage, run_confirmed_batch
+from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, run_api_batch
+from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
 from .kkp_plan import KkpRefused, parse_input, preview_digest
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
@@ -333,9 +334,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     percent = 0
     confirmed = False
     catalog_refresh = False
-    verifier_opening = False
     catalog_entries = None
-    portal = None
+    api = None
     processed = total_rows = 0
 
     def send(kind, message, **fields):
@@ -386,32 +386,14 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             try:
                 percent = 5
                 send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
+                # The owned page binds the exact case and working-paper iframe.
+                # All reads and writes then use Coretax's own API in that iframe.
                 portal = WorkingPaperPage(page, job.url, check_cancel)
+                api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
                 if catalog_refresh:
-                    catalog_entries = portal.read_catalog(job)
+                    catalog_entries = read_api_catalog(api, job)
                 else:
-                    verification_page = None
-
-                    def read_latest():
-                        nonlocal verification_page, verifier_opening
-                        check_cancel()
-                        with diagnostics.measure('kkp_verifier_navigation', operation='kkp'):
-                            if verification_page is None:
-                                verifier_opening = True
-                                verification_page = portal.open_verifier_tab()
-                                verifier = WorkingPaperPage.open_verifier(
-                                    verification_page, job.url, check_cancel, expected_frame=portal.frame_url)
-                            else:
-                                verifier = WorkingPaperPage(verification_page, job.url, check_cancel,
-                                                            expected_frame=portal.frame_url)
-                        with diagnostics.measure('kkp_verifier_snapshot', operation='kkp'):
-                            snapshot = verifier.verifier_snapshot()
-                        check_cancel()
-                        page.bring_to_front()
-                        verifier_opening = False
-                        return snapshot
-
-                    run_confirmed_batch(portal, job, ask, check_cancel, verified, read_latest)
+                    run_api_batch(api, job, ask, check_cancel, verified)
             finally:
                 context.close()
         check_cancel()
@@ -431,12 +413,12 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                            kkp_refusal_reason=reason, processed=processed, total=total_rows)
         if catalog_refresh:
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
-        if verifier_opening:
-            return finish('BLOCKED', 'Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.', 3)
-        if reason == 'inventory_changed' and (portal is None or not portal.dispatch_attempted):
+        if reason == 'inventory_changed' and (api is None or not api.dispatch_attempted):
             return finish(
                 'BLOCKED', 'Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.', 3)
-        if confirmed and portal is not None and not portal.dispatch_attempted:
+        if reason == 'api_token' and (api is None or not api.dispatch_attempted):
+            return finish('BLOCKED', 'Sesi Coretax berakhir. Login ulang lalu jalankan kembali batch ini.', 3)
+        if confirmed and api is not None and not api.dispatch_attempted:
             return finish(
                 'BLOCKED', 'Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.', 3)
         if not confirmed and reason == 'catalog_stale':

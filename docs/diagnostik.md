@@ -88,25 +88,17 @@ tidak memuat pesan Playwright, isi formulir, atau cookie.
 ## Diagnostik Coretax KKP Generator
 
 `kkp.load_timing` memecah waktu memuat kasus menjadi `kkp_load_step`
-tetap: `navigation`, `frame`, `open_button`, dan `network_idle`. Gunakan
-untuk melihat bagian lambat dari `kkp_verifier_navigation`; nilai ini bukan
-waktu backend murni.
+tetap: `navigation`, `frame`, `open_button`, dan `network_idle`. Nilai ini
+waktu sisi browser, bukan waktu backend murni.
 
-`kkp.grid_readiness` dengan `kkp_grid_state=table_hidden` berarti daftar
-tidak tampil dalam 5 detik. Kondisi ini kini menjadi `grid_incomplete`,
-bukan `TimeoutError` tanpa alasan. `kkp_grid_read_timeouts` menghitung
-pembacaan grid yang habis waktu dalam budget 30 detik. Tab verifikasi
-(`verifier_reload`) dan tab utama sebelum pratinjau (`primary_reload`) boleh
-memuat ulang kasus yang sama satu kali; pemuatan ulang ini tidak mengulang
-klik **Buat Kertas Kerja** maupun **Membuat**.
-
-Setelah **Membuat**, daftar utama dapat sesaat menampilkan 0 entri atau
-daftar parsial. `kkp.inventory_difference` dengan tahap `result_transient`
-mencatat sekali bahwa sampel itu kehilangan baris awal; worker terus membaca
-dalam batas waktu hasil yang sama dan baru membandingkan dengan tab
-verifikasi setelah semua baris awal terlihat. `kkp.dropdown` juga mencatat
-Jenis Objek Pajak; hanya label katalog generik yang sudah direview yang
-ditulis apa adanya.
+Jalur API KKP mencatat `kkp.api_call` per panggilan dengan
+`kkp_api_route` (`case`, `reference`, `period`, `list`, `context`, `create`),
+`kkp_api_outcome` (`ok`, `rejected`, `http_error`, `malformed`, `token`,
+`token_expired`, `origin`, `transport`, `too_large`), `kkp_api_status` dan
+durasi. `kkp.api_result` mencatat apakah Coretax mempertahankan ID owner yang
+dikirim (`preserved`/`replaced`). `kkp.inventory_difference` hanya memuat
+tahap (`verification` atau `result_verification`) dan jumlah baris. Tidak ada
+token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
 
 ## Diagnostik pemeriksaan pembaruan
 
