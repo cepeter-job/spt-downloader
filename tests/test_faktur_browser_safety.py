@@ -68,6 +68,22 @@ def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tm
                  FakturRefused, 'taxpayer', id='hidden-name'),
     pytest.param('<th>Nama WP</th>', '<th><span hidden>Nama WP</span></th>',
                  FakturRefused, 'headers', id='hidden-header'),
+    pytest.param('<th>Nama WP</th>', '<th colspan="2">Nama WP</th>',
+                 FakturRefused, 'headers', id='foreign-header-span'),
+    pytest.param('<th>Nama WP</th>', '<th><span style="font-size:0px">Nama WP</span></th>',
+                 FakturRefused, 'headers', id='zero-font-header'),
+    pytest.param('<th>Nama WP</th>', '<th><font color="red" hidden>Nama WP</font></th>',
+                 FakturRefused, 'headers', id='hidden-font-header'),
+    pytest.param('<th>Nama WP</th>', '<th><span style="display:none">Nama WP</span></th>',
+                 FakturRefused, 'headers', id='hidden-styled-header'),
+    pytest.param('<th>Nama WP</th>', '<th><span class="unknown">Nama WP</span></th>',
+                 FakturRefused, 'headers', id='unknown-header-class'),
+    pytest.param('<th>Nama WP</th>', '<th><span onclick="void(0)">Nama WP</span></th>',
+                 FakturRefused, 'headers', id='interactive-header'),
+    pytest.param('<th>Nama WP</th>', '<th><span style="color:transparent">Nama WP</span></th>',
+                 FakturRefused, 'headers', id='transparent-header'),
+    pytest.param('<th>Nama WP</th>', '<th rowspan="2">Nama WP</th>',
+                 FakturRefused, 'headers', id='rowspan-header'),
     pytest.param('</tr></tbody>', '<td>x</td><td>y</td></tr></tbody>', FakturRefused, 'actions', id='extra-action'),
 ])
 def test_unknown_result_structure_cannot_certify_an_empty_month(context, original, replacement, error, message):
@@ -146,6 +162,56 @@ def test_plain_inline_formatting_preserves_reviewed_empty_caption(context):
     observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
                              f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
     assert _result(observed, NPWP, 2025, '01') == ('synthetic', None)
+
+
+@pytest.mark.parametrize('headers', [
+    HEAD.replace('<th>Download (', '<th colspan="2">Download ('),
+    HEAD.replace('Download (yang menjadi acuan adalah nilai dpp di header)',
+                 'Download <br><font color="red" size="2">(yang menjadi acuan adalah nilai dpp di header)</font>'),
+    HEAD.replace('Download (yang menjadi acuan adalah nilai dpp di header)',
+                 'Download <span style="font-size:12px; font-weight:bold">(yang menjadi acuan adalah nilai dpp di header)</span>'),
+])
+def test_reviewed_header_captions_allow_bounded_presentation(context, headers):
+    page = context.new_page()
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{headers}</tr></thead><tbody>{EMPTY_ROW}</tbody></table>')
+    assert _result(observed, NPWP, 2025, '01') == ('synthetic', None)
+
+
+def test_header_refusal_records_only_bounded_structure(context, tmp_path):
+    private = 'SYNTHETIC_PRIVATE_HEADER'
+    headers = HEAD.replace('<th>Nama WP</th>', f'<th><span class="{private}">{private}</span></th>')
+    page = context.new_page()
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{headers}</tr></thead><tbody>{EMPTY_ROW}</tbody></table>')
+    with diagnostics.session(tmp_path, 'worker') as log:
+        with pytest.raises(FakturRefused, match='headers'):
+            _result(observed, NPWP, 2025, '01', role='1')
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert private not in data and NPWP not in data
+    records = [json.loads(line) for line in data.splitlines()]
+    shape = next(row for row in records if row['event'] == 'faktur.header_shape')
+    assert shape['faktur_header_count'] == 7 and shape['faktur_header_rows'] == 1
+    cells = {row['faktur_header_index']: row for row in records if row['event'] == 'faktur.header_cell_shape'}
+    assert cells[2]['faktur_header_reason'] == 'markup'
+    assert cells[2]['faktur_header_attributes'] == cells[2]['faktur_header_descendants'] == 1
+    assert cells[1]['faktur_header_reason'] == 'accepted'
+
+
+def test_header_diagnostics_failure_preserves_refusal(context, monkeypatch):
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+
+    def broken(*_args, **_kwargs):
+        raise TypeError('synthetic diagnostic failure')
+
+    monkeypatch.setattr(faktur, '_record_header_shape', broken)
+    page = context.new_page()
+    headers = HEAD.replace('Nama WP', 'Unexpected')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{headers}</tr></thead><tbody>{EMPTY_ROW}</tbody></table>')
+    with pytest.raises(FakturRefused, match='headers'):
+        _result(observed, NPWP, 2025, '01')
 
 
 def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):

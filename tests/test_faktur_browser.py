@@ -184,7 +184,9 @@ def test_login_form_fails_closed_without_credential_submission(context, monkeypa
 
 
 def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(context, tmp_path):
-    wrapped_headers = HEAD.replace('<th>Download (', '<th>Download <br>(')
+    wrapped_headers = HEAD.replace('<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>',
+                                   '<th colspan="2">Download <br><font color="red" size="2">'
+                                   '(yang menjadi acuan adalah nilai dpp di header)</font></th>')
     queries, downloads = invoice_routes(context, headers=wrapped_headers)
     page = context.new_page()
     page.goto(HOME)

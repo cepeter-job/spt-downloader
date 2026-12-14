@@ -1709,8 +1709,16 @@ module to offer the selected filters. Encode the six reviewed scope fields
 and exactly one empty `kasus` field. Parse only that response's inert HTML and
 bind the NPWP, period, ordered headers, and both reviewed CSV controls before
 sending either CSV GET. Refuse hidden or unreviewed descendant markup in
-bound identity, heading, header, status and action text; allow only plain
-inline formatting. Use the exact two inspected routes with the original
+bound identity, heading, status and action text; allow only plain inline
+formatting there. The seven ordered header captions must match exactly;
+only the final Download header may span two columns. Header descendants
+may use bounded presentation-only font and typography formatting, but not
+hidden content, unknown classes, interactive attributes or layout styles.
+Record only bounded header counts, spans, descendant/attribute counts and
+fixed refusal reasons on header mismatch, never raw captions or attributes.
+The 14 December exact-build live refusal at the header check motivates this
+compatibility candidate; actual live markup and acceptance remain unverified.
+Use the exact two inspected routes with the original
 opaque control tokens. Reject redirects, changed documents or routes, and
 recognized filenames that contradict the requested type, NPWP, period, or role.
 Recognize only the reviewed attachment filename patterns. Keep the POST and
