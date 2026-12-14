@@ -405,7 +405,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                                 verifier = WorkingPaperPage(verification_page, job.url, check_cancel,
                                                             expected_frame=portal.frame_url)
                         with diagnostics.measure('kkp_verifier_snapshot', operation='kkp'):
-                            snapshot = verifier.snapshot()
+                            snapshot = verifier.verifier_snapshot()
                         check_cancel()
                         page.bring_to_front()
                         verifier_opening = False

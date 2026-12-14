@@ -1698,6 +1698,13 @@ Use a backward second scan only from a verified last page with one visible
 enabled Previous and one visible disabled Next control. Re-read the last
 page, require the same ranges and total throughout, and finish with the
 complementary first-page controls. Otherwise retain two forward scans.
+Bind Next to the exact settled source marker. After a navigation timeout,
+read the expected destination before considering a retry. Retry Next at
+most once and only from the same complete source page. An unsettled Next
+in the read-only verifier may reload that same case and component once and
+repeat both full scans. A confirmed change in counts or contents still
+blocks. Record recovery categories and paginator counts only. No write is
+dispatched by this recovery.
 Log row-ordinal Audit-to-click and click-to-verified durations, with the
 latter emitted after exact row reconciliation. A renderer timestamp bounded
 by its host call identifies the click. Record confirmation, verifier

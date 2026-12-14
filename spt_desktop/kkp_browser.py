@@ -33,6 +33,7 @@ OPEN_BUTTON_REFUSALS = frozenset({
 _OPEN_BUTTON_READY_SECONDS = 45
 _IDENTITY_READY_SECONDS = 5
 _GRID_READY_SECONDS = 10
+_NEXT_SETTLE_SECONDS = 1.5
 _READ_IDENTITY = """form => {
     const names = form.querySelectorAll('input#TaxPayerName');
     const tins = form.querySelectorAll('input#TaxPayerTIN');
@@ -462,8 +463,8 @@ class WorkingPaperPage:
                                    kkp_requested_label=caption, kkp_visible_options=visible_options,
                                    kkp_displayed_label=observed)
 
-    def _grid_page(self, expected_first=None):
-        deadline = time.monotonic() + _GRID_READY_SECONDS
+    def _grid_page(self, expected_first=None, *, budget=None):
+        deadline = time.monotonic() + (_GRID_READY_SECONDS if budget is None else budget)
         previous = None
         grid_state = 'loading'
         grid_counts = {}
@@ -517,8 +518,9 @@ class WorkingPaperPage:
                 previous = None
                 grid_state = 'loading'
             self.page.wait_for_timeout(200)
-        diagnostics.record('kkp.grid_readiness', level='WARNING', operation='kkp',
-                           kkp_grid_state=grid_state, kkp_grid_expected_first=expected_first, **grid_counts)
+        if budget is None:
+            diagnostics.record('kkp.grid_readiness', level='WARNING', operation='kkp',
+                               kkp_grid_state=grid_state, kkp_grid_expected_first=expected_first, **grid_counts)
         raise KkpRefused('grid_incomplete')
 
     def snapshot(self):
@@ -556,15 +558,89 @@ class WorkingPaperPage:
         pages = [(first, last)]
         rows = Counter(page_rows)
         while last < original_total:
-            self._paginate('next')
-            first, last, total, page_rows = self._grid_page(last + 1)
-            if total != original_total or first == 0:
-                raise KkpRefused('grid_changed')
+            first, last, total, page_rows = self._next_grid_page((first, last, total, page_rows))
             rows.update(page_rows)
             pages.append((first, last))
         if sum(rows.values()) != original_total:
             raise KkpRefused('grid_incomplete')
         return rows, pages
+
+    def _next_grid_page(self, current):
+        first, last, total, _ = current
+        expected_first = last + 1
+        diagnostic = {'operation': 'kkp', 'kkp_grid_first': first, 'kkp_grid_last': last,
+                      'kkp_grid_total': total, 'kkp_grid_expected_first': expected_first}
+
+        def checked(page):
+            if page[2] != total:
+                raise KkpRefused('grid_changed')
+            return page
+
+        try:
+            self._click_next(first, last, total)
+        except BrowserTimeout:
+            self.guard()
+            # The click could have reached Coretax even when Playwright timed out.
+            try:
+                advanced = checked(self._grid_page(expected_first, budget=_NEXT_SETTLE_SECONDS))
+            except KkpRefused as error:
+                if error.reason != 'grid_incomplete':
+                    raise
+            else:
+                diagnostics.record('kkp.pagination_recovery', kkp_pagination_recovery='already_advanced',
+                                   **diagnostic)
+                return advanced
+            try:
+                observed = checked(self._grid_page(budget=_NEXT_SETTLE_SECONDS))
+            except KkpRefused as error:
+                if error.reason != 'grid_incomplete':
+                    raise
+                raise KkpRefused('grid_next_unsettled') from error
+            if observed[0] == expected_first:
+                diagnostics.record('kkp.pagination_recovery', kkp_pagination_recovery='already_advanced',
+                                   **diagnostic)
+                return observed
+            if observed[:3] == current[:3] and observed != current:
+                raise KkpRefused('grid_changed')
+            if observed != current:
+                raise KkpRefused('grid_next_unsettled')
+            diagnostics.record('kkp.pagination_recovery', kkp_pagination_recovery='retry_next', **diagnostic)
+            try:
+                self._click_next(first, last, total)
+            except BrowserTimeout:
+                self.guard()
+                # Still read the target below. A second timeout never permits a third click.
+        try:
+            return checked(self._grid_page(expected_first))
+        except KkpRefused as error:
+            if error.reason != 'grid_incomplete':
+                raise
+            raise KkpRefused('grid_next_unsettled') from error
+
+    def _click_next(self, first, last, total):
+        self.guard()
+        caption = f'Menampilkan {first} sampai {last} dari {total} entri'
+        caption_pattern = r'\s+'.join(re.escape(word) for word in caption.split())
+        position = self.frame.locator('.p-paginator-current:visible').filter(
+            has_text=re.compile(rf'^\s*{caption_pattern}\s*$'))
+        control = self.table.filter(has=position).locator('button.p-paginator-next:visible')
+        if control.count() > 1:
+            raise KkpRefused('grid')
+        # Locator actionability requires an attached, visible, enabled Next.
+        # The source position remains part of the locator if it re-resolves.
+        control.click(timeout=5000)
+
+    def verifier_snapshot(self):
+        try:
+            return self.snapshot()
+        except KkpRefused as error:
+            if error.reason != 'grid_next_unsettled':
+                raise
+            self.guard()
+            diagnostics.record('kkp.pagination_recovery', operation='kkp',
+                               kkp_pagination_recovery='verifier_reload')
+            self._load_case(self.frame_url)
+            return self.snapshot()
 
     def _paginator_at_edge(self, *, first):
         self.guard()
@@ -773,7 +849,7 @@ class WorkingPaperPage:
             try:
                 observed = self.snapshot()
             except KkpRefused as error:
-                if refreshed or error.reason != 'grid_incomplete':
+                if refreshed or error.reason not in ('grid_incomplete', 'grid_next_unsettled'):
                     raise
                 self.guard()
                 # The form already closed. Rebuild the list document once,

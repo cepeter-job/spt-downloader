@@ -142,6 +142,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
                 return Counter({GridRow('other', ()): 1})
             return inventory.copy()
 
+        def verifier_snapshot(self):
+            return self.snapshot()
+
         def prepare(self, job, choose):
             assert not verifier_attempts
             worksheet = choose('worksheet', 'SPT Masa PPN', ['Synthetic worksheet', 'Other worksheet'])

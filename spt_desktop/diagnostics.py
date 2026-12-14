@@ -56,6 +56,7 @@ EVENTS = frozenset({
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
+    'kkp.pagination_recovery',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -320,7 +321,7 @@ ENUMS = {
         'route_changed', 'taxpayer', 'cancel', 'catalog', 'period_option', 'dropdown_close', 'selected_label',
         'dropdown_option_missing', 'dropdown_option_ambiguous', 'dropdown_option_click_timeout',
         'dropdown_option_click_failed', 'dropdown_option_detached', 'choices', 'catalog_stale',
-        'grid', 'grid_incomplete', 'grid_changed', 'inventory_changed', 'form_changed', 'result',
+        'grid', 'grid_incomplete', 'grid_changed', 'grid_next_unsettled', 'inventory_changed', 'form_changed', 'result',
         'selection', 'consent', 'grid_period', 'grid_process', 'duplicate', 'grid_limit'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
@@ -329,6 +330,7 @@ ENUMS = {
     'kkp_grid_state': frozenset({'loading', 'read_timeout', 'page_position', 'page_bounds',
                                  'body_count', 'body_shape', 'unsettled'}),
     'kkp_grid_scan_path': frozenset({'single_page', 'forward_twice', 'forward_reverse'}),
+    'kkp_pagination_recovery': frozenset({'already_advanced', 'retry_next', 'verifier_reload'}),
     'kkp_row_timing_step': frozenset({'audit_to_click', 'click_to_verified'}),
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'identifier', 'request', 'response', 'render'}),

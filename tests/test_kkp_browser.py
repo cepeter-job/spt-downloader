@@ -1045,6 +1045,96 @@ def test_kkp_reverse_verification_reads_all_thirteen_rows_without_scrolling_back
     assert portal.frame.evaluate('window.clicks') == 0
 
 
+@pytest.mark.parametrize('mode, attempted_clicks, recoveries', [
+    ('advanced', 1, ['already_advanced']),
+    ('retry', 2, ['retry_next']),
+    ('reload', 3, ['retry_next', 'verifier_reload']),
+    ('changed', 1, []),
+    ('unsettled', 4, ['retry_next', 'verifier_reload', 'retry_next']),
+])
+def test_kkp_verifier_recovers_next_timeout_at_the_ten_row_boundary(
+        context, monkeypatch, mode, attempted_clicks, recoveries):
+    page = context.new_page()
+    visits = 0
+    pager = """
+    <script>
+    const controls = document.createElement('div');
+    controls.innerHTML =
+      '<button class="p-paginator-prev">Previous</button><button class="p-paginator-next">Next</button>';
+    list.append(controls);
+    const [previous, next] = controls.querySelectorAll('button');
+    function display(first) {
+      const body = list.querySelector('tbody');
+      body.replaceChildren();
+      const end = Math.min(first + 9, 11);
+      for (let index = first; index <= end; index++) {
+        const row = body.insertRow();
+        row.id = 'synthetic-' + index;
+        for (const text of ['', 'Pemeriksaan', 'Audit', 'SPT Masa PPN', 'Januari 2025', 'Worksheet', 'Object'])
+          row.insertCell().textContent = text;
+      }
+      list.querySelector('.p-paginator-current').textContent =
+        'Menampilkan ' + first + ' sampai ' + end + ' dari 11 entri';
+      previous.disabled = first === 1;
+      next.disabled = end === 11;
+    }
+    previous.onclick = () => display(1);
+    next.onclick = () => display(11);
+    display(1);
+    </script>
+    """
+
+    def route_case(route):
+        nonlocal visits
+        if route.request.url == _CASE:
+            visits += 1
+            route.fulfill(content_type='text/html', body=_HOST.format(frame=_FRAME))
+        elif route.request.url == _FRAME:
+            route.fulfill(content_type='text/html', body=_COMPONENT + pager)
+        else:
+            route.abort()
+
+    context.route('**/*', route_case)
+    monkeypatch.setattr(kkp_browser, '_GRID_READY_SECONDS', 1.5)
+    monkeypatch.setattr(kkp_browser, '_NEXT_SETTLE_SECONDS', 0.75)
+    verifier = WorkingPaperPage(page, _CASE, lambda: None, expected_frame=_FRAME)
+    click = verifier._click_next
+    attempts = []
+    outcomes = []
+
+    def occasionally_times_out(first, last, total):
+        assert (first, last, total) == (1, 10, 11)
+        attempts.append(visits)
+        if mode == 'advanced':
+            click(first, last, total)
+        elif (mode == 'retry' and len(attempts) == 2) or (mode == 'reload' and visits == 2):
+            return click(first, last, total)
+        elif mode == 'changed':
+            verifier.table.locator('tbody tr').first.locator('td').last.evaluate(
+                "cell => { cell.textContent = 'Synthetic changed object'; }")
+        raise kkp_browser.BrowserTimeout('Synthetic Next timeout')
+
+    def record(event, **fields):
+        if event == 'kkp.pagination_recovery':
+            outcomes.append(fields['kkp_pagination_recovery'])
+
+    monkeypatch.setattr(verifier, '_click_next', occasionally_times_out)
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', record)
+    if mode in ('changed', 'unsettled'):
+        reason = 'grid_changed' if mode == 'changed' else 'grid_next_unsettled'
+        with pytest.raises(KkpRefused, match=reason):
+            verifier.verifier_snapshot()
+    else:
+        rows = verifier.verifier_snapshot()
+        assert rows.total() == 11
+        assert {row.identifier for row in rows} == {f'synthetic-{index}' for index in range(1, 12)}
+    assert visits == (2 if mode in ('reload', 'unsettled') else 1)
+    assert len(attempts) == attempted_clicks
+    assert outcomes == recoveries
+    assert verifier.frame.evaluate('window.clicks') == 0
+    assert not verifier.dispatch_attempted
+
+
 def test_kkp_confirmation_and_outputless_complete_cannot_cross_operation_protocols():
     request = {'job_id': 'synthetic', 'type': 'kkp_required', 'percent': 5,
                'request_id': 'f' * 32}
