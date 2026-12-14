@@ -330,14 +330,18 @@ class WorkingPaperPage:
         except BrowserError:
             pass
 
-    def _rendered_pph21_option(self, options, caption, seconds):
+    def _rendered_dropdown_option(self, options, field, caption, seconds):
+        normalize_whitespace = field == 'TaxReturnType' and caption == TAXES['pph21']
         deadline = time.monotonic() + seconds
         while True:
             self.guard(creation=True)
-            matches = options.evaluate_all(r"""(items, caption) =>
-                items.flatMap((item, index) =>
-                    item.innerText.trim().replace(/\s+/g, ' ') === caption ? [index] : [])
-            """, caption)
+            matches = options.evaluate_all(r"""(items, { caption, normalizeWhitespace }) =>
+                items.flatMap((item, index) => {
+                    const text = item.innerText.trim();
+                    const label = normalizeWhitespace ? text.replace(/\s+/g, ' ') : text;
+                    return label === caption ? [index] : [];
+                })
+            """, {'caption': caption, 'normalizeWhitespace': normalize_whitespace})
             if len(matches) > 1:
                 raise KkpRefused('dropdown_option_ambiguous')
             if matches:
@@ -347,21 +351,22 @@ class WorkingPaperPage:
                     target = options.nth(matches[0]).element_handle(timeout=remaining)
                 except BrowserTimeout:
                     return None
-                if target and self._dropdown_label_matches('TaxReturnType', target.inner_text(), caption):
+                if target and self._dropdown_label_matches(field, target.inner_text().strip(), caption):
                     return target
             if time.monotonic() >= deadline:
                 return None
             self.page.wait_for_timeout(100)
 
-    def _click_pph21_option(self, options, caption, visible_options):
+    def _click_rendered_dropdown_option(self, options, field, caption, visible_options):
         try:
-            target = self._rendered_pph21_option(options, caption, 1.5)
+            target = self._rendered_dropdown_option(options, field, caption, 1.5)
         finally:
             self._visible_option_labels(options, visible_options)
         if target is None:
             # The suffix remains searchable when the option's source text contains extra spaces.
-            filtered = self._options('TaxReturnType', 'PPh Pasal 21/26')
-            target = self._rendered_pph21_option(filtered, caption, 5)
+            query = 'PPh Pasal 21/26' if field == 'TaxReturnType' and caption == TAXES['pph21'] else caption
+            filtered = self._options(field, query)
+            target = self._rendered_dropdown_option(filtered, field, caption, 5)
         if target is None:
             raise KkpRefused('dropdown_option_missing')
         self.guard(creation=True)
@@ -373,8 +378,8 @@ class WorkingPaperPage:
 
     def _click_dropdown_option(self, field, caption, visible_options):
         options = self._options(field)
-        if field == 'TaxReturnType' and caption == TAXES['pph21']:
-            self._click_pph21_option(options, caption, visible_options)
+        if field in ('TaxReturnType', 'WorkingPaperType'):
+            self._click_rendered_dropdown_option(options, field, caption, visible_options)
             return
         expected = options.and_(self.frame.get_by_role('option', name=caption, exact=True))
         use_filter = False

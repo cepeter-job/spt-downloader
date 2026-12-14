@@ -1630,12 +1630,12 @@ primary tab before requesting batch consent. Open other forms only as each
 confirmed missing row is reached. Enumerate full option lists only for
 refresh or when live choices are needed. On every actual form, resolve the
 reviewed period captions and choose the precise worksheet and object.
-A stale or ambiguous value blocks progression. Give the exact displayed
-option a bounded ready wait before filtering. For the reviewed PPh 21 caption,
-require one visible option with an exact rendered label after whitespace
-normalization. Use the reviewed suffix filter only if that option is absent.
-Refuse duplicate matches. Allow equivalent whitespace in the committed
-label and the final dispatch check only for that caption. Coretax can render multiple
+A stale or ambiguous value blocks progression. For Jenis SPT and Jenis Kertas
+Kerja, require one visible option with the exact rendered caption in the
+bound dropdown. Wait briefly for the exact option before filtering and
+refuse duplicate matches. For the reviewed PPh 21 caption, allow equivalent
+whitespace in the option, committed label, and final dispatch check. Use
+its reviewed suffix only as the filter fallback. Coretax can render multiple
 visible panels under one dropdown during its exit animation. Wait for zero
 visible panels on that same control before proceeding, checking Stop and the
 creation route on each poll. Require a unique option click and a bounded

@@ -59,6 +59,7 @@ const values = {
   TaxReturnType: [
     window.worksheetExitAnimation ? 'SPT PPh Badan Rupiah' : 'SPT Masa PPN',
     ...(window.mixedCatalogTypes ? ['SPT PPh Badan Rupiah'] : []),
+    ...(window.catalogDolarFixture ? ['SPT Pajak Penghasilan Badan Dolar'] : []),
     ...(window.pph21TaxCaption ? ['SPT Masa  PPh Pasal 21/26'] : []),
     ...(window.pph21Duplicate ? ['SPT Masa PPh Pasal 21/26'] : []),
     ...(window.unifikasiFixture ? [window.unifikasiFixture.tax] : [])
@@ -126,9 +127,10 @@ function dropdown(id, options) {
       for (const option of source.filter(s => s.includes(query))) {
         const element = document.createElement('li');
         element.setAttribute('role', 'option');
-        if (id === 'TaxReturnType' && option === 'SPT Masa  PPh Pasal 21/26' &&
-            window.pph21DifferentAccessibleName)
-          element.setAttribute('aria-label', 'Synthetic tax option label');
+        if (window.dropdownAccessibleNamesDiffer &&
+            (id === 'WorkingPaperType' || option === 'SPT Masa  PPh Pasal 21/26' ||
+                option === 'SPT Pajak Penghasilan Badan Dolar'))
+          element.setAttribute('aria-label', 'Synthetic option label');
         element.textContent = option;
         element.addEventListener('click', () => {
           closePanel(panel);
@@ -337,7 +339,7 @@ def test_annual_kkp_preview_waits_for_both_exiting_worksheet_panels(context):
 @pytest.mark.parametrize('different_accessible_name', [False, True])
 def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_accessible_name):
     page = context.new_page()
-    setup = ('<script>window.pph21TaxCaption = true; window.pph21DifferentAccessibleName = '
+    setup = ('<script>window.pph21TaxCaption = true; window.dropdownAccessibleNamesDiffer = '
              + json.dumps(different_accessible_name) + '</script>')
     context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
         _HOST.format(frame=_FRAME) if route.request.url == _CASE else setup + _COMPONENT
@@ -359,6 +361,7 @@ def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_
         assert packet['step'] == 'confirm'
         previews.append(packet['rows'])
         assert portal.dropdown('TaxReturnType').locator('.p-dropdown-label').inner_text() == 'SPT Masa  PPh Pasal 21/26'
+        assert portal.dropdown('WorkingPaperType').locator('.p-dropdown-label').inner_text() == 'Jenis lain'
         return {'confirm': False, 'digest': preview_digest(packet)}
 
     with pytest.raises(KkpRefused, match='consent'):
@@ -375,6 +378,7 @@ def test_kkp_previews_pph21_by_rendered_caption(context, monkeypatch, different_
         'kkp_displayed_label': 'SPT Masa  PPh Pasal 21/26',
     }]
     assert portal.frame.evaluate('window.taxFilters') == 0
+    assert portal.frame.evaluate('window.worksheetFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
     portal.cancel_form()
 
@@ -525,6 +529,27 @@ def test_kkp_refresh_reads_live_unifikasi_pairs_without_preview_or_submission(co
     assert portal.read_catalog(job) == {'unifikasi': {_UNIFIKASI_WORKSHEET: _UNIFIKASI_OBJECTS}}
     if fixture_option == 'ignoreFirstWorksheetSelection':
         assert portal.frame.evaluate('window.worksheetSelectionAttempts') == 2
+    assert portal.frame.evaluate('window.clicks') == 0
+    assert not portal.form.is_visible()
+
+
+def test_kkp_refresh_reads_badan_rupiah_and_dolar_by_rendered_captions(context):
+    page = context.new_page()
+    setup = ('<script>window.mixedCatalogTypes = window.catalogDolarFixture = '
+             'window.dropdownAccessibleNamesDiffer = true</script>')
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        _HOST.format(frame=_FRAME) if route.request.url == _CASE else setup + _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-12',
+                       'taxes': ['rupiah', 'dolar'], 'catalog_refresh': True})
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+
+    expected = {'Kertas Kerja Pajak Pertambahan Nilai': ['Objek satu', 'Objek dua'],
+                'Jenis lain': ['Objek satu', 'Objek dua']}
+    assert portal.read_catalog(job) == {'rupiah': expected, 'dolar': expected}
+    assert portal.frame.evaluate('window.formOpens') == 2
+    assert portal.frame.evaluate('window.taxFilters') == 0
+    assert portal.frame.evaluate('window.worksheetFilters') == 0
     assert portal.frame.evaluate('window.clicks') == 0
     assert not portal.form.is_visible()
 
