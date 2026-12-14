@@ -108,6 +108,14 @@ verifikasi setelah semua baris awal terlihat. `kkp.dropdown` juga mencatat
 Jenis Objek Pajak; hanya label katalog generik yang sudah direview yang
 ditulis apa adanya.
 
+Jalur API KKP mencatat `kkp.api_call` per panggilan dengan
+`kkp_api_route` (`case`, `reference`, `period`, `list`, `context`, `create`),
+`kkp_api_outcome` (`ok`, `rejected`, `http_error`, `malformed`, `token`,
+`token_expired`, `origin`, `transport`, `too_large`), `kkp_api_status` dan
+durasi. `kkp.api_result` mencatat apakah Coretax mempertahankan ID owner yang
+dikirim (`preserved`/`replaced`). Tidak ada token, URL kasus, NPWP, nama, kode
+baris, atau isi respons yang dicatat.
+
 ## Diagnostik pemeriksaan pembaruan
 
 `update.check` merekam status pemeriksaan **manifest publik** Cloudflare Worker

@@ -59,10 +59,14 @@ class KkpInput:
     choices: tuple[KkpChoice, ...] = ()
     catalog_refresh: bool = False
 
-    def periods(self):
-        return [(kind, _period(self.start, self.end) if kind in ANNUAL else _period(month, month))
+    def spans(self):
+        """Return (tax kind, first month, last month) in preview order."""
+        return [(kind, *((self.start, self.end) if kind in ANNUAL else (month, month)))
                 for kind in self.taxes
                 for month in (range(self.start, self.end + 1) if kind not in ANNUAL else (self.start,))]
+
+    def periods(self):
+        return [(kind, _period(first, last)) for kind, first, last in self.spans()]
 
 
 def _period(first, last):

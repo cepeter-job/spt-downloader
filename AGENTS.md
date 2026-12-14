@@ -171,7 +171,8 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 - Preserve NPWP, year, return identifiers and source values exactly. Use only authorized browser access; never bypass login, CAPTCHA, MFA or taxpayer permissions.
 - Authentication session reuse stays inside the dedicated application-owned persistent browser profile. Do not export/import standalone browser cookies or storage-state credentials, or introduce a parallel replay lifecycle without a separately reviewed security design and synthetic integration evidence. A session discovered while waiting for the sign-in form may be reused in manual account mode only after normal search-page readiness verification; a selected saved account with unproved identity must remain blocked. Stop takes priority before reuse.
 - Click only inspected read-only navigation/View controls, apart from the
-  explicitly confirmed KKP creation action below. Never guess row actions,
+  explicitly confirmed KKP creation action below, which now uses the
+  owner-approved working-paper API path (no other API write is permitted). Never guess row actions,
   submit or cancel returns, generate other remote documents, or send emails.
 - Stop requests take precedence over running capture. Delayed process notifications must not restart a stopped job. Keep limited or failed runs explicitly PARTIAL.
 - Do not fabricate missing tax data, simulate live API output, or create files for tax types absent from the captured scope.
@@ -1584,7 +1585,40 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login
-and an owned browser. **Update Daftar Jenis KKP SPT** in Settings asks for the
+and an owned browser.
+
+**Owner-approved API path (14 Dec 2026, `spt_desktop/kkp_api.py`).** After a
+live read-only inspection and one owner-authorized live create, the worker
+creates and reconciles rows through Coretax's own working-paper API instead of
+clicking Membuat; the Settings catalog refresh reads reference data instead of
+cycling dropdowns. The owned browser still authenticates and binds the exact
+case and closing-conference iframe (`WorkingPaperPage`). Every call runs in
+that bound iframe through one fixed page script limited to the reviewed
+routes: `generalInformation/view`, reference data
+(`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`, `WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`
+and requested `PERIOD` codes only), `workingpaper/getByCase`,
+`casecontext/update` (only the form's default `WORKING_PAPER_CONTEXT` when the
+case lacks it) and `workingpaper/create`. The script reads the same-origin
+session bearer token in the page and computes Coretax's `X-DGT-CODE` body
+checksum exactly as its interceptor does (verified against live headers); the
+token never reaches Python, logs, files or process arguments. Require the case
+business process `AUDIT`, owner `Audit`, the main case taxpayer, and refuse the
+unreviewed client-context `TIN` taxpayer override. Build worksheet/object
+choices with the form's own filters (tax-return list, worksheet code, valid
+dates), whitespace-normalized captions and unique exact codes; period codes are
+`MMMMYYYY` and must exist with the previewed caption. Coretax has no
+server-side duplicate check for Audit, so preview by exact codes from the
+complete inventory, refuse duplicates, foreign taxpayers and other business
+processes, and require the full inventory unchanged before every create. Send
+the exact form payload once per missing row with client GUIDs; never retry.
+Accept a row only when the next inventory differs by exactly one added row with
+the planned codes, case taxpayer and AUDIT; a refused answer with an unchanged
+inventory is `create_rejected`, anything else stops as `result`. The server may
+replace the base record ID and has kept the owner record ID; neither is
+required for acceptance. Consent, Stop, the preview digest and the GUI protocol
+are unchanged. The UI-click paragraphs below describe binding and the legacy
+`kkp_browser` creation path, which is retained but no longer dispatched by the
+worker. Live API acceptance on an exact build is still required. **Update Daftar Jenis KKP SPT** in Settings asks for the
 case URL only and uses the same owned login and case checks in a separate
 read-only mode. The desktop submits all supported taxes for the current
 calendar year independently of the Generator's tax and year selections.

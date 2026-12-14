@@ -72,6 +72,16 @@ mengakhiri batch. Periksa
 baris yang belum terverifikasi di Coretax sebelum mencoba lagi. Status
 COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan workbook.
 
+Sejak 14 Desember 2026 worker membuat dan merekonsiliasi baris lewat API
+working-paper Coretax sendiri (`spt_desktop/kkp_api.py`), bukan klik
+**Membuat**. Browser milik aplikasi tetap melakukan login dan mengikat kasus
+serta iframe Kertas Kerja; semua panggilan berjalan di iframe itu memakai sesi
+operator, dan token tidak pernah keluar dari halaman. Pratinjau memakai kode
+persis dari daftar lengkap kasus, satu konfirmasi tetap wajib, dan setiap
+`create` dikirim sekali lalu dicocokkan dengan tepat satu baris baru.
+Pembaruan daftar Jenis KKP SPT di Pengaturan membaca data referensi Coretax
+dengan filter yang sama seperti formulir, tanpa membuka dropdown.
+
 ## Detail faktur Appportal
 
 Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`
