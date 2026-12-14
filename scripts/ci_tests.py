@@ -82,13 +82,19 @@ _TIMED_FOUR_SHARD_TARGETS = {
     "tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-open]": 2,
     "tests/test_financial_capture.py::test_unsupported_or_absent_financial_control_keeps_structured_capture_partial[]": 2,
     "tests/test_financial_attachments.py::test_absent_financial_control_is_explicitly_partial_without_an_invented_file": 2,
+    # KKP browser cases: runs 48582615384, 48590907758 and 48694327758.
+    # On the latest run these four cases totalled 398.69s on shard 1.
+    "tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]": 3,
+    "tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[optimistic_only]": 3,
+    "tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[covered_button]": 2,
+    "tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[form_drift]": 0,
 }
 
 
 def shard_for(nodeid, count):
     # SHA-256 memberi partisi yang sama di setiap runner; hash() bawaan Python
     # dapat berbeda antarproses dan membuat tes terlewat atau dijalankan ganda.
-    # Hanya profil tepat 2-shard yang menerima pengecualian berdasarkan timing.
+    # Hanya profil 2-shard dan 4-shard menerima pengecualian berdasarkan timing.
     if count == 2 and nodeid in _TIMED_SHARD_ONE:
         return 1
     if count == 4:

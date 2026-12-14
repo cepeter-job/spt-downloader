@@ -1,13 +1,14 @@
 """Synthetic refusal cases for Appportal result and CSV custody."""
 import csv
 import hashlib
+import json
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Error as BrowserError
 
 from support_isolated_browser import browser as browser, context as context
-from spt_desktop import faktur
+from spt_desktop import diagnostics, faktur
 from spt_desktop.faktur import FakturIncomplete, FakturRefused, _result, _search, _validate_csv, capture_faktur
 from test_faktur_browser import HEAD, HOME, NPWP, PORTAL, SITE, invoice_routes
 
@@ -58,14 +59,109 @@ def test_unknown_result_structure_cannot_certify_an_empty_month(context, origina
         _result(page, NPWP, 2025, '01')
 
 
-@pytest.mark.parametrize(('body_change', 'error'), [
-    ("body.set('faktur', '2');", 'binding changed'),
-    ("body.delete('status');", 'binding changed'),
-    ("body.append('status', '2');", 'Unexpected Appportal search fields'),
+@pytest.mark.parametrize('caption', [
+    'hanya ada di masa 02',
+    'hanya ada di masa 02, 03, 12',
+    'Hanya ada di masa 02,03,12.',
+    'hanya ada di masa 02, 03, 12,',
+    'hanya ada di masa 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12',
 ])
-def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error):
+@pytest.mark.parametrize('role', ['1', '2'])
+def test_other_period_list_certifies_only_requested_empty_month(context, caption, role):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('tidak ada data', caption)
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    assert _result(page, NPWP, 2025, '01', role=role) == ('synthetic', None)
+
+
+@pytest.mark.parametrize('status_cell', [
+    '<td>hanya ada di masa 01, 02</td>',
+    '<td>hanya ada di masa 02, 02</td>',
+    '<td>hanya ada di masa 00, 02</td>',
+    '<td>hanya ada di masa 02, 13</td>',
+    '<td>hanya ada di masa 02, 03, dst...</td>',
+    '<td>hanya ada di masa 02, 03 tetapi gagal</td>',
+    '<td>hanya ada di masa</td>',
+    '<td colspan="2">hanya ada di masa 02</td>',
+    '<td rowspan="2">hanya ada di masa 02</td>',
+    '<td class="tomawas1" enwp1="synthetic">hanya ada di masa 02</td>',
+    '<td><a href="#">hanya ada di masa 02</a></td>',
+    '<td onclick="void(0)">hanya ada di masa 02</td>',
+    '<td><button>hanya ada di masa 02</button></td>',
+])
+def test_other_period_list_refuses_conflicts_and_unreviewed_controls(context, status_cell):
+    page = context.new_page()
+    row = EMPTY_ROW.replace('<td>tidak ada data</td>', status_cell)
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    with pytest.raises(FakturRefused, match='actions'):
+        _result(page, NPWP, 2025, '01', role='1')
+
+
+def test_result_shape_records_only_structure_and_preserves_refusal(context, tmp_path):
+    private = 'SYNTHETIC_PRIVATE_TAXPAYER'
+    token = 'SYNTHETIC_PRIVATE_TOKEN'
+    action_cells = (f'<td colspan="2">Tidak Ada Data</td><td><a class="tomawas1" enwp1="{token}" '
+                    'title="klik untuk download detil">Faktur Penjualan</a></td>'
+                    f'<td rowspan="2"><button class="tomawas2" enwp1="{token}">Detil Objek Faktur</button></td>')
+    row = f'<tr><td>{NPWP}</td><td>{private}</td>' + '<td>synthetic</td>' * 4 + action_cells + '</tr>'
+    page = context.new_page()
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    with diagnostics.session(tmp_path, 'worker') as log:
+        with pytest.raises(FakturRefused, match='actions'):
+            _result(page, NPWP, 2025, '01', role='1')
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert all(value not in data for value in (NPWP, private, token, 'Tidak Ada Data'))
+    records = [json.loads(line) for line in data.splitlines()]
+    shape = next(row for row in records if row['event'] == 'faktur.result_shape')
+    assert shape['faktur_result_cells'] == 9 and shape['faktur_result_role'] == 'seller'
+    assert shape['faktur_result_month'] == 1
+    cells = {row['faktur_result_cell']: row for row in records if row['event'] == 'faktur.result_cell_shape'}
+    assert len(cells) == 9 and all(cells[i]['faktur_result_caption'] == 'identity' for i in range(1, 7))
+    assert cells[7]['faktur_result_colspan'] == 2 and cells[7]['faktur_result_caption'] == 'empty_variant'
+    assert cells[8]['faktur_result_summary_nested'] == 1 and cells[8]['faktur_result_summary_self'] == 0
+    assert cells[8]['faktur_result_token_controls'] == cells[8]['faktur_result_title_controls'] == 1
+    assert cells[8]['faktur_result_links'] == 1 and cells[8]['faktur_result_caption'] == 'seller'
+    assert cells[9]['faktur_result_rowspan'] == 2 and cells[9]['faktur_result_detail_nested'] == 1
+    assert cells[9]['faktur_result_buttons'] == 1 and cells[9]['faktur_result_caption'] == 'detail'
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_optional_result_shape_failure_cannot_change_result_validation(context, monkeypatch, valid):
+    def broken_recorder(*_args):
+        raise TypeError('synthetic result diagnostic failure')
+
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur, '_record_result_shape', broken_recorder)
+    page = context.new_page()
+    row = EMPTY_ROW if valid else EMPTY_ROW.replace('tidak ada data', 'unreviewed')
+    page.set_content(f'<div id="output"><div class="panel-heading">{RESULT_TITLE}</div>'
+                     f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table></div>')
+    if valid:
+        assert _result(page, NPWP, 2025, '01') == ('synthetic', None)
+    else:
+        with pytest.raises(FakturRefused, match='actions'):
+            _result(page, NPWP, 2025, '01')
+
+
+@pytest.mark.parametrize(('body_change', 'error', 'field_count', 'status_count', 'kasus_count'), [
+    ("body.set('faktur', '2');", 'binding changed', 7, 1, 1),
+    ("body.delete('status');", 'binding changed', 6, 0, 1),
+    ("body.append('status', '2');", 'Unexpected Appportal search fields', 8, 2, 1),
+    ("body.set('kasus', 'synthetic');", 'binding changed', 7, 1, 1),
+    ("body.append('kasus', '');", 'Unexpected Appportal search fields', 8, 1, 2),
+    ("body.delete('kasus'); body.append('unknown', '');", 'binding changed', 7, 1, 0),
+    ("body.set('npwp', '');", 'binding changed', 7, 1, 1),
+])
+def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change, error, field_count, status_count, kasus_count, monkeypatch):
     portal = PORTAL.replace('const response = await fetch', body_change + '\n    const response = await fetch')
     posts = []
+    shapes = []
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur.diagnostics, 'record', lambda event, **fields: shapes.append((event, fields)))
 
     def handle(route):
         path = urlsplit(route.request.url).path
@@ -83,6 +179,36 @@ def test_search_refuses_a_post_with_incorrect_scope_fields(context, body_change,
     with pytest.raises(FakturRefused, match=error):
         _search(page, NPWP, 2025, '01', '1', lambda: None)
     assert posts == ['POST']
+    event, shape = shapes[-1]
+    assert event == 'faktur.search_shape'
+    assert shape['faktur_post_encoding'] == 'form'
+    assert shape['faktur_post_status'] == status_count
+    assert shape['faktur_post_kasus'] == kasus_count
+    assert shape['faktur_post_fields'] == field_count
+    assert NPWP not in str(shapes)
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_optional_shape_failure_cannot_change_search_acceptance(context, monkeypatch, valid):
+    attempts = []
+
+    def broken_recorder(*_args):
+        attempts.append(True)
+        raise TypeError('synthetic diagnostic failure')
+
+    monkeypatch.setattr(faktur.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(faktur, '_record_search_shape', broken_recorder)
+    portal = PORTAL if valid else PORTAL.replace("body.append('kasus', '');", "body.append('kasus', 'wrong');")
+    queries, downloads = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+    if valid:
+        _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
+        assert cells is None
+    else:
+        with pytest.raises(FakturRefused, match='binding changed'):
+            _search(page, NPWP, 2025, '01', '1', lambda: None)
+    assert attempts == [True] and len(queries) == 1 and downloads == []
 
 
 def test_unavailable_search_option_prevents_dispatch(context):

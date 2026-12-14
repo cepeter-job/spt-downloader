@@ -45,6 +45,7 @@ field('btnSrc').onclick = async () => {
     const fields = { thpj: 'thpj', masa: 'masa', faktur: 'ddfaktur', pkpm: 'ddpkpm',
                      npwp: 'txtNPWP', status: 'ddsts' };
     const body = new URLSearchParams(Object.entries(fields).map(([key,id]) => [key,field(id).value]));
+    body.append('kasus', '');
     const response = await fetch('objekfakturct/hasil_oracle.php', {method:'POST', body});
     field('output').innerHTML = await response.text();
     field('loading').style.display = 'none';
@@ -59,7 +60,7 @@ HEAD = ('<th>NPWP</th><th>Nama WP</th><th>Jalan</th><th>Telp</th><th>Kd KLU</th>
         '<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>')
 
 
-def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD):
+def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD, other_periods=False):
     queries, downloads = [], []
 
     def handle(route):
@@ -67,7 +68,7 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
         if url.path == '/portal/index.php':
             route.fulfill(content_type='text/html', body=portal)
         elif url.path.endswith('/hasil_oracle.php'):
-            posted = parse_qs(route.request.post_data, strict_parsing=True)
+            posted = parse_qs(route.request.post_data, keep_blank_values=True, strict_parsing=True)
             month, role = posted['masa'][0], posted['faktur'][0]
             queries.append(posted)
             if month == populated_month:
@@ -75,7 +76,8 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
                 cells = (f'<td class="tomawas1" title="klik untuk download detil" enwp1="summary{role}">{caption}</td>'
                          f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail{role}">Detil Objek Faktur</td>')
             else:
-                cells = '<td>tidak ada data</td>'
+                cells = (f'<td>hanya ada di masa {populated_month}</td>' if other_periods
+                         else '<td>tidak ada data</td>')
             result = (f'<div class="panel-heading">Hasil Pencarian : Tahun Pajak 2025  Masa Pajak {month}</div>'
                       f'<table id="example"><thead><tr>{headers}</tr></thead>'
                       f'<tbody><tr><td>{npwp}</td>{"<td>synthetic</td>" * 5}{cells}</tr></tbody></table>')
@@ -186,6 +188,7 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     assert [(q['masa'], q['faktur']) for q in queries] == [
         ([f'{month:02d}'], [role]) for month in range(1, 13) for role in ('1', '2')]
     assert all(q['npwp'] == [NPWP] and q['thpj'] == ['2025'] and q['pkpm'] == ['1'] and q['status'] == ['2']
+               and q['kasus'] == ['']
                for q in queries)
     assert downloads == ['summary1', 'detail1', 'summary2', 'detail2']
     assert (tmp_path / '2025-01-Penjual-Faktur.csv').read_bytes() == b'Kind;Amount\r\nsummary1;1\r\n'
@@ -195,6 +198,16 @@ def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_sear
     assert [row['Status'] for row in audit] == ['LENGKAP'] * 2 + ['KOSONG'] * 22
     assert counts[-1] == (24, 24)
     assert digests == {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in tmp_path.iterdir()}
+
+
+def test_reviewed_six_field_search_remains_supported(context):
+    portal = PORTAL.replace("body.append('kasus', '');", '')
+    queries, _ = invoice_routes(context, portal=portal, populated_month='02')
+    page = context.new_page()
+    page.goto(HOME)
+    _, cells = _search(page, NPWP, 2025, '01', '1', lambda: None)
+    assert cells is None
+    assert len(queries) == 1 and 'kasus' not in queries[0]
 
 
 def test_refuses_download_when_result_belongs_to_another_taxpayer(context, tmp_path):
@@ -274,3 +287,20 @@ def test_search_error_identifies_control_phase_and_keeps_audit_partial(context, 
         audit = list(csv.DictReader(stream))
     assert audit[0]['Keterangan'] == 'Pencarian terhenti saat pengisian NPWP'
     assert [row['Status'] for row in audit] == ['PARTIAL'] + ['BELUM DIPROSES'] * 23
+
+
+def test_other_period_status_keeps_all_24_searches_and_downloads(context, tmp_path):
+    queries, downloads = invoice_routes(context, populated_month='02', other_periods=True)
+    page = context.new_page()
+    page.goto(HOME)
+    complete, digests, taxpayer_name = capture_faktur(
+        page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    assert complete and taxpayer_name == 'synthetic'
+    assert len(queries) == 24
+    assert [(q['masa'][0], q['faktur'][0]) for q in queries] == [
+        (f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')]
+    assert downloads == ['summary1', 'detail1', 'summary2', 'detail2']
+    assert len(digests) == 5
+    with (tmp_path / 'Audit_Faktur.csv').open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row['Status'] for row in rows] == ['KOSONG'] * 2 + ['LENGKAP'] * 2 + ['KOSONG'] * 20

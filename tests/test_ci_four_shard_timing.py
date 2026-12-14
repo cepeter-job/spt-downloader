@@ -8,7 +8,8 @@ from scripts import ci_tests
 
 
 # Source/target identities are independent of the production routing table.
-# All ten cases recur in successful runs 41993752432, 42030885787, 42044216523.
+# Original ten cases recur in successful runs 41993752432, 42030885787, 42044216523.
+# Four KKP cases recur in runs 48582615384, 48590907758, 48694327758.
 MEASURED_MOVES = (
     ("tests/test_corporate_template_layout.py::test_binding_stage_preserves_reference_geometry_and_approved_styles", 0, 3),
     ("tests/test_financial_discovery.py::test_financial_link_outside_the_detail_content_is_not_downloaded", 0, 2),
@@ -20,6 +21,10 @@ MEASURED_MOVES = (
     ("tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-open]", 0, 2),
     ("tests/test_financial_capture.py::test_unsupported_or_absent_financial_control_keeps_structured_capture_partial[]", 1, 2),
     ("tests/test_financial_attachments.py::test_absent_financial_control_is_explicitly_partial_without_an_invented_file", 1, 2),
+    ("tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]", 1, 3),
+    ("tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[optimistic_only]", 1, 3),
+    ("tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[covered_button]", 1, 2),
+    ("tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[form_drift]", 1, 0),
 )
 
 
@@ -42,6 +47,10 @@ def test_measured_four_shard_cases_move_only_in_four_way_mode(nodeid, source, ta
 def test_unknown_nodes_remain_on_stable_hash_shards():
     nodes = [f"tests/test_future_feature.py::test_new_case[{i}]" for i in range(128)]
     nodes.append("tests/test_financial_discovery.py::test_another_case")
+    nodes.extend(
+        f"tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[{mode}]"
+        for mode in ("declined", "tampered", "uncertain", "grid_drift", "wrong_process", "future")
+    )
     for node in nodes:
         assert ci_tests.shard_for(node, 4) == _hash_shard(node, 4)
 
@@ -53,7 +62,8 @@ def _completed_outcomes(nodes):
     }
 
 
-def test_four_way_inventory_gate_rejects_hash_only_reversion():
+@pytest.mark.parametrize("moved, source, target", MEASURED_MOVES)
+def test_four_way_inventory_gate_rejects_hash_only_reversion(moved, source, target):
     nodes = [node for node, _, _ in MEASURED_MOVES]
     nodes += [f"tests/test_synthetic.py::test_case[{i}]" for i in range(100)]
     common = {
@@ -74,7 +84,6 @@ def test_four_way_inventory_gate_rejects_hash_only_reversion():
         reports, "3.14.8", "a" * 40, run_id="123", run_attempt="1"
     ) == set(nodes)
 
-    moved, source, target = MEASURED_MOVES[0]
     assert moved in reports[target]["selected"]
     reports[target]["selected"].remove(moved)
     reports[source]["selected"].append(moved)

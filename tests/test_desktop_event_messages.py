@@ -25,7 +25,7 @@ def test_event_message_catalog_contract(code, monkeypatch):
         event.update(status=spec.status, output='synthetic-output' if spec.output == 'present' else None)
         if spec.status == 'COMPLETE':
             event['percent'] = 100
-    if spec.kind in ('selection_required', 'overwrite_required'):
+    if spec.kind in ('selection_required', 'overwrite_required', 'kkp_required'):
         event['request_id'] = 'a' * 32
     event.update({key: value for key, value in values.items() if key != 'version'})
     coded = annotate_message(event, operation, local=spec.local)

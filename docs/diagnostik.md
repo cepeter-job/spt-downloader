@@ -85,6 +85,29 @@ browser, `operation.failed` mencatat tahap utama, termasuk ketika penutupan
 browser menghasilkan error tambahan. Label dan frame sumber yang disanitasi
 tidak memuat pesan Playwright, isi formulir, atau cookie.
 
+## Diagnostik Coretax KKP Generator
+
+`kkp.load_timing` memecah waktu memuat kasus menjadi `kkp_load_step`
+tetap: `navigation`, `frame`, `open_button`, dan `network_idle`. Gunakan
+untuk melihat bagian lambat dari `kkp_verifier_navigation`; nilai ini bukan
+waktu backend murni.
+
+`kkp.grid_readiness` dengan `kkp_grid_state=table_hidden` berarti daftar
+tidak tampil dalam 5 detik. Kondisi ini kini menjadi `grid_incomplete`,
+bukan `TimeoutError` tanpa alasan. `kkp_grid_read_timeouts` menghitung
+pembacaan grid yang habis waktu dalam budget 30 detik. Tab verifikasi
+(`verifier_reload`) dan tab utama sebelum pratinjau (`primary_reload`) boleh
+memuat ulang kasus yang sama satu kali; pemuatan ulang ini tidak mengulang
+klik **Buat Kertas Kerja** maupun **Membuat**.
+
+Setelah **Membuat**, daftar utama dapat sesaat menampilkan 0 entri atau
+daftar parsial. `kkp.inventory_difference` dengan tahap `result_transient`
+mencatat sekali bahwa sampel itu kehilangan baris awal; worker terus membaca
+dalam batas waktu hasil yang sama dan baru membandingkan dengan tab
+verifikasi setelah semua baris awal terlihat. `kkp.dropdown` juga mencatat
+Jenis Objek Pajak; hanya label katalog generik yang sudah direview yang
+ditulis apa adanya.
+
 ## Diagnostik pemeriksaan pembaruan
 
 `update.check` merekam status pemeriksaan **manifest publik** Cloudflare Worker

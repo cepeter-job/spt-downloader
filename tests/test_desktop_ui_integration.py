@@ -168,7 +168,8 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
-    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')}
+    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
+                            copy_text('tools.kkp'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
                for button in (faktur, mpn))
@@ -201,7 +202,7 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
     settle(root)
     dialog = app._tools_dialog
     buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.close'):
+    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.close'):
         button = buttons[copy_text(key)]
         name = button.cget('style')
         expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
@@ -210,10 +211,12 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
         assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
             app.view.px(8), app.view.px(4))
     body = dialog.winfo_children()[0]
+    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 4
     labels = [w for parent in (body, *body.winfo_children())
               for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
     assert {w.cget('text') for w in labels} == {
-        copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help')}
+        copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
+        copy_text('tools.kkp.help')}
     for label in labels:
         assert label.cget('style') == 'SPT.Caption.TLabel'
         assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
@@ -221,57 +224,110 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
                         for name in original}
 
 
+def tool_scope_entries(dialog):
+    return [widget for widget in dialog.winfo_children()[0].winfo_children()
+            if widget.winfo_class() == 'TEntry']
+
+
 @pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
-def test_tools_dialog_dispatches_the_selected_job_for_the_main_scope(window, monkeypatch, tool):
+@pytest.mark.parametrize('main_scope', [('', ''), (NPWP, '2024')])
+def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch, tool, main_scope):
     root, app, controller, messages = window
-    tool_button = app.view.tools_button
+    app.npwp.set(main_scope[0])
+    app.year.set(main_scope[1])
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
-    app.year.set('2024')
-
-    tool_button.invoke()
-    first_dialog = app._tools_dialog
-    tool_buttons(first_dialog)[copy_text(tool)].invoke()
+    app.view.tools_button.invoke()
+    tools = app._tools_dialog
+    tool_buttons(tools)[copy_text(tool)].invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert app._tools_dialog is None and not tools.winfo_exists()
+    assert root.grab_current() is dialog and dialog.title() == copy_text(tool)
+    npwp, year = tool_scope_entries(dialog)
+    assert (npwp.get(), year.get()) == ('', '')
+    assert root.focus_get() is npwp
+    app.download_faktur()
+    app.start_mpn()
+    app.start()
+    app.show_kkp()
+    assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
+    assert dialog.title() == copy_text(tool)
+    assert not controller.starts and not controller.faktur_starts
+    button = tool_buttons(dialog)[copy_text(tool)]
+    button.invoke()
     root.update()
-    assert app.view.npwp_error.get() and not controller.active
-    assert root.focus_get() is app.npwp_entry
-    assert app._tools_dialog is None and not first_dialog.winfo_exists()
-
-    app.npwp.set(NPWP)
-    tool_button.invoke()
-    dialog = app._tools_dialog
+    assert npwp.instate(['invalid']) and year.instate(['invalid'])
+    assert root.focus_get() is npwp and not controller.active
+    npwp.insert(0, '0000000000000002')
+    year.insert(0, '2101')
+    button.invoke()
+    root.update()
+    assert not npwp.instate(['invalid']) and year.instate(['invalid'])
+    assert root.focus_get() is year and not controller.active
+    year.delete(0, 'end')
+    year.insert(0, '2025')
     start_method = 'start' if tool == 'tools.mpn' else 'start_faktur'
     start = getattr(controller, start_method)
 
     def verify_dialog_closed(*args, **kwargs):
-        assert app._tools_dialog is None and not dialog.winfo_exists()
+        assert app._tool_scope_dialog is None and not dialog.winfo_exists()
         assert root.grab_current() is None
         return start(*args, **kwargs)
 
     monkeypatch.setattr(controller, start_method, verify_dialog_closed)
-    tool_buttons(dialog)[copy_text(tool)].invoke()
+    button.invoke()
     root.update()
     if tool == 'tools.mpn':
-        assert controller.starts == [(NPWP, '2024', 'chrome', True, 'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
+        assert controller.starts == [('0000000000000002', '2025', 'chrome', True,
+                                      'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
         assert not controller.faktur_starts
     else:
-        assert controller.faktur_starts == [(NPWP, '2024', 'chrome', True)]
+        assert controller.faktur_starts == [('0000000000000002', '2025', 'chrome', True)]
         assert not controller.starts
-    assert app.status.get() == copy_text(f'{tool}.preparing')
-    assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == (NPWP, '2024')
+    assert not messages
+    assert (app.npwp.get(), app.year.get()) == main_scope
+    assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == ('0000000000000002', '2025')
     assert app._ui_state.job_id == controller.job_id
-    assert tool_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-    assert app._settings_dialog is None and not messages
-
-    tool_button.invoke()
+    assert app.status.get() == copy_text(f'{tool}.preparing')
+    assert app.view.tools_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.show_tools()
-    app.start_mpn()
     app.download_faktur()
-    assert app._tools_dialog is None
+    app.start_mpn()
+    assert app._tool_scope_dialog is None and app._tools_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
-    app.show_tools()
-    assert controller.stops == 1 and app._tools_dialog is None
+    assert controller.stops == 1
+
+
+@pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
+@pytest.mark.parametrize('dismissal', ['button', 'escape', 'window'])
+def test_tool_scope_cancel_and_reopen_discard_inputs(window, tool, dismissal):
+    root, app, controller, _ = window
+    app.npwp.set(NPWP)
+    app.year.set('2024')
+    launch = app.start_mpn if tool == 'tools.mpn' else app.download_faktur
+    launch()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    npwp, year = tool_scope_entries(dialog)
+    npwp.insert(0, '0000000000000002')
+    year.insert(0, '2025')
+    if dismissal == 'button':
+        tool_buttons(dialog)[copy_text('tools.close')].invoke()
+    elif dismissal == 'escape':
+        npwp.event_generate('<Escape>')
+    else:
+        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
+    root.update()
+    assert app._tool_scope_dialog is None and not dialog.winfo_exists()
+    assert root.grab_current() is None
+    assert not controller.starts and not controller.faktur_starts
+    assert (app.npwp.get(), app.year.get()) == (NPWP, '2024')
+    launch()
+    settle(root)
+    assert tuple(entry.get() for entry in tool_scope_entries(app._tool_scope_dialog)) == ('', '')
+    app._close_tool_scope_dialog()
 
 
 def test_scope_snapshot_does_not_follow_later_stringvar_changes(window):
@@ -440,3 +496,309 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     assert top <= title.winfo_rooty()
     assert title.winfo_rooty() + title.winfo_height() <= bottom
     assert root.focus_get() is not app.npwp_entry
+
+
+def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, monkeypatch):
+    from spt_desktop import kkp_window
+
+    root, app, controller, _ = window
+    warnings, starts = [], []
+    monkeypatch.setattr(kkp_window.messagebox, 'showwarning',
+                        lambda title, message, *, parent: warnings.append((title, message, parent)))
+    monkeypatch.setattr(controller, 'start_kkp', lambda *args, **kwargs: starts.append(args), raising=False)
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    for url in ('', 'https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                    'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'):
+        dialog.url.set(url)
+        dialog.load.invoke()
+        assert warnings[-1] == (copy_text('tools.kkp'), copy_text('kkp.error.taxes'), dialog)
+        assert dialog.status.get() == copy_text('kkp.error.taxes')
+        assert dialog.load.instate(['!disabled'])
+    assert len(warnings) == 2 and not starts and not controller.active
+
+
+@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED'])
+def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
+    from spt_desktop.kkp_catalog import save_catalog
+    from spt_desktop.kkp_plan import preview_digest
+
+    root, app, controller, messages = window
+    case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    starts, replies = [], []
+    request_packets = {}
+
+    def start_kkp(config, browser, headless, *, account):
+        starts.append((config, browser, headless, account))
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = 'synthetic-kkp'
+        return controller.job_id
+
+    def respond(kind, request_id, payload):
+        replies.append((kind, request_id, payload))
+        return True
+
+    def send_request(request_id, packet):
+        request_packets[request_id] = packet
+        app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'percent': 5,
+                      'request_id': request_id})
+        root.update()
+
+    monkeypatch.setattr(controller, 'start_kkp', start_kkp, raising=False)
+    monkeypatch.setattr(controller, 'respond', respond, raising=False)
+    monkeypatch.setattr(controller, 'read_request', lambda event: request_packets[event['request_id']],
+                        raising=False)
+    save_catalog(app.workspace, {'ppn': {'Synthetic A': ['One'], 'Synthetic B': ['Synthetic object']}})
+    app.preferences.update(browser='chrome', headless=False, identifier='Synthetic account')
+    app.year.set('2025')
+    app.view.tools_button.invoke()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp')].invoke()
+    root.update()
+    dialog = app._kkp_dialog
+    assert dialog.winfo_viewable() and app._tools_dialog is None
+    url_entry = dialog.settings[0]
+    url_label = next(widget for widget in url_entry.master.winfo_children()
+                     if widget.winfo_class() == 'TLabel' and widget.cget('text') == copy_text('kkp.url'))
+    assert url_label.winfo_rooty() < url_entry.winfo_rooty()
+    app.show_kkp()
+    assert app._kkp_dialog is dialog
+    assert dialog.url.get() == '' and not starts
+    dialog.taxes['ppn'].set(True)
+    root.update()
+    fields = dialog.choice_fields['ppn']
+    assert dialog._choice_tabs.select() == str(fields)
+    assert fields.worksheet.winfo_viewable()
+    dialog.taxes['ppn'].set(False)
+    root.update()
+    assert not fields.winfo_viewable()
+    dialog.taxes['ppn'].set(True)
+    root.update()
+    assert fields.worksheet.winfo_viewable()
+    dialog.load.invoke()
+    assert dialog.status.get() == copy_text('kkp.error.route')
+    dialog.url.set(case_url)
+    dialog.taxes['rupiah'].set(True)
+    dialog._choice_tabs.select(dialog.choice_fields['rupiah'])
+    dialog.load.invoke()
+    root.update()
+    assert not starts and dialog._choice_tabs.select() == str(fields)
+    assert fields.worksheet.winfo_viewable()
+    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.ppn'))
+    dialog.taxes['rupiah'].set(False)
+    worksheet = dialog.choice_fields['ppn'].worksheet
+    worksheet.current(1)
+    worksheet.event_generate('<<ComboboxSelected>>')
+    root.update()
+    dialog.load.invoke()
+    assert starts == [({'url': case_url, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn'],
+                        'choices': {'ppn': {'worksheet': 'Synthetic B', 'tax_objects': ['Synthetic object']}}},
+                       'chrome', False, 'Synthetic account')]
+    assert dialog.load.instate(['disabled']) and app.stop_button.instate(['!disabled'])
+    assert not dialog.advance.winfo_ismapped()
+
+    choices = {'tax': 'SPT Masa PPN', 'worksheet': 'Synthetic B', 'tax_object': 'Synthetic object'}
+    review = {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan', 'rows': [
+        {**choices, 'period': 'Januari 2025', 'exists': True},
+        {**choices, 'period': 'Februari 2025', 'exists': False},
+        {**choices, 'period': 'Maret 2025', 'exists': False},
+    ]}
+    send_request('confirm', review)
+    width, height = dialog.minsize()
+    dialog.geometry(f'{width}x{height}')
+    root.update()
+    assert dialog.advance.winfo_rooty() + dialog.advance.winfo_height() <= (
+        dialog.winfo_rooty() + dialog.winfo_height())
+    assert replies == []
+    assert dialog.preview.get_children() == ('1', '2', '3')
+    assert dialog.preview.set('1', 'status') == copy_text('kkp.row.existing')
+    assert dialog.preview.set('2', 'status') == copy_text('kkp.row.planned')
+    dialog.advance.invoke()
+    dialog.advance.invoke()
+    assert replies[-1] == ('kkp', 'confirm', {'confirm': True, 'digest': preview_digest(review)})
+    assert len(replies) == 1 and dialog.confirmed
+
+    app.on_event({'job_id': controller.job_id, 'type': 'progress', 'percent': 68,
+                  'processed': 2, 'total': 3, 'message': 'Synthetic verified rows'})
+    assert dialog.preview.set('2', 'status') == copy_text('kkp.row.created')
+    if outcome == 'CANCELLED':
+        dialog.close_button.invoke()
+        assert controller.stops == 1 and dialog.close_button.instate(['disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': outcome,
+                  'percent': 100 if outcome == 'COMPLETE' else 68,
+                  'processed': 3 if outcome == 'COMPLETE' else 2, 'total': 3,
+                  'message': 'Synthetic terminal'})
+    assert dialog.preview.set('3', 'status') == copy_text(
+        'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
+    assert dialog.load.instate(['!disabled'])
+    root.update()
+    assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
+    assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
+    assert dialog.preview['displaycolumns'][0] == 'status'
+    assert dialog.close_button.winfo_rooty() + dialog.close_button.winfo_height() <= (
+        dialog.winfo_rooty() + dialog.winfo_height())
+    dialog.close_button.invoke()
+    assert app._kkp_dialog is None and not messages
+
+
+@pytest.mark.parametrize('include_bundled', [False, True])
+def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeypatch, include_bundled):
+    root, app, controller, messages = window
+    case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+            'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.year.set('2025')
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set(case)
+    dialog.taxes['ppn'].set(True)
+    dialog.taxes['rupiah'].set(include_bundled)
+    root.update()
+    dialog.load.invoke()
+    expected = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']}
+    if include_bundled:
+        expected['taxes'].insert(0, 'rupiah')
+        expected['choices'] = {'rupiah': {
+            'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+            'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa'],
+        }}
+    assert starts == [expected]
+    assert not messages and not dialog.confirmed
+
+
+def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
+    from datetime import date
+
+    from spt_desktop.kkp_catalog import save_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    root, app, controller, messages = window
+    case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+            'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
+               'Pajak Penghasilan Pasal 26']
+    worksheet = 'Kertas Kerja Pemotongan Pajak'
+    starts = []
+
+    def start_kkp(config, browser, headless, *, account):
+        starts.append((config, browser, headless, account))
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = f'kkp-{len(starts)}'
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp', start_kkp, raising=False)
+    app.preferences.update(browser='chrome', headless=False, identifier='Saved account')
+    app.year.set('2025')
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set(case)
+    dialog.taxes['unifikasi'].set(True)
+    root.update()
+    assert dialog.choice_fields['unifikasi'].worksheet.get() == worksheet
+    dialog.load.invoke()
+    assert not starts
+    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.unifikasi'))
+
+    settings = app.settings()
+    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
+    root.update()
+    refresh = app._kkp_catalog_dialog
+    assert refresh is not None and root.grab_current() is refresh
+    assert len(refresh.settings) == 1 and refresh.settings[0].winfo_viewable()
+    assert not refresh.dates and not refresh.taxes
+    refresh.load.invoke()
+    assert not starts and refresh.status.get() == copy_text('kkp.error.route')
+    refresh.url.set(case)
+    refresh.load.invoke()
+    year = date.today().year
+    assert starts == [({
+        'url': case, 'start': f'{year}-01', 'end': f'{year}-12', 'taxes': list(TAXES), 'catalog_refresh': True,
+    }, 'chrome', False, 'Saved account')]
+    scope = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['unifikasi']}
+    assert not refresh.advance.winfo_ismapped() and not refresh.confirmed
+    save_catalog(app.workspace, {'unifikasi': {worksheet: objects}})
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'processed': 0, 'total': 0,
+                  'message': copy_text('worker.kkp.catalog_complete')})
+    assert refresh.status.get() == copy_text('worker.kkp.catalog_complete')
+    refresh.close_button.invoke()
+    assert app._kkp_catalog_dialog is None and root.grab_current() is settings
+    app._settings_close()
+    root.update()
+
+    fields = dialog.choice_fields['unifikasi']
+    assert fields.worksheet.get() == worksheet and fields.objects.curselection() == ()
+    assert str(fields.objects.cget('font')) == 'SPTToolsBody'
+    assert fields.objects.winfo_viewable()
+    assert dialog.url.get() == case
+    fields.objects.selection_set(0, 2)
+    chosen = [fields.objects.get(index) for index in fields.objects.curselection()]
+    assert set(chosen) == set(objects)
+    dialog.load.invoke()
+    assert starts[-1] == ({**scope, 'choices': {'unifikasi': {'worksheet': worksheet, 'tax_objects': chosen}}},
+                          'chrome', False, 'Saved account')
+    assert len(starts) == 2 and not dialog.confirmed and not messages
+
+
+@pytest.mark.parametrize('kind', ['pph21', 'ppn'])
+def test_kkp_masa_pane_submits_multiple_tax_objects(window, monkeypatch, kind):
+    from spt_desktop.kkp_catalog import save_catalog
+
+    root, app, controller, messages = window
+    seed = {kind: {'Synthetic worksheet': ['Synthetic A', 'Synthetic B', 'Synthetic C']}}
+    save_catalog(app.workspace, seed)
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                   'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    dialog.taxes[kind].set(True)
+    root.update()
+    objects = dialog.choice_fields[kind].objects
+    assert objects.winfo_viewable()
+    assert str(objects.cget('font')) == 'SPTToolsBody'
+    objects.selection_set(0)
+    objects.selection_set(2)
+    dialog.load.invoke()
+    assert starts[0]['choices'] == {kind: {
+        'worksheet': 'Synthetic worksheet', 'tax_objects': ['Synthetic A', 'Synthetic C'],
+    }}
+    assert not messages and not dialog.confirmed
+
+
+def test_kkp_controller_refuses_choices_that_exceed_the_worker_frame(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda _event: None)
+    monkeypatch.setattr(controller, '_start_worker', lambda *_args, **_kwargs: pytest.fail('started worker'))
+    caption = 'é' * 350
+    taxes = ['rupiah', 'ppn']
+    with pytest.raises(ValueError, match='Batch Kertas Kerja belum dapat dimulai'):
+        controller.start_kkp({
+            'url': ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                    'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+            'start': '2025-01', 'end': '2025-12', 'taxes': taxes,
+            'choices': {kind: {'worksheet': caption, 'tax_objects': [caption]} for kind in taxes},
+        })
+
+
+def test_request_close_releases_idle_kkp_catalog_and_settings_dialogs(window):
+    root, app, controller, messages = window
+    settings = app.settings()
+    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
+    root.update()
+    assert root.grab_current() is app._kkp_catalog_dialog
+
+    app.request_close()
+
+    assert app._disposed and app._kkp_catalog_dialog is None and app._settings_dialog is None
+    assert controller.closes == 1 and not messages

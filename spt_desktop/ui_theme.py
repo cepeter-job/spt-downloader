@@ -88,8 +88,7 @@ def configure_dialog(dialog: tk.Toplevel, parent: tk.Tk, *, size_dip: tuple[int,
         return scale
     width = min(dip_to_px(size_dip[0], scale), available_width)
     height = min(dip_to_px(size_dip[1], scale), available_height)
-    dialog.minsize(min(dip_to_px(540, scale), available_width),
-                   min(dip_to_px(390, scale), available_height))
+    dialog.minsize(min(dip_to_px(540, scale), width), min(dip_to_px(390, scale), height))
     dialog.geometry(f'{width}x{height}')
     dialog.update_idletasks()
     outer_width, outer_height = width + border_width, height + border_height

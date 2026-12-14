@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "entries": {
+    "rupiah": {
+      "Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa": [
+        "Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa"
+      ]
+    },
+    "unifikasi": {
+      "Kertas Kerja Pemotongan Pajak": [
+        "Pajak Pasal 19 Final",
+        "Pajak Penghasilan Pasal 15",
+        "Pajak Penghasilan Pasal 15 Final",
+        "Pajak Penghasilan Pasal 22",
+        "Pajak Penghasilan Pasal 22 Final",
+        "Pajak Penghasilan Pasal 23",
+        "Pajak Penghasilan Pasal 26",
+        "Pajak Penghasilan Pasal 4 Ayat (2) Final"
+      ]
+    }
+  }
+}

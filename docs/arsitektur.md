@@ -36,16 +36,76 @@ Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontra
 
 GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prosesnya. Worker memasang dependensi pada runtime terisolasi. `WORKER_FILES` merupakan allowlist eksplisit; modul worker baru harus ditambahkan di sana bersama tes kontraknya. Jangan menggantinya dengan penyalinan direktori rekursif, karena checkout dapat berdampingan dengan profil, hasil, atau environment lokal.
 
+## Coretax KKP Generator
+
+Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
+dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
+Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
+mengikat iframe daftar `closing-conference` dan identitas wajib pajak di
+kontrol nonaktif. **Buat Kertas Kerja** berpindah ke `create-working-paper`
+pada iframe yang sama, dengan UUID kasus dan `componentId` yang sama.
+Atribut `src` iframe tetap menunjuk ke daftar. **Batal** mengembalikan
+rute daftar, yang juga wajib terverifikasi sebelum pemeriksaan hasil.
+Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
+tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
+Disematkan dan membaca daftar semua jenis SPT yang didukung untuk tahun
+kalender berjalan. Saat jenis pajak belum tercantum di
+katalog, pilihan untuk jenis itu dimuat dari Coretax saat menyiapkan
+pratinjau. Worker memakai pilihan yang sudah tersimpan untuk menyusun batch
+dan mengisi formulir pertama yang belum ada sebelum meminta konfirmasi.
+Formulir itu dipakai kembali setelah konfirmasi. Formulir lainnya diisi saat
+masing-masing baris diproses.
+Pilihan SPT tampil di kiri dan daftar pratinjau serta hasil tetap di kanan.
+
+Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
+bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
+mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
+Pemeriksaan, pemilik Audit, dan
+komentar kosong berlaku untuk seluruh batch. Satu konfirmasi pada daftar lengkap mengizinkan klik pada
+**Membuat** untuk setiap baris yang belum ada. Pencocokan tepat menghindari
+pembuatan ulang baris yang sudah ada. Jika ada baris yang perlu dibuat,
+worker membuka tab baca dari tab kasus yang sudah aktif setelah konfirmasi
+dan membandingkan daftar dengan pratinjau. Tab baca memuat kembali kasus yang sama sebelum klik untuk
+memeriksa duplikat, lalu sesudah klik untuk merekonsiliasi
+daftar lengkap dengan tab utama. Perubahan lain, hasil ambigu, atau Stop
+mengakhiri batch. Periksa
+baris yang belum terverifikasi di Coretax sebelum mencoba lagi. Status
+COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan workbook.
+
 ## Detail faktur Appportal
 
 Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`
 ke dalam `portal/index.php`. Pada pengamatan live, halaman modul yang dibuka
 langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
 Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
-menampilkan fragmen HTML. Field pencarian adalah `thpj`, `masa`, `faktur`,
-`pkpm`, `status`, dan `npwp`. Bukti ini menunjukkan kontrak HTML.
+menampilkan fragmen HTML. Field lingkup pencarian adalah `thpj`, `masa`,
+`faktur`, `pkpm`, `status`, dan `npwp`. Probe struktur live 10 Desember
+2026 pada dua peran mengonfirmasi satu field tambahan `kasus` yang kosong.
+Probe memakai identitas sintetis dan membatalkan POST sebelum dikirim.
+Kontrak menerima enam field yang telah ditinjau atau tujuh field dengan
+`kasus` tepat satu kali dan kosong; field lain, duplikat, atau nilai
+`kasus` yang tidak kosong ditolak. Diagnostik hanya mencatat jumlah dan
+kategori encoding, bukan nilai atau nama field yang belum ditinjau.
 Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
 diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
+
+Setelah identitas dan periode hasil terverifikasi, diagnostik
+`faktur.result_shape` dan `faktur.result_cell_shape` mencatat jumlah sel,
+posisi, colspan/rowspan, klasifikasi label tetap serta jumlah kontrol unduhan
+yang dikenal (maksimum 12 sel). Tidak ada teks bebas, HTML, identitas wajib
+pajak, URL, atau nilai token unduhan yang dicatat. Diagnostik ini tidak
+mengubah kontrak hasil maupun membuka akses ke unduhan yang belum terverifikasi.
+
+Konfirmasi operator pada 11 Desember 2026: hasil Penjual untuk masa tanpa
+faktur dapat berisi tujuh sel tanpa kontrol unduhan dan label
+`hanya ada di masa 02, 03, ...` (daftar masa lain). Kontrak menerima daftar
+bulan eksplisit 01?12 yang unik, tidak memuat masa yang sedang diminta,
+dan berada pada sel biasa tanpa kontrol unduhan. Notasi elipsis pada
+dokumentasi bukan bagian dari label yang diterima. Setiap masa dan peran
+tetap dicari sendiri; daftar tersebut bukan bukti unduhan untuk masa lain.
+Label tak dikenal, daftar bertentangan atau kontrol tak terverifikasi tetap
+ditolak. Bukti ini berasal dari konfirmasi operator, bukan penerimaan
+live atas implementasi baru.
 
 Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
 kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal

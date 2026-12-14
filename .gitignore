@@ -20,6 +20,7 @@ Local State
 # Konfigurasi ruleset repositori disimpan sebagai sumber yang dapat ditinjau.
 !.github/rulesets/main.json
 !/coverage-policy.json
+!/resources/kkp-catalog-default.json
 *.jsonl
 *.zip
 .env
