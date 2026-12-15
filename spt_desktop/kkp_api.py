@@ -86,7 +86,7 @@ _CALL = r"""async (request) => {
                                               redirect: 'error', cache: 'no-store', signal: controller.signal});
         text = await response.text();
     } catch {
-        return {error: 'transport', sent: true};
+        return {error: controller.signal.aborted ? 'timeout' : 'transport', sent: true};
     } finally {
         clearTimeout(timer);
     }
@@ -405,8 +405,10 @@ class KkpApi:
         self.portal.guard()
         return outcome, status, document
 
-    def _payload(self, route, body=None, **options):
+    def _payload(self, route, body=None, *, retry_list_timeout=False, **options):
         outcome, _, document = self._call(route, body, **options)
+        if route == 'list' and retry_list_timeout and outcome == 'timeout':
+            outcome, _, document = self._call(route, body, **options)
         if outcome in ('token', 'token_expired'):
             raise KkpRefused('api_token')
         if outcome == 'rejected':
@@ -424,8 +426,10 @@ class KkpApi:
     def read_periods(self, codes):
         return parse_reference(self._payload('period', period_codes=sorted(codes)), ('PERIOD',))['PERIOD']
 
-    def list_rows(self):
-        return parse_rows(self._payload('list', {'CaseAggregateIdentifier': self.case_id}), self.case_id)
+    def list_rows(self, *, retry_timeout=False):
+        payload = self._payload('list', {'CaseAggregateIdentifier': self.case_id},
+                                retry_list_timeout=retry_timeout)
+        return parse_rows(payload, self.case_id)
 
     def save_working_paper_context(self):
         # Coretax's form saves this default before its first working paper.
@@ -576,36 +580,52 @@ def _require_case(api, expected):
     return current
 
 
-def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_verified):
+def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_verified, *, on_create=None):
     if confirmed is not True:
         raise KkpRefused('consent')
     context_initialized = False
+    last_created = 0
     for index, item in enumerate(planned, 1):
         with diagnostics.detail_context(ordinal=index):
             check_cancel()
-            missing = not any(row.key == item.key for row in baseline)
-            current = _require_case(api, case) if missing else None
+            if any(row.key == item.key for row in baseline):
+                continue
+            current = _require_case(api, case)
             with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
-                _require_rows(baseline, api.list_rows(), 'verification')
-            if current is not None:
+                _require_rows(baseline, api.list_rows(retry_timeout=current.has_working_paper_context), 'verification')
+            check_cancel()
+            if not current.has_working_paper_context:
+                if context_initialized:
+                    raise KkpRefused('api_shape')
+                api.save_working_paper_context()
+                context_initialized = True
                 check_cancel()
-                if not current.has_working_paper_context:
-                    if context_initialized:
-                        raise KkpRefused('api_shape')
-                    api.save_working_paper_context()
-                    context_initialized = True
-                    check_cancel()
-                    if not _require_case(api, case).has_working_paper_context:
-                        raise KkpRefused('api_shape')
-                    with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
-                        _require_rows(baseline, api.list_rows(), 'verification')
+                if not _require_case(api, case).has_working_paper_context:
+                    raise KkpRefused('api_shape')
+                with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
+                    _require_rows(baseline, api.list_rows(retry_timeout=True), 'verification')
                 check_cancel()
-                with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
-                    baseline = create_and_verify(api, item, baseline, case)
+            # The complete pre-create read also verified the skipped rows before this one.
+            if index > last_created + 1:
+                on_verified(index - 1)
+                check_cancel()
+            with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
+                if on_create is not None:
+                    on_create(index)
+                baseline = create_and_verify(api, item, baseline, case)
+            last_created = index
             on_verified(index)
+    if planned and not last_created:
+        check_cancel()
+        with diagnostics.measure('kkp_existing_inventory', operation='kkp'):
+            _require_rows(baseline, api.list_rows(), 'verification')
+    # A successful post-create read already covered any trailing existing rows.
+    if last_created < len(planned):
+        check_cancel()
+        on_verified(len(planned))
 
 
-def run_api_batch(api, job, request, check_cancel, on_verified):
+def run_api_batch(api, job, request, check_cancel, on_verified, *, on_create=None):
     """Preview and create the confirmed batch through the reviewed API routes."""
     if job.catalog_refresh:
         raise KkpRefused('input')
@@ -616,15 +636,22 @@ def run_api_batch(api, job, request, check_cancel, on_verified):
     baseline = api.list_rows()
     preview = preview_rows(planned, baseline, case)
     check_cancel()
+    plan_digest = preview_digest({'url': job.url, 'taxpayer': case.taxpayer,
+                                  'rows': [(item.key, item.currency) for item in planned]})
+    if job.retry is not None:
+        required = job.retry.required_existing
+        if (job.retry.plan_digest != plan_digest or required > len(preview)
+                or any(not row['exists'] for row in preview[:required])):
+            raise KkpRefused('retry_unverified')
     packet = {'step': 'confirm', 'rows': preview, 'tin_suffix': case.taxpayer_tin[-4:],
-              'process': BUSINESS_PROCESS}
+              'process': BUSINESS_PROCESS, 'plan_digest': plan_digest}
     fingerprint = preview_digest(packet)
     with diagnostics.measure('kkp_confirmation', operation='kkp'):
         reply = request(packet)
     if set(reply) != {'confirm', 'digest'} or reply['digest'] != fingerprint:
         raise KkpRefused('consent')
     execute_api_batch(api, planned, baseline, case, reply['confirm'], check_cancel,
-                      lambda index: on_verified(index, len(planned)))
+                      lambda index: on_verified(index, len(planned)), on_create=on_create)
 
 
 def read_api_catalog(api, job):

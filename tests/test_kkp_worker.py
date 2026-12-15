@@ -7,7 +7,7 @@ import pytest
 
 from support_kkp_api import CASE_URL as _CASE, FakeApi, server_row
 from spt_desktop import diagnostics, worker
-from spt_desktop.controller import JobController
+from spt_desktop.controller import JobController, parse_event
 from spt_desktop.interaction import Requests
 from spt_desktop.kkp_plan import KkpRefused, preview_digest
 
@@ -171,9 +171,30 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     if mode == 'session_expired':
         assert 'Sesi Coretax berakhir' in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
+    assert terminal.get('kkp_create_row') == (writes or None)
+    assert terminal.get('kkp_create_rejected', False) is (mode == 'rejected')
+    assert parse_event(json.dumps(terminal), controller.job_id, operation='kkp') == terminal
     assert terminal.get('output') is None
     assert _CASE not in json.dumps(events)
     assert packet['account'] not in json.dumps(events)
+
+
+def test_kkp_controller_preserves_create_marker_after_stop_without_worker_terminal(tmp_path):
+    received = []
+    controller = JobController(tmp_path, received.append)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'stopping-job'
+    controller.stop()
+    progress = {'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp',
+                'percent': 25, 'processed': 1, 'total': 3, 'kkp_create_row': 2}
+    assert parse_event(json.dumps({**progress, 'kkp_create_row': True}), controller.job_id, 'kkp') is None
+    assert parse_event(json.dumps(progress), controller.job_id, 'export') is None
+    controller._enqueue(parse_event(json.dumps(progress), controller.job_id, 'kkp'))
+    controller._finish(1)
+    terminal, = received
+    assert terminal['status'] == 'CANCELLED'
+    assert terminal['kkp_create_row'] == 2 and not controller.active
 
 
 def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypatch):

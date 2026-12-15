@@ -337,6 +337,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     catalog_entries = None
     api = None
     processed = total_rows = 0
+    create_row = 0
 
     def send(kind, message, **fields):
         emit({'job_id': job_id, 'type': kind, 'stage': 'kkp',
@@ -363,10 +364,19 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         percent = 15 + 84 * done // total
         send('progress', 'Memverifikasi Kertas Kerja di Coretax…', processed=done, total=total)
 
-    def finish(status, message, code):
+    def creating(index):
+        nonlocal create_row
+        create_row = index
+        send('progress', 'Memverifikasi Kertas Kerja di Coretax…',
+             processed=processed, total=total_rows, kkp_create_row=create_row)
+
+    def finish(status, message, code, *, create_rejected=False):
         diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,
                            processed=processed, total=total_rows)
-        send('terminal', message, status=status, processed=processed, total=total_rows)
+        fields = {'kkp_create_row': create_row} if create_row and api.dispatch_attempted else {}
+        if create_rejected and fields:
+            fields['kkp_create_rejected'] = True
+        send('terminal', message, status=status, processed=processed, total=total_rows, **fields)
         return code
 
     try:
@@ -393,7 +403,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
                 else:
-                    run_api_batch(api, job, ask, check_cancel, verified)
+                    run_api_batch(api, job, ask, check_cancel, verified, on_create=creating)
             finally:
                 context.close()
         check_cancel()
@@ -413,6 +423,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                            kkp_refusal_reason=reason, processed=processed, total=total_rows)
         if catalog_refresh:
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
+        if reason == 'retry_unverified':
+            return finish('BLOCKED', 'Batch sebelumnya belum dapat dicocokkan. Periksa baris yang belum pasti di Coretax.', 3)
         if reason == 'inventory_changed' and (api is None or not api.dispatch_attempted):
             return finish(
                 'BLOCKED', 'Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.', 3)
@@ -428,7 +440,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         return finish('PARTIAL' if confirmed else 'BLOCKED',
                       'Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.'
                       if confirmed else 'Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.',
-                      2 if confirmed else 3)
+                      2 if confirmed else 3, create_rejected=reason == 'create_rejected')
     finally:
         try:
             requests.folder.rmdir()

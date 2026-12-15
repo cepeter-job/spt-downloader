@@ -42,6 +42,7 @@
   <string id="kkp.tax.unifikasi">PPh Unifikasi</string>
   <string id="kkp.tax.ppn">PPN</string>
   <string id="kkp.load">Muat pilihan dan pratinjau</string>
+  <string id="kkp.retry">Coba lagi</string>
   <string id="kkp.column.tax">Jenis SPT</string>
   <string id="kkp.column.period">Masa Pajak</string>
   <string id="kkp.column.worksheet">Jenis Kertas Kerja</string>
@@ -419,6 +420,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.verifier_blocked">Tab verifikasi Coretax belum siap. Pembuatan Kertas Kerja belum dimulai.</string>
   <string id="worker.kkp.inventory_blocked">Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.</string>
   <string id="worker.kkp.preparation_blocked">Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.</string>
+  <string id="worker.kkp.retry_unverified">Batch sebelumnya belum dapat dicocokkan. Periksa baris yang belum pasti di Coretax.</string>
   <string id="worker.kkp.blocked">Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.</string>
   <string id="worker.kkp.open_button_blocked">Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.</string>
   <string id="worker.kkp.session_blocked">Sesi Coretax berakhir. Login ulang lalu jalankan kembali batch ini.</string>

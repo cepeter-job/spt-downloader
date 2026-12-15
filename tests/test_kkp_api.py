@@ -99,13 +99,15 @@ def test_settings_refresh_reads_reference_data_without_any_write():
 def test_batch_skips_existing_row_creates_missing_row_once_and_reconciles_it(monkeypatch):
     events = []
     monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
-    api = FakeApi(rows=[server_row('01012025')])
-    packets, progress = _run(api, _job())
+    api = FakeApi(rows=[server_row('01012025'), server_row('03032025')])
+    job = _job(end='2025-03')
+    packets, progress = _run(api, job)
     confirm, = packets
     assert [(row['period'], row['exists']) for row in confirm['rows']] == [('Januari 2025', True),
-                                                                          ('Februari 2025', False)]
+                                                                          ('Februari 2025', False),
+                                                                          ('Maret 2025', True)]
     assert confirm['tin_suffix'] == TAXPAYER_TIN[-4:] and confirm['process'] == 'Pemeriksaan'
-    assert progress == [(1, 2), (2, 2)]
+    assert progress == [(1, 3), (2, 3), (3, 3)]
     payload, = api.creates
     assert payload['BaseData'] | {'RecordId': None} == {
         'RecordId': None, 'WorkingPaperType': 'WP_VAT', 'TaxObjectType': 'WP_VAT_TOT01', 'TaxPeriod': '02022025',
@@ -121,12 +123,86 @@ def test_batch_skips_existing_row_creates_missing_row_once_and_reconciles_it(mon
     assert payload['CaseAggregateIdentifier'] == CASE_ID
     # The existing context means the form's default context write is not needed.
     assert not api.contexts
-    assert api.calls[:4] == ['case', 'reference', 'period', 'list']
+    assert api.calls == ['case', 'reference', 'period', 'list', 'case', 'list', 'create', 'list']
     assert ('kkp.api_result', {'operation': 'kkp', 'kkp_api_owner_id': 'preserved'}) in events
 
     # Running the same batch again creates nothing.
-    packets, _ = _run(api, _job())
+    api.calls.clear()
+    packets, progress = _run(api, job)
     assert all(row['exists'] for row in packets[0]['rows']) and len(api.creates) == 1
+    assert api.calls == ['case', 'reference', 'period', 'list', 'list']
+    assert progress == [(3, 3)]
+
+
+@pytest.mark.parametrize(('change_on_list', 'reason', 'progress', 'writes'), [
+    (None, None, [1, 2, 3], ['01012025', '03032025']),
+    (3, 'result', [], ['01012025']),
+    (4, 'inventory_changed', [1], ['01012025']),
+])
+def test_batch_checks_existing_rows_on_both_sides_of_each_create(change_on_list, reason, progress, writes):
+    api = FakeApi(rows=[server_row('02022025')])
+    verified = []
+
+    def drift(fake):
+        if fake.calls.count('list') == change_on_list:
+            fake.server[:] = [row for row in fake.server if row['BaseData']['TaxPeriod'] != '02022025']
+
+    api.on_list = drift
+
+    def run():
+        run_api_batch(api, _job(end='2025-03'), lambda packet: {'confirm': True, 'digest': preview_digest(packet)},
+                      lambda: None, lambda done, _: verified.append(done))
+
+    if reason is None:
+        run()
+        assert api.calls[4:] == ['case', 'list', 'create', 'list', 'case', 'list', 'create', 'list']
+    else:
+        with pytest.raises(KkpRefused, match=f'^{reason}$'):
+            run()
+    assert verified == progress
+    assert [item['BaseData']['TaxPeriod'] for item in api.creates] == writes
+
+
+@pytest.mark.parametrize(('scenario', 'reason'), [
+    ('unchanged', None),
+    ('removed', 'inventory_changed'),
+    ('session_ended', 'api_token'),
+    ('stopped', 'stopped'),
+])
+def test_all_existing_batch_verifies_once_after_confirmation(scenario, reason):
+    api = FakeApi(rows=[server_row('01012025'), server_row('02022025')])
+    verified = []
+    stopped = False
+
+    def observe_list(fake):
+        nonlocal stopped
+        if fake.calls.count('list') != 2:
+            return
+        if scenario == 'removed':
+            fake.server.pop()
+        elif scenario == 'session_ended':
+            raise KkpRefused('api_token')
+        elif scenario == 'stopped':
+            stopped = True
+
+    def check_cancel():
+        if stopped:
+            raise KkpRefused('stopped')
+
+    def confirm(packet):
+        assert api.calls.count('list') == 1
+        assert all(row['exists'] for row in packet['rows'])
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    api.on_list = observe_list
+    if reason is None:
+        run_api_batch(api, _job(), confirm, check_cancel, lambda done, _: verified.append(done))
+        assert verified == [2]
+    else:
+        with pytest.raises(KkpRefused, match=f'^{reason}$'):
+            run_api_batch(api, _job(), confirm, check_cancel, lambda *_: pytest.fail('reported completion'))
+    assert api.calls == ['case', 'reference', 'period', 'list', 'list']
+    assert not api.creates and not api.contexts
 
 
 def test_first_create_saves_the_default_working_paper_context_once():
@@ -135,6 +211,43 @@ def test_first_create_saves_the_default_working_paper_context_once():
     assert len(api.creates) == 2 and api.contexts == [True]
     context_index = api.calls.index('context')
     assert api.calls[context_index + 1:context_index + 4] == ['case', 'list', 'create']
+
+
+@pytest.mark.parametrize(('required', 'last_exists', 'changed_plan', 'expected_creates'), [
+    (2, True, False, ['03032025']),
+    (2, False, False, None),
+    (1, False, False, ['02022025', '03032025']),
+    (1, False, True, None),
+])
+def test_manual_retry_reconciles_required_rows_before_fresh_confirmation(
+        required, last_exists, changed_plan, expected_creates):
+    original = FakeApi(rows=[server_row('01012025')], create_mode='rejected')
+    previews = []
+
+    def confirm(packet):
+        previews.append(packet)
+        return {'confirm': True, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='^create_rejected$'):
+        run_api_batch(original, _job(end='2025-03'), confirm, lambda: None, lambda *_: None)
+    previous, = previews
+    plan_digest = '0' * 64 if changed_plan else previous['plan_digest']
+    api = FakeApi(rows=original.server + ([server_row('02022025')] if last_exists else []))
+    retry = _job(end='2025-03', retry={'plan_digest': plan_digest, 'required_existing': required})
+
+    def review_again(packet):
+        assert not api.creates
+        assert [row['exists'] for row in packet['rows']] == [True, last_exists, False]
+        return confirm(packet)
+
+    if expected_creates is None:
+        with pytest.raises(KkpRefused, match='^retry_unverified$'):
+            run_api_batch(api, retry, review_again, lambda: None, lambda *_: None)
+        assert not api.creates and len(previews) == 1
+    else:
+        run_api_batch(api, retry, review_again, lambda: None, lambda *_: None)
+        assert len(previews) == 2
+        assert [write['BaseData']['TaxPeriod'] for write in api.creates] == expected_creates
 
 
 def test_live_choices_are_requested_from_reference_catalog():
@@ -356,6 +469,99 @@ def _api(page, token=None):
 
 
 _TOKEN = {'token_type': 'Bearer', 'access_token': 'synthetic-access-token', 'expires_at': 4102444800}
+
+
+@pytest.mark.parametrize(('scenario', 'reason'), [
+    ('recovered', None),
+    ('context_already_present', None),
+    ('timed_out_again', 'api_unavailable'),
+    ('inventory_changed', 'inventory_changed'),
+    ('session_lost', 'api_token'),
+    ('stopped', 'stopped'),
+    ('transport_error', 'api_unavailable'),
+    ('post_create_timeout', 'api_unavailable'),
+])
+def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, reason):
+    _serve(context, [], {})
+    page = context.new_page()
+    api = _api(page, _TOKEN)
+    monkeypatch.setattr(kkp_api, '_CALL_MS', 20)
+    context_already_present = scenario == 'context_already_present'
+    initial_case = case_payload() if context_already_present else case_payload(client={})
+    job = _job(end='2025-01')
+    catalog = build_catalog(parse_reference(reference(), REFERENCE_TYPES), job.taxes)
+    planned = kkp_api.plan_rows(job, catalog, lambda _: pytest.fail('unexpected prompt'))
+    created = server_row('01012025')
+
+    requests = [('case', initial_case)]
+    if not context_already_present:
+        requests.extend([('list', []), ('context', None), ('case', case_payload())])
+    if scenario == 'post_create_timeout':
+        requests.extend([('list', []), ('create', None), ('list', 'timeout')])
+    else:
+        requests.append(('list', 'transport' if scenario == 'transport_error' else 'timeout'))
+    if reason is None:
+        requests.extend([('list', []), ('create', None), ('list', [created])])
+    elif scenario == 'timed_out_again':
+        requests.append(('list', 'timeout'))
+    elif scenario == 'inventory_changed':
+        requests.append(('list', [created]))
+
+    paths = [kkp_api._ROUTES[route][1] for route, _ in requests]
+    page.evaluate("""({paths, responses, loseSession}) => {
+        window.kkpRequestPaths = [];
+        window.fetch = async (path, {signal}) => {
+            const index = window.kkpRequestPaths.length;
+            window.kkpRequestPaths.push(path);
+            if (path !== paths[index]) throw new Error('Unexpected request');
+            const payload = responses[index];
+            if (payload === 'transport') throw new TypeError('Synthetic network error');
+            if (payload === 'timeout') {
+                return new Promise((_, reject) => signal.addEventListener('abort', () => {
+                    if (loseSession) sessionStorage.clear();
+                    reject(signal.reason);
+                }, {once: true}));
+            }
+            return Response.json({IsSuccessful: true, Payload: payload});
+        };
+    }""", {'paths': paths, 'responses': [payload for _, payload in requests],
+           'loseSession': scenario == 'session_lost'})
+
+    calls = []
+
+    def record(event, **fields):
+        if event == 'kkp.api_call':
+            calls.append((fields['kkp_api_route'], fields['kkp_api_outcome']))
+
+    def check_cancel():
+        if scenario == 'stopped' and ('list', 'timeout') in calls:
+            raise KkpRefused('stopped')
+
+    monkeypatch.setattr(kkp_api.diagnostics, 'record', record)
+    api.check_cancel = check_cancel
+    verified = []
+
+    def run():
+        kkp_api.execute_api_batch(api, planned, Counter(), parse_case(initial_case), True,
+                                  check_cancel, verified.append)
+
+    if reason is None:
+        run()
+        assert verified == [1]
+    else:
+        with pytest.raises(KkpRefused, match=f'^{reason}$'):
+            run()
+        assert not verified
+
+    expected_calls = [(route, payload if isinstance(payload, str) else 'ok') for route, payload in requests]
+    if scenario == 'session_lost':
+        expected_calls.append(('list', 'token'))
+    assert calls == expected_calls
+    sent = page.evaluate('window.kkpRequestPaths')
+    assert sent == paths
+    expected_creates = 1 if reason is None or scenario == 'post_create_timeout' else 0
+    assert sent.count(kkp_api._ROUTES['create'][1]) == expected_creates
+    assert api.dispatch_attempted is bool(expected_creates)
 
 
 def test_page_call_signs_body_and_never_returns_the_session_token(context):

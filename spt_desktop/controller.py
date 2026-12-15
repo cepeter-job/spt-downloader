@@ -15,7 +15,7 @@ from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
-from .kkp_plan import parse_input, preview_digest, select_tax_objects
+from .kkp_plan import MAX_GRID_ROWS, parse_input, preview_digest, select_tax_objects
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -39,7 +39,8 @@ def parse_event(line,job_id,operation='export'):
     try:event=json.loads(line)
     except (ValueError,TypeError):return None
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
-    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id','message_code'}
+    allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
+             'message_code','kkp_create_row','kkp_create_rejected'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -54,6 +55,14 @@ def parse_event(line,job_id,operation='export'):
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
     if operation not in ('export', 'faktur', 'kkp'):return None
+    if 'kkp_create_row' in event:
+        row=event['kkp_create_row']
+        if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
+                or type(row) is not int or not 1<=row<=event.get('total',0)<=MAX_GRID_ROWS
+                or 'processed' not in event or row>event['processed']+1):return None
+    if 'kkp_create_rejected' in event:
+        if (event['kkp_create_rejected'] is not True or kind!='terminal' or event.get('status')!='PARTIAL'
+                or 'kkp_create_row' not in event or event['kkp_create_row']!=event['processed']+1):return None
     if 'message_code' in event and not valid_message_code(event, operation):
         return None
     if kind=='terminal':
@@ -104,6 +113,7 @@ class JobController:
         self.keep_jobs=DEFAULT_KEEP_JOBS
         self._readers=[]
         self._terminal=None
+        self._kkp_create_row=0
         self._stop_at=None
         self._percent=0
         self._pending_request=None
@@ -157,6 +167,7 @@ class JobController:
         self.active=True
         self._preparing=True
         self._terminal=None
+        self._kkp_create_row=0
         self._stop_at=None
         self._percent=0
         self._readers=[]
@@ -311,6 +322,8 @@ class JobController:
             try:event=self._queue.get_nowait()
             except queue.Empty:break
             if event.get('job_id')!=self.job_id:continue
+            if self.operation=='kkp' and 'kkp_create_row' in event:
+                self._kkp_create_row=max(self._kkp_create_row,event['kkp_create_row'])
             if event['type']=='terminal':
                 # Tahan hasil terminal sampai exit dan pembersihan proses
                 # dikonfirmasi oleh _finish, meskipun pesan sudah diterima.
@@ -364,12 +377,16 @@ class JobController:
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
+            if self._kkp_create_row:
+                event['kkp_create_row']=self._kkp_create_row
         elif event is None or (self.process is not None and expected.get(event['status'])!=exit_code):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else
                                             'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
                                    self.operation, local=True)
+            if self._kkp_create_row:
+                event['kkp_create_row']=self._kkp_create_row
         if event.get('output'):
             try:
                 output=Path(event['output']).resolve()
@@ -386,6 +403,7 @@ class JobController:
                        'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
         self.process=None
         self._terminal=None
+        self._kkp_create_row=0
         self._pending_request=None
         self._seen_requests.clear()
         self._readers=[]

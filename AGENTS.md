@@ -1657,7 +1657,16 @@ the confirmed taxpayer identity and AUDIT process, then re-read the complete
 inventory and require it unchanged from the reviewed baseline. If the default
 working-paper context is missing, initialize it once and revalidate both the
 case (including context presence) and complete inventory before creation.
-Then send the exact form payload once with client GUIDs. Never retry a write. Accept the row only when
+Existing rows share those complete reads. A batch with only existing rows
+rechecks the complete list once after confirmation, before reporting
+completion. The final successful post-create read covers any trailing
+existing rows. Keep Stop checks on the existing-row path and report skipped
+rows as verified only after a complete post-confirmation comparison.
+The final pre-create `getByCase` read can retry once only when its 30-second
+browser timer aborts the request. Each attempt checks Stop, the owned case
+frame and the session token, and requires the complete inventory to match the
+same reviewed baseline before dispatch. Never retry a write. Send the exact
+form payload once with client GUIDs. Accept the row only when
 the next inventory differs by exactly one added row with the planned codes,
 the case taxpayer and AUDIT. An explicit refusal (HTTP 4xx or
 `IsSuccessful=false`) with an unchanged inventory is `create_rejected`; a
@@ -1673,6 +1682,17 @@ arguments and source control. This exception grants no additional write,
 endpoint or release permissions. Gate runtime with synthetic tests and require
 a separately authorized live acceptance on an exact build before treating the
 API reconciliation as established live.
+
+**Coba lagi.** Show the action beside the initial preview only after a
+confirmed batch exits unsuccessfully and the owned worker signaled it reached
+a row's create step. Use the same scope and reviewed worksheet/object
+selections in a fresh worker. Read the complete list and validate the same
+case, taxpayer and exact ordered plan before requesting new job-bound consent.
+Require every row up to the last attempted row to be confirmed present, with
+only an explicit create refusal and unchanged inventory allowing that row to
+remain absent. A missing row with uncertain disposition holds the batch.
+The plan digest and retry scope travel only on private job channels. Stop may
+preserve the last create-step marker but may not advance or authorize a write.
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
