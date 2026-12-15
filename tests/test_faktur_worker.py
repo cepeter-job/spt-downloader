@@ -134,7 +134,7 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     with_excel = load_workbook(published / FAKTUR_WORKBOOK_NAME, read_only=True)
     try:
         assert with_excel.sheetnames == ['Faktur Pembelian', 'Faktur Penjualan']
-        values = tuple(with_excel['Faktur Penjualan'].iter_rows(min_row=6, min_col=2, max_col=9))[0]
+        values = tuple(with_excel['Faktur Penjualan'].iter_rows(min_row=3, max_col=8))[0]
         assert [cell.value for cell in values[:4]] == ['2025', '01', 'Penjual', 'Faktur tidak ditemukan']
         assert values[-2].value == '0000123'
         assert (values[-1].value, values[-1].data_type) == ('=1+1', 's')
@@ -164,12 +164,12 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
         assert workbook.sheetnames == ['Faktur Pembelian', 'Faktur Penjualan']
         buyer = workbook['Faktur Pembelian']
         sheet = workbook['Faktur Penjualan']
-        assert buyer.freeze_panes == sheet.freeze_panes == 'A6'
-        assert buyer.auto_filter.ref == 'B5:K6' and sheet.auto_filter.ref == 'B5:K14'
-        buyer_row, = buyer.iter_rows(min_row=6, min_col=2, values_only=True)
+        assert buyer.freeze_panes == sheet.freeze_panes == 'A3'
+        assert buyer.auto_filter.ref == 'A2:J3' and sheet.auto_filter.ref == 'A2:J11'
+        buyer_row, = buyer.iter_rows(min_row=3, values_only=True)
         assert buyer_row[2] == 'Pembeli'
         assert (buyer_row[3], *buyer_row[6:]) == ('Detil tidak ditemukan', '0007', '900', None, None)
-        rows = list(sheet.iter_rows(min_row=6, min_col=2, values_only=True))
+        rows = list(sheet.iter_rows(min_row=3, values_only=True))
         assert all(row[2] == 'Penjual' for row in rows)
         assert [(r[3], r[6], r[7], r[8], r[9]) for r in rows] == [
             ('Cocok', '0007', '100', '0007', 'item-a'),
@@ -181,6 +181,59 @@ def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_
             ('Nomor faktur ambigu', '8', '180', None, None),
             ('Nomor faktur ambigu', '8', '181', None, None),
             ('Nomor faktur kosong', ' ', '190', None, None),
+        ]
+    finally:
+        workbook.close()
+
+
+def test_invoice_excel_uses_reviewed_layout_and_safe_cell_formats(tmp_path):
+    invoice_header = 'TAX_INVOICE_NUMBER;TAX_INVOICE_DATE;SELLER_TIN;SELLING_PRICE;VAT;STLG\n'
+    detail_header = 'NO_FAKTUR;SK_TGL_FAKTUR;NAMA_BARANG_JASA;NIL_JML_TRANSAKSI_ASLI;NIL_DPP_LAIN\n'
+    files = {
+        '2025-01-Pembeli-Faktur.csv': invoice_header
+        + '0007;04-Jan-25;0000000000000007;1200,25;0;-15\n'
+        + '0008;29-Feb-25;0000000000000007;1234567890123456;=1+1;-0\n'
+        + '0009;04-Jan-24;0000000000000007;1.200;00;1e5\n',
+        '2025-01-Pembeli-Detail.csv': detail_header
+        + '0007;20250104;synthetic;02,50;1234567890123,45\n'
+        + '0008;20250229;synthetic;;\n',
+        '2025-01-Penjual-Faktur.csv': invoice_header
+        + '0007;04-Jan-25;0000000000000007;12;2;0\n',
+        '2025-01-Penjual-Detail.csv': detail_header
+        + '0007;20250104;synthetic;1;3\n',
+    }
+    for name, body in files.items():
+        (tmp_path / name).write_text(body, encoding='utf-8')
+    destination = tmp_path / FAKTUR_WORKBOOK_NAME
+    write_faktur_workbook(tmp_path, sorted(files), destination, lambda: None)
+    workbook = load_workbook(destination)
+    try:
+        buyer, seller = workbook.worksheets
+        assert workbook.active is seller
+        assert buyer['A1'].value == buyer.title and seller['A1'].value == seller.title
+        assert buyer.row_dimensions[1].height == 18.75 and seller.row_dimensions[1].height == 20.1
+        assert buyer['F2'].value == seller['F2'].value == 'CSV Detil Faktur'
+        assert buyer['F2'].alignment.wrap_text
+        assert buyer['F2'].border.bottom.style == buyer['Q4'].border.bottom.style == 'thin'
+        assert buyer['Q4'].value is None
+        assert buyer.column_dimensions['O'].width == 46
+        assert seller.column_dimensions['O'].width == 91.42578125
+        assert buyer['G3'].value == '0007' and buyer['I3'].value == '0000000000000007'
+        assert buyer['M3'].value == '0007' and buyer['P3'].value == '02,50'
+        assert buyer['H3'].value == buyer['N3'].value == seller['N3'].value == datetime(2025, 1, 4)
+        assert buyer['H3'].number_format == buyer['N3'].number_format == 'mm-dd-yy'
+        assert seller['H3'].value == '04-Jan-25' and seller['H3'].data_type == 's'
+        assert (buyer['J3'].value, buyer['K3'].value, buyer['L3'].value) == (1200.25, 0, -15)
+        assert buyer['Q3'].value == 1234567890123.45
+        assert buyer['J3'].data_type == buyer['Q3'].data_type == 'n'
+        assert '#,##0' in buyer['J3'].number_format
+        assert buyer['J3'].number_format == buyer['Q3'].number_format
+        assert [buyer[cell].value for cell in ('H4', 'J4', 'K4', 'L4', 'N4')] == [
+            '29-Feb-25', '1234567890123456', '=1+1', '-0', '20250229',
+        ]
+        assert buyer['K4'].data_type == 's'
+        assert [buyer[cell].value for cell in ('H5', 'J5', 'K5', 'L5')] == [
+            '04-Jan-24', '1.200', '00', '1e5',
         ]
     finally:
         workbook.close()
@@ -204,7 +257,7 @@ def test_invoice_excel_failure_publishes_csv_and_reports_partial(tmp_path, monke
             else:
                 changed = load_workbook(destination)
                 try:
-                    changed['Faktur Penjualan']['H6'] = 'SYNTHETIC_CHANGED_VALUE'
+                    changed['Faktur Penjualan']['G3'] = 'SYNTHETIC_CHANGED_VALUE'
                     changed.save(destination)
                 finally:
                     changed.close()
