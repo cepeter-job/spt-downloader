@@ -95,6 +95,32 @@ def test_kkp_replacement_preview_replaces_rows_and_requests_consent_again(shell)
         window.destroy()
 
 
+@pytest.mark.parametrize(('confirmed', 'existing', 'processed'), [
+    (False, False, 1),
+    (True, True, 1),
+    (True, False, 0),
+])
+def test_kkp_reminder_requires_new_confirmed_verified_rows(shell, monkeypatch, confirmed, existing, processed):
+    from spt_desktop import kkp_window
+
+    root, _, _ = shell
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo',
+                        lambda *_args, **_kwargs: pytest.fail('Unverified or unchanged batch reminder'))
+    window = kkp_window.KkpWindow(root, '2025', lambda _: None, lambda *_: True, lambda: None)
+    try:
+        row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet',
+               'tax_object': 'Synthetic object', 'exists': existing}
+        window._working(True)
+        window.present('first', {'step': 'confirm', 'rows': [row], 'tin_suffix': '0000',
+                                 'process': 'Pemeriksaan'})
+        if confirmed:
+            window.advance.invoke()
+        window.update_job({'type': 'terminal', 'status': 'COMPLETE', 'processed': processed, 'total': 1})
+        assert not window._active and window.load.instate(['!disabled'])
+    finally:
+        window.destroy()
+
+
 def test_compact_reorders_summary_without_hiding_it(shell):
     root, view, _ = shell
     from spt_desktop.ui_state import begin_export

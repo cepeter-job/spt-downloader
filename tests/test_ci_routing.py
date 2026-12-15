@@ -399,13 +399,13 @@ def test_build_uv_pin_matches_runtime_and_hashed_lock():
 def test_every_uv_bootstrap_checks_the_reviewed_platform_archive_bytes():
     from support_workflows import load_workflow
 
-    # Official uv 0.13.13 release asset digests, recorded independently of the
+    # Official uv 0.13.14 release asset digests, recorded independently of the
     # setup action's remotely resolved release manifest:
-    # https://github.com/astral-sh/uv/releases/tag/0.13.13
-    assert _runtime_uv_pin() == '0.13.13'
+    # https://github.com/astral-sh/uv/releases/tag/0.13.14
+    assert _runtime_uv_pin() == '0.13.14'
     reviewed = {
-        'ubuntu-24.04': 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9',
-        'windows-2022': 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a',
+        'ubuntu-24.04': '7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595',
+        'windows-2022': '6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113',
     }
     checked = 0
     for path in sorted((ROOT / '.github/workflows').glob('*.yml')):

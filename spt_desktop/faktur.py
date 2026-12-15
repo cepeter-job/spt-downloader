@@ -221,6 +221,55 @@ _RESULT_JS = '''(html) => {
     const plainText = (node) => !hidden(node) && [...node.querySelectorAll('*')].every(
         (child) => /^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U)$/.test(child.tagName)
             && child.attributes.length === 0 && !hidden(child));
+    // The live response has one nested link in each owned action cell.
+    // Treat an inert placeholder link solely as a caption, never as a route.
+    const actionMarkup = (cell) => {
+        if (hidden(cell)) return 'hidden';
+        if (plainText(cell)) return 'plain';
+        const links = [...cell.querySelectorAll('a')];
+        if (links.length !== 1) return 'link_count';
+        const link = links[0];
+        const descendants = [...cell.querySelectorAll('*')];
+        if (descendants.some(hidden)) return 'hidden';
+        if ([...link.attributes].some((attr) => attr.name !== 'href')) return 'link_attributes';
+        const href = link.getAttribute('href');
+        if (href !== null && !['', '#', 'javascript:void(0)', 'javascript:void(0);',
+                               'javascript:;', 'javascript:void(0) ;'].includes(href)) return 'link_target';
+        if (descendants.some((child) => child !== link
+                && (!/^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U)$/.test(child.tagName)
+                    || child.attributes.length !== 0))) return 'markup';
+        if (link.textContent.trim() !== cell.textContent.trim()) return 'link_caption';
+        return 'placeholder';
+    };
+    // Header-only presentation compatibility. The legacy rendered parser
+    // accepted the exact seven captions; the final caption can span both actions.
+    // Keep the stricter identity/status/action checks separate.
+    const headerFormatting = (node) => {
+        if (hidden(node) || !/^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U|FONT)$/.test(node.tagName)) return false;
+        const color = (value) => /^(#[0-9a-f]{3}(?:[0-9a-f]{3})?|black|white|red|blue|green|gray|grey|navy|maroon|orange)$/i.test(value);
+        const size = (value) => /^(?:[1-9][0-9]*(?:[.][0-9]+)?(?:px|pt|em|rem|%)|small|medium|large|x-small|xx-small|x-large|xx-large|smaller|larger)$/i.test(value);
+        for (const attr of node.attributes) {
+            if (node.tagName === 'FONT' && attr.name === 'color' && color(attr.value)) continue;
+            if (node.tagName === 'FONT' && attr.name === 'size' && /^[1-7]$/.test(attr.value)) continue;
+            if (attr.name !== 'style') return false;
+            // Accept only explicit visual typography, not layout, concealment,
+            // event handlers, arbitrary CSS classes or custom CSS variables.
+            for (const declaration of attr.value.split(';').filter((part) => part.trim())) {
+                const colon = declaration.indexOf(':');
+                if (colon < 0) return false;
+                const property = declaration.slice(0, colon).trim().toLowerCase();
+                const value = declaration.slice(colon + 1).trim().toLowerCase();
+                if (property === 'color' && color(value)) continue;
+                if (property === 'font-size' && size(value)) continue;
+                if (property === 'font-weight' && /^(normal|bold|bolder|lighter|[1-9]00)$/.test(value)) continue;
+                if (property === 'font-style' && /^(normal|italic|oblique)$/.test(value)) continue;
+                if (property === 'text-decoration' && /^(none|underline)$/.test(value)) continue;
+                if (property === 'text-align' && /^(left|right|center)$/.test(value)) continue;
+                return false;
+            }
+        }
+        return true;
+    };
     const headings = [...fragment.querySelectorAll('.panel-heading')].filter((node) => !hidden(node)).slice(0, 2)
         .map((heading) => plainText(heading) ? heading.textContent : '');
     const tables = fragment.querySelectorAll('#example');
@@ -233,20 +282,36 @@ _RESULT_JS = '''(html) => {
     const rows = table.querySelectorAll(':scope > tbody > tr');
     const cells = rows.length === 1 ? [...rows[0].cells] : [];
     const headers = table.tHead?.rows;
+    const headerCells = headers?.length === 1 ? [...headers[0].cells].slice(0, 8) : [];
+    const headerInfo = headerCells.map((header, index) => {
+        const descendants = [...header.querySelectorAll('*')];
+        const reason = header.tagName !== 'TH' ? 'tag'
+            : hidden(header) || descendants.some(hidden) ? 'hidden'
+            : header.rowSpan !== 1 || (header.colSpan !== 1 && !(index === 6 && header.colSpan === 2)) ? 'span'
+            : !descendants.every(headerFormatting) ? 'markup' : 'accepted';
+        return {reason, text: reason === 'accepted' ? header.textContent : '',
+                colspan: header.colSpan, rowspan: header.rowSpan,
+                descendants: Math.min(64, descendants.length),
+                attributes: Math.min(64, descendants.reduce((n, child) => n + child.attributes.length, 0))};
+    });
     return {
         tables: 1, headings, rows: rows.length,
-        headers: headers?.length === 1 ? [...headers[0].cells].slice(0, 8)
-            .map((header) => header.tagName === 'TH' && plainText(header)
-                && header.colSpan === 1 && header.rowSpan === 1 ? header.textContent : '') : [],
+        headers: headerInfo.map((header) => header.text),
+        headerRows: Math.min(64, headers?.length || 0),
+        headerCount: Math.min(64, headers?.length === 1 ? headers[0].cells.length : 0),
+        headerShape: headerInfo.map(({text, ...shape}) => shape),
         cellCount: cells.length,
         cells: cells.slice(0, 12).map((cell, index) => {
             const count = (selector) => Math.min(64, cell.querySelectorAll(selector).length);
+            const action = cells.length === 8 && (index === 6 || index === 7);
+            const markup = action ? actionMarkup(cell) : null;
             return {
                 text: index === 0 || index === 1 || index >= 6 ? cell.textContent : '',
                 classes: [...cell.classList], title: cell.getAttribute('title'),
                 token: index === 6 || index === 7 ? cell.getAttribute('enwp1') : null,
                 plainCell: cell.tagName === 'TD' && !hidden(cell)
-                    && ((index >= 2 && index < 6) || plainText(cell)),
+                    && ((index >= 2 && index < 6) || (action
+                        ? ['plain', 'placeholder'].includes(markup) : plainText(cell))),
                 colSpan: cell.colSpan, rowSpan: cell.rowSpan,
                 controls: cell.matches(controls) || cell.querySelector(controls) !== null,
                 shape: {
@@ -259,6 +324,7 @@ _RESULT_JS = '''(html) => {
                         + count('[title="klik untuk download detil"]'),
                     faktur_result_links: count('a'),
                     faktur_result_buttons: count('button, input[type="button"], input[type="submit"]'),
+                    ...(action ? {faktur_action_markup: markup} : {}),
                 },
             };
         }),
@@ -470,6 +536,22 @@ def _other_period_empty(cell, month):
     return len(set(periods)) == len(periods) and month not in periods
 
 
+def _record_header_shape(observed, month, role):
+    scope = {'operation': 'faktur', 'faktur_result_role': {'1': 'seller', '2': 'buyer'}.get(role, 'unknown'),
+             'faktur_result_month': int(month)}
+    diagnostics.record('faktur.header_shape', **scope, faktur_header_rows=observed['headerRows'],
+                       faktur_header_count=observed['headerCount'])
+    for index, shape in enumerate(observed['headerShape'][:8]):
+        reason = shape['reason']
+        if reason == 'accepted' and (index >= len(_HEADERS)
+                                     or observed['headers'][index].strip() != _HEADERS[index]):
+            reason = 'caption'
+        diagnostics.record('faktur.header_cell_shape', **scope, faktur_header_index=index + 1,
+                           faktur_header_reason=reason, faktur_header_colspan=shape['colspan'],
+                           faktur_header_rowspan=shape['rowspan'], faktur_header_descendants=shape['descendants'],
+                           faktur_header_attributes=shape['attributes'])
+
+
 def _result(observed, npwp, year, month, *, role=None):
     if observed.get('tables') != 1 or len(observed.get('headings', ())) != 1:
         raise FakturIncomplete('Expected Appportal result table was unavailable')
@@ -477,6 +559,12 @@ def _result(observed, npwp, year, month, *, role=None):
         raise FakturRefused('Appportal result period changed')
     # Bind the source captions in their inspected order, independent of wrapping.
     if [text.strip() for text in observed['headers']] != _HEADERS:
+        try:
+            if diagnostics.active():
+                _record_header_shape(observed, month, role)
+        except Exception:  # nosec B110 - Optional diagnostics only.
+            # Structural evidence must never change the original refusal.
+            pass
         raise FakturRefused('Appportal result headers changed')
     if observed['rows'] != 1:
         raise FakturRefused('Appportal taxpayer result is ambiguous')

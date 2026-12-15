@@ -519,15 +519,18 @@ def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, m
     assert len(warnings) == 2 and not starts and not controller.active
 
 
-@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED'])
+@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED', 'ERROR'])
 def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
+    from spt_desktop import kkp_window
     from spt_desktop.kkp_catalog import save_catalog
     from spt_desktop.kkp_plan import preview_digest
 
     root, app, controller, messages = window
     case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
                 'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
-    starts, replies = [], []
+    starts, replies, reminders = [], [], []
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo',
+                        lambda title, message, *, parent: reminders.append((title, message, parent)))
     request_packets = {}
 
     def start_kkp(config, browser, headless, *, account):
@@ -634,6 +637,13 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert dialog.preview.set('3', 'status') == copy_text(
         'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
     assert dialog.load.instate(['!disabled'])
+    expected_reminders = [(copy_text('tools.kkp'), copy_text('kkp.complete.reminder'), dialog)] if (
+        outcome == 'COMPLETE') else []
+    assert reminders == expected_reminders
+    # A repeated delivery must not open another completion popup.
+    dialog.update_job({'type': 'terminal', 'status': outcome,
+                       'processed': 3 if outcome == 'COMPLETE' else 2, 'total': 3})
+    assert reminders == expected_reminders
     root.update()
     assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
     assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
@@ -674,6 +684,7 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
 def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
     from datetime import date
 
+    from spt_desktop import kkp_window
     from spt_desktop.kkp_catalog import save_catalog
     from spt_desktop.kkp_plan import TAXES
 
@@ -722,6 +733,8 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     }, 'chrome', False, 'Saved account')]
     scope = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['unifikasi']}
     assert not refresh.advance.winfo_ismapped() and not refresh.confirmed
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo',
+                        lambda *_args, **_kwargs: pytest.fail('Catalog refresh must not show the EWS reminder'))
     save_catalog(app.workspace, {'unifikasi': {worksheet: objects}})
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
