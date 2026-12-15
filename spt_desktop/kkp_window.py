@@ -431,12 +431,23 @@ class KkpWindow(tk.Toplevel):
             self.verified = count
             self.preview.see(str(count))
         if event['type'] == 'terminal':
+            # Only a completed, confirmed generation batch with new verified
+            # rows warrants the EWS reminder. Retire active state before the
+            # modal dialog so a repeated terminal event cannot reopen it.
+            total = event.get('total')
+            remind = (self._active and not self.catalog_refresh and self.confirmed
+                      and event.get('status') == 'COMPLETE'
+                      and type(count) is int and type(total) is int
+                      and count == total == self.verified == len(self.preview.get_children())
+                      and total > len(self.existing))
             self._hide_request()
             self._working(False)
             if (self.confirmed and event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR')
                     and self.preview.exists(str(self.verified + 1))):
                 self.preview.set(str(self.verified + 1), 'status', copy_text('kkp.row.uncertain'))
                 self.preview.see(str(self.verified + 1))
+            if remind:
+                messagebox.showinfo(copy_text('tools.kkp'), copy_text('kkp.complete.reminder'), parent=self)
         elif event['type'] == 'stopping':
             self._hide_request()
             self.close_button.state(['disabled'])

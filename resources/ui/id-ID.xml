@@ -32,7 +32,8 @@
   <string id="tools.faktur.progress">Mengunduh data faktur dari Appportal</string>
   <string id="tools.kkp">Coretax KKP Generator</string>
   <string id="tools.kkp.help">Siapkan dan tinjau satu batch Kertas Kerja Pemeriksaan.</string>
-  <string id="kkp.url">input URL Komponen disematkan</string>
+  <string id="kkp.url">input alamat url (copy/paste) komponen disematkan di coretax</string>
+  <string id="kkp.complete.reminder">kkp tergenerate, jangan lupa cek dan posting ke EWS</string>
   <string id="kkp.start">Bulan dan tahun awal</string>
   <string id="kkp.end">Bulan dan tahun akhir</string>
   <string id="kkp.tax.rupiah">PPh Badan Rupiah</string>
