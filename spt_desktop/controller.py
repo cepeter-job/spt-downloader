@@ -315,7 +315,7 @@ class JobController:
             self.stop()
             return False
         diagnostics.record('consent.replied', job_id=job_id, kind=kind,
-                           accepted=payload.get('overwrite', True),
+                           accepted=payload.get('confirm', payload.get('overwrite', True)),
                            count=len(payload['selected_ids']) if kind=='selection' else 0)
         return True
 

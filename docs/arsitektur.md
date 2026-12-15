@@ -89,7 +89,10 @@ Operator memilih satu baris dan mengonfirmasi penghapusan. Worker mengikat
 pilihan ke ID pemilik KKP dari Coretax, memeriksa ulang kasus dan daftar lengkap,
 lalu mengirim satu permintaan penghapusan. Hasil dinyatakan terverifikasi jika
 API mengonfirmasi sukses dan hanya baris yang dipilih hilang dari daftar.
-Draf dengan status EWS, kasus tertutup, dan pilihan ambigu tidak ditawarkan.
+Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
+dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
+membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,
+KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
 
 ## Detail faktur Appportal
 

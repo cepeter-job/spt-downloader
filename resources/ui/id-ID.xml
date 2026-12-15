@@ -49,6 +49,7 @@
   <string id="kkp.delete.warning">Hapus Kertas Kerja ini dari Coretax? Penghapusan tidak dapat dibatalkan di aplikasi ini.</string>
   <string id="kkp.delete.owner_suffix">ID akhir</string>
   <string id="kkp.delete.done">Terhapus</string>
+  <string id="kkp.delete.absent">Tidak ada di daftar</string>
   <string id="kkp.column.tax">Jenis SPT</string>
   <string id="kkp.column.period">Masa Pajak</string>
   <string id="kkp.column.worksheet">Jenis Kertas Kerja</string>
@@ -422,6 +423,11 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.delete_blocked">Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.</string>
   <string id="worker.kkp.delete_partial">Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.</string>
   <string id="worker.kkp.delete_rejected">Coretax menolak penghapusan Kertas Kerja.</string>
+  <string id="worker.kkp.delete_unacknowledged">Baris Kertas Kerja sudah tidak ada di daftar Coretax. Respons penghapusan belum terkonfirmasi.</string>
+  <string id="worker.kkp.delete_declined">Penghapusan dibatalkan oleh pengguna.</string>
+  <string id="worker.kkp.delete_case_closed">Kertas Kerja tidak dapat dihapus karena kasus sudah ditutup.</string>
+  <string id="worker.kkp.delete_ews_approved">Kertas Kerja tidak dapat dihapus karena sudah disetujui di EWS.</string>
+  <string id="worker.kkp.delete_context_missing">Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.</string>
   <string id="worker.kkp.catalog_complete">Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.</string>
   <string id="worker.kkp.catalog_blocked">Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.</string>
   <string id="worker.kkp.catalog_stale">Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.</string>

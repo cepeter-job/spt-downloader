@@ -88,7 +88,7 @@ tidak memuat pesan Playwright, isi formulir, atau cookie.
 ## Diagnostik Coretax KKP Generator
 
 `kkp.load_timing` memecah waktu memuat kasus menjadi `kkp_load_step`
-tetap: `navigation`, `frame`, `open_button`, dan `network_idle`. Nilai ini
+tetap: `navigation`, `frame`, `open_button`, `delete_grid`, dan `network_idle`. Nilai ini
 waktu sisi browser, bukan waktu backend murni.
 
 Jalur API KKP mencatat `kkp.api_call` per panggilan dengan

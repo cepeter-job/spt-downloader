@@ -189,7 +189,8 @@ def preview_digest(packet):
 
 def select_kkp_deletion(packet, reply):
     index = reply.get('delete_index')
-    if (set(reply) != {'delete_index', 'digest'} or type(index) is not int
+    if (set(reply) != {'delete_index', 'digest', 'confirm'} or type(reply['confirm']) is not bool
+            or type(index) is not int
             or not 0 <= index < len(packet['rows']) or reply['digest'] != preview_digest(packet)):
         raise KkpRefused('consent')
-    return index
+    return index if reply['confirm'] else None

@@ -221,6 +221,46 @@ def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypat
     assert 'kkp_refusal_reason' not in failure
 
 
+@pytest.mark.parametrize(('reason', 'status', 'code'), [
+    (None, 'CANCELLED', 'delete_declined'),
+    ('delete_case_closed', 'BLOCKED', 'delete_case_closed'),
+    ('delete_ews_approved', 'BLOCKED', 'delete_ews_approved'),
+    ('delete_context_missing', 'BLOCKED', 'delete_context_missing'),
+    ('delete_unacknowledged', 'PARTIAL', 'delete_unacknowledged'),
+])
+def test_kkp_worker_reports_the_specific_delete_terminal(tmp_path, monkeypatch, reason, status, code):
+    events = []
+    page = object()
+    browser = SimpleNamespace(close=lambda: None)
+    api = SimpleNamespace(dispatch_attempted=reason == 'delete_unacknowledged')
+    folder = tmp_path / 'job'
+    folder.mkdir()
+    requests = SimpleNamespace(folder=folder, request=lambda *_: {'confirm': False})
+
+    def bind_portal(opened, url, _check, *, deletion=False):
+        assert opened is page and url == _CASE and deletion
+
+    def delete(_api, ask, _check):
+        assert _api is api
+        if reason:
+            raise KkpRefused(reason)
+        assert ask({'step': 'delete'}) == {'confirm': False}
+        return False
+
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, page))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', bind_portal)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'run_api_deletion', delete)
+    job = {'input': {'url': _CASE, 'delete_existing': True}, 'account': ''}
+    exit_code = worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', False, events.append, lambda: None, requests)
+    assert exit_code == {'CANCELLED': 4, 'BLOCKED': 3, 'PARTIAL': 2}[status]
+    terminal = worker.annotate_message(events[-1], 'kkp')
+    assert terminal['status'] == status and terminal['message_code'] == f'kkp.{code}'
+    assert terminal['processed'] == 0 and not folder.exists()
+
+
 @pytest.mark.parametrize('disk_error', [False, True])
 def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_path, monkeypatch, disk_error):
     from spt_desktop.kkp_catalog import load_catalog

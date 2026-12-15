@@ -650,16 +650,20 @@ def test_counter_inventory_is_compared_with_ids():
 @pytest.mark.parametrize(('scenario', 'reason', 'writes'), [
     ('verified', None, 1),
     ('read_timeout_then_recovered', None, 1),
+    ('declined', None, 0),
     ('wrong_digest', 'consent', 0),
-    ('closed_case', 'delete_scope', 0),
-    ('approved_case', 'delete_scope', 0),
+    ('closed_case', 'delete_case_closed', 0),
+    ('closed_after_confirmation', 'delete_case_closed', 0),
+    ('approved_case', 'delete_ews_approved', 0),
+    ('missing_context', 'delete_context_missing', 0),
     ('no_eligible_draft', 'delete_empty', 0),
     ('changed_before_delete', 'inventory_changed', 0),
     ('draft_edited_before_delete', 'inventory_changed', 0),
     ('session_lost', 'api_token', 0),
     ('stopped', 'stopped', 0),
     ('wrong_removal', 'result', 1),
-    ('uncertain_response', 'result', 1),
+    ('uncertain_response', 'delete_unacknowledged', 1),
+    ('uncertain_without_removal', 'result', 1),
     ('rejected', 'delete_rejected', 1),
 ])
 def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypatch, scenario, reason, writes):
@@ -669,7 +673,8 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
     server = [selected, sibling]
     calls, delete_requests = [], []
     stopped = False
-    case = case_payload(client={'WP_APPROVED_ON_EWS': 'true'} if scenario == 'approved_case' else None)
+    clients = {'approved_case': {'WP_APPROVED_ON_EWS': 'true'}, 'missing_context': {}}
+    case = case_payload(client=clients.get(scenario))
     case['Closed'] = scenario == 'closed_case'
     if scenario == 'no_eligible_draft':
         selected['BaseData']['WorkingPaperStatus'] = 'COMPLETED'
@@ -703,6 +708,8 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
             delete_requests.append((call['method'], call['path'], call['body']))
             if scenario == 'rejected':
                 return {'status': 200, 'json': {'IsSuccessful': False}}
+            if scenario == 'uncertain_without_removal':
+                return {'error': 'transport'}
             server.remove(sibling if scenario == 'wrong_removal' else selected)
             if scenario == 'uncertain_response':
                 return {'error': 'transport'}
@@ -720,16 +727,24 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
         assert packet['rows'][0]['period'] == 'Januari 2025'
         assert packet['rows'][0]['owner_suffix'] == selected['OwnerData']['RecordId'][-8:]
         assert selected['OwnerData']['RecordId'] not in json.dumps(packet)
-        return {'delete_index': 0, 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet)}
+        if scenario == 'closed_after_confirmation':
+            case['Closed'] = True
+        return {'delete_index': 0, 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet),
+                'confirm': scenario != 'declined'}
 
-    if reason is None:
-        kkp_api.run_api_deletion(api, confirm, check_cancel)
+    if scenario == 'declined':
+        assert kkp_api.run_api_deletion(api, confirm, check_cancel) is False
+        assert calls == ['case', 'list', 'reference'] and server == [selected, sibling]
+    elif reason is None:
+        assert kkp_api.run_api_deletion(api, confirm, check_cancel) is True
         assert server == [sibling]
         assert calls[-3:] == ['list', 'delete', 'list']
         assert calls.count('list') == (4 if scenario == 'read_timeout_then_recovered' else 3)
     else:
         with pytest.raises(KkpRefused, match=f'^{reason}$'):
             kkp_api.run_api_deletion(api, confirm, check_cancel)
+        if scenario == 'uncertain_response':
+            assert server == [sibling]
     assert len(delete_requests) == writes
     if writes:
         assert delete_requests == [('POST', '/casecomponentsworkingpaper/api/workingpaper/delete',

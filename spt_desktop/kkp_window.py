@@ -90,11 +90,6 @@ class _CatalogChoice(ttk.Frame):
             self.worksheet.set(choice['worksheet'])
             self._load_objects(choice['tax_objects'])
 
-    def restore_selection(self, choice):
-        if choice['worksheet'] in self._worksheets:
-            self.worksheet.set(choice['worksheet'])
-            self._load_objects(choice['tax_objects'])
-
     def selection(self):
         if not self._worksheets:
             return None
@@ -382,8 +377,6 @@ class KkpWindow(tk.Toplevel):
             variable.set(kind in config['taxes'])
         for kind, choice in config['choices'].items():
             self.choice_fields[kind].restore_selection(choice)
-        for kind, choice in config['choices'].items():
-            self.choice_fields[kind].restore_selection(choice)
 
     def _working(self, active):
         self._active = active
@@ -425,13 +418,12 @@ class KkpWindow(tk.Toplevel):
             if len(selected) != 1:
                 return
             details = '\n'.join(self.preview.item(selected[0], 'values'))
-            if not messagebox.askyesno(copy_text('kkp.delete.action'),
-                                       copy_text('kkp.delete.warning') + '\n\n' + details,
-                                       parent=self, default=messagebox.NO):
-                return
+            confirmed = messagebox.askyesno(copy_text('kkp.delete.action'),
+                                            copy_text('kkp.delete.warning') + '\n\n' + details,
+                                            parent=self, default=messagebox.NO)
             if self.pending != (request_id, step):
                 return
-            payload = {'delete_index': int(selected[0]) - 1, 'digest': self.digest}
+            payload = {'delete_index': int(selected[0]) - 1, 'digest': self.digest, 'confirm': confirmed}
         elif step == 'tax_objects':
             payload = {'options': _selected_items(self.live_objects)}
             try:
@@ -450,9 +442,12 @@ class KkpWindow(tk.Toplevel):
             accepted = False
         if accepted and step == 'confirm':
             self.confirmed = True
-        elif accepted and step == 'delete':
+        elif accepted and step == 'delete' and payload['confirm']:
             self._delete_selected = selected[0]
-        self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
+        if accepted and step == 'delete' and not payload['confirm']:
+            self.status.set(copy_text('worker.kkp.delete_declined'))
+        else:
+            self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
 
     def present(self, request_id, payload):
         if self.catalog_refresh:
@@ -533,6 +528,8 @@ class KkpWindow(tk.Toplevel):
             if deleting and self._delete_selected is not None and self.preview.exists(self._delete_selected):
                 if event.get('status') == 'COMPLETE' and count == total == 1:
                     self.preview.set(self._delete_selected, 'status', copy_text('kkp.delete.done'))
+                elif event.get('message_code') == 'kkp.delete_unacknowledged':
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.delete.absent'))
                 elif event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR'):
                     self.preview.set(self._delete_selected, 'status', copy_text('kkp.row.uncertain'))
             if self._active and not self.catalog_refresh and not deleting:

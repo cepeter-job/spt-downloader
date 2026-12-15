@@ -687,7 +687,13 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert app._kkp_dialog is None and not messages
 
 
-def test_kkp_delete_requires_confirmation_of_one_selected_draft(window, monkeypatch):
+@pytest.mark.parametrize(('confirmed', 'outcome', 'message_code', 'row_status'), [
+    (False, 'CANCELLED', 'kkp.delete_declined', None),
+    (True, 'COMPLETE', 'kkp.delete_complete', 'kkp.delete.done'),
+    (True, 'PARTIAL', 'kkp.delete_unacknowledged', 'kkp.delete.absent'),
+])
+def test_kkp_delete_requires_confirmation_of_one_selected_draft(
+        window, monkeypatch, confirmed, outcome, message_code, row_status):
     from spt_desktop import kkp_window
     from spt_desktop.kkp_plan import preview_digest
 
@@ -710,7 +716,7 @@ def test_kkp_delete_requires_confirmation_of_one_selected_draft(window, monkeypa
 
     def confirm(_title, detail, **options):
         confirmation.append((detail, options['default']))
-        return len(confirmation) == 2
+        return confirmed
 
     monkeypatch.setattr(controller, 'start_kkp', start, raising=False)
     monkeypatch.setattr(controller, 'read_request', lambda _event: packet, raising=False)
@@ -728,14 +734,20 @@ def test_kkp_delete_requires_confirmation_of_one_selected_draft(window, monkeypa
     dialog.preview.event_generate('<<TreeviewSelect>>')
     root.update()
     dialog.advance.invoke()
-    assert not replies and confirmation[-1][1] == kkp_window.messagebox.NO
+    assert confirmation[-1][1] == kkp_window.messagebox.NO
     assert '22222222' in confirmation[-1][0] and '11111111' not in confirmation[-1][0]
     dialog.advance.invoke()
-    assert replies == [('kkp', 'delete', {'delete_index': 1, 'digest': preview_digest(packet)})]
+    assert replies == [('kkp', 'delete', {'delete_index': 1, 'digest': preview_digest(packet),
+                                         'confirm': confirmed})]
     controller.active = False
-    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
-                  'percent': 100, 'processed': 1, 'total': 1, 'message': 'Synthetic completion'})
-    assert dialog.preview.set('2', 'status') == copy_text('kkp.delete.done')
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': outcome, 'stage': 'kkp',
+                  'percent': 100 if outcome == 'COMPLETE' else 5, 'processed': int(outcome == 'COMPLETE'),
+                  'total': 1, 'message_code': message_code, 'message': 'Synthetic completion'})
+    if row_status is None:
+        assert dialog.status.get() == copy_text('worker.kkp.delete_declined')
+        assert dialog.preview.set('2', 'status').endswith('22222222')
+    else:
+        assert dialog.preview.set('2', 'status') == copy_text(row_status)
     assert dialog.preview.set('1', 'status').endswith('11111111')
     assert not dialog.retry.winfo_ismapped()
     dialog.close_button.invoke()

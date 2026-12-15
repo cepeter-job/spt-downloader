@@ -402,13 +402,13 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
                 # The owned page binds the exact case and working-paper iframe.
                 # All reads and writes then use Coretax's own API in that iframe.
-                portal = WorkingPaperPage(page, job.url, check_cancel)
+                portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting
+                          else WorkingPaperPage(page, job.url, check_cancel))
                 api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
                 elif deleting:
-                    run_api_deletion(api, ask, check_cancel)
-                    processed = 1
+                    processed = int(run_api_deletion(api, ask, check_cancel))
                 else:
                     run_api_batch(api, job, ask, check_cancel, verified, on_create=creating)
             finally:
@@ -419,6 +419,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             save_catalog(root, catalog_entries)
             message = 'Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.'
         elif deleting:
+            if not processed:
+                return finish('CANCELLED', 'Penghapusan dibatalkan oleh pengguna.', 4)
             message = 'Penghapusan satu Kertas Kerja terverifikasi di Coretax.'
         percent = 100
         return finish('COMPLETE', message, 0)
@@ -435,11 +437,18 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         if deleting:
             if reason == 'delete_rejected':
                 return finish('PARTIAL', 'Coretax menolak penghapusan Kertas Kerja.', 2)
+            if reason == 'delete_unacknowledged':
+                return finish('PARTIAL', 'Baris Kertas Kerja sudah tidak ada di daftar Coretax. Respons penghapusan belum terkonfirmasi.', 2)
             if api is not None and api.dispatch_attempted:
                 return finish('PARTIAL', 'Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.', 2)
-            if reason == 'delete_empty':
-                return finish('BLOCKED', 'Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.', 3)
-            return finish('BLOCKED', 'Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.', 3)
+            deletion_blocked = {
+                'delete_empty': 'Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.',
+                'delete_case_closed': 'Kertas Kerja tidak dapat dihapus karena kasus sudah ditutup.',
+                'delete_ews_approved': 'Kertas Kerja tidak dapat dihapus karena sudah disetujui di EWS.',
+                'delete_context_missing': 'Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.',
+            }
+            return finish('BLOCKED', deletion_blocked.get(
+                reason, 'Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.'), 3)
         if reason == 'retry_unverified':
             return finish('BLOCKED', 'Batch sebelumnya belum dapat dicocokkan. Periksa baris yang belum pasti di Coretax.', 3)
         if reason == 'inventory_changed' and (api is None or not api.dispatch_attempted):

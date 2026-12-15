@@ -1600,7 +1600,9 @@ changed route. Wait up to 45 seconds for one exact visible and enabled
 ready: accept the reviewed ID and accessible name, or the exact visible caption
 on a native non-submit button outside a form beside the visible list grid.
 Refuse ambiguous candidates and show an action-specific blocked message when
-it cannot be verified. Never click it. Recheck the case route and the iframe
+it cannot be verified. Deletion waits for the unique visible reviewed
+overview grid so a closed case can still report its read-only refusal.
+Recheck the case route and the iframe
 binding before and after every API call. Log only fixed load-step timings and
 fixed refusal reasons.
 
@@ -1701,12 +1703,17 @@ Coretax's reviewed POST `workingpaper/delete` with only
 The deployed UI binds that identity to its per-row **Hapus** confirmation.
 Admit only a unique, local CREATED Audit draft for the bound taxpayer on an
 explicitly open case, with no EWS status or EWS approval and no contradictory
-owner status. Show the selected draft and ask for separate, job-bound consent.
+owner status. Require the case's working-paper context and expose separate
+refusals for a closed case, EWS approval and absent or invalid context.
+Show the selected draft and ask for separate, job-bound consent. A decline
+ends the worker as CANCELLED before any further API call.
 Re-read case eligibility and reconcile the complete inventory before dispatch,
 including an in-memory digest of each original record to detect edited drafts.
 Send the delete once, and require an affirmative API response and the complete
 inventory to differ by exactly that removed row. Preserve Stop, fail closed on
-changed inventory and treat uncertain outcomes as PARTIAL. Keep private
+changed inventory and treat uncertain outcomes as PARTIAL. When only the
+selected row is absent and the response did not acknowledge the request, the
+terminal and preview state report both facts. Keep private
 identifiers and source payloads out of diagnostics and version control. The
 read-only source and control inspection did not dispatch a live deletion.
 

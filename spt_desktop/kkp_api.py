@@ -141,7 +141,7 @@ class CaseInfo:
     taxpayer_name: str
     taxpayer_tin: str
     has_working_paper_context: bool
-    delete_allowed: bool = False
+    deletion_refusal: str | None = 'delete_scope'
 
     @property
     def taxpayer(self):
@@ -289,6 +289,20 @@ def period_code(first, last):
     return f'{first_month + 1:02d}{last_month + 1:02d}{first_year}'
 
 
+def _case_deletion_refusal(closed, approved, working_paper):
+    if closed is True:
+        return 'delete_case_closed'
+    if closed is not False:
+        return 'delete_scope'
+    if approved is True or approved == 'true':
+        return 'delete_ews_approved'
+    if approved is not None and approved is not False and approved != 'false':
+        return 'delete_scope'
+    if not isinstance(working_paper, dict) or not working_paper:
+        return 'delete_context_missing'
+    return None
+
+
 def parse_case(payload):
     """Resolve the case taxpayer the creation form would use, refusing unreviewed branches."""
     if not isinstance(payload, dict):
@@ -326,9 +340,8 @@ def parse_case(payload):
         working_paper = json.loads(client[WORKING_PAPER_CONTEXT]) if client.get(WORKING_PAPER_CONTEXT) else None
     except (TypeError, ValueError):
         working_paper = None
-    approved = client.get('WP_APPROVED_ON_EWS')
-    delete_allowed = payload.get('Closed') is False and (approved is None or approved is False or approved == 'false')
-    return CaseInfo(taxpayer_id, name, tin, bool(working_paper), delete_allowed)
+    deletion_refusal = _case_deletion_refusal(payload.get('Closed'), client.get('WP_APPROVED_ON_EWS'), working_paper)
+    return CaseInfo(taxpayer_id, name, tin, bool(working_paper), deletion_refusal)
 
 
 def parse_rows(payload, case_id, *, for_delete=False):
@@ -719,7 +732,7 @@ def _verify_deletion(api, row, baseline):
         if observed != baseline:
             _require_rows(expected, observed, 'delete_verification', reason='result')
             if outcome != 'ok':
-                raise KkpRefused('result')
+                raise KkpRefused('delete_unacknowledged')
             return
         if outcome == 'rejected':
             raise KkpRefused('delete_rejected')
@@ -731,8 +744,8 @@ def _verify_deletion(api, row, baseline):
 def run_api_deletion(api, request, check_cancel):
     """Show eligible drafts, confirm one exact row, and reconcile its removal once."""
     case = api.read_case()
-    if not case.delete_allowed:
-        raise KkpRefused('delete_scope')
+    if case.deletion_refusal is not None:
+        raise KkpRefused(case.deletion_refusal)
     baseline = api.list_rows(for_delete=True)
     if any(row.taxpayer != case.taxpayer for row in baseline):
         raise KkpRefused('taxpayer')
@@ -747,14 +760,19 @@ def run_api_deletion(api, request, check_cancel):
               'rows': _delete_preview(candidates, api.read_reference())}
     check_cancel()
     with diagnostics.measure('kkp_confirmation', operation='kkp'):
-        chosen = candidates[select_kkp_deletion(packet, request(packet))]
-    if not _require_case(api, case).delete_allowed:
-        raise KkpRefused('delete_scope')
+        index = select_kkp_deletion(packet, request(packet))
+    if index is None:
+        return False
+    chosen = candidates[index]
+    current = _require_case(api, case)
+    if current.deletion_refusal is not None:
+        raise KkpRefused(current.deletion_refusal)
     with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
         _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
     check_cancel()
     with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
         _verify_deletion(api, chosen, baseline)
+    return True
 
 
 def read_api_catalog(api, job):
