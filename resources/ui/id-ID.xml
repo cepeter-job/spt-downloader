@@ -26,10 +26,10 @@
   <string id="tools.mpn.preparing">Menyiapkan unduhan MPN…</string>
   <string id="tools.mpn.progress">Mengambil pembayaran MPN</string>
   <string id="tools.faktur">Unduh detail faktur</string>
-  <string id="tools.faktur.help">Unduh CSV faktur penjualan, faktur pembelian, dan detail objek faktur dari Appportal.</string>
+  <string id="tools.faktur.help">Unduh faktur penjualan, faktur pembelian, dan detail objek faktur dari Appportal. Hasil lengkap disimpan sebagai Excel gabungan beserta audit.</string>
   <string id="tools.faktur.scope">Masukkan NPWP dan tahun pajak untuk unduhan detail faktur.</string>
   <string id="tools.faktur.preparing">Menyiapkan unduhan faktur dari Appportal…</string>
-  <string id="tools.faktur.progress">Mengunduh CSV faktur dari Appportal</string>
+  <string id="tools.faktur.progress">Mengunduh data faktur dari Appportal</string>
   <string id="tools.kkp">Coretax KKP Generator</string>
   <string id="tools.kkp.help">Siapkan dan tinjau satu batch Kertas Kerja Pemeriksaan.</string>
   <string id="kkp.url">input URL Komponen disematkan</string>
@@ -333,8 +333,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.progress.details">SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
   <string id="worker.progress.mpn_scope">Memeriksa NPWP sebelum membaca MPN…</string>
   <string id="worker.progress.mpn">MPN: induk dibaca {processed}/{total}; pembayaran terpilih {verified}.</string>
-  <string id="worker.progress.faktur">Detail faktur: {processed}/{total} pencarian masa dan peran selesai.</string>
-  <string id="worker.progress.faktur_publish">Menyimpan CSV detail faktur ke Downloads…</string>
+  <string id="worker.progress.faktur">Detail faktur: {processed}/{total} kombinasi masa pajak dan peran selesai diproses.</string>
+  <string id="worker.progress.faktur_publish">Menyiapkan dan menyimpan hasil Detail Faktur ke Downloads…</string>
   <string id="worker.progress.exported">Workbook telah diekspor dan diverifikasi.</string>
   <string id="worker.progress.publishing">Menyimpan workbook ke Downloads…</string>
   <string id="worker.auth.coretax_manual">Selesaikan login/CAPTCHA/MFA di browser aplikasi. Maksimal 5 menit; otomatis lanjut setelah Pencarian WP terverifikasi.</string>
@@ -352,10 +352,10 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.export_error">Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.</string>
   <string id="worker.terminal.faktur_identity">PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.</string>
   <string id="worker.terminal.faktur_excel">PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.</string>
-  <string id="worker.terminal.faktur_complete">Unduhan detail faktur selesai.</string>
+  <string id="worker.terminal.faktur_complete">Unduhan detail faktur selesai. Excel gabungan dan audit tersedia di folder hasil.</string>
   <string id="worker.terminal.faktur_partial">PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.</string>
   <string id="worker.terminal.faktur_cancelled">Unduhan detail faktur dihentikan.</string>
-  <string id="worker.terminal.faktur_refused">Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.</string>
+  <string id="worker.terminal.faktur_refused">Hasil pencarian atau unduhan Appportal tidak dapat diverifikasi. Proses dihentikan.</string>
   <string id="worker.terminal.faktur_error">Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.</string>
   <string id="worker.terminal.start_permission">Worker tidak menerima izin mulai dari GUI.</string>
   <string id="worker.terminal.auth.browser_choice">Pilih Microsoft Edge atau Chrome.</string>
