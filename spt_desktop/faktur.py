@@ -663,13 +663,14 @@ def _csv_layout(sample, caption, encoding):
 
 
 def _validate_csv(path, *, caption='', check=None):
-    with open_faktur_csv(path, caption, check=check) as (header, records):
-        for row in records:
-            if check is not None:
-                check()
-            if len(row) != len(header) and any(field.strip() for field in row):
-                raise FakturIncomplete('Invoice record width differs from its header')
     with path.open('rb') as stream:
+        with _faktur_csv_records(stream, caption, check) as (header, records):
+            for row in records:
+                if check is not None:
+                    check()
+                if len(row) != len(header) and any(field.strip() for field in row):
+                    raise FakturIncomplete('Invoice record width differs from its header')
+        stream.seek(0)
         if check is None:
             return hashlib.file_digest(stream, 'sha256').hexdigest()
         digest = hashlib.sha256()
@@ -684,28 +685,35 @@ def _validate_csv(path, *, caption='', check=None):
 
 @contextmanager
 def open_faktur_csv(path, caption, *, check=None):
+    with path.open('rb') as raw, _faktur_csv_records(raw, caption, check) as result:
+        yield result
+
+
+@contextmanager
+def _faktur_csv_records(raw, caption, check):
     try:
-        with path.open('rb') as raw:
-            encoding = _csv_encoding(raw, caption, check)
-            directive_present, candidates = _csv_layout(raw.read(8192), caption, encoding)
-            if len(candidates) != 1:
-                raise FakturIncomplete('The portal CSV separator is ambiguous for Excel')
-            delimiter, = candidates
-            raw.seek(0)
-            with TextIOWrapper(raw, encoding=encoding, newline='') as stream:
-                lines = stream
-                if encoding == 'cp1252':
-                    lines = _legacy_detail_lines(stream)
-                if directive_present:
-                    next((line for line in lines if line.strip()), None)
-                records = csv.reader(lines, delimiter=delimiter, strict=True)
-                header = _csv_header(records, caption)
-                if header != candidates[delimiter]:
-                    raise FakturIncomplete('The portal CSV header changed while reading')
-                if encoding == 'cp1252' and (not all(field.isascii() for field in header)
-                                              or header.count('NO_FAKTUR') != 1):
-                    raise UnicodeError('Legacy encoding is unavailable for this invoice layout')
-                yield header, records
+        encoding = _csv_encoding(raw, caption, check)
+        directive_present, candidates = _csv_layout(raw.read(8192), caption, encoding)
+        if len(candidates) != 1:
+            raise FakturIncomplete('The portal CSV separator is ambiguous for Excel')
+        delimiter, = candidates
+        raw.seek(0)
+        stream = TextIOWrapper(raw, encoding=encoding, newline='')
+        try:
+            lines = stream if encoding != 'cp1252' else _legacy_detail_lines(stream)
+            if directive_present:
+                next((line for line in lines if line.strip()), None)
+            records = csv.reader(lines, delimiter=delimiter, strict=True)
+            header = _csv_header(records, caption)
+            if header != candidates[delimiter]:
+                raise FakturIncomplete('The portal CSV header changed while reading')
+            if encoding == 'cp1252' and (not all(field.isascii() for field in header)
+                                          or header.count('NO_FAKTUR') != 1):
+                raise UnicodeError('Legacy encoding is unavailable for this invoice layout')
+            yield header, records
+        finally:
+            # Capture hashes the original stream after text validation.
+            stream.detach()
     except UnicodeError as error:
         diagnostics.record('faktur.csv_encoding_rejected', level='WARNING', operation='faktur')
         raise FakturIncomplete('The portal CSV encoding could not be verified') from error
