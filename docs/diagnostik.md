@@ -88,16 +88,21 @@ tidak memuat pesan Playwright, isi formulir, atau cookie.
 ## Diagnostik Coretax KKP Generator
 
 `kkp.load_timing` memecah waktu memuat kasus menjadi `kkp_load_step`
-tetap: `navigation`, `frame`, `open_button`, dan `network_idle`. Nilai ini
+tetap: `navigation`, `frame`, `open_button`, `delete_grid`, dan `network_idle`. Nilai ini
 waktu sisi browser, bukan waktu backend murni.
 
 Jalur API KKP mencatat `kkp.api_call` per panggilan dengan
-`kkp_api_route` (`case`, `reference`, `period`, `list`, `context`, `create`),
+`kkp_api_route` (`case`, `reference`, `period`, `list`, `context`, `create`, `delete`),
 `kkp_api_outcome` (`ok`, `rejected`, `http_error`, `malformed`, `token`,
-`token_expired`, `origin`, `transport`, `too_large`), `kkp_api_status` dan
-durasi. `kkp.api_result` mencatat apakah Coretax mempertahankan ID owner yang
-dikirim (`preserved`/`replaced`). `kkp.inventory_difference` hanya memuat
-tahap (`verification` atau `result_verification`) dan jumlah baris. Tidak ada
+`token_expired`, `origin`, `timeout`, `transport`, `too_large`), `kkp_api_status`
+dan durasi. `timeout` berarti timer browser membatalkan panggilan. Jika
+pembacaan terakhir daftar sebelum `create` diulang, setiap percobaan dicatat
+sebagai panggilan `list` tersendiri. `kkp.api_result` mencatat apakah Coretax
+mempertahankan ID owner yang dikirim (`preserved`/`replaced`).
+Fase `kkp_existing_inventory` mencatat satu pembacaan daftar setelah
+konfirmasi jika semua baris sudah ada.
+`kkp.inventory_difference` hanya memuat
+tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
 token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
 
 ## Diagnostik pemeriksaan pembaruan

@@ -1,10 +1,9 @@
 """Bind the authenticated Coretax case and its working-paper iframe for the KKP API.
 
 The owned browser loads the exact operator-provided case route, binds the one
-reviewed closing-conference iframe of that case and component, and waits for
-the inspected Buat Kertas Kerja action as evidence that the component is ready.
-All KKP reads and writes then run through ``kkp_api`` inside that iframe; this
-module never clicks a creation control.
+reviewed closing-conference iframe of that case and component, then waits for
+the create action or, in deletion mode, the owned overview grid. All KKP
+reads and writes run through ``kkp_api`` inside that iframe.
 """
 import re
 import time
@@ -38,11 +37,11 @@ _FRAME_BINDING = """(frame, expected) => {
 class WorkingPaperPage:
     """The exact case page and working-paper iframe that host every KKP API call."""
 
-    def __init__(self, page, url, check_cancel):
+    def __init__(self, page, url, check_cancel, *, deletion=False):
         self.page = page
         self.url = url
         self.check_cancel = check_cancel
-        self._load_case()
+        self._load_case(deletion)
 
     @staticmethod
     def _record_load_step(step, started):
@@ -50,7 +49,7 @@ class WorkingPaperPage:
                            duration_ms=(time.monotonic() - started) * 1000)
         return time.monotonic()
 
-    def _load_case(self):
+    def _load_case(self, deletion):
         page, url = self.page, self.url
         self.check_cancel()
         started = time.monotonic()
@@ -75,8 +74,12 @@ class WorkingPaperPage:
                 self.frame_element = self.frame.frame_element()
                 self.table = self.frame.locator('p-table.ct-ovw-custom-table')
                 started = self._record_load_step('frame', started)
-                self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
-                started = self._record_load_step('open_button', started)
+                if deletion:
+                    self._wait_delete_grid(_OPEN_BUTTON_READY_SECONDS)
+                    started = self._record_load_step('delete_grid', started)
+                else:
+                    self._wait_open_button(_OPEN_BUTTON_READY_SECONDS)
+                    started = self._record_load_step('open_button', started)
                 self.frame.wait_for_load_state('networkidle', timeout=15000)
                 self._record_load_step('network_idle', started)
                 self.guard()
@@ -106,6 +109,18 @@ class WorkingPaperPage:
         by_caption = body.locator('button[type="button"]:not(form button, [form], [formaction])').filter(
             has_text=_OPEN_BUTTON_TEXT, visible=True)
         return by_id, by_name, by_caption
+
+    def _wait_delete_grid(self, seconds):
+        grid = self.frame.locator('cswp-wp-overview p-table.ct-ovw-custom-table').filter(visible=True)
+        deadline = time.monotonic() + seconds
+        while True:
+            self.guard()
+            matches = grid.count()
+            if matches == 1:
+                return
+            if matches > 1 or time.monotonic() >= deadline:
+                raise KkpRefused('delete_grid_unavailable')
+            self.page.wait_for_timeout(150)
 
     def _wait_open_button(self, seconds):
         by_id, by_name, by_caption = self._open_button_parts()

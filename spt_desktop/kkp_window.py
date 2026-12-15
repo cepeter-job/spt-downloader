@@ -1,4 +1,5 @@
 """Tk interface for one authorized working-paper batch."""
+from copy import deepcopy
 from datetime import date
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -84,6 +85,11 @@ class _CatalogChoice(ttk.Frame):
         else:
             self._hint.grid()
 
+    def restore_selection(self, choice):
+        if choice['worksheet'] in self._worksheets:
+            self.worksheet.set(choice['worksheet'])
+            self._load_objects(choice['tax_objects'])
+
     def selection(self):
         if not self._worksheets:
             return None
@@ -126,6 +132,10 @@ class KkpWindow(tk.Toplevel):
         self.taxes = {}
         self.choice_fields = {}
         self._active = False
+        self._batch_config = None
+        self._retry_config = None
+        self._plan_digest = None
+        self._delete_selected = None
         self._tax_traces = []
         panes = ttk.Panedwindow(body, orient='horizontal')
         results = ttk.Frame(panes, style='SPT.Card.TFrame')
@@ -237,6 +247,12 @@ class KkpWindow(tk.Toplevel):
                                style='SPT.Primary.TButton',
                                command=self._start)
         self.load.pack(side='left')
+        self.retry = ttk.Button(actions, text=copy_text('kkp.retry'), style='SPT.TButton', command=self._retry)
+        self._retry_gap = px(8)
+        self.delete_button = ttk.Button(actions, text=copy_text('kkp.delete.load'), style='SPT.TButton',
+                                        command=self._start_delete)
+        if not catalog_refresh:
+            self.delete_button.pack(side='left', padx=(px(8), 0))
         self.close_button = ttk.Button(actions, text=copy_text('tools.close'), style='SPT.TButton', command=close)
         self.close_button.pack(side='right')
         self.verified = 0
@@ -304,7 +320,7 @@ class KkpWindow(tk.Toplevel):
                 if choices:
                     config['choices'] = choices
             parse_input(config)
-            self.start_batch(config)
+            self._begin(config)
         except KkpRefused as error:
             messages = {'route': copy_text('kkp.error.route'), 'period': copy_text('kkp.error.period'),
                         'taxes': copy_text('kkp.error.taxes')}
@@ -313,19 +329,60 @@ class KkpWindow(tk.Toplevel):
         except (ValueError, RuntimeError):
             self.status.set(copy_text('kkp.catalog.start_error' if self.catalog_refresh else 'kkp.error.start'))
             return
-        self.preview.delete(*self.preview.get_children())
-        self.row_detail.set('')
+
+    def _begin(self, config):
+        self.start_batch(config)
+        self._batch_config = deepcopy(config)
+        self._plan_digest = None
+        self._delete_selected = None
+        if 'retry' not in config:
+            self._retry_config = None
+            self.preview.delete(*self.preview.get_children())
+            self.row_detail.set('')
+        self.retry.pack_forget()
         self.verified = 0
         self.confirmed = False
         self.existing.clear()
         self._working(True)
         self.status.set(copy_text('kkp.catalog.loading' if self.catalog_refresh else 'kkp.loading'))
 
+    def _start_delete(self):
+        if self._active or self.catalog_refresh:
+            return
+        config = {'url': self.url.get(), 'delete_existing': True}
+        try:
+            parse_input(config)
+            self._begin(config)
+        except KkpRefused:
+            self.status.set(copy_text('kkp.error.route'))
+        except (ValueError, RuntimeError):
+            self.status.set(copy_text('kkp.error.start'))
+
+    def _retry(self):
+        if self._active or self._retry_config is None:
+            return
+        config = self._retry_config
+        try:
+            parse_input(config)
+            self._begin(config)
+        except (ValueError, RuntimeError):
+            self.status.set(copy_text('kkp.error.start'))
+            return
+        self.url.set(config['url'])
+        for (month, year), key in zip(self.dates, ('start', 'end'), strict=True):
+            selected_year, selected_month = config[key].split('-')
+            year.set(selected_year)
+            month.set(selected_month)
+        for kind, variable in self.taxes.items():
+            variable.set(kind in config['taxes'])
+        for kind, choice in config['choices'].items():
+            self.choice_fields[kind].restore_selection(choice)
+
     def _working(self, active):
         self._active = active
         if not self.catalog_refresh:
             self._show_tax_choices()
-        for widget in (*self.settings, self.load):
+        for widget in (*self.settings, self.load, self.delete_button):
             widget.state(['disabled' if active else '!disabled'])
         self.close_button.configure(text=copy_text('action.stop' if active else 'tools.close'))
         self.close_button.state(['!disabled'])
@@ -347,6 +404,8 @@ class KkpWindow(tk.Toplevel):
     def _show_row(self, _event):
         selected = self.preview.selection()
         self.row_detail.set('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
+        if self.pending is not None and self.pending[1] == 'delete':
+            self.advance.state(['!disabled' if selected else 'disabled'])
 
     def _reply(self):
         if self.pending is None:
@@ -354,6 +413,17 @@ class KkpWindow(tk.Toplevel):
         request_id, step = self.pending
         if step == 'confirm':
             payload = {'confirm': True, 'digest': self.digest}
+        elif step == 'delete':
+            selected = self.preview.selection()
+            if len(selected) != 1:
+                return
+            details = '\n'.join(self.preview.item(selected[0], 'values'))
+            confirmed = messagebox.askyesno(copy_text('kkp.delete.action'),
+                                            copy_text('kkp.delete.warning') + '\n\n' + details,
+                                            parent=self, default=messagebox.NO)
+            if self.pending != (request_id, step):
+                return
+            payload = {'delete_index': int(selected[0]) - 1, 'digest': self.digest, 'confirm': confirmed}
         elif step == 'tax_objects':
             payload = {'options': _selected_items(self.live_objects)}
             try:
@@ -372,16 +442,35 @@ class KkpWindow(tk.Toplevel):
             accepted = False
         if accepted and step == 'confirm':
             self.confirmed = True
-        self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
+        elif accepted and step == 'delete' and payload['confirm']:
+            self._delete_selected = selected[0]
+        if accepted and step == 'delete' and not payload['confirm']:
+            self.status.set(copy_text('worker.kkp.delete_declined'))
+        else:
+            self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
 
     def present(self, request_id, payload):
         if self.catalog_refresh:
             raise ValueError('Catalog refresh cannot request an action')
         step = payload['step']
         self.pending = (request_id, step)
-        if step == 'confirm':
-            review = copy_text('kkp.review.refreshed' if self.confirmed else 'kkp.review')
+        if step == 'delete':
+            self.digest = preview_digest(payload)
+            for index, row in enumerate(payload['rows'], 1):
+                self.preview.insert('', 'end', iid=str(index), values=(
+                    row['tax'], row['period'], row['worksheet'], row['tax_object'],
+                    copy_text('kkp.delete.owner_suffix') + ' ' + row['owner_suffix']))
+            self.prompt.set(copy_text('kkp.delete.review') + ' • ' + copy_text('kkp.identity')
+                            + ' ' + payload['tin_suffix'])
+            self.advance.configure(text=copy_text('kkp.delete.action'))
+            self.advance.state(['disabled'])
+            self.advance.grid()
+            self.preview.focus_set()
+        elif step == 'confirm':
+            refreshed = self.confirmed or (self._batch_config and 'retry' in self._batch_config)
+            review = copy_text('kkp.review.refreshed' if refreshed else 'kkp.review')
             self.confirmed = False
+            self._plan_digest = payload.get('plan_digest')
             self.existing.clear()
             self.preview.delete(*self.preview.get_children())
             self.row_detail.set('')
@@ -424,7 +513,8 @@ class KkpWindow(tk.Toplevel):
     def update_job(self, event):
         self.status.set(event.get('message', ''))
         count = event.get('processed')
-        if type(count) is int and self.verified < count <= len(self.preview.get_children()):
+        deleting = self._batch_config and self._batch_config.get('delete_existing') is True
+        if not deleting and type(count) is int and self.verified < count <= len(self.preview.get_children()):
             for index in range(self.verified + 1, count + 1):
                 if index not in self.existing:
                     self.preview.set(str(index), 'status', copy_text('kkp.row.created'))
@@ -435,6 +525,15 @@ class KkpWindow(tk.Toplevel):
             # rows warrants the EWS reminder. Retire active state before the
             # modal dialog so a repeated terminal event cannot reopen it.
             total = event.get('total')
+            if deleting and self._delete_selected is not None and self.preview.exists(self._delete_selected):
+                if event.get('status') == 'COMPLETE' and count == total == 1:
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.delete.done'))
+                elif event.get('message_code') == 'kkp.delete_unacknowledged':
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.delete.absent'))
+                elif event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR'):
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.row.uncertain'))
+            if self._active and not self.catalog_refresh and not deleting:
+                self._update_retry(event)
             remind = (self._active and not self.catalog_refresh and self.confirmed
                       and event.get('status') == 'COMPLETE'
                       and type(count) is int and type(total) is int
@@ -451,3 +550,35 @@ class KkpWindow(tk.Toplevel):
         elif event['type'] == 'stopping':
             self._hide_request()
             self.close_button.state(['disabled'])
+
+    def _update_retry(self, event):
+        status = event.get('status')
+        if status == 'COMPLETE':
+            self._retry_config = None
+        row = event.get('kkp_create_row')
+        if (status in ('PARTIAL', 'CANCELLED', 'ERROR') and self.confirmed and self._plan_digest
+                and self._batch_config and type(row) is int and 1 <= row <= len(self.preview.get_children())):
+            config = deepcopy(self._batch_config)
+            kinds = {TAXES[kind]: kind for kind in config['taxes']}
+            # Use reviewed rows to retain selections made from the live catalog.
+            choices = {}
+            for row_id in self.preview.get_children():
+                tax, _, worksheet, tax_object, _ = self.preview.item(row_id, 'values')
+                kind = kinds.get(tax)
+                if kind is None:
+                    return
+                choice = choices.setdefault(kind, {'worksheet': worksheet, 'tax_objects': []})
+                if worksheet != choice['worksheet']:
+                    return
+                if tax_object not in choice['tax_objects']:
+                    choice['tax_objects'].append(tax_object)
+            required = row - int(event.get('kkp_create_rejected') is True)
+            config.update(choices=choices, retry={'plan_digest': self._plan_digest,
+                                                'required_existing': max(required, self.verified)})
+            try:
+                parse_input(config)
+            except KkpRefused:
+                return
+            self._retry_config = config
+        if self._retry_config is not None:
+            self.retry.pack(side='left', after=self.load, padx=(self._retry_gap, 0))

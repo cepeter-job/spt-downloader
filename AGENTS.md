@@ -170,9 +170,9 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 - Commit source, documentation and clearly synthetic tests only. Never commit real taxpayer identifiers/records, captured JSON, Excel/PDF outputs, cookies, credentials, browser profiles or local virtual environments.
 - Preserve NPWP, year, return identifiers and source values exactly. Use only authorized browser access; never bypass login, CAPTCHA, MFA or taxpayer permissions.
 - Authentication session reuse stays inside the dedicated application-owned persistent browser profile. Do not export/import standalone browser cookies or storage-state credentials, or introduce a parallel replay lifecycle without a separately reviewed security design and synthetic integration evidence. A session discovered while waiting for the sign-in form may be reused in manual account mode only after normal search-page readiness verification; a selected saved account with unproved identity must remain blocked. Stop takes priority before reuse.
-- Click only inspected read-only navigation/View controls, apart from the
-  explicitly confirmed KKP creation action below, which now uses the
-  owner-approved working-paper API path (no other API write is permitted). Never guess row actions,
+- Click only inspected read-only navigation/View controls. KKP creation and
+  single-draft deletion use the explicitly confirmed working-paper API actions
+  below. Never guess row actions,
   submit or cancel returns, generate other remote documents, or send emails.
 - Stop requests take precedence over running capture. Delayed process notifications must not restart a stopped job. Keep limited or failed runs explicitly PARTIAL.
 - Do not fabricate missing tax data, simulate live API output, or create files for tax types absent from the captured scope.
@@ -1600,7 +1600,9 @@ changed route. Wait up to 45 seconds for one exact visible and enabled
 ready: accept the reviewed ID and accessible name, or the exact visible caption
 on a native non-submit button outside a form beside the visible list grid.
 Refuse ambiguous candidates and show an action-specific blocked message when
-it cannot be verified. Never click it. Recheck the case route and the iframe
+it cannot be verified. Deletion waits for the unique visible reviewed
+overview grid so a closed case can still report its read-only refusal.
+Recheck the case route and the iframe
 binding before and after every API call. Log only fixed load-step timings and
 fixed refusal reasons.
 
@@ -1609,7 +1611,8 @@ script limited to the reviewed routes: `generalInformation/view`, reference
 data (`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`,
 `WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`, and only the requested `PERIOD` codes),
 `workingpaper/getByCase`, `casecontext/update` (only the form's default
-`WORKING_PAPER_CONTEXT` when the case lacks it) and `workingpaper/create`. The
+`WORKING_PAPER_CONTEXT` when the case lacks it), `workingpaper/create` and
+`workingpaper/delete` for the selected draft described below. The
 script reads the same-origin session bearer token in the page and computes
 Coretax's `X-DGT-CODE` body checksum exactly as its interceptor does (verified
 against live headers). The token never reaches Python, logs, files or process
@@ -1657,7 +1660,16 @@ the confirmed taxpayer identity and AUDIT process, then re-read the complete
 inventory and require it unchanged from the reviewed baseline. If the default
 working-paper context is missing, initialize it once and revalidate both the
 case (including context presence) and complete inventory before creation.
-Then send the exact form payload once with client GUIDs. Never retry a write. Accept the row only when
+Existing rows share those complete reads. A batch with only existing rows
+rechecks the complete list once after confirmation, before reporting
+completion. The final successful post-create read covers any trailing
+existing rows. Keep Stop checks on the existing-row path and report skipped
+rows as verified only after a complete post-confirmation comparison.
+The final pre-create `getByCase` read can retry once only when its 30-second
+browser timer aborts the request. Each attempt checks Stop, the owned case
+frame and the session token, and requires the complete inventory to match the
+same reviewed baseline before dispatch. Never retry a write. Send the exact
+form payload once with client GUIDs. Accept the row only when
 the next inventory differs by exactly one added row with the planned codes,
 the case taxpayer and AUDIT. An explicit refusal (HTTP 4xx or
 `IsSuccessful=false`) with an unchanged inventory is `create_rejected`; a
@@ -1673,6 +1685,37 @@ arguments and source control. This exception grants no additional write,
 endpoint or release permissions. Gate runtime with synthetic tests and require
 a separately authorized live acceptance on an exact build before treating the
 API reconciliation as established live.
+
+**Coba lagi.** Show the action beside the initial preview only after a
+confirmed batch exits unsuccessfully and the owned worker signaled it reached
+a row's create step. Use the same scope and reviewed worksheet/object
+selections in a fresh worker. Read the complete list and validate the same
+case, taxpayer and exact ordered plan before requesting new job-bound consent.
+Require every row up to the last attempted row to be confirmed present, with
+only an explicit create refusal and unchanged inventory allowing that row to
+remain absent. A missing row with uncertain disposition holds the batch.
+The plan digest and retry scope travel only on private job channels. Stop may
+preserve the last create-step marker but may not advance or authorize a write.
+
+**Delete one KKP draft.** In the same owned closing-conference iframe, use
+Coretax's reviewed POST `workingpaper/delete` with only
+`OwnerDataRecordId` from the selected row's original `OwnerData.RecordId`.
+The deployed UI binds that identity to its per-row **Hapus** confirmation.
+Admit only a unique, local CREATED Audit draft for the bound taxpayer on an
+explicitly open case, with no EWS status or EWS approval and no contradictory
+owner status. Require the case's working-paper context and expose separate
+refusals for a closed case, EWS approval and absent or invalid context.
+Show the selected draft and ask for separate, job-bound consent. A decline
+ends the worker as CANCELLED before any further API call.
+Re-read case eligibility and reconcile the complete inventory before dispatch,
+including an in-memory digest of each original record to detect edited drafts.
+Send the delete once, and require an affirmative API response and the complete
+inventory to differ by exactly that removed row. Preserve Stop, fail closed on
+changed inventory and treat uncertain outcomes as PARTIAL. When only the
+selected row is absent and the response did not acknowledge the request, the
+terminal and preview state report both facts. Keep private
+identifiers and source payloads out of diagnostics and version control. The
+read-only source and control inspection did not dispatch a live deletion.
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.

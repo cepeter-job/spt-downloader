@@ -519,7 +519,7 @@ def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, m
     assert len(warnings) == 2 and not starts and not controller.active
 
 
-@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED', 'ERROR'])
+@pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED', 'ERROR', 'BLOCKED'])
 def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(window, monkeypatch, outcome):
     from spt_desktop import kkp_window
     from spt_desktop.kkp_catalog import save_catalog
@@ -600,10 +600,10 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
                         'choices': {'ppn': {'worksheet': 'Synthetic B', 'tax_objects': ['Synthetic object']}}},
                        'chrome', False, 'Synthetic account')]
     assert dialog.load.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-    assert not dialog.advance.winfo_ismapped()
+    assert not dialog.advance.winfo_ismapped() and not dialog.retry.winfo_ismapped()
 
     choices = {'tax': 'SPT Masa PPN', 'worksheet': 'Synthetic B', 'tax_object': 'Synthetic object'}
-    review = {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan', 'rows': [
+    review = {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan', 'plan_digest': 'a' * 64, 'rows': [
         {**choices, 'period': 'Januari 2025', 'exists': True},
         {**choices, 'period': 'Februari 2025', 'exists': False},
         {**choices, 'period': 'Maret 2025', 'exists': False},
@@ -623,35 +623,134 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert replies[-1] == ('kkp', 'confirm', {'confirm': True, 'digest': preview_digest(review)})
     assert len(replies) == 1 and dialog.confirmed
 
-    app.on_event({'job_id': controller.job_id, 'type': 'progress', 'percent': 68,
-                  'processed': 2, 'total': 3, 'message': 'Synthetic verified rows'})
-    assert dialog.preview.set('2', 'status') == copy_text('kkp.row.created')
+    if outcome != 'BLOCKED':
+        app.on_event({'job_id': controller.job_id, 'type': 'progress', 'percent': 68,
+                      'processed': 2, 'total': 3, 'message': 'Synthetic verified rows'})
+        assert dialog.preview.set('2', 'status') == copy_text('kkp.row.created')
+        assert not dialog.retry.winfo_ismapped()
     if outcome == 'CANCELLED':
         dialog.close_button.invoke()
         assert controller.stops == 1 and dialog.close_button.instate(['disabled'])
     controller.active = False
+    processed = {'COMPLETE': 3, 'BLOCKED': 0}.get(outcome, 2)
+    retry_visible = outcome in ('PARTIAL', 'CANCELLED', 'ERROR')
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': outcome,
                   'percent': 100 if outcome == 'COMPLETE' else 68,
-                  'processed': 3 if outcome == 'COMPLETE' else 2, 'total': 3,
-                  'message': 'Synthetic terminal'})
-    assert dialog.preview.set('3', 'status') == copy_text(
-        'kkp.row.created' if outcome == 'COMPLETE' else 'kkp.row.uncertain')
+                  'processed': processed, 'total': 3, 'message': 'Synthetic terminal',
+                  **({'kkp_create_row': 3} if retry_visible else {})})
+    status_key = {'COMPLETE': 'kkp.row.created', 'BLOCKED': 'kkp.row.planned'}.get(outcome, 'kkp.row.uncertain')
+    assert dialog.preview.set('3', 'status') == copy_text(status_key)
     assert dialog.load.instate(['!disabled'])
     expected_reminders = [(copy_text('tools.kkp'), copy_text('kkp.complete.reminder'), dialog)] if (
         outcome == 'COMPLETE') else []
     assert reminders == expected_reminders
     # A repeated delivery must not open another completion popup.
     dialog.update_job({'type': 'terminal', 'status': outcome,
-                       'processed': 3 if outcome == 'COMPLETE' else 2, 'total': 3})
+                       'processed': processed, 'total': 3})
     assert reminders == expected_reminders
     root.update()
     assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
     assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
     assert dialog.preview['displaycolumns'][0] == 'status'
+    assert bool(dialog.retry.winfo_ismapped()) is retry_visible
+    if retry_visible:
+        assert dialog.retry.winfo_rootx() > dialog.load.winfo_rootx()
+        dialog.url.set('')
+        dialog.retry.invoke()
+        dialog.retry.invoke()
+        assert len(starts) == 2 and len(replies) == 1
+        assert starts[-1][0] == {**starts[0][0], 'retry': {'plan_digest': 'a' * 64, 'required_existing': 3}}
+        assert dialog.url.get() == case_url and not dialog.retry.winfo_ismapped()
+        if outcome == 'PARTIAL':
+            controller.active = False
+            app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'BLOCKED',
+                          'percent': 5, 'processed': 0, 'total': 0, 'message': 'Synthetic unresolved retry'})
+            root.update()
+            assert dialog.retry.winfo_ismapped() and len(replies) == 1
+            assert dialog.preview.set('3', 'status') == copy_text('kkp.row.uncertain')
+            dialog.retry.invoke()
+            assert len(starts) == 3 and starts[-1][0] == starts[-2][0]
+        fresh_review = {**review, 'rows': [{**row, 'exists': True} for row in review['rows']]}
+        send_request('new-confirm', fresh_review)
+        assert dialog.prompt.get().startswith(copy_text('kkp.review.refreshed'))
+        assert dialog.preview.set('3', 'status') == copy_text('kkp.row.existing')
+        assert len(replies) == 1
+        dialog.advance.invoke()
+        assert replies[-1] == ('kkp', 'new-confirm', {'confirm': True, 'digest': preview_digest(fresh_review)})
+        controller.active = False
+        app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                      'percent': 100, 'processed': 3, 'total': 3, 'message': 'Synthetic terminal'})
+        assert not dialog.retry.winfo_ismapped()
     assert dialog.close_button.winfo_rooty() + dialog.close_button.winfo_height() <= (
         dialog.winfo_rooty() + dialog.winfo_height())
     dialog.close_button.invoke()
     assert app._kkp_dialog is None and not messages
+
+
+@pytest.mark.parametrize(('confirmed', 'outcome', 'message_code', 'row_status'), [
+    (False, 'CANCELLED', 'kkp.delete_declined', None),
+    (True, 'COMPLETE', 'kkp.delete_complete', 'kkp.delete.done'),
+    (True, 'PARTIAL', 'kkp.delete_unacknowledged', 'kkp.delete.absent'),
+])
+def test_kkp_delete_requires_confirmation_of_one_selected_draft(
+        window, monkeypatch, confirmed, outcome, message_code, row_status):
+    from spt_desktop import kkp_window
+    from spt_desktop.kkp_plan import preview_digest
+
+    root, app, controller, _messages = window
+    starts, replies, confirmation = [], [], []
+    case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    packet = {'step': 'delete', 'tin_suffix': '0000', 'rows': [
+        {'tax': 'PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic A', 'tax_object': 'One',
+         'owner_suffix': '11111111'},
+        {'tax': 'PPN', 'period': 'Februari 2025', 'worksheet': 'Synthetic B', 'tax_object': 'Two',
+         'owner_suffix': '22222222'},
+    ]}
+
+    def start(config, *_args, **_kwargs):
+        starts.append(config)
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = 'delete-test'
+
+    def confirm(_title, detail, **options):
+        confirmation.append((detail, options['default']))
+        return confirmed
+
+    monkeypatch.setattr(controller, 'start_kkp', start, raising=False)
+    monkeypatch.setattr(controller, 'read_request', lambda _event: packet, raising=False)
+    monkeypatch.setattr(controller, 'respond', lambda *args: replies.append(args) or True, raising=False)
+    monkeypatch.setattr(kkp_window.messagebox, 'askyesno', confirm)
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    dialog.url.set(case_url)
+    dialog.delete_button.invoke()
+    assert starts == [{'url': case_url, 'delete_existing': True}]
+    app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'request_id': 'delete', 'percent': 5})
+    assert dialog.advance.instate(['disabled']) and not replies
+    dialog.preview.selection_set('2')
+    dialog.preview.event_generate('<<TreeviewSelect>>')
+    root.update()
+    dialog.advance.invoke()
+    assert confirmation[-1][1] == kkp_window.messagebox.NO
+    assert '22222222' in confirmation[-1][0] and '11111111' not in confirmation[-1][0]
+    dialog.advance.invoke()
+    assert replies == [('kkp', 'delete', {'delete_index': 1, 'digest': preview_digest(packet),
+                                         'confirm': confirmed})]
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': outcome, 'stage': 'kkp',
+                  'percent': 100 if outcome == 'COMPLETE' else 5, 'processed': int(outcome == 'COMPLETE'),
+                  'total': 1, 'message_code': message_code, 'message': 'Synthetic completion'})
+    if row_status is None:
+        assert dialog.status.get() == copy_text('worker.kkp.delete_declined')
+        assert dialog.preview.set('2', 'status').endswith('22222222')
+    else:
+        assert dialog.preview.set('2', 'status') == copy_text(row_status)
+    assert dialog.preview.set('1', 'status').endswith('11111111')
+    assert not dialog.retry.winfo_ismapped()
+    dialog.close_button.invoke()
 
 
 @pytest.mark.parametrize('include_bundled', [False, True])

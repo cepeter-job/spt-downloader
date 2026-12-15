@@ -63,12 +63,36 @@ mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
 Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
 Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
 Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk
-setiap baris yang belum ada. Sebelum setiap permintaan, daftar lengkap harus
-tetap sama; sesudahnya harus bertambah tepat satu baris yang cocok. Tidak ada
-pengulangan permintaan. Perubahan lain, hasil ambigu, atau Stop mengakhiri
-batch. Periksa baris yang belum terverifikasi di Coretax sebelum mencoba lagi.
+setiap baris yang belum ada. Jika pembacaan terakhir daftar sebelum `create`
+mencapai batas waktu 30 detik, worker boleh mengulang pembacaan sekali dengan
+cek Stop, iframe kasus, dan sesi yang sama. Daftar lengkap harus tetap sama
+sebelum `create` dan bertambah tepat satu baris yang cocok sesudahnya.
+Baris yang sudah ada ikut diverifikasi melalui pemeriksaan daftar lengkap
+sebelum atau sesudah `create`. Jika semua baris sudah ada, worker memeriksa
+daftar lengkap sekali setelah konfirmasi sebelum menyatakan COMPLETE.
+Permintaan tulis dikirim sekali. Perubahan lain, hasil ambigu, atau Stop
+mengakhiri batch.
+
+Setelah pembuatan dimulai dan batch gagal atau terhenti, **Coba lagi** muncul
+di sebelah **Muat pilihan dan pratinjau**. Worker baru membaca ulang daftar
+untuk kasus, wajib pajak, dan urutan pilihan yang sama. Baris yang ditemukan
+ditandai **Sudah ada**. Jika baris yang mungkin sudah dikirim masih belum
+ditemukan, periksa statusnya di Coretax sebelum melanjutkan. Baris yang
+ditolak secara eksplisit dapat kembali ditawarkan. Setiap kelanjutan
+memerlukan konfirmasi baru.
+
 Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
 workbook.
+
+**Pilih KKP untuk dihapus** memuat draf Audit lokal dari kasus yang sama.
+Operator memilih satu baris dan mengonfirmasi penghapusan. Worker mengikat
+pilihan ke ID pemilik KKP dari Coretax, memeriksa ulang kasus dan daftar lengkap,
+lalu mengirim satu permintaan penghapusan. Hasil dinyatakan terverifikasi jika
+API mengonfirmasi sukses dan hanya baris yang dipilih hilang dari daftar.
+Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
+dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
+membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,
+KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
 
 ## Detail faktur Appportal
 

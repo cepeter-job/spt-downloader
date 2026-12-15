@@ -267,6 +267,36 @@ MESSAGES = {
     "kkp.complete": MessageSpec(
         "worker.kkp.complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Semua baris batch Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.delete_complete": MessageSpec(
+        "worker.kkp.delete_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Penghapusan satu Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.delete_empty": MessageSpec(
+        "worker.kkp.delete_empty", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.", (), False),
+    "kkp.delete_blocked": MessageSpec(
+        "worker.kkp.delete_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),
+    "kkp.delete_partial": MessageSpec(
+        "worker.kkp.delete_partial", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.", (), False),
+    "kkp.delete_rejected": MessageSpec(
+        "worker.kkp.delete_rejected", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Coretax menolak penghapusan Kertas Kerja.", (), False),
+    "kkp.delete_unacknowledged": MessageSpec(
+        "worker.kkp.delete_unacknowledged", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Baris Kertas Kerja sudah tidak ada di daftar Coretax. Respons penghapusan belum terkonfirmasi.", (), False),
+    "kkp.delete_declined": MessageSpec(
+        "worker.kkp.delete_declined", "terminal", "kkp", "CANCELLED", "kkp", "none",
+        "Penghapusan dibatalkan oleh pengguna.", (), False),
+    "kkp.delete_case_closed": MessageSpec(
+        "worker.kkp.delete_case_closed", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Kertas Kerja tidak dapat dihapus karena kasus sudah ditutup.", (), False),
+    "kkp.delete_ews_approved": MessageSpec(
+        "worker.kkp.delete_ews_approved", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Kertas Kerja tidak dapat dihapus karena sudah disetujui di EWS.", (), False),
+    "kkp.delete_context_missing": MessageSpec(
+        "worker.kkp.delete_context_missing", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.", (), False),
     "kkp.catalog_complete": MessageSpec(
         "worker.kkp.catalog_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.", (), False),
@@ -294,6 +324,9 @@ MESSAGES = {
     "kkp.preparation_blocked": MessageSpec(
         "worker.kkp.preparation_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.", (), False),
+    "kkp.retry_unverified": MessageSpec(
+        "worker.kkp.retry_unverified", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Batch sebelumnya belum dapat dicocokkan. Periksa baris yang belum pasti di Coretax.", (), False),
     "kkp.blocked": MessageSpec(
         "worker.kkp.blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),

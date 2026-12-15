@@ -47,6 +47,17 @@ class KkpChoice:
 
 
 @dataclass(frozen=True)
+class KkpRetry:
+    plan_digest: str
+    required_existing: int
+
+
+@dataclass(frozen=True)
+class KkpDeletion:
+    url: str
+
+
+@dataclass(frozen=True)
 class KkpInput:
     url: str
     start: int
@@ -54,6 +65,7 @@ class KkpInput:
     taxes: tuple[str, ...]
     choices: tuple[KkpChoice, ...] = ()
     catalog_refresh: bool = False
+    retry: KkpRetry | None = None
 
     def spans(self):
         """Return (tax kind, first month, last month) in preview order."""
@@ -125,11 +137,16 @@ def _choices(raw, taxes):
 def parse_input(payload):
     scope = {'url', 'start', 'end', 'taxes'}
     if (not isinstance(payload, dict)
-            or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'})):
+            or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'},
+                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'})):
         raise KkpRefused('input')
     url = payload['url']
     if not isinstance(url, str) or not re.fullmatch(re.escape(ORIGIN + CASE_PATH) + GUID, url):
         raise KkpRefused('route')
+    if 'delete_existing' in payload:
+        if payload['delete_existing'] is not True:
+            raise KkpRefused('input')
+        return KkpDeletion(url)
     start, end = _month(payload['start']), _month(payload['end'])
     if not 0 <= end - start < 12:
         raise KkpRefused('period')
@@ -141,7 +158,16 @@ def parse_input(payload):
     if 'catalog_refresh' in payload and payload['catalog_refresh'] is not True:
         raise KkpRefused('input')
     choices = _choices(payload['choices'], ordered) if 'choices' in payload else ()
-    return KkpInput(url, start, end, ordered, choices, catalog_refresh='catalog_refresh' in payload)
+    retry = None
+    if 'retry' in payload:
+        raw = payload['retry']
+        if (len(choices) != len(ordered) or not isinstance(raw, dict)
+                or set(raw) != {'plan_digest', 'required_existing'}
+                or not isinstance(raw['plan_digest'], str) or not re.fullmatch(r'[0-9a-f]{64}', raw['plan_digest'])
+                or type(raw['required_existing']) is not int or not 0 <= raw['required_existing'] <= MAX_GRID_ROWS):
+            raise KkpRefused('input')
+        retry = KkpRetry(raw['plan_digest'], raw['required_existing'])
+    return KkpInput(url, start, end, ordered, choices, catalog_refresh='catalog_refresh' in payload, retry=retry)
 
 
 @dataclass(frozen=True)
@@ -159,3 +185,12 @@ class KkpRow:
 def preview_digest(packet):
     canonical = json.dumps(packet, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     return sha256(canonical.encode('ascii')).hexdigest()
+
+
+def select_kkp_deletion(packet, reply):
+    index = reply.get('delete_index')
+    if (set(reply) != {'delete_index', 'digest', 'confirm'} or type(reply['confirm']) is not bool
+            or type(index) is not int
+            or not 0 <= index < len(packet['rows']) or reply['digest'] != preview_digest(packet)):
+        raise KkpRefused('consent')
+    return index if reply['confirm'] else None

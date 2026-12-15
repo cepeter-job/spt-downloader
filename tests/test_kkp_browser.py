@@ -54,6 +54,17 @@ def test_even_reviewed_frame_type_is_refused_when_it_points_to_another_case(cont
         WorkingPaperPage(context.new_page(), _CASE, lambda: None)
 
 
+def test_deletion_binding_can_read_closed_case_grid_without_create_action(context, monkeypatch):
+    events = []
+    monkeypatch.setattr(kkp_browser.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    _serve(context, component=f'<cswp-wp-overview>{_COMPONENT}<script>open.remove();</script></cswp-wp-overview>')
+    portal = WorkingPaperPage(context.new_page(), _CASE, lambda: None, deletion=True)
+    portal.guard()
+    assert portal.frame.locator('button').count() == 0
+    steps = [fields['kkp_load_step'] for event, fields in events if event == 'kkp.load_timing']
+    assert steps == ['navigation', 'frame', 'delete_grid', 'network_idle']
+
+
 @pytest.mark.parametrize(('page_changes', 'refusal'), [
     ("open.hidden = true; setTimeout(() => { open.hidden = false; }, 450);", None),
     ("open.type = 'button';", None),
