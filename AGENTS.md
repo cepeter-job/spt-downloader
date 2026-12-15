@@ -1743,14 +1743,23 @@ A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
 For verified named destinations, build one `Faktur Gabungan.xlsx` workbook
 with separate purchase and sales sheets from the held, verified CSV captures in the
-same publication transaction. Match
+same publication transaction. Use the reviewed layout with title at A1, headers
+at row 2, frozen header and role-specific widths. Match
 `TAX_INVOICE_NUMBER` to `NO_FAKTUR` literally within the same year, month,
-and role. Retain each detail row and all unmatched records. Never select
-among duplicate invoice candidates or coerce original cells to formulas or
-numbers. Reopen the saved workbook and verify the order, sheet identity, and
-literal row fingerprints before suppressing the public invoice/detail CSV
-copies for COMPLETE captures. Always publish the audit CSV. PARTIAL jobs keep
-the verified CSVs eligible for publication, including on workbook failure.
+and role. Retain each detail row and all unmatched records. Never select among
+duplicate invoice candidates, change captured CSV bytes or write source formulas.
+For worksheet display, only the reviewed amount columns may receive native
+numbers. Require literal ASCII decimal syntax with an optional decimal comma,
+at most 15 digits, no signed zero and a lossless decimal round trip. Apply the
+reviewed zero-decimal accounting display without rounding the stored value.
+The purchase invoice date accepts only a valid day-English-month-two-digit-year
+whose year agrees with the capture scope. Both sheets accept valid eight-digit
+calendar dates from March 1900 onward for the detail date field. Keep sales
+invoice dates, identifiers, unreviewed columns and unsupported number/date values
+literal. Reopen the saved workbook and verify sheet order and typed row fingerprints
+before suppressing the public invoice/detail CSV copies for COMPLETE captures.
+Always publish the audit CSV. PARTIAL jobs keep the verified CSVs eligible for
+publication, including on workbook failure.
 Audit-only destinations do not receive a workbook.
 Never guess opaque download arguments, probe alternate endpoints, or treat an
 unknown table as empty. An empty claim requires a verified control-free
