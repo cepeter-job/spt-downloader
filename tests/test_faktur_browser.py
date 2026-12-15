@@ -60,7 +60,8 @@ HEAD = ('<th>NPWP</th><th>Nama WP</th><th>Jalan</th><th>Telp</th><th>Kd KLU</th>
         '<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>')
 
 
-def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD, other_periods=False):
+def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', headers=HEAD, other_periods=False,
+                   action_markup=('{caption}', '{caption}')):
     queries, downloads = [], []
 
     def handle(route):
@@ -73,8 +74,10 @@ def invoice_routes(context, npwp=NPWP, *, portal=PORTAL, populated_month='01', h
             queries.append(posted)
             if month == populated_month:
                 caption = 'Faktur Penjualan' if role == '1' else 'Faktur Pembelian'
-                cells = (f'<td class="tomawas1" title="klik untuk download detil" enwp1="summary{role}">{caption}</td>'
-                         f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail{role}">Detil Objek Faktur</td>')
+                summary = action_markup[0].format(caption=caption)
+                detail = action_markup[1].format(caption='Detil Objek Faktur')
+                cells = (f'<td class="tomawas1" title="klik untuk download detil" enwp1="summary{role}">{summary}</td>'
+                         f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail{role}">{detail}</td>')
             else:
                 cells = (f'<td>hanya ada di masa {populated_month}</td>' if other_periods
                          else '<td>tidak ada data</td>')
@@ -183,11 +186,16 @@ def test_login_form_fails_closed_without_credential_submission(context, monkeypa
     assert not unexpected_posts
 
 
-def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(context, tmp_path):
+@pytest.mark.parametrize('action_markup', [
+    ('{caption}', '{caption}'),
+    ('<a href="#">{caption}</a>', '<a href="javascript:void(0);">{caption}</a>'),
+])
+def test_downloads_both_csv_types_for_each_populated_role_and_audits_all_24_searches(
+        context, tmp_path, action_markup):
     wrapped_headers = HEAD.replace('<th>Download (yang menjadi acuan adalah nilai dpp di header)</th>',
                                    '<th colspan="2">Download <br><font color="red" size="2">'
                                    '(yang menjadi acuan adalah nilai dpp di header)</font></th>')
-    queries, downloads = invoice_routes(context, headers=wrapped_headers)
+    queries, downloads = invoice_routes(context, headers=wrapped_headers, action_markup=action_markup)
     page = context.new_page()
     page.goto(HOME)
     counts = []

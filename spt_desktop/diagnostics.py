@@ -354,6 +354,8 @@ ENUMS = {
     'faktur_step': frozenset({'search', 'summary', 'detail'}),
     'faktur_search_phase': frozenset({'filters', 'request', 'response'}),
     'faktur_header_reason': frozenset({'accepted', 'caption', 'tag', 'hidden', 'span', 'markup'}),
+    'faktur_action_markup': frozenset({'plain', 'placeholder', 'hidden', 'link_count',
+                                       'link_attributes', 'link_target', 'markup', 'link_caption'}),
     'faktur_result_role': frozenset({'seller', 'buyer', 'unknown'}),
     'faktur_result_caption': frozenset({'identity', 'blank', 'empty_exact', 'empty_variant', 'other_periods',
         'data_not_found', 'not_found', 'no_data', 'no_invoice', 'empty_word',

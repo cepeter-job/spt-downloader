@@ -221,6 +221,26 @@ _RESULT_JS = '''(html) => {
     const plainText = (node) => !hidden(node) && [...node.querySelectorAll('*')].every(
         (child) => /^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U)$/.test(child.tagName)
             && child.attributes.length === 0 && !hidden(child));
+    // The live response has one nested link in each owned action cell.
+    // Treat an inert placeholder link solely as a caption, never as a route.
+    const actionMarkup = (cell) => {
+        if (hidden(cell)) return 'hidden';
+        if (plainText(cell)) return 'plain';
+        const links = [...cell.querySelectorAll('a')];
+        if (links.length !== 1) return 'link_count';
+        const link = links[0];
+        const descendants = [...cell.querySelectorAll('*')];
+        if (descendants.some(hidden)) return 'hidden';
+        if ([...link.attributes].some((attr) => attr.name !== 'href')) return 'link_attributes';
+        const href = link.getAttribute('href');
+        if (href !== null && !['', '#', 'javascript:void(0)', 'javascript:void(0);',
+                               'javascript:;', 'javascript:void(0) ;'].includes(href)) return 'link_target';
+        if (descendants.some((child) => child !== link
+                && (!/^(BR|WBR|SPAN|B|STRONG|I|EM|SMALL|U)$/.test(child.tagName)
+                    || child.attributes.length !== 0))) return 'markup';
+        if (link.textContent.trim() !== cell.textContent.trim()) return 'link_caption';
+        return 'placeholder';
+    };
     // Header-only presentation compatibility. The legacy rendered parser
     // accepted the exact seven captions; the final caption can span both actions.
     // Keep the stricter identity/status/action checks separate.
@@ -283,12 +303,15 @@ _RESULT_JS = '''(html) => {
         cellCount: cells.length,
         cells: cells.slice(0, 12).map((cell, index) => {
             const count = (selector) => Math.min(64, cell.querySelectorAll(selector).length);
+            const action = cells.length === 8 && (index === 6 || index === 7);
+            const markup = action ? actionMarkup(cell) : null;
             return {
                 text: index === 0 || index === 1 || index >= 6 ? cell.textContent : '',
                 classes: [...cell.classList], title: cell.getAttribute('title'),
                 token: index === 6 || index === 7 ? cell.getAttribute('enwp1') : null,
                 plainCell: cell.tagName === 'TD' && !hidden(cell)
-                    && ((index >= 2 && index < 6) || plainText(cell)),
+                    && ((index >= 2 && index < 6) || (action
+                        ? ['plain', 'placeholder'].includes(markup) : plainText(cell))),
                 colSpan: cell.colSpan, rowSpan: cell.rowSpan,
                 controls: cell.matches(controls) || cell.querySelector(controls) !== null,
                 shape: {
@@ -301,6 +324,7 @@ _RESULT_JS = '''(html) => {
                         + count('[title="klik untuk download detil"]'),
                     faktur_result_links: count('a'),
                     faktur_result_buttons: count('button, input[type="button"], input[type="submit"]'),
+                    ...(action ? {faktur_action_markup: markup} : {}),
                 },
             };
         }),

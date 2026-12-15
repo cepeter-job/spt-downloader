@@ -156,6 +156,81 @@ def test_hidden_action_caption_refuses_both_downloads(context, action):
         faktur._bind_control(bound[index], cls, captions[action])
 
 
+@pytest.mark.parametrize('markup', [
+    '<a>{caption}</a>',
+    '<a href="">{caption}</a>',
+    '<a href="#"><strong>{caption}</strong></a>',
+    '<a href="javascript:void(0)">{caption}</a>',
+    '<a href="javascript:void(0);">{caption}</a>',
+])
+def test_owned_action_placeholder_link_preserves_binding(context, markup):
+    page = context.new_page()
+    caption = 'Faktur Pembelian'
+    row = (f'<tr>{TAXPAYER_CELLS}<td class="tomawas1" title="klik untuk download detil" '
+           f'enwp1="summary2">{markup.format(caption=caption)}</td>'
+           '<td class="tomawas2" title="klik untuk download detil" enwp1="detail2">Detil Objek Faktur</td></tr>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    _, bound = _result(observed, NPWP, 2025, '01', role='2')
+    assert faktur._bind_control(bound[6], 'tomawas1', caption) == 'summary2'
+    assert bound[6]['shape']['faktur_action_markup'] == 'placeholder'
+
+
+@pytest.mark.parametrize(('markup', 'reason'), [
+    ('<a href="https://example.invalid/foreign">{caption}</a>', 'link_target'),
+    ('<a href="/portal/other.php">{caption}</a>', 'link_target'),
+    ('<a href="#other">{caption}</a>', 'link_target'),
+    ('<a href="javascript:alert(1)">{caption}</a>', 'link_target'),
+    ('<a href="#" onclick="void(0)">{caption}</a>', 'link_attributes'),
+    ('<a href="#" enwp1="another">{caption}</a>', 'link_attributes'),
+    ('<a href="#" class="tomawas2">{caption}</a>', 'link_attributes'),
+    ('<a href="#" target="_blank">{caption}</a>', 'link_attributes'),
+    ('<a href="#" hidden>{caption}</a>', 'hidden'),
+    ('<a href="#"><span style="display:none">{caption}</span></a>', 'hidden'),
+    ('<a href="#">{caption}</a><a href="#"></a>', 'link_count'),
+    ('<a href="#">{caption}</a><button></button>', 'markup'),
+    ('<a href="#"></a>{caption}', 'link_caption'),
+])
+def test_unreviewed_action_links_fail_closed_before_download(context, tmp_path, markup, reason):
+    page = context.new_page()
+    caption = 'Detil Objek Faktur'
+    row = (f'<tr>{TAXPAYER_CELLS}<td class="tomawas1" title="klik untuk download detil" '
+           'enwp1="summary2"><a href="#">Faktur Pembelian</a></td>'
+           f'<td class="tomawas2" title="klik untuk download detil" enwp1="detail2">'
+           f'{markup.format(caption=caption)}</td></tr>')
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    _, bound = _result(observed, NPWP, 2025, '01', role='2')
+    assert bound[7]['shape']['faktur_action_markup'] == reason
+    with pytest.raises(FakturRefused, match='could not be verified'):
+        faktur._bind_control(bound[7], 'tomawas2', caption)
+    # A valid first action must not be dispatched when the second is invalid.
+    _, downloads = invoice_routes(context, action_markup=('<a href="#">{caption}</a>', markup))
+    page.goto(HOME)
+    with pytest.raises(FakturRefused, match='could not be verified'):
+        capture_faktur(page, tmp_path, NPWP, 2025, lambda *_: None, lambda: None)
+    assert downloads == []
+
+
+def test_action_link_diagnostic_never_records_target(context, tmp_path):
+    private = 'SYNTHETIC_PRIVATE_LINK'
+    row = (f'<tr>{TAXPAYER_CELLS}<td class="tomawas1" title="klik untuk download detil" '
+           f'enwp1="summary2"><a href="https://example.invalid/{private}">Faktur Pembelian</a></td>'
+           '<td class="tomawas2" title="klik untuk download detil" enwp1="detail2">Detil Objek Faktur</td></tr>')
+    page = context.new_page()
+    observed = page.evaluate(faktur._RESULT_JS, f'<div class="panel-heading">{RESULT_TITLE}</div>'
+                             f'<table id="example"><thead><tr>{HEAD}</tr></thead><tbody>{row}</tbody></table>')
+    with diagnostics.session(tmp_path, 'worker') as log:
+        _result(observed, NPWP, 2025, '01', role='2')
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert private not in data and 'example.invalid' not in data and NPWP not in data
+    records = [json.loads(line) for line in data.splitlines()]
+    action = next(row for row in records if row['event'] == 'faktur.result_cell_shape'
+                  and row['faktur_result_cell'] == 7)
+    assert action['faktur_action_markup'] == 'link_target'
+
+
 def test_plain_inline_formatting_preserves_reviewed_empty_caption(context):
     page = context.new_page()
     row = EMPTY_ROW.replace('tidak ada data', '<strong>tidak ada data</strong>')
