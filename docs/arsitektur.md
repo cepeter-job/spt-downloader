@@ -84,6 +84,13 @@ memerlukan konfirmasi baru.
 Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
 workbook.
 
+**Pilih KKP untuk dihapus** memuat draf Audit lokal dari kasus yang sama.
+Operator memilih satu baris dan mengonfirmasi penghapusan. Worker mengikat
+pilihan ke ID pemilik KKP dari Coretax, memeriksa ulang kasus dan daftar lengkap,
+lalu mengirim satu permintaan penghapusan. Hasil dinyatakan terverifikasi jika
+API mengonfirmasi sukses dan hanya baris yang dipilih hilang dari daftar.
+Draf dengan status EWS, kasus tertutup, dan pilihan ambigu tidak ditawarkan.
+
 ## Detail faktur Appportal
 
 Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`

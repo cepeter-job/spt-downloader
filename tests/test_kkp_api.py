@@ -1,5 +1,6 @@
 """Exercise KKP creation through Coretax's working-paper API with synthetic data only."""
 from collections import Counter
+from copy import deepcopy
 import json
 from types import SimpleNamespace
 
@@ -644,3 +645,92 @@ def test_counter_inventory_is_compared_with_ids():
     with pytest.raises(KkpRefused, match='case_binding'):
         kkp_api.parse_rows([{**first, 'OwnerData': {**first['OwnerData'], 'CaseAggregateIdentifier': 'other'}}],
                            CASE_ID)
+
+
+@pytest.mark.parametrize(('scenario', 'reason', 'writes'), [
+    ('verified', None, 1),
+    ('read_timeout_then_recovered', None, 1),
+    ('wrong_digest', 'consent', 0),
+    ('closed_case', 'delete_scope', 0),
+    ('approved_case', 'delete_scope', 0),
+    ('no_eligible_draft', 'delete_empty', 0),
+    ('changed_before_delete', 'inventory_changed', 0),
+    ('draft_edited_before_delete', 'inventory_changed', 0),
+    ('session_lost', 'api_token', 0),
+    ('stopped', 'stopped', 0),
+    ('wrong_removal', 'result', 1),
+    ('uncertain_response', 'result', 1),
+    ('rejected', 'delete_rejected', 1),
+])
+def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypatch, scenario, reason, writes):
+    selected = server_row('01012025')
+    sibling = server_row('02022025')
+    sibling['BaseData']['EwsStatusFlag'] = 'APPROVED'
+    server = [selected, sibling]
+    calls, delete_requests = [], []
+    stopped = False
+    case = case_payload(client={'WP_APPROVED_ON_EWS': 'true'} if scenario == 'approved_case' else None)
+    case['Closed'] = scenario == 'closed_case'
+    if scenario == 'no_eligible_draft':
+        selected['BaseData']['WorkingPaperStatus'] = 'COMPLETED'
+    monkeypatch.setattr(kkp_api, '_RESULT_SECONDS', 0)
+
+    def check_cancel():
+        if stopped:
+            raise KkpRefused('stopped')
+
+    def evaluate(_script, call):
+        nonlocal stopped
+        route = next(route for route, (_, path) in kkp_api._ROUTES.items() if path == call['path'])
+        calls.append(route)
+        if route == 'case':
+            payload = case
+        elif route == 'list':
+            if calls.count('list') == 2:
+                if scenario == 'read_timeout_then_recovered':
+                    return {'error': 'timeout'}
+                if scenario == 'session_lost':
+                    return {'error': 'token_expired'}
+                if scenario == 'changed_before_delete':
+                    selected['BaseData']['EwsStatusFlag'] = 'APPROVED'
+                if scenario == 'draft_edited_before_delete':
+                    selected['BaseData']['WorkingPaperData'] = '{"synthetic":true}'
+                stopped = scenario == 'stopped'
+            payload = server
+        elif route == 'reference':
+            payload = reference()
+        elif route == 'delete':
+            delete_requests.append((call['method'], call['path'], call['body']))
+            if scenario == 'rejected':
+                return {'status': 200, 'json': {'IsSuccessful': False}}
+            server.remove(sibling if scenario == 'wrong_removal' else selected)
+            if scenario == 'uncertain_response':
+                return {'error': 'transport'}
+            payload = None
+        else:
+            pytest.fail(f'unexpected KKP operation {route}')
+        return {'status': 200, 'json': {'IsSuccessful': True, 'Payload': deepcopy(payload)}}
+
+    frame = SimpleNamespace(evaluate=evaluate)
+    api = KkpApi(SimpleNamespace(frame=frame, guard=lambda: None), check_cancel, CASE_ID)
+
+    def confirm(packet):
+        assert not delete_requests
+        assert packet['step'] == 'delete' and len(packet['rows']) == 1
+        assert packet['rows'][0]['period'] == 'Januari 2025'
+        assert packet['rows'][0]['owner_suffix'] == selected['OwnerData']['RecordId'][-8:]
+        assert selected['OwnerData']['RecordId'] not in json.dumps(packet)
+        return {'delete_index': 0, 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet)}
+
+    if reason is None:
+        kkp_api.run_api_deletion(api, confirm, check_cancel)
+        assert server == [sibling]
+        assert calls[-3:] == ['list', 'delete', 'list']
+        assert calls.count('list') == (4 if scenario == 'read_timeout_then_recovered' else 3)
+    else:
+        with pytest.raises(KkpRefused, match=f'^{reason}$'):
+            kkp_api.run_api_deletion(api, confirm, check_cancel)
+    assert len(delete_requests) == writes
+    if writes:
+        assert delete_requests == [('POST', '/casecomponentsworkingpaper/api/workingpaper/delete',
+                                    {'OwnerDataRecordId': selected['OwnerData']['RecordId']})]

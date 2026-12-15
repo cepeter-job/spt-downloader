@@ -170,9 +170,9 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 - Commit source, documentation and clearly synthetic tests only. Never commit real taxpayer identifiers/records, captured JSON, Excel/PDF outputs, cookies, credentials, browser profiles or local virtual environments.
 - Preserve NPWP, year, return identifiers and source values exactly. Use only authorized browser access; never bypass login, CAPTCHA, MFA or taxpayer permissions.
 - Authentication session reuse stays inside the dedicated application-owned persistent browser profile. Do not export/import standalone browser cookies or storage-state credentials, or introduce a parallel replay lifecycle without a separately reviewed security design and synthetic integration evidence. A session discovered while waiting for the sign-in form may be reused in manual account mode only after normal search-page readiness verification; a selected saved account with unproved identity must remain blocked. Stop takes priority before reuse.
-- Click only inspected read-only navigation/View controls, apart from the
-  explicitly confirmed KKP creation action below, which now uses the
-  owner-approved working-paper API path (no other API write is permitted). Never guess row actions,
+- Click only inspected read-only navigation/View controls. KKP creation and
+  single-draft deletion use the explicitly confirmed working-paper API actions
+  below. Never guess row actions,
   submit or cancel returns, generate other remote documents, or send emails.
 - Stop requests take precedence over running capture. Delayed process notifications must not restart a stopped job. Keep limited or failed runs explicitly PARTIAL.
 - Do not fabricate missing tax data, simulate live API output, or create files for tax types absent from the captured scope.
@@ -1609,7 +1609,8 @@ script limited to the reviewed routes: `generalInformation/view`, reference
 data (`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`,
 `WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`, and only the requested `PERIOD` codes),
 `workingpaper/getByCase`, `casecontext/update` (only the form's default
-`WORKING_PAPER_CONTEXT` when the case lacks it) and `workingpaper/create`. The
+`WORKING_PAPER_CONTEXT` when the case lacks it), `workingpaper/create` and
+`workingpaper/delete` for the selected draft described below. The
 script reads the same-origin session bearer token in the page and computes
 Coretax's `X-DGT-CODE` body checksum exactly as its interceptor does (verified
 against live headers). The token never reaches Python, logs, files or process
@@ -1693,6 +1694,21 @@ only an explicit create refusal and unchanged inventory allowing that row to
 remain absent. A missing row with uncertain disposition holds the batch.
 The plan digest and retry scope travel only on private job channels. Stop may
 preserve the last create-step marker but may not advance or authorize a write.
+
+**Delete one KKP draft.** In the same owned closing-conference iframe, use
+Coretax's reviewed POST `workingpaper/delete` with only
+`OwnerDataRecordId` from the selected row's original `OwnerData.RecordId`.
+The deployed UI binds that identity to its per-row **Hapus** confirmation.
+Admit only a unique, local CREATED Audit draft for the bound taxpayer on an
+explicitly open case, with no EWS status or EWS approval and no contradictory
+owner status. Show the selected draft and ask for separate, job-bound consent.
+Re-read case eligibility and reconcile the complete inventory before dispatch,
+including an in-memory digest of each original record to detect edited drafts.
+Send the delete once, and require an affirmative API response and the complete
+inventory to differ by exactly that removed row. Preserve Stop, fail closed on
+changed inventory and treat uncertain outcomes as PARTIAL. Keep private
+identifiers and source payloads out of diagnostics and version control. The
+read-only source and control inspection did not dispatch a live deletion.
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.

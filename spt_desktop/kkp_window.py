@@ -140,6 +140,7 @@ class KkpWindow(tk.Toplevel):
         self._batch_config = None
         self._retry_config = None
         self._plan_digest = None
+        self._delete_selected = None
         self._tax_traces = []
         panes = ttk.Panedwindow(body, orient='horizontal')
         results = ttk.Frame(panes, style='SPT.Card.TFrame')
@@ -253,6 +254,10 @@ class KkpWindow(tk.Toplevel):
         self.load.pack(side='left')
         self.retry = ttk.Button(actions, text=copy_text('kkp.retry'), style='SPT.TButton', command=self._retry)
         self._retry_gap = px(8)
+        self.delete_button = ttk.Button(actions, text=copy_text('kkp.delete.load'), style='SPT.TButton',
+                                        command=self._start_delete)
+        if not catalog_refresh:
+            self.delete_button.pack(side='left', padx=(px(8), 0))
         self.close_button = ttk.Button(actions, text=copy_text('tools.close'), style='SPT.TButton', command=close)
         self.close_button.pack(side='right')
         self.verified = 0
@@ -334,6 +339,7 @@ class KkpWindow(tk.Toplevel):
         self.start_batch(config)
         self._batch_config = deepcopy(config)
         self._plan_digest = None
+        self._delete_selected = None
         if 'retry' not in config:
             self._retry_config = None
             self.preview.delete(*self.preview.get_children())
@@ -344,6 +350,18 @@ class KkpWindow(tk.Toplevel):
         self.existing.clear()
         self._working(True)
         self.status.set(copy_text('kkp.catalog.loading' if self.catalog_refresh else 'kkp.loading'))
+
+    def _start_delete(self):
+        if self._active or self.catalog_refresh:
+            return
+        config = {'url': self.url.get(), 'delete_existing': True}
+        try:
+            parse_input(config)
+            self._begin(config)
+        except KkpRefused:
+            self.status.set(copy_text('kkp.error.route'))
+        except (ValueError, RuntimeError):
+            self.status.set(copy_text('kkp.error.start'))
 
     def _retry(self):
         if self._active or self._retry_config is None:
@@ -371,7 +389,7 @@ class KkpWindow(tk.Toplevel):
         self._active = active
         if not self.catalog_refresh:
             self._show_tax_choices()
-        for widget in (*self.settings, self.load):
+        for widget in (*self.settings, self.load, self.delete_button):
             widget.state(['disabled' if active else '!disabled'])
         self.close_button.configure(text=copy_text('action.stop' if active else 'tools.close'))
         self.close_button.state(['!disabled'])
@@ -393,6 +411,8 @@ class KkpWindow(tk.Toplevel):
     def _show_row(self, _event):
         selected = self.preview.selection()
         self.row_detail.set('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
+        if self.pending is not None and self.pending[1] == 'delete':
+            self.advance.state(['!disabled' if selected else 'disabled'])
 
     def _reply(self):
         if self.pending is None:
@@ -400,6 +420,18 @@ class KkpWindow(tk.Toplevel):
         request_id, step = self.pending
         if step == 'confirm':
             payload = {'confirm': True, 'digest': self.digest}
+        elif step == 'delete':
+            selected = self.preview.selection()
+            if len(selected) != 1:
+                return
+            details = '\n'.join(self.preview.item(selected[0], 'values'))
+            if not messagebox.askyesno(copy_text('kkp.delete.action'),
+                                       copy_text('kkp.delete.warning') + '\n\n' + details,
+                                       parent=self, default=messagebox.NO):
+                return
+            if self.pending != (request_id, step):
+                return
+            payload = {'delete_index': int(selected[0]) - 1, 'digest': self.digest}
         elif step == 'tax_objects':
             payload = {'options': _selected_items(self.live_objects)}
             try:
@@ -418,6 +450,8 @@ class KkpWindow(tk.Toplevel):
             accepted = False
         if accepted and step == 'confirm':
             self.confirmed = True
+        elif accepted and step == 'delete':
+            self._delete_selected = selected[0]
         self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
 
     def present(self, request_id, payload):
@@ -425,7 +459,19 @@ class KkpWindow(tk.Toplevel):
             raise ValueError('Catalog refresh cannot request an action')
         step = payload['step']
         self.pending = (request_id, step)
-        if step == 'confirm':
+        if step == 'delete':
+            self.digest = preview_digest(payload)
+            for index, row in enumerate(payload['rows'], 1):
+                self.preview.insert('', 'end', iid=str(index), values=(
+                    row['tax'], row['period'], row['worksheet'], row['tax_object'],
+                    copy_text('kkp.delete.owner_suffix') + ' ' + row['owner_suffix']))
+            self.prompt.set(copy_text('kkp.delete.review') + ' • ' + copy_text('kkp.identity')
+                            + ' ' + payload['tin_suffix'])
+            self.advance.configure(text=copy_text('kkp.delete.action'))
+            self.advance.state(['disabled'])
+            self.advance.grid()
+            self.preview.focus_set()
+        elif step == 'confirm':
             refreshed = self.confirmed or (self._batch_config and 'retry' in self._batch_config)
             review = copy_text('kkp.review.refreshed' if refreshed else 'kkp.review')
             self.confirmed = False
@@ -472,7 +518,8 @@ class KkpWindow(tk.Toplevel):
     def update_job(self, event):
         self.status.set(event.get('message', ''))
         count = event.get('processed')
-        if type(count) is int and self.verified < count <= len(self.preview.get_children()):
+        deleting = self._batch_config and self._batch_config.get('delete_existing') is True
+        if not deleting and type(count) is int and self.verified < count <= len(self.preview.get_children()):
             for index in range(self.verified + 1, count + 1):
                 if index not in self.existing:
                     self.preview.set(str(index), 'status', copy_text('kkp.row.created'))
@@ -483,7 +530,12 @@ class KkpWindow(tk.Toplevel):
             # rows warrants the EWS reminder. Retire active state before the
             # modal dialog so a repeated terminal event cannot reopen it.
             total = event.get('total')
-            if self._active and not self.catalog_refresh:
+            if deleting and self._delete_selected is not None and self.preview.exists(self._delete_selected):
+                if event.get('status') == 'COMPLETE' and count == total == 1:
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.delete.done'))
+                elif event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR'):
+                    self.preview.set(self._delete_selected, 'status', copy_text('kkp.row.uncertain'))
+            if self._active and not self.catalog_refresh and not deleting:
                 self._update_retry(event)
             remind = (self._active and not self.catalog_refresh and self.confirmed
                       and event.get('status') == 'COMPLETE'

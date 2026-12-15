@@ -53,6 +53,11 @@ class KkpRetry:
 
 
 @dataclass(frozen=True)
+class KkpDeletion:
+    url: str
+
+
+@dataclass(frozen=True)
 class KkpInput:
     url: str
     start: int
@@ -133,11 +138,15 @@ def parse_input(payload):
     scope = {'url', 'start', 'end', 'taxes'}
     if (not isinstance(payload, dict)
             or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'},
-                                    scope | {'choices', 'retry'})):
+                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'})):
         raise KkpRefused('input')
     url = payload['url']
     if not isinstance(url, str) or not re.fullmatch(re.escape(ORIGIN + CASE_PATH) + GUID, url):
         raise KkpRefused('route')
+    if 'delete_existing' in payload:
+        if payload['delete_existing'] is not True:
+            raise KkpRefused('input')
+        return KkpDeletion(url)
     start, end = _month(payload['start']), _month(payload['end'])
     if not 0 <= end - start < 12:
         raise KkpRefused('period')
@@ -176,3 +185,11 @@ class KkpRow:
 def preview_digest(packet):
     canonical = json.dumps(packet, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
     return sha256(canonical.encode('ascii')).hexdigest()
+
+
+def select_kkp_deletion(packet, reply):
+    index = reply.get('delete_index')
+    if (set(reply) != {'delete_index', 'digest'} or type(index) is not int
+            or not 0 <= index < len(packet['rows']) or reply['digest'] != preview_digest(packet)):
+        raise KkpRefused('consent')
+    return index

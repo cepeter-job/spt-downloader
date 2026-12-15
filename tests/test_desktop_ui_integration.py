@@ -687,6 +687,60 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert app._kkp_dialog is None and not messages
 
 
+def test_kkp_delete_requires_confirmation_of_one_selected_draft(window, monkeypatch):
+    from spt_desktop import kkp_window
+    from spt_desktop.kkp_plan import preview_digest
+
+    root, app, controller, _messages = window
+    starts, replies, confirmation = [], [], []
+    case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    packet = {'step': 'delete', 'tin_suffix': '0000', 'rows': [
+        {'tax': 'PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic A', 'tax_object': 'One',
+         'owner_suffix': '11111111'},
+        {'tax': 'PPN', 'period': 'Februari 2025', 'worksheet': 'Synthetic B', 'tax_object': 'Two',
+         'owner_suffix': '22222222'},
+    ]}
+
+    def start(config, *_args, **_kwargs):
+        starts.append(config)
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = 'delete-test'
+
+    def confirm(_title, detail, **options):
+        confirmation.append((detail, options['default']))
+        return len(confirmation) == 2
+
+    monkeypatch.setattr(controller, 'start_kkp', start, raising=False)
+    monkeypatch.setattr(controller, 'read_request', lambda _event: packet, raising=False)
+    monkeypatch.setattr(controller, 'respond', lambda *args: replies.append(args) or True, raising=False)
+    monkeypatch.setattr(kkp_window.messagebox, 'askyesno', confirm)
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    dialog.url.set(case_url)
+    dialog.delete_button.invoke()
+    assert starts == [{'url': case_url, 'delete_existing': True}]
+    app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'request_id': 'delete', 'percent': 5})
+    assert dialog.advance.instate(['disabled']) and not replies
+    dialog.preview.selection_set('2')
+    dialog.preview.event_generate('<<TreeviewSelect>>')
+    root.update()
+    dialog.advance.invoke()
+    assert not replies and confirmation[-1][1] == kkp_window.messagebox.NO
+    assert '22222222' in confirmation[-1][0] and '11111111' not in confirmation[-1][0]
+    dialog.advance.invoke()
+    assert replies == [('kkp', 'delete', {'delete_index': 1, 'digest': preview_digest(packet)})]
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'processed': 1, 'total': 1, 'message': 'Synthetic completion'})
+    assert dialog.preview.set('2', 'status') == copy_text('kkp.delete.done')
+    assert dialog.preview.set('1', 'status').endswith('11111111')
+    assert not dialog.retry.winfo_ismapped()
+    dialog.close_button.invoke()
+
+
 @pytest.mark.parametrize('include_bundled', [False, True])
 def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeypatch, include_bundled):
     root, app, controller, messages = window

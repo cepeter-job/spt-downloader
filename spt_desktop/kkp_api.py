@@ -8,7 +8,8 @@ returned to Python, logged or written to disk.
 
 Only the reviewed routes used by Coretax's own creation form are reachable:
 case general information, reference data, the case working-paper list, the
-case-context update that the form performs, and the working-paper create call.
+case-context update that the form performs, and the working-paper create and
+confirmed single-row delete calls.
 """
 import base64
 from collections import Counter
@@ -21,8 +22,8 @@ import uuid
 
 from . import diagnostics
 from .kkp_plan import (
-    BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
-    KkpRefused, KkpRow, preview_digest, select_tax_objects, valid_catalog_label,
+    BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
+    KkpRefused, KkpRow, preview_digest, select_kkp_deletion, select_tax_objects, valid_catalog_label,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -36,6 +37,7 @@ _ROUTES = {
     'context': ('POST', '/casemanagement/api/casecontext/update'),
     'list': ('POST', '/casecomponentsworkingpaper/api/workingpaper/getByCase'),
     'create': ('POST', '/casecomponentsworkingpaper/api/workingpaper/create'),
+    'delete': ('POST', '/casecomponentsworkingpaper/api/workingpaper/delete'),
     'reference': ('GET', '/referencedata/api/currentreferencedata/id-ID/' + ','.join(REFERENCE_TYPES)),
     'period': ('GET', '/referencedata/api/currentreferencedata/id-ID/PERIOD'),
 }
@@ -139,10 +141,19 @@ class CaseInfo:
     taxpayer_name: str
     taxpayer_tin: str
     has_working_paper_context: bool
+    delete_allowed: bool = False
 
     @property
     def taxpayer(self):
         return self.taxpayer_id, self.taxpayer_tin, self.taxpayer_name
+
+
+@dataclass(frozen=True)
+class DeletionState:
+    status: str | None
+    ews_status: str | None
+    owner_status: str | None
+    snapshot_digest: str
 
 
 @dataclass(frozen=True)
@@ -158,6 +169,7 @@ class ApiRow:
     owner: str
     business_process: str
     taxpayer: tuple
+    deletion_state: DeletionState | None = None
 
     @property
     def key(self):
@@ -314,10 +326,12 @@ def parse_case(payload):
         working_paper = json.loads(client[WORKING_PAPER_CONTEXT]) if client.get(WORKING_PAPER_CONTEXT) else None
     except (TypeError, ValueError):
         working_paper = None
-    return CaseInfo(taxpayer_id, name, tin, bool(working_paper))
+    approved = client.get('WP_APPROVED_ON_EWS')
+    delete_allowed = payload.get('Closed') is False and (approved is None or approved is False or approved == 'false')
+    return CaseInfo(taxpayer_id, name, tin, bool(working_paper), delete_allowed)
 
 
-def parse_rows(payload, case_id):
+def parse_rows(payload, case_id, *, for_delete=False):
     """Return the complete case inventory, bound to the exact case."""
     if not isinstance(payload, list) or len(payload) > MAX_GRID_ROWS:
         raise KkpRefused('grid_limit' if isinstance(payload, list) else 'api_shape')
@@ -339,7 +353,14 @@ def parse_rows(payload, case_id):
         if values[0] in owners:
             raise KkpRefused('api_shape')
         owners.add(values[0])
-        rows[ApiRow(*values, taxpayer)] += 1
+        deletion_state = None
+        if for_delete:
+            statuses = (base.get('WorkingPaperStatus'), base.get('EwsStatusFlag'),
+                        owner.get('WorkingPaperOwnerStatus'))
+            if any(value is not None and not isinstance(value, str) for value in statuses):
+                raise KkpRefused('api_shape')
+            deletion_state = DeletionState(*statuses, preview_digest(item))
+        rows[ApiRow(*values, taxpayer, deletion_state)] += 1
     return rows
 
 
@@ -426,10 +447,10 @@ class KkpApi:
     def read_periods(self, codes):
         return parse_reference(self._payload('period', period_codes=sorted(codes)), ('PERIOD',))['PERIOD']
 
-    def list_rows(self, *, retry_timeout=False):
+    def list_rows(self, *, retry_timeout=False, for_delete=False):
         payload = self._payload('list', {'CaseAggregateIdentifier': self.case_id},
                                 retry_list_timeout=retry_timeout)
-        return parse_rows(payload, self.case_id)
+        return parse_rows(payload, self.case_id, for_delete=for_delete)
 
     def save_working_paper_context(self):
         # Coretax's form saves this default before its first working paper.
@@ -439,9 +460,18 @@ class KkpApi:
 
     def create(self, payload):
         """Send one create request. Return 'ok', 'rejected' or 'uncertain'; never retry."""
+        return self._write_once('create', payload)
+
+    def delete(self, row):
+        """Use the selected original OwnerData.RecordId, never BaseData.RecordId."""
+        if not re.fullmatch(GUID, row.owner_record_id) or not _is_deletable(row):
+            raise KkpRefused('delete_scope')
+        return self._write_once('delete', {'OwnerDataRecordId': row.owner_record_id})
+
+    def _write_once(self, route, payload):
         previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
-        outcome, status, _ = self._call('create', payload)
+        outcome, status, _ = self._call(route, payload)
         if outcome in ('token', 'token_expired', 'origin'):
             # The page refused before sending this request.
             self.dispatch_attempted = previously_dispatched
@@ -652,6 +682,79 @@ def run_api_batch(api, job, request, check_cancel, on_verified, *, on_create=Non
         raise KkpRefused('consent')
     execute_api_batch(api, planned, baseline, case, reply['confirm'], check_cancel,
                       lambda index: on_verified(index, len(planned)), on_create=on_create)
+
+
+def _is_deletable(row):
+    # Limit the new action to unequivocally local, unapproved Audit drafts.
+    state = row.deletion_state
+    return (row.owner == OWNER and row.business_process == BUSINESS_PROCESS_CODE
+            and state is not None and state.status == CREATED
+            and state.ews_status in (None, '') and state.owner_status in (None, CREATED))
+
+
+def _delete_preview(rows, references):
+    labels = {}
+    for kind in REFERENCE_TYPES:
+        entries = references[kind]
+        counts = Counter(entry.code for entry in entries)
+        labels[kind] = {entry.code: entry.caption for entry in entries if counts[entry.code] == 1}
+    preview = []
+    for row in rows:
+        start, end, year = _PERIOD_CODE.fullmatch(row.period).groups()
+        first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
+        period = f'{first} {year}' if start == end else f'{first} - {last} {year}'
+        preview.append(dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax), period=period,
+                            worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
+                            tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object),
+                            owner_suffix=row.owner_record_id[-8:]))
+    return preview
+
+
+def _verify_deletion(api, row, baseline):
+    expected = baseline - Counter({row: 1})
+    outcome = api.delete(row)
+    deadline = time.monotonic() + _RESULT_SECONDS
+    while True:
+        observed = api.list_rows(for_delete=True)
+        if observed != baseline:
+            _require_rows(expected, observed, 'delete_verification', reason='result')
+            if outcome != 'ok':
+                raise KkpRefused('result')
+            return
+        if outcome == 'rejected':
+            raise KkpRefused('delete_rejected')
+        if time.monotonic() >= deadline:
+            raise KkpRefused('result')
+        api.wait(_RESULT_POLL_MS)
+
+
+def run_api_deletion(api, request, check_cancel):
+    """Show eligible drafts, confirm one exact row, and reconcile its removal once."""
+    case = api.read_case()
+    if not case.delete_allowed:
+        raise KkpRefused('delete_scope')
+    baseline = api.list_rows(for_delete=True)
+    if any(row.taxpayer != case.taxpayer for row in baseline):
+        raise KkpRefused('taxpayer')
+    counts = Counter(row.key for row in baseline.elements())
+    candidates = sorted((row for row in baseline if _is_deletable(row) and counts[row.key] == 1
+                         and re.fullmatch(GUID, row.owner_record_id) and re.fullmatch(GUID, row.base_record_id)
+                         and all(_CODE.fullmatch(code) for code in (row.tax, row.worksheet, row.tax_object))
+                         and _PERIOD_CODE.fullmatch(row.period)), key=lambda row: (row.tax, row.period, row.key))
+    if not candidates:
+        raise KkpRefused('delete_empty')
+    packet = {'step': 'delete', 'tin_suffix': case.taxpayer_tin[-4:],
+              'rows': _delete_preview(candidates, api.read_reference())}
+    check_cancel()
+    with diagnostics.measure('kkp_confirmation', operation='kkp'):
+        chosen = candidates[select_kkp_deletion(packet, request(packet))]
+    if not _require_case(api, case).delete_allowed:
+        raise KkpRefused('delete_scope')
+    with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
+        _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
+    check_cancel()
+    with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
+        _verify_deletion(api, chosen, baseline)
 
 
 def read_api_catalog(api, job):

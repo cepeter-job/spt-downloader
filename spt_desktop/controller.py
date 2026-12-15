@@ -15,7 +15,7 @@ from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
-from .kkp_plan import MAX_GRID_ROWS, parse_input, preview_digest, select_tax_objects
+from .kkp_plan import MAX_GRID_ROWS, parse_input, preview_digest, select_kkp_deletion, select_tax_objects
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -295,6 +295,8 @@ class JobController:
                     raise ValueError('Invalid KKP confirmation')
             elif step == 'tax_objects':
                 select_tax_objects(request, payload)
+            elif step == 'delete':
+                select_kkp_deletion(request, payload)
             elif (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
                   or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
                 raise ValueError('Invalid KKP option')

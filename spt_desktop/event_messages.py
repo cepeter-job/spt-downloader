@@ -267,6 +267,21 @@ MESSAGES = {
     "kkp.complete": MessageSpec(
         "worker.kkp.complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Semua baris batch Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.delete_complete": MessageSpec(
+        "worker.kkp.delete_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Penghapusan satu Kertas Kerja terverifikasi di Coretax.", (), False),
+    "kkp.delete_empty": MessageSpec(
+        "worker.kkp.delete_empty", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.", (), False),
+    "kkp.delete_blocked": MessageSpec(
+        "worker.kkp.delete_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.", (), False),
+    "kkp.delete_partial": MessageSpec(
+        "worker.kkp.delete_partial", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.", (), False),
+    "kkp.delete_rejected": MessageSpec(
+        "worker.kkp.delete_rejected", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Coretax menolak penghapusan Kertas Kerja.", (), False),
     "kkp.catalog_complete": MessageSpec(
         "worker.kkp.catalog_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.", (), False),
