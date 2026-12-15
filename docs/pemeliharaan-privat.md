@@ -156,6 +156,11 @@ tumpang tindih dengan status lain: job yang dijaga dari Auto Clean karena
 retensi, incomplete, unknown atau recovery. Total ukuran berasal dari file yang
 berhasil diperiksa; jika pemindaian tidak lengkap, angka adalah batas bawah.
 
+Dashboard juga menampilkan jumlah job terbaru yang dicakup retensi dan
+jumlah metadata job yang melampaui batas verifikasi 128 MiB dan sempat
+terdeteksi. Inventaris yang belum tuntas bisa melewatkan metadata besar lain.
+Job yang melampaui batas tetap dijaga dari pembersihan.
+
 Saat **startup**, GUI melakukan inventaris read-only pada thread terpisah.
 Tidak ada dialog konfirmasi spontan, penghapusan otomatis PARTIAL/gagal, atau
 operasi terhadap Downloads. Auto Clean COMPLETE tetap berjalan pada terminal

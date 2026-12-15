@@ -2,9 +2,10 @@
 import base64
 import binascii
 from contextlib import contextmanager
+import codecs
 import csv
 import hashlib
-from io import StringIO
+from io import StringIO, TextIOWrapper
 import re
 import time
 from urllib.parse import urlencode, urlsplit
@@ -603,9 +604,36 @@ def _csv_separator_hint(line):
     return next(iter(found), 'none')
 
 
-def _csv_layout(sample, caption):
-    encoding = 'utf-16' if sample.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
-    text = sample.decode(encoding, errors='replace')
+def _csv_encoding(stream, caption, check):
+    prefix = stream.read(3)
+    stream.seek(0)
+    encoding = 'utf-16' if prefix.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+    legacy_candidate = caption == 'Detil Objek Faktur' and not prefix.startswith(
+        (b'\xef\xbb\xbf', b'\xff\xfe', b'\xfe\xff'))
+    decoder = codecs.getincrementaldecoder(encoding)(
+        errors='surrogateescape' if legacy_candidate else 'strict')
+    invalid_utf8 = valid_non_ascii = False
+    while True:
+        if check is not None:
+            check()
+        chunk = stream.read(_CHUNK)
+        text = decoder.decode(chunk, final=not chunk)
+        if legacy_candidate and not text.isascii():
+            invalid_utf8 |= re.search(r'[\udc80-\udcff]', text) is not None
+            valid_non_ascii |= re.search(r'[\x80-\ud7ff\ue000-\U0010ffff]', text) is not None
+        if not chunk:
+            break
+    stream.seek(0)
+    if invalid_utf8:
+        if valid_non_ascii:
+            raise UnicodeError('Mixed invoice CSV encoding')
+        return 'cp1252'
+    return encoding
+
+
+def _csv_layout(sample, caption, encoding):
+    # The bounded sample can end within a valid multibyte character.
+    text = codecs.getincrementaldecoder(encoding)().decode(sample, final=False)
     prefix = text.lstrip()
     if not prefix or '\0' in text or prefix.startswith(('<', '{', '[')):
         raise FakturIncomplete('The portal did not deliver a CSV document')
@@ -631,15 +659,17 @@ def _csv_layout(sample, caption):
                            faktur_csv_first_separator=_csv_separator_hint(next(lines, '')),
                            faktur_csv_second_separator=_csv_separator_hint(next(lines, '')))
         raise FakturIncomplete('The portal CSV header could not be recognized')
-    return encoding, directive_present, candidates
+    return directive_present, candidates
 
 
 def _validate_csv(path, *, caption='', check=None):
+    with open_faktur_csv(path, caption, check=check) as (header, records):
+        for row in records:
+            if check is not None:
+                check()
+            if len(row) != len(header) and any(field.strip() for field in row):
+                raise FakturIncomplete('Invoice record width differs from its header')
     with path.open('rb') as stream:
-        if check is not None:
-            check()
-        _csv_layout(stream.read(8192), caption)
-        stream.seek(0)
         if check is None:
             return hashlib.file_digest(stream, 'sha256').hexdigest()
         digest = hashlib.sha256()
@@ -653,20 +683,41 @@ def _validate_csv(path, *, caption='', check=None):
 
 
 @contextmanager
-def open_faktur_csv(path, caption):
-    with path.open('rb') as raw:
-        encoding, directive_present, candidates = _csv_layout(raw.read(8192), caption)
-    if len(candidates) != 1:
-        raise FakturIncomplete('The portal CSV separator is ambiguous for Excel')
-    delimiter, = candidates
-    with path.open(encoding=encoding, newline='') as stream:
-        if directive_present:
-            next((line for line in stream if line.strip()), None)
-        records = csv.reader(stream, delimiter=delimiter, strict=True)
-        header = _csv_header(records, caption)
-        if header != candidates[delimiter]:
-            raise FakturIncomplete('The portal CSV header changed while reading')
-        yield header, records
+def open_faktur_csv(path, caption, *, check=None):
+    try:
+        with path.open('rb') as raw:
+            encoding = _csv_encoding(raw, caption, check)
+            directive_present, candidates = _csv_layout(raw.read(8192), caption, encoding)
+            if len(candidates) != 1:
+                raise FakturIncomplete('The portal CSV separator is ambiguous for Excel')
+            delimiter, = candidates
+            raw.seek(0)
+            with TextIOWrapper(raw, encoding=encoding, newline='') as stream:
+                lines = stream
+                if encoding == 'cp1252':
+                    lines = _legacy_detail_lines(stream)
+                if directive_present:
+                    next((line for line in lines if line.strip()), None)
+                records = csv.reader(lines, delimiter=delimiter, strict=True)
+                header = _csv_header(records, caption)
+                if header != candidates[delimiter]:
+                    raise FakturIncomplete('The portal CSV header changed while reading')
+                if encoding == 'cp1252' and (not all(field.isascii() for field in header)
+                                              or header.count('NO_FAKTUR') != 1):
+                    raise UnicodeError('Legacy encoding is unavailable for this invoice layout')
+                yield header, records
+    except UnicodeError as error:
+        diagnostics.record('faktur.csv_encoding_rejected', level='WARNING', operation='faktur')
+        raise FakturIncomplete('The portal CSV encoding could not be verified') from error
+    except csv.Error as error:
+        raise FakturIncomplete('The portal CSV records could not be read') from error
+
+
+def _legacy_detail_lines(stream):
+    for line in stream:
+        if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', line):
+            raise UnicodeError('Legacy invoice CSV contains control characters')
+        yield line
 
 
 def _bind_filename(disposition, route, npwp, year, month, role):

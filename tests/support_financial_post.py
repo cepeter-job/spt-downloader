@@ -35,9 +35,9 @@ document.querySelector('#financial-download').addEventListener('click', () => {
 def post_routed(browser, monkeypatch):
     monkeypatch.setattr(source_browser, 'ORIGIN', ORIGIN)
     module = attachments()
-    monkeypatch.setattr(module, 'POST_SOURCE_PINS', {
+    monkeypatch.setattr(module, '_pdf_source_pins', lambda: {
         SCRIPT_PATH: hashlib.sha256(SCRIPT.encode()).hexdigest(),
-    }, raising=False)
+    })
     contexts = []
 
     def create(*, payload=None, endpoint=ENDPOINT, label=LABEL,

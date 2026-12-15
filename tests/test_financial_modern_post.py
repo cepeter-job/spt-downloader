@@ -151,3 +151,17 @@ def test_modern_discovery_does_not_bypass_source_identity_or_request_count(post_
     assert_partial(result, tmp_path)
     assert page.evaluate('window.syntheticClicks') == clicks
     assert wire == []
+
+
+def test_financial_missing_loaded_source_has_fixed_diagnostic(post_routed, tmp_path, monkeypatch):
+    module = attachments()
+    page, wire = post_routed()
+    monkeypatch.setattr(module, '_pdf_source_pins',
+                        lambda: {'/returnsheets/id-ID/synthetic-unloaded.js': 'a' * 64})
+    decisions = []
+    monkeypatch.setattr(module.diagnostics, 'record',
+                        lambda event, **fields: decisions.append(fields)
+                        if event == 'pdf.source_rejected' else None)
+    assert_partial(module.download_financial_attachments(page, deepcopy(RECORD), tmp_path), tmp_path)
+    assert decisions == [{'level': 'WARNING', 'pdf_source_reason': 'script_unobserved'}]
+    assert wire == [] and page.evaluate('window.syntheticClicks') == 0

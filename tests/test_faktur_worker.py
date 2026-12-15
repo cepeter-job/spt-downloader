@@ -16,6 +16,7 @@ from playwright.sync_api import Error as BrowserError
 from coretax_exporter import export_workbook
 from spt_desktop import controller, worker
 from spt_desktop import faktur_excel
+from spt_desktop.faktur import FakturIncomplete, _validate_csv
 from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
 from spt_desktop.faktur_excel import write_faktur_workbook
@@ -620,3 +621,35 @@ def test_invoice_controller_exposes_only_matching_published_job(
 def test_invoice_protocol_refuses_coretax_consent(kind):
     event = json.dumps({'job_id': JOB, 'type': kind, 'percent': 20, 'request_id': 'b' * 32})
     assert controller.parse_event(event, JOB, operation='faktur') is None
+
+
+def test_legacy_detail_csv_keeps_original_bytes_and_exports_text(tmp_path):
+    csv_file = tmp_path / INVOICE
+    raw = b'NO_FAKTUR;NAMA_BARANG_JASA\r\n0000123;Synthetic \x93item\x94\r\n'
+    csv_file.write_bytes(raw)
+    assert _validate_csv(csv_file, caption='Detil Objek Faktur') == hashlib.sha256(raw).hexdigest()
+    destination = tmp_path / FAKTUR_WORKBOOK_NAME
+    write_faktur_workbook(tmp_path, [csv_file.name], destination, lambda: None)
+    workbook = load_workbook(destination, read_only=True)
+    try:
+        rows = list(workbook['Faktur Penjualan'].values)
+    finally:
+        workbook.close()
+    assert rows[2][-2:] == ('0000123', 'Synthetic “item”')
+    assert csv_file.read_bytes() == raw
+
+
+@pytest.mark.parametrize(('caption', 'raw'), [
+    ('Detil Objek Faktur', b'NO_FAKTUR;Item\r\n1;\xc3\xa9\x94\r\n'),
+    ('Detil Objek Faktur', b'\xef\xbb\xbfNO_FAKTUR;Item\r\n1;\x94\r\n'),
+    ('Detil Objek Faktur', b'NO_FAKTUR;Item\r\n1;\x81\r\n'),
+    ('Detil Objek Faktur', b'NO_FAKTUR;Item\r\n1;' + b'a' * 8192 + b'\x94\x00\r\n'),
+    ('Detil Objek Faktur', b'Other;Item\r\n1;\x94\r\n'),
+    ('Faktur Penjualan', b'TAX_INVOICE_NUMBER;Item\r\n1;\x94\r\n'),
+])
+def test_capture_rejects_unverified_legacy_encoding(tmp_path, caption, raw):
+    csv_file = tmp_path / INVOICE
+    csv_file.write_bytes(raw)
+    with pytest.raises(FakturIncomplete, match='encoding'):
+        _validate_csv(csv_file, caption=caption)
+    assert csv_file.read_bytes() == raw

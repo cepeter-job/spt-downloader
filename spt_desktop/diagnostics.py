@@ -36,7 +36,7 @@ EVENTS = frozenset({
     'jobs.run_metadata_refused',
     'worker.forced_stop', 'worker.stop', 'worker.stop_received', 'worker.stop_observed',
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
-    'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
+    'pdf.source_rejected', 'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
     'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
     'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
@@ -52,7 +52,7 @@ EVENTS = frozenset({
     'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
-    'faktur.csv_header_rejected', 'faktur.result_shape', 'faktur.result_cell_shape',
+    'faktur.csv_header_rejected', 'faktur.csv_encoding_rejected', 'faktur.result_shape', 'faktur.result_cell_shape',
     'faktur.header_shape', 'faktur.header_cell_shape',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
@@ -283,6 +283,8 @@ ENUMS = {
     'tab_state': frozenset({'selected', 'unselected', 'unknown'}),
     'probe_failure': frozenset({'evaluation_error'}),
     'control_kind': frozenset({'anchor', 'button', 'input', 'other', 'none'}),
+    'pdf_source_reason': frozenset({'document_changed', 'script_unobserved', 'script_ambiguous',
+                                    'probe_unavailable', 'pins_unavailable', 'digest_mismatch'}),
     'binding_state': frozenset({'bound', 'unbound', 'ambiguous', 'no_control'}),
     'catalog_stage': frozenset({'planning', 'readiness', 'recheck', 'reconciliation', 'restoration', 'after_inventory'}),
     'catalog_reason': frozenset({'available', 'catalog_missing', 'catalog_type',
@@ -370,6 +372,7 @@ ENUMS = {
     'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'list_restore_navigation', 'list_restore_response',
+                       'list_restore_history_navigation', 'list_restore_history_response',
                        'list_restore_page_size', 'list_restore_pagination', 'open_detail', 'json_observe', 'json_project',
                        'panel_ready', 'accordion_expand', 'panel_extract', 'kkp_confirmation',
                        'kkp_existing_inventory', 'kkp_pre_row_inventory',
@@ -607,6 +610,8 @@ class DiagnosticLog:
             role == 'worker' and os.environ.get('SPT_DIAG_DOM_RPC_PROBE') == '1')
         self._host_cpu_enabled = (
             role == 'worker' and os.environ.get('SPT_DIAG_HOST_CPU') == '1')
+        self._list_restore_history_enabled = (
+            role in ('worker', 'cli') and os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1')
         # Capture GUI startup separately from the worker-owned run flag.
         # Never record the raw environment value, only exact opt-in equality.
         self._gui_host_cpu_at_start = (
@@ -668,6 +673,8 @@ class DiagnosticLog:
                     # overridden by untrusted event fields or caller input.
                     row['table_rpc_probe_enabled'] = self._dom_rpc_probe_enabled
                     row['table_host_cpu_enabled'] = self._host_cpu_enabled
+                if self.role in ('worker', 'cli') and event in _RUN_PROBE_LABEL_EVENTS:
+                    row['list_restore_history_enabled'] = self._list_restore_history_enabled
                 if self.role == 'gui':
                     if event == 'session.started':
                         # Immutable evidence of the frozen GUI entrypoint.
