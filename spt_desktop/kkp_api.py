@@ -27,7 +27,7 @@ from coretax_portal_request import (
 from . import diagnostics
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
-    KkpRefused, KkpRow, preview_digest, select_kkp_deletion, select_tax_objects, valid_catalog_label,
+    KkpRefused, KkpRow, KkpWriteNotSent, preview_digest, select_kkp_deletion, select_tax_objects, valid_catalog_label,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -47,6 +47,7 @@ _ROUTES = {
 }
 # POST alone is not a write classification: case and list are reviewed reads.
 _COMBINED_READ_ROUTES = frozenset({'case', 'list', 'reference', 'period'})
+_COMBINED_WRITE_ROUTES = frozenset({'context', 'create', 'delete'})
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _RESULT_SECONDS = 15
@@ -367,6 +368,7 @@ class KkpApi:
         self.dispatch_attempted = False
         # Live-accepted read transport; exact 0 is the operator rollback.
         self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
+        self._combined_writes = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC') == '1'
 
     def _guard(self, route, step):
         started = time.perf_counter()
@@ -385,7 +387,10 @@ class KkpApi:
     def _call(self, route, body=None, *, period_codes=None):
         method, path = _ROUTES[route]
         self.check_cancel()
-        combined = self._combined_reads and route in _COMBINED_READ_ROUTES
+        combined_read = self._combined_reads and route in _COMBINED_READ_ROUTES
+        combined_write = self._combined_writes and route in _COMBINED_WRITE_ROUTES
+        combined = combined_read or combined_write
+        mode = 'combined_write' if combined_write else 'combined_read' if combined_read else 'legacy'
         request = {
             'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
             'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes, 'profile': True,
@@ -393,12 +398,14 @@ class KkpApi:
         if not combined:
             self._guard(route, 'guard_before')
         started = time.perf_counter()
-        if combined:
+        if combined_write:
+            result = self.portal.evaluate_write(_CALL, request)
+        elif combined_read:
             result = self.portal.evaluate_read(_CALL, request)
         else:
             result = self.portal.frame.evaluate(_CALL, request)
         eval_ms = (time.perf_counter() - started) * 1000
-        timings = {'kkp_eval_ms': eval_ms, 'kkp_rpc_mode': 'combined_read' if combined else 'legacy'}
+        timings = {'kkp_eval_ms': eval_ms, 'kkp_rpc_mode': mode}
         profile = result.get('profile') if isinstance(result, dict) else None
         if isinstance(profile, dict):
             for source, target in (
@@ -511,7 +518,13 @@ class KkpApi:
     def _write_once(self, route, payload):
         previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
-        outcome, status, _ = self._call(route, payload)
+        try:
+            outcome, status, _ = self._call(route, payload)
+        except KkpWriteNotSent:
+            # Only proven pre-dispatch binding refusal permits rollback of
+            # this attempt's marker. Preserve earlier possible writes.
+            self.dispatch_attempted = previously_dispatched
+            raise
         if outcome in ('token', 'token_expired', 'origin'):
             # The page refused before sending this request.
             self.dispatch_attempted = previously_dispatched

@@ -201,6 +201,7 @@ def test_combined_read_pilot_preserves_reviewed_request_and_keeps_writes_legacy(
             {token_type:'Bearer', access_token:'synthetic-token', expires_at:4102444800}));
         document.cookie = 'selectedLanguage=id-ID';
     }""")
+    monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC', raising=False)
     monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', '0')
     legacy = kkp_api.KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
     body = {'Synthetic': 'body'} if method == 'POST' else None
@@ -314,3 +315,243 @@ def test_combined_read_pilot_preserves_bounded_list_retry(context, monkeypatch, 
         assert not api.list_rows(retry_timeout=retry)
     assert portal.frame.evaluate('window.reads') == expected_reads
     assert not api.dispatch_attempted
+
+
+def _write_pilot_portal(context, monkeypatch, cancel=lambda: None):
+    from spt_desktop import kkp_api
+
+    monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', '1')
+    monkeypatch.delenv('SPT_KKP_COMBINED_READ_RPC', raising=False)
+    _serve(context)
+    portal = WorkingPaperPage(context.new_page(), _CASE, cancel)
+    portal.frame.evaluate("""() => {
+        sessionStorage.setItem('cats-angular-clientuser:synthetic', JSON.stringify(
+            {token_type:'Bearer', access_token:'synthetic-token', expires_at:4102444800}));
+        document.cookie = 'selectedLanguage=id-ID';
+    }""")
+    return portal, kkp_api.KkpApi(portal, cancel, _CASE.rsplit('/', 1)[-1])
+
+
+@pytest.mark.parametrize('route', ['context', 'create', 'delete'])
+@pytest.mark.parametrize(('status', 'document', 'expected'), [
+    (200, {'IsSuccessful': True}, 'ok'),
+    (200, {'IsSuccessful': False}, 'rejected'),
+    (400, {'IsSuccessful': False}, 'http_error'),
+    (502, {'IsSuccessful': False}, 'http_error'),
+    (200, {'IsSuccessful': 'false'}, 'malformed'),
+])
+def test_combined_write_matches_legacy_http_contract(context, monkeypatch, route, status, document, expected):
+    from spt_desktop import kkp_api
+
+    portal, pilot = _write_pilot_portal(context, monkeypatch)
+    captured, events = [], []
+    method, path = kkp_api._ROUTES[route]
+
+    def respond(request):
+        req = request.request
+        captured.append((req.method, req.post_data, req.headers))
+        request.fulfill(status=status, content_type='application/json', body=json.dumps(document))
+
+    context.route('https://coretax.intranet.pajak.go.id' + path, respond)
+    monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    body = {'Synthetic': 'fixture'}
+    assert pilot._call(route, body) == (expected, status, document)
+    assert len(captured) == 1
+    monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC')
+    legacy = kkp_api.KkpApi(portal, lambda: None, pilot.case_id)
+    assert legacy._call(route, body) == (expected, status, document)
+    assert len(captured) == 2
+    first, second = captured
+    assert first[:2] == second[:2] == (method, json.dumps(body, separators=(',', ':')))
+    for header in ('authorization', 'request_from', 'languageid', 'x-dgt-code', 'referer', 'origin'):
+        assert first[2].get(header) == second[2].get(header)
+    assert first[2]['request_from'] == _FRAME
+    assert [fields['kkp_rpc_mode'] for event, fields in events if event == 'kkp.api_call'] == [
+        'combined_write', 'legacy']
+    assert [fields['kkp_profile_step'] for event, fields in events if event == 'kkp.profile'
+            and fields['kkp_profile_step'].startswith('guard_')] == ['guard_before', 'guard_after']
+
+
+@pytest.mark.parametrize(('scenario', 'reason', 'writes', 'attempted'), [
+    ('duplicate_before', 'frame_changed', 0, False),
+    ('route_before', 'route_changed', 0, False),
+    ('fetch_boundary', 'frame_changed', 0, False),
+    ('duplicate_after', 'frame_changed', 1, True),
+    ('route_after', 'route_changed', 1, True),
+    ('token_missing', 'api_token', 0, False),
+    ('token_expired', 'api_token', 0, False),
+    ('stop_before', 'stopped', 0, True),
+    ('stop_after', 'stopped', 1, True),
+    ('rpc_lost_after', 'synthetic lost RPC', 1, True),
+])
+def test_combined_write_refusal_preserves_uncertainty_and_never_falls_back(
+        context, monkeypatch, scenario, reason, writes, attempted):
+    stopped = False
+
+    def cancel():
+        if stopped:
+            raise KkpRefused('stopped')
+
+    portal, api = _write_pilot_portal(context, monkeypatch, cancel)
+    portal.frame.evaluate("""scenario => {
+        window.writes = 0;
+        window.fetch = async () => {
+            window.writes++;
+            if (scenario === 'duplicate_after') frameElement.after(frameElement.cloneNode(true));
+            if (scenario === 'route_after') parent.history.pushState(null, '', '/changed');
+            return Response.json({IsSuccessful:true});
+        };
+        if (scenario === 'token_missing') sessionStorage.clear();
+        if (scenario === 'token_expired') sessionStorage.setItem('cats-angular-clientuser:synthetic',
+            JSON.stringify({token_type:'Bearer', access_token:'synthetic-token', expires_at:1}));
+        if (scenario === 'fetch_boundary') {
+            const original = window.btoa.bind(window);
+            window.btoa = value => {
+                frameElement.after(frameElement.cloneNode(true));
+                return original(value);
+            };
+        }
+    }""", scenario)
+    if scenario == 'duplicate_before':
+        portal.page.evaluate("() => { const host = document.querySelector('iframe'); host.after(host.cloneNode(true)); }")
+    if scenario == 'route_before':
+        portal.page.evaluate("() => history.pushState(null, '', '/changed')")
+    if scenario == 'stop_before':
+        stopped = True
+    if scenario in ('stop_after', 'rpc_lost_after'):
+        original = portal.frame_element.evaluate
+
+        def evaluate(*args, **kwargs):
+            nonlocal stopped
+            result = original(*args, **kwargs)
+            if scenario == 'rpc_lost_after':
+                raise RuntimeError('synthetic lost RPC')
+            stopped = True
+            return result
+
+        monkeypatch.setattr(portal.frame_element, 'evaluate', evaluate)
+    with pytest.raises(RuntimeError if scenario == 'rpc_lost_after' else KkpRefused, match=reason):
+        api.create({'CaseAggregateIdentifier': api.case_id})
+    assert portal.frame.evaluate('window.writes') == writes
+    assert api.dispatch_attempted is attempted
+
+
+def test_combined_write_pre_dispatch_refusal_keeps_previous_attempt_marker(context, monkeypatch):
+    portal, api = _write_pilot_portal(context, monkeypatch)
+    api.dispatch_attempted = True
+    portal.page.evaluate("() => history.pushState(null, '', '/changed')")
+    with pytest.raises(KkpRefused, match='route_changed'):
+        api.create({'CaseAggregateIdentifier': api.case_id})
+    assert api.dispatch_attempted
+
+
+@pytest.mark.parametrize(('operation', 'scenario', 'expected_reason', 'expected_writes'), [
+    ('create', 'ok', None, ['context', 'create']),
+    ('create', 'context_timeout', 'api_unavailable', ['context']),
+    ('create', 'context_rejected', 'api_rejected', ['context']),
+    ('create', 'context_not_observed', 'api_shape', ['context']),
+    ('create', 'timeout_applied', 'result', ['context', 'create']),
+    ('create', 'timeout_not_applied', 'result', ['context', 'create']),
+    ('create', 'rejected', 'create_rejected', ['context', 'create']),
+    ('create', 'declined', 'consent', []),
+    ('delete', 'ok', None, ['delete']),
+    ('delete', 'timeout_applied', 'delete_unacknowledged', ['delete']),
+    ('delete', 'timeout_not_applied', 'result', ['delete']),
+    ('delete', 'wrong_removal', 'result', ['delete']),
+    ('delete', 'rejected', 'delete_rejected', ['delete']),
+    ('delete', 'declined', None, []),
+    ('delete', 'multi_timeout_applied', 'delete_unacknowledged', ['delete']),
+    ('delete', 'multi_wrong_removal', 'result', ['delete']),
+    ('delete', 'multi_ok', None, ['delete', 'delete']),
+    ('create', 'multi_timeout_applied', 'result', ['context', 'create']),
+    ('create', 'multi_ok', None, ['context', 'create', 'create']),
+])
+def test_combined_write_batch_reconciles_synthetic_inventory(
+        context, monkeypatch, operation, scenario, expected_reason, expected_writes):
+    from support_kkp_api import PERIODS, case_payload, reference, server_row
+    from spt_desktop import kkp_api
+    from spt_desktop.kkp_plan import parse_input, preview_digest
+
+    portal, api = _write_pilot_portal(context, monkeypatch)
+    monkeypatch.setattr(kkp_api, '_CALL_MS', 50)
+    monkeypatch.setattr(kkp_api, '_RESULT_SECONDS', 0)
+    rows = [server_row('01012025'), server_row('02022025')] if operation == 'delete' else []
+    case = {**case_payload(client={} if operation == 'create' else None), 'Closed': False}
+    initialized = case_payload()['Context']
+    portal.frame.evaluate("""args => {
+        window.writes = [];
+        window.calls = [];
+        window.rows = args.rows;
+        let currentCase = args.case;
+        const waitForTimeout = signal => new Promise((_, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+        window.fetch = async (path, {method, body, signal}) => {
+            const route = Object.keys(args.paths).find(key => args.paths[key] === path);
+            window.calls.push(route);
+            if (!route) throw new Error('unexpected route');
+            let payload;
+            const scenario = args.scenario.replace(/^multi_/, '');
+            if (route === 'case') payload = currentCase;
+            else if (route === 'list') payload = window.rows;
+            else if (route === 'reference') payload = args.reference;
+            else if (route === 'period') payload = args.periods;
+            else {
+                window.writes.push({route, method, body:JSON.parse(body)});
+                if (route === 'context') {
+                    if (scenario === 'context_rejected') return Response.json({IsSuccessful:false});
+                    if (scenario !== 'context_not_observed')
+                        currentCase = {...currentCase, Context:args.initialized};
+                    if (scenario === 'context_timeout') return waitForTimeout(signal);
+                } else {
+                    if (scenario === 'rejected') return Response.json({IsSuccessful:false});
+                    if (scenario !== 'timeout_not_applied') {
+                        const data = JSON.parse(body);
+                        if (route === 'create') window.rows.push(data);
+                        else {
+                            const index = scenario === 'wrong_removal' ? 1 :
+                                window.rows.findIndex(row => row.OwnerData.RecordId === data.OwnerDataRecordId);
+                            if (index < 0) throw new Error('unexpected identity');
+                            window.rows.splice(index, 1);
+                        }
+                    }
+                    if (scenario.startsWith('timeout')) return waitForTimeout(signal);
+                }
+                payload = null;
+            }
+            return Response.json({IsSuccessful:true, Payload:payload});
+        };
+    }""", {'rows': rows, 'case': case, 'initialized': initialized, 'reference': reference(),
+           'periods': [{'ReferenceDataType': 'PERIOD', 'Details': PERIODS}], 'scenario': scenario,
+           'paths': {key: path for key, (_, path) in kkp_api._ROUTES.items()}})
+    progress = []
+
+    def consent(packet):
+        assert portal.frame.evaluate('window.writes.length') == 0
+        assert packet['step'] == ('confirm' if operation == 'create' else 'delete')
+        reply = {'confirm': scenario != 'declined', 'digest': preview_digest(packet)}
+        if operation == 'delete':
+            reply['delete_indices'] = [0, 1] if scenario.startswith('multi_') else [0]
+        return reply
+
+    def execute():
+        if operation == 'delete':
+            return kkp_api.run_api_deletion(api, consent, lambda: None, on_verified=lambda *p: progress.append(p))
+        job = parse_input({'url': _CASE, 'start': '2025-01', 'end': '2025-02' if scenario.startswith('multi_') else '2025-01', 'taxes': ['ppn'],
+                           'choices': {'ppn': {'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai',
+                                               'tax_objects': ['PPN untuk Penyerahan Dalam Negeri']}}})
+        return kkp_api.run_api_batch(api, job, consent, lambda: None, lambda *p: progress.append(p))
+
+    if expected_reason:
+        with pytest.raises(KkpRefused, match=f'^{expected_reason}$'):
+            execute()
+    else:
+        execute()
+    writes = portal.frame.evaluate('window.writes')
+    assert [write['route'] for write in writes] == expected_writes
+    assert all(write['method'] == 'POST' for write in writes)
+    assert progress == ([(1, 2), (2, 2)] if scenario == 'multi_ok' else [(1, 1)] if scenario == 'ok' else [])
+    if operation == 'delete' and writes:
+        assert writes[0]['body'] == {'OwnerDataRecordId': rows[0]['OwnerData']['RecordId']}
+    if expected_writes and expected_writes[0] == 'context':
+        assert writes[0]['body'] == {'AggregateIdentifier': api.case_id, 'Context': {
+            'Items': [{'Key': kkp_api.WORKING_PAPER_CONTEXT, 'Value': '{"DocumentsGenerated":false}'}]}}

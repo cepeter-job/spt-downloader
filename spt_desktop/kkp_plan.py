@@ -39,6 +39,10 @@ class KkpRefused(ValueError):
         self.inventory_stage = inventory_stage
 
 
+class KkpWriteNotSent(KkpRefused):
+    """The pilot's binding check proved that the current write was not dispatched."""
+
+
 @dataclass(frozen=True)
 class KkpChoice:
     tax_kind: str

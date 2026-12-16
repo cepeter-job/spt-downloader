@@ -177,6 +177,32 @@ dan batalkan sebelum konfirmasi tulis. Periksa mode, hasil preview,
 jumlah API, latensi, dan tidak adanya write. Hapus env flag sebelum
 menjalankan ulang aplikasi untuk menggunakan default combined.
 
+Pilot write terpisah: `SPT_KKP_COMBINED_WRITE_RPC=1` memilih
+combined RPC untuk context/update, create, dan delete yang telah
+diizinkan oleh alur KKP. Default tetap legacy; nilai selain 1 tidak
+diteruskan ke worker. Flag bukan persetujuan untuk menulis.
+`kkp_rpc_mode=combined_write` mengidentifikasi hasil API pilot.
+Original ElementHandle dan identitas dokumen diperiksa sebelum
+request, di batas fetch aktual, dan setelah respons. Maksimal satu
+fetch per RPC; tidak ada retry atau fallback write. Penolakan
+binding yang terbukti terjadi sebelum fetch tidak dianggap
+dispatch baru; kehilangan RPC atau perubahan setelah dispatch
+tetap dianggap hasil tidak pasti. Marker pembuatan/penghapusan
+tetap konservatif pada Stop dan tidak dihapus jika sudah ada
+percobaan sebelumnya. Context initialization tetap mengikuti
+kontrak lama dan wajib diperiksa ulang sebelum create.
+
+Stop diperiksa di Python sebelum dan sesudah RPC sinkron.
+Stop yang datang saat RPC sedang berjalan tidak dapat menarik
+kembali fetch yang sudah dikirim; jangan menafsirkan Stop sebagai
+rollback. Semua consent, pemeriksaan kasus/inventaris sebelum
+write, dan rekonsiliasi setelah write tetap berlaku. Uji sintetis
+saja belum menetapkan kontrak live write. Sebelum mengaktifkan
+pilot pada Coretax, operator harus mengotorisasi batch terpisah
+yang kecil dan memeriksa hasilnya. Untuk rollback tutup aplikasi,
+hapus flag lalu buka ulang; periksa dahulu baris tidak pasti
+melalui preview baru.
+
 Event profil tetap INFO untuk live acceptance; periksa sequence dan
 dropped pada setiap sesi karena antrean log berbatas. Untuk consent
 generate, count adalah jumlah baris rencana yang disetujui (termasuk

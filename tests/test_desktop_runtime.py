@@ -647,3 +647,15 @@ def test_kkp_combined_rpc_exact_worker_override(monkeypatch, tmp_path, value):
         monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', value)
     assert worker_environment().get('SPT_KKP_COMBINED_READ_RPC') == (value if value in ('0', '1') else None)
     assert 'SPT_KKP_COMBINED_READ_RPC' not in bootstrap_environment(tmp_path)
+
+
+@pytest.mark.parametrize('value', [None, '0', 'true', '1'])
+def test_kkp_combined_write_exact_worker_opt_in(monkeypatch, tmp_path, value):
+    from spt_desktop.runtime import worker_environment, bootstrap_environment
+
+    if value is None:
+        monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC', raising=False)
+    else:
+        monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', value)
+    assert worker_environment().get('SPT_KKP_COMBINED_WRITE_RPC') == ('1' if value == '1' else None)
+    assert 'SPT_KKP_COMBINED_WRITE_RPC' not in bootstrap_environment(tmp_path)
