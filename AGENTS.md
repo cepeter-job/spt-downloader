@@ -2612,3 +2612,12 @@ L3-B mismatch diagnostics report only one-based page, absolute row, column
 (0 for unknown shape), and fixed categories. Same-date permutations and
 cross-page membership are diagnostic hints, not acceptance or proof of
 server ordering. Never sort or normalize rows to obtain a match.
+
+For the L3-B direct parity pilot only, the reviewed l3bcit renderer can show
+literal ARTICLE23 while its async caption is unresolved (November 1 renderer
+evidence; December 16 checkpoint row 502). Project that exact literal branch
+only when the same-position raw API TaxType is ARTICLE23 and the verified
+catalog resolves it to PPh Pasal 23. Do not equate the bare Pasal 23 source
+alias with the literal branch, accept unknown codes, rewrite DOM, change native
+projection, or relax exact comparisons of any other cell, order or footer.
+Record only a per-page aggregate literal-branch count.

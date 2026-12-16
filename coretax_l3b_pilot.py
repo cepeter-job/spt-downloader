@@ -176,9 +176,26 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, cat
             rows = [] if total == 0 and source is None else source
             if not isinstance(rows, list) or len(rows) != min(page_size, total - first):
                 return _result('count_mismatch', checked)
+            expected = dom['rows'][first:first + len(rows)]
             display = [project_l3_domestic_row(row, position, labels)[0]
                        for position, row in enumerate(rows, first + 1)]
-            expected = dom['rows'][first:first + len(rows)]
+            # The inspected l3bcit renderer displays the literal source code
+            # while its async description is unresolved (see the Nov 1
+            # renderer evidence). Admit only the exact observed ARTICLE23
+            # branch, after normal row/catalog validation; never treat the
+            # bare Pasal 23 alias or an unknown code as the literal code.
+            literal_count = 0
+            for source_row, projected, captured in zip(rows, display, expected):
+                if (source_row['TaxType'] == 'ARTICLE23'
+                        and labels.get('ARTICLE23') == 'PPh Pasal 23'
+                        and projected[3] == 'PPh Pasal 23'
+                        and isinstance(captured, list) and len(captured) == 8
+                        and captured[3] == 'ARTICLE23'):
+                    projected[3] = source_row['TaxType']
+                    literal_count += 1
+            if literal_count:
+                diagnostics.record('corporate.l3b_literal_tax_label', pages=first // page_size + 1,
+                                   count=literal_count)
             if display != expected:
                 _row_mismatch(display, expected, dom['rows'][:total], first, page_size)
                 return _result('rows_mismatch', checked)

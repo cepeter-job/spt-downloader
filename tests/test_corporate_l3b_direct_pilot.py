@@ -512,3 +512,75 @@ def test_mismatch_diagnostic_categories_are_private(category, tmp_path):
     assert event['l3b_mismatch_column'] == (0 if category == 'shape' else
         next(i+1 for i, (x,y) in enumerate(zip(actual[0], expected[0])) if x != y))
     assert 'PRIVATE' not in json.dumps(event) and 'TIN-' not in json.dumps(event)
+
+@pytest.mark.parametrize(('variant', 'reason'), [
+    ('literal', 'exact_match'), ('bare', 'rows_mismatch'),
+    ('different_code', 'rows_mismatch'), ('unknown_code', 'unverified_response'),
+    ('changed_catalog', 'rows_mismatch'), ('missing_catalog', 'unverified_response'),
+    ('wrong_dom_label', 'rows_mismatch'), ('amount', 'rows_mismatch'),
+    ('footer', 'totals_mismatch'),
+])
+def test_l3b_literal_article23_renderer_branch_at_second_page(variant, reason, tmp_path):
+    import coretax_l3b_pilot as pilot_module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    # Saved live checkpoint: absolute row 502 has literal ARTICLE23;
+    # page 2 contains both caption and literal. All source values here
+    # are synthetic, and the historical raw response was not retained.
+    _, pages, footer = inputs()
+    row = pages[0]['data'][0]
+    total = 502
+    source_rows = [{**row, 'TaxType': 'ARTICLE23'} for _ in range(total)]
+    labels = dict(LABELS['TAX_TYPE_BY_OTHER_PARTIES'])
+    display = [pilot_module.project_l3_domestic_row(r, i, labels)[0]
+               for i, r in enumerate(pilot_module._payload(reply(source_rows)['raw']), 1)]
+    display[501][3] = 'ARTICLE23'
+    view = {'complete': True, 'headers': HEADERS[1], 'source_total': total,
+            'body_row_count': total, 'pages': 2, 'footer_spans': SPANS[1],
+            'footer': [['TOTAL', '50', '40', ''], ['KREDIT PAJAK LUAR NEGERI', '', '0', ''],
+                       ['JUMLAH KREDIT PAJAK', '', '40', '']],
+            'rows': display}
+    if variant == 'bare':
+        source_rows[501]['TaxType'] = 'Pasal 23'
+    elif variant == 'different_code':
+        source_rows[501]['TaxType'] = 'SYNTHETIC-TAX'
+    elif variant == 'unknown_code':
+        source_rows[501]['TaxType'] = 'UNREVIEWED'
+    elif variant == 'changed_catalog':
+        labels['ARTICLE23'] = 'Different description'
+        for r in display[:-1]:
+            r[3] = 'Different description'
+    elif variant == 'missing_catalog':
+        del labels['ARTICLE23']
+    elif variant == 'wrong_dom_label':
+        display[501][3] = 'ARTICLE24'
+    elif variant == 'amount':
+        source_rows[501]['TaxBase'] += 1
+
+    calls = []
+
+    def fetch(endpoint, query):
+        calls.append(endpoint)
+        if endpoint == FOOTER:
+            return reply({**footer, 'IncomeTax': 41} if variant == 'footer' else footer)
+        first = query['First']
+        return reply({'Data': source_rows[first:first + 500], 'TotalRecords': total})
+
+    requests = [{**request(i), 'Rows': 500} for i in (0, 500)]
+    before = json.dumps(view, sort_keys=True)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        result = pilot_module.compare_l3b(view, 500, requests, True, labels, fetch)
+        assert log.flush()
+    assert result['reason'] == reason
+    assert result['result'] == ('matched' if reason == 'exact_match' else 'dom_fallback')
+    assert json.dumps(view, sort_keys=True) == before
+    events = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_literal_tax_label']
+    if variant in ('literal', 'amount', 'footer'):
+        assert [(r['pages'], r['count']) for r in events] == [(2, 1)]
+    else:
+        assert events == []
+    if variant in ('literal', 'footer'):
+        assert calls == [GRID, GRID, FOOTER]
+    else:
+        assert FOOTER not in calls
