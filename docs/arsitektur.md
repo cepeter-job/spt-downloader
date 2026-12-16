@@ -84,6 +84,11 @@ memerlukan konfirmasi baru.
 Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
 workbook.
 
+Jika URL Komponen yang Disematkan kosong, kedua tombol **Load dan Buat KKP**
+dan **Pilih dan Hapus KKP** menampilkan pesan merah di bawah kolom URL,
+tanpa membuka browser atau memulai worker. Pesan hilang saat URL diisi;
+URL yang tidak sesuai kontrak tetap ditolak.
+
 **Pilih dan Hapus KKP** memuat draf Audit lokal dari kasus yang sama.
 Operator memilih satu atau beberapa baris (Ctrl/Shift), atau seluruh draf
 yang memenuhi syarat melalui checklist Pilih Semua KKP, lalu mengonfirmasi jumlah.
@@ -93,6 +98,9 @@ dikirim sekali dan diverifikasi sebelum melanjutkan baris berikutnya.
 Batch berhenti pada penolakan, perubahan inventaris, atau hasil tidak pasti;
 baris sebelumnya tetap terhitung terverifikasi. Tidak ada penghapusan ulang
 otomatis. COMPLETE hanya jika semua baris yang dikonfirmasi terverifikasi.
+Popup **hapus kkp selesai** muncul sekali setelah COMPLETE yang cocok
+dengan seluruh pilihan terkonfirmasi. PARTIAL, CANCELLED, ERROR, BLOCKED
+atau hasil yang tidak cocok tidak memunculkan popup sukses.
 Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
 dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
 membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,

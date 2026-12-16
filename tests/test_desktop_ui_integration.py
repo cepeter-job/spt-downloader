@@ -509,14 +509,15 @@ def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, m
     app.show_kkp()
     root.update()
     dialog = app._kkp_dialog
-    for url in ('', 'https://coretax.intranet.pajak.go.id/case-management/id-ID/'
-                    'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'):
-        dialog.url.set(url)
-        dialog.load.invoke()
-        assert warnings[-1] == (copy_text('tools.kkp'), copy_text('kkp.error.taxes'), dialog)
-        assert dialog.status.get() == copy_text('kkp.error.taxes')
-        assert dialog.load.instate(['!disabled'])
-    assert len(warnings) == 2 and not starts and not controller.active
+    dialog.load.invoke()
+    assert dialog.url_error.winfo_manager() == 'grid' and not warnings
+    dialog.url.set('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                   'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    dialog.load.invoke()
+    assert warnings == [(copy_text('tools.kkp'), copy_text('kkp.error.taxes'), dialog)]
+    assert dialog.status.get() == copy_text('kkp.error.taxes')
+    assert dialog.load.instate(['!disabled'])
+    assert not starts and not controller.active
 
 
 @pytest.mark.parametrize('outcome', ['COMPLETE', 'PARTIAL', 'CANCELLED', 'ERROR', 'BLOCKED'])
@@ -581,8 +582,14 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     root.update()
     assert fields.worksheet.winfo_viewable()
     dialog.load.invoke()
-    assert dialog.status.get() == copy_text('kkp.error.route')
+    root.update()
+    assert dialog.url_error.winfo_ismapped()
+    assert dialog.url_error.cget('text') == copy_text('kkp.error.url_empty')
+    assert dialog.settings[0].instate(['invalid'])
     dialog.url.set(case_url)
+    root.update()
+    assert not dialog.url_error.winfo_ismapped()
+    assert dialog.settings[0].instate(['!invalid'])
     dialog.taxes['rupiah'].set(True)
     dialog._choice_tabs.select(dialog.choice_fields['rupiah'])
     dialog.load.invoke()
@@ -691,6 +698,8 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     (False, 'CANCELLED', 'kkp.delete_declined', None),
     (True, 'COMPLETE', 'kkp.delete_complete', 'kkp.delete.done'),
     (True, 'PARTIAL', 'kkp.delete_unacknowledged', 'kkp.delete.absent'),
+    (True, 'CANCELLED', 'kkp.delete_partial', 'kkp.row.uncertain'),
+    (True, 'ERROR', 'kkp.delete_partial', 'kkp.row.uncertain'),
 ])
 @pytest.mark.parametrize('select_all', [False, True])
 def test_kkp_delete_requires_confirmation_of_selected_drafts(
@@ -699,7 +708,9 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
     from spt_desktop.kkp_plan import preview_digest
 
     root, app, controller, _messages = window
-    starts, replies, confirmation = [], [], []
+    starts, replies, confirmation, reminders = [], [], [], []
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo',
+                        lambda title, message, *, parent: reminders.append((title, message, parent)))
     case_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
                 'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
     packet = {'step': 'delete', 'tin_suffix': '0000', 'rows': [
@@ -788,7 +799,13 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
         assert dialog.preview.set('1', 'status') == copy_text('kkp.delete.done')
     else:
         assert dialog.preview.set('1', 'status').endswith('11111111')
-    assert (copy_text('kkp.delete.incomplete_hint') in dialog.status.get()) == (outcome == 'PARTIAL')
+    assert (copy_text('kkp.delete.incomplete_hint') in dialog.status.get()) == (
+        confirmed and outcome in ('PARTIAL', 'CANCELLED', 'ERROR'))
+    expected = [(copy_text('tools.kkp'), copy_text('kkp.delete.complete.reminder'), dialog)] if (
+        outcome == 'COMPLETE') else []
+    assert reminders == expected
+    dialog.update_job({'type': 'terminal', 'status': outcome, 'processed': processed, 'total': selected_count})
+    assert reminders == expected
     assert not dialog.retry.winfo_ismapped()
     dialog.close_button.invoke()
 
@@ -954,3 +971,33 @@ def test_request_close_releases_idle_kkp_catalog_and_settings_dialogs(window):
 
     assert app._disposed and app._kkp_catalog_dialog is None and app._settings_dialog is None
     assert controller.closes == 1 and not messages
+
+
+@pytest.mark.parametrize('button_name', ['load', 'delete_button'])
+@pytest.mark.parametrize('empty', ['', '   '])
+def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypatch, button_name, empty):
+    from spt_desktop import kkp_window
+
+    root, app, controller, _messages = window
+    starts, warnings = [], []
+    monkeypatch.setattr(controller, 'start_kkp', lambda *args, **kwargs: starts.append(args), raising=False)
+    monkeypatch.setattr(kkp_window.messagebox, 'showwarning', lambda *args, **kwargs: warnings.append(args))
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    dialog.url.set(empty)
+    getattr(dialog, button_name).invoke()
+    root.update()
+    assert dialog.url_error.winfo_ismapped()
+    assert dialog.url_error.cget('text') == 'isi url komponen disematkan dulu'
+    assert str(dialog.url_error.cget('foreground')) == '#b91c1c'
+    assert dialog.settings[0].instate(['invalid'])
+    assert not starts and not warnings and not controller.active
+    dialog.url.set('not a Coretax URL')
+    root.update()
+    assert not dialog.url_error.winfo_ismapped()
+    assert dialog.settings[0].instate(['!invalid'])
+    dialog.taxes['ppn'].set(True)
+    getattr(dialog, button_name).invoke()
+    assert dialog.status.get() == copy_text('kkp.error.route')
+    assert not starts
