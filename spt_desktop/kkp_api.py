@@ -94,7 +94,9 @@ _CALL = r"""async (request) => {
     }
     if (text.length > request.maxChars) return {error: 'too_large', status: response.status};
     let json = null;
+    const decodeStarted = performance.now();
     try { json = JSON.parse(text); } catch {}
+    const decodeMs = performance.now() - decodeStarted;
     if (json && request.periodCodes && Array.isArray(json.Payload)) {
         // The full PERIOD catalog is large. Return only the requested codes.
         for (const group of json.Payload) {
@@ -102,7 +104,7 @@ _CALL = r"""async (request) => {
                 group.Details = group.Details.filter(item => request.periodCodes.includes(item?.Code));
         }
     }
-    return {status: response.status, json};
+    return {status: response.status, json, decodeMs};
 }"""
 
 
@@ -350,6 +352,7 @@ def parse_rows(payload, case_id, *, for_delete=False):
         raise KkpRefused('grid_limit' if isinstance(payload, list) else 'api_shape')
     rows = Counter()
     owners = set()
+    fingerprint_ms = 0.0
     for item in payload:
         base = item.get('BaseData') if isinstance(item, dict) else None
         owner = item.get('OwnerData') if isinstance(item, dict) else None
@@ -372,8 +375,14 @@ def parse_rows(payload, case_id, *, for_delete=False):
                         owner.get('WorkingPaperOwnerStatus'))
             if any(value is not None and not isinstance(value, str) for value in statuses):
                 raise KkpRefused('api_shape')
-            deletion_state = DeletionState(*statuses, preview_digest(item))
+            started = time.perf_counter()
+            digest = preview_digest(item)
+            fingerprint_ms += (time.perf_counter() - started) * 1000
+            deletion_state = DeletionState(*statuses, digest)
         rows[ApiRow(*values, taxpayer, deletion_state)] += 1
+    if for_delete:
+        diagnostics.record('kkp.profile', operation='kkp', kkp_api_route='list',
+                           kkp_profile_step='fingerprint', count=len(payload), duration_ms=fingerprint_ms)
     return rows
 
 
@@ -407,10 +416,18 @@ class KkpApi:
         self.case_id = case_id
         self.dispatch_attempted = False
 
+    def _guard(self, route, step):
+        started = time.perf_counter()
+        try:
+            self.portal.guard()
+        finally:
+            diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
+                               kkp_profile_step=step, duration_ms=(time.perf_counter() - started) * 1000)
+
     def _call(self, route, body=None, *, period_codes=None):
         method, path = _ROUTES[route]
         self.check_cancel()
-        self.portal.guard()
+        self._guard(route, 'guard_before')
         started = time.monotonic()
         result = self.portal.frame.evaluate(_CALL, {
             'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
@@ -435,8 +452,13 @@ class KkpApi:
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.monotonic() - started) * 1000)
+        if isinstance(result, dict):
+            decode_ms = result.get('decodeMs')
+            if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:
+                diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
+                                   kkp_profile_step='json_decode', duration_ms=decode_ms)
         self.check_cancel()
-        self.portal.guard()
+        self._guard(route, 'guard_after')
         return outcome, status, document
 
     def _payload(self, route, body=None, *, retry_list_timeout=False, **options):
@@ -463,7 +485,13 @@ class KkpApi:
     def list_rows(self, *, retry_timeout=False, for_delete=False):
         payload = self._payload('list', {'CaseAggregateIdentifier': self.case_id},
                                 retry_list_timeout=retry_timeout)
-        return parse_rows(payload, self.case_id, for_delete=for_delete)
+        started = time.perf_counter()
+        try:
+            return parse_rows(payload, self.case_id, for_delete=for_delete)
+        finally:
+            diagnostics.record('kkp.profile', operation='kkp', kkp_api_route='list',
+                               kkp_profile_step='list_parse', duration_ms=(time.perf_counter() - started) * 1000,
+                               count=len(payload) if isinstance(payload, list) else None)
 
     def save_working_paper_context(self):
         # Coretax's form saves this default before its first working paper.
@@ -628,10 +656,11 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
         raise KkpRefused('consent')
     context_initialized = False
     last_created = 0
+    existing_keys = {row.key for row in baseline}
     for index, item in enumerate(planned, 1):
         with diagnostics.detail_context(ordinal=index):
             check_cancel()
-            if any(row.key == item.key for row in baseline):
+            if item.key in existing_keys:
                 continue
             current = _require_case(api, case)
             with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
@@ -656,6 +685,7 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
                 if on_create is not None:
                     on_create(index)
                 baseline = create_and_verify(api, item, baseline, case)
+                existing_keys.add(item.key)
             last_created = index
             on_verified(index)
     if planned and not last_created:
@@ -733,7 +763,7 @@ def _verify_deletion(api, row, baseline):
             _require_rows(expected, observed, 'delete_verification', reason='result')
             if outcome != 'ok':
                 raise KkpRefused('delete_unacknowledged')
-            return
+            return observed
         if outcome == 'rejected':
             raise KkpRefused('delete_rejected')
         if time.monotonic() >= deadline:
@@ -774,8 +804,7 @@ def run_api_deletion(api, request, check_cancel, on_verified=None):
             _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
         check_cancel()
         with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
-            _verify_deletion(api, chosen, baseline)
-        baseline = baseline - Counter({chosen: 1})
+            baseline = _verify_deletion(api, chosen, baseline)
         if on_verified is not None:
             on_verified(ordinal, len(indices))
     return len(indices)

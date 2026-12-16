@@ -839,3 +839,44 @@ def test_multi_delete_reconciles_each_selected_row_and_stops_on_uncertainty(monk
         assert verified == [(i, len(selection)) for i in range(1, len(selection) + 1)]
         assert server == [row for i, row in enumerate(rows) if i not in selection] + [posted]
     assert calls == [rows[i]['OwnerData']['RecordId'] for i in expected_calls]
+
+
+def test_inventory_change_after_first_verified_create_blocks_second_create():
+    api = FakeApi()
+    verified = []
+
+    def on_verified(done, total):
+        verified.append((done, total))
+        if done == 1:
+            api.server.append(server_row('03032025'))
+
+    with pytest.raises(KkpRefused, match='^inventory_changed$'):
+        run_api_batch(api, _job(), lambda packet: {'confirm': True, 'digest': preview_digest(packet)},
+                      lambda: None, on_verified)
+    assert len(api.creates) == 1
+    assert verified == [(1, 2)]
+
+
+@pytest.mark.parametrize('for_delete', [False, True])
+def test_api_profile_emits_bounded_timing_without_source_data(context, tmp_path, for_delete):
+    captured = []
+    _serve(context, captured, {
+        '/casecomponentsworkingpaper/api/workingpaper/getByCase': (200, {
+            'IsSuccessful': True, 'Payload': [server_row('01012025')]}),
+    })
+    api = _api(context.new_page(), _TOKEN)
+    with kkp_api.diagnostics.session(tmp_path, 'worker', level='INFO') as log:
+        rows = api.list_rows(for_delete=for_delete)
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    events = [row for line in data.splitlines() if (row := json.loads(line))['event'] == 'kkp.profile']
+    assert [row['kkp_profile_step'] for row in events] == [
+        'guard_before', 'json_decode', 'guard_after', *(['fingerprint'] if for_delete else []), 'list_parse']
+    assert all(row['kkp_api_route'] == 'list' and row['duration_ms'] >= 0 for row in events)
+    assert events[-1]['count'] == 1
+    if for_delete:
+        assert events[-2]['count'] == 1
+    row, = rows
+    assert all(value not in data for value in (row.owner_record_id, row.base_record_id,
+                                              TAXPAYER_ID, TAXPAYER_TIN, TAXPAYER_NAME, 'synthetic-access-token'))
+    assert len(captured) == 1

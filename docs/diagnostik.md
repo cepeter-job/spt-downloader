@@ -105,6 +105,23 @@ konfirmasi jika semua baris sudah ada.
 tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
 token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
 
+### Profiling bersama inventory KKP
+
+Event `kkp.profile` mengukur langkah tetap `guard_before`,
+`guard_after`, `json_decode`, `list_parse`, dan `fingerprint`.
+`kkp_api_route` membedakan route yang telah diizinkan; `duration_ms`
+adalah durasi masing-masing langkah, `count` pada parse/fingerprint
+adalah jumlah baris (bukan identitas). Fingerprint diagregasi satu kali
+per daftar penghapusan, bukan satu event per baris. Guard sebelum/sesudah
+API tetap dijalankan; event guard juga tercatat bila guard menolak.
+`json_decode` adalah waktu JSON.parse respons dalam iframe, bagian dari
+durasi `kkp.api_call`, bukan tambahan di luar API. `fingerprint` adalah
+bagian dari `list_parse`, bukan tambahan. Jangan menjumlahkan langkah
+yang saling mencakup. `kkp.api_call` mengukur evaluasi iframe termasuk
+transport, decoding, dan serialisasi lintas browser; bukan waktu server
+murni. Tidak ada payload, fingerprint, token, atau ID pada event profil.
+
+
 ## Diagnostik pemeriksaan pembaruan
 
 `update.check` merekam status pemeriksaan **manifest publik** Cloudflare Worker
