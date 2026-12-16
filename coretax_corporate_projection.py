@@ -2810,12 +2810,23 @@ INDUK_FISCAL_FIELDS = (
     ('D. PENGHITUNGAN PPh', 'TaxableIncome', '9. Penghasilan Kena Pajak'),
 )
 INDUK_RATE_BUILDS = dict(L10C_CONTROL_BUILDS)
+# The CIT consumer is byte-identical to the original v9 review. The new
+# MAIN/VENDOR tuple is reviewed only for Induk's existing v9 controls.
+_INDUK_ROTATED_BUILDS = {
+    ORIGIN + '/returnsheets/id-ID/525.98aaab04bf61e25a.js':
+        'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
+    ORIGIN + '/returnsheets/id-ID/main.56a6958fa8bb8c88.js':
+        '7aff60dd70bb9fdd3c743ad5ea461bd2df6a2b9e85625a168714d374c0bb8055',
+    ORIGIN + '/returnsheets/id-ID/vendor.090ea4e2199d5b65.js':
+        'dc8528623b2fc4b6ce3503734f1f2c45a2ac0015985f034101c6157e923cae50',
+}
 _INDUK_RATE_FIELD = ('D. PENGHITUNGAN PPh', 'TaxRate', '11. Tarif Pajak *')
 _INDUK_RATE_CODES = frozenset(('TX01', 'TX02', 'TX03', 'TX04'))
 
 
-def induk_rate_reviewed(builds):
-    return isinstance(builds, dict) and builds == INDUK_RATE_BUILDS
+def induk_rate_reviewed(builds, *, kind=INDUK_LIVE_KIND):
+    return isinstance(builds, dict) and (
+        builds == INDUK_RATE_BUILDS or kind == INDUK_LIVE_KIND and builds == _INDUK_ROTATED_BUILDS)
 
 
 def _induk_capabilities(kind, proof):
@@ -3189,7 +3200,7 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
     if (set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'controls'}
             or proof.get('kind') not in ('corporate-induk-submitted-v2',
                                          'corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS)
-            or (proof.get('kind') in _INDUK_REVIEWED_KINDS and not induk_rate_reviewed(proof.get('builds')))
+            or (proof.get('kind') in _INDUK_REVIEWED_KINDS and not induk_rate_reviewed(proof.get('builds'), kind=proof['kind']))
             or not isinstance(proof.get('builds'), dict) or set(pins) != urls
             or set(proof['builds']) != urls
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
@@ -3517,14 +3528,14 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
         if contract['inactive_profile']:
             expected.extend((group, '', caption) for group, _, caption in INDUK_INACTIVE_FIELDS)
         if report['kind'] in _INDUK_INDEPENDENT_KINDS and (
-                not induk_rate_reviewed(proof.get('builds'))
+                not induk_rate_reviewed(proof.get('builds'), kind=proof['kind'])
                 or proof.get('controls') != _induk_expected_controls(report['kind'], proof)):
             return False
         rate, dependent, fiscal, amendment = _induk_capabilities(report['kind'], proof)
         rate_source = None
         missing_rate_start = False
         if rate:
-            if (not induk_rate_reviewed(proof.get('builds')) or 'rate_source' not in contract
+            if (not induk_rate_reviewed(proof.get('builds'), kind=proof['kind']) or 'rate_source' not in contract
                     or 'rate_source' not in report or report['rate_source'] != contract['rate_source']):
                 return False
             rate_source = contract['rate_source']

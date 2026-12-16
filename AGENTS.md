@@ -2465,3 +2465,32 @@ The storage dashboard reports the number of newest jobs covered by retention
 and oversized job metadata encountered during the bounded inventory. The
 oversize count is a lower bound when the scan is incomplete. Keep the
 128 MiB limit and existing seal, output verification and deletion rules.
+
+## PPN and Corporate Induk Excel controls (16 December 2026)
+
+PPN DOM Induk renders the exact existing Section X signing and filing-deadline
+dates as captured literals after validating their calendar dates. An observed
+amendment may also render its unique original Ganti SPT sebelumnya checkbox,
+independently of the existing numeric correction amount. Keep the reviewed
+identity, declaration and banking display omissions. Missing, duplicate or
+unsupported new controls remain unresolved.
+
+An original Corporate DOM Induk with the inspected document-grid ownership may
+render the reviewed accounting method, financial-statement controls,
+final-tax eligibility choice, H21 transaction controls, and signed declaration
+fields. Keep the document grids outside Excel and preserve the separately
+verified PDF. Unbound composite companions and undisplayed banking values
+remain in the checkpoint. Do not change the L3/L8 reviewed omissions or invent
+a ratio when the L11-B denominator is zero.
+
+The Corporate Induk v9 control capability accepts one additional exact
+CIT/MAIN/VENDOR tuple. The current CIT consumer is byte-identical to the
+original v9 review. The rotated MAIN and VENDOR are limited to Induk v9 and were
+checked against the existing reference-catalog, decimal, option and checkbox
+consumers. Retain positive loaded-source hashes, exact route and component
+lifetime, structural control receipts, original same-attempt rate catalog
+and the original amount/choice fixed points. Never let the dynamic build
+overlay alone grant these controls or extend this tuple to L10-C, L11-B,
+earlier Induk kinds or the existing stable-negative L7 capability. A prior
+v3 packet has no v9 receipts even if new software can regenerate its workbook.
+Keep its unbound slots and original evidence intact.

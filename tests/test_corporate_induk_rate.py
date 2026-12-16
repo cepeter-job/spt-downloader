@@ -321,3 +321,21 @@ def test_v9_missing_start_changed_snapshot_is_still_fatal(monkeypatch):
     forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
     with pytest.raises(adapter.JsonSafetyError):
         adapter.adapt_corporate_detail(iter(raw), record, corpus.SCOPE, forms)
+
+
+def test_rotated_providers_are_reviewed_for_induk_only():
+    from coretax_json import ORIGIN
+
+    prefix = ORIGIN + '/returnsheets/id-ID/'
+    providers = {
+        prefix + '525.98aaab04bf61e25a.js':
+            'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
+        prefix + 'main.56a6958fa8bb8c88.js':
+            '7aff60dd70bb9fdd3c743ad5ea461bd2df6a2b9e85625a168714d374c0bb8055',
+        prefix + 'vendor.090ea4e2199d5b65.js':
+            'dc8528623b2fc4b6ce3503734f1f2c45a2ac0015985f034101c6157e923cae50',
+    }
+    assert projection.induk_rate_reviewed(providers)
+    assert not projection.induk_rate_reviewed(providers, kind=projection.INDUK_INDEPENDENT_KIND)
+    assert not projection.l10c_controls_reviewed(providers)
+    assert not projection.induk_rate_reviewed({**providers, prefix + 'vendor.090ea4e2199d5b65.js': 'a' * 64})
