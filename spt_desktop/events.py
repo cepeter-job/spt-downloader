@@ -53,6 +53,8 @@ class Progress:
                    processed=done, total=total)
 
     def kkp_ews(self, done, total, verified):
+        if type(verified) is not int or not 0 <= verified <= done:
+            raise ValueError('Invalid verified count')
         self._send('kkp_ews', 5 + 90 * self._fraction(done, total),
                    f'KKP EWS terverifikasi {verified}/{total}.',
                    processed=done, total=total, verified=verified)

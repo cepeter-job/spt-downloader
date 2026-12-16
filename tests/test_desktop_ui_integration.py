@@ -1004,13 +1004,9 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
 
 
 def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monkeypatch, tmp_path):
-    from spt_desktop import app as gui
-
-    root, app, controller, messages = window
+    root, app, controller, _messages = window
     case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
             '?caseId=0123456789abcdef01234567')
-    entered = iter(['https://ews.intranet.pajak.go.id/', case])
-    monkeypatch.setattr(gui.simpledialog, 'askstring', lambda *args, **kwargs: next(entered))
     started = []
 
     def start(url, browser, *, account):
@@ -1021,10 +1017,17 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     monkeypatch.setattr(controller, 'start_kkp_ews', start, raising=False)
     app.show_tools()
     tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
-    assert messages and not started
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
     root.update()
+    entry, = tool_scope_entries(dialog)
+    entry.insert(0, 'https://ews.intranet.pajak.go.id/')
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    assert entry.instate(['invalid']) and not started
+    entry.delete(0, 'end')
+    entry.insert(0, case)
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert app._tool_scope_dialog is None
     assert started == [(case, app.preferences['browser'], app.preferences['identifier'])]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False

@@ -90,10 +90,11 @@ def test_preflight_refuses_wrong_case_and_case_insensitive_path_collision():
             _row('PPh Pasal 21', 'one.xlsm'), _row('PPh Pasal 21', 'ONE.xlsm'),
         ]))
     for tax in ('PPh Pasal 21', 'PPN'):
-        with pytest.raises(EwsRefused):
-            plan_ews_downloads(case, _case([
-                _row('PPh Badan', 'same.xlsm'), _row(tax, 'same.xlsm'),
-            ]))
+        for name in ('same.xlsm', 'SAME.XLSM'):
+            with pytest.raises(EwsRefused, match='filename_collision'):
+                plan_ews_downloads(case, _case([
+                    _row('PPh Badan', 'same.xlsm'), _row(tax, name),
+                ]))
 
 
 def _corrupt_workbook_member():
@@ -377,3 +378,54 @@ def test_stop_reaches_worker_published_during_cancellation(tmp_path):
     controller._cancel = SimpleNamespace(set=lambda: setattr(controller, 'process', worker))
     controller.stop()
     assert json.loads(worker_input.getvalue()) == {'command': 'stop', 'job_id': 'synthetic-ews'}
+
+
+@pytest.mark.parametrize('verified', [-1, 2, 0.5, True])
+def test_ews_progress_refuses_invalid_verified_count(verified):
+    from spt_desktop.events import Progress
+
+    events = []
+    progress = Progress('synthetic-job', events.append)
+    with pytest.raises(ValueError, match='Invalid verified count'):
+        progress.kkp_ews(1, 2, verified)
+    assert not events
+    progress.kkp_ews(1, 2, 1)
+    assert events[-1]['verified'] == 1
+
+
+@pytest.mark.parametrize('failure, reason', [
+    (EwsRefused('download'), 'download'),
+    (EwsRefused('response'), 'response'),
+    (EwsRefused('private-filename.xlsm'), 'unknown'),
+    (AuthBlocked('private-token'), 'session'),
+])
+def test_file_failure_diagnostics_only_record_fixed_category(tmp_path, monkeypatch, failure, reason):
+    records = []
+    monkeypatch.setattr(kkp_ews.diagnostics, 'record', lambda event, **fields: records.append((event, fields)))
+
+    def fail(name, path):
+        raise failure
+
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), fail,
+        tmp_path, '3' * 32, lambda: None, lambda *args: None,
+    )
+    assert (saved, total) == (0, 1)
+    assert records == [('kkp_ews.file_failed', {'job_id': '3' * 32, 'ordinal': 1,
+                                                'kkp_ews_failure': reason})]
+    assert kkp_ews.diagnostics._safe_fields({'ordinal': 1, 'kkp_ews_failure': reason}) == {
+        'ordinal': 1, 'kkp_ews_failure': reason,
+    }
+
+
+@pytest.mark.parametrize('operation', ['export', 'faktur', 'kkp', 'offline', 'resume', 'login_check'])
+def test_stop_after_other_worker_exit_does_not_set_cancel(tmp_path, operation):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda event: None)
+    controller.active = True
+    controller.operation = operation
+    controller.process = SimpleNamespace(poll=lambda: 0)
+    assert controller.stop() is False
+    assert not controller._cancel.is_set()
+    assert controller._stop_at is None

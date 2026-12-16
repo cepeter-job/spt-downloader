@@ -9,7 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,messagebox,simpledialog
+from tkinter import ttk,messagebox
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
@@ -919,16 +919,57 @@ class App:
                 or self._kkp_catalog_dialog is not None):
             return
         self._close_tools()
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
         title = copy_text('tools.kkp_ews')
-        entered = simpledialog.askstring(title, copy_text('tools.kkp_ews.case'), parent=self.root)
-        if entered is None:
-            return
-        url = entered.strip()
-        try:
-            kkp_ews_case_parts(url)
-        except ValueError:
-            messagebox.showerror(title, copy_text('tools.kkp_ews.invalid_case'), parent=self.root)
-            return
+        dialog.title(title)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(600, 260))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=copy_text('tools.kkp_ews.case'), style='SPT.Caption.TLabel',
+                  wraplength=px(520)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        entry = ttk.Entry(body)
+        entry.grid(row=1, column=0, sticky='ew')
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=px(520)).grid(row=2, column=0, sticky='w')
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=3, column=0, sticky='e', pady=(px(12), 0))
+
+        def submit():
+            if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                    or self._disposed or self._manual_prune_busy):
+                return
+            url = entry.get().strip()
+            try:
+                kkp_ews_case_parts(url)
+            except ValueError:
+                error.set(copy_text('tools.kkp_ews.invalid_case'))
+                entry.state(['invalid'])
+                entry.focus_set()
+                return
+            self._close_tool_scope_dialog()
+            self._start_kkp_ews(url)
+
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=title, style='SPT.Tools.Primary.TButton', command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        entry.focus_set()
+
+    def _start_kkp_ews(self, url):
+        title = copy_text('tools.kkp_ews')
         try:
             job_id = self.controller.start_kkp_ews(
                 url, self.preferences['browser'], account=self.preferences['identifier'])
@@ -1178,7 +1219,9 @@ class App:
             self._close_interaction()
             return
         if getattr(self.controller, 'operation', '') == 'kkp':
-            self.controller.stop()
+            if self.controller.stop() is False:
+                self.stop_button.state(['disabled'])
+                return
             catalog_refresh = self._kkp_catalog_dialog is not None
             message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
             self.status.set(message)

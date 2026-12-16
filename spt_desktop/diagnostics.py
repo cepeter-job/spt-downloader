@@ -58,7 +58,7 @@ EVENTS = frozenset({
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
-    'kkp.delete_candidates', 'kkp.profile',
+    'kkp.delete_candidates', 'kkp.profile', 'kkp_ews.file_failed',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -99,6 +99,7 @@ _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 ENUMS = {
+    'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown'}),
     'job_metadata_context': frozenset({'storage_inventory', 'seal_verification', 'prune_eligibility'}),
     'portal_block_reason': frozenset({'automation_blocked'}),
     'portal_block_point': frozenset({'table_failure', 'panel_failure', 'detail_failure',

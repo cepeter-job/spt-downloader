@@ -263,8 +263,8 @@ class JobController:
     def stop(self):
         if not self.active:return
         process = self.process
-        if self.operation == 'kkp_ews' and process is not None and process.poll() is not None:
-            # A finished download can still be awaiting local process/profile cleanup.
+        if process is not None and process.poll() is not None:
+            # An exited worker can still be awaiting local process/profile cleanup.
             return False
         self._cancel.set()
         self._pending_request=None

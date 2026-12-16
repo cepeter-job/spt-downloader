@@ -96,7 +96,7 @@ def plan_ews_downloads(case, packet):
         raise EwsRefused('case_inventory')
     # The EWS request identifies a file by filename alone, so rows
     # outside the requested tax groups also count towards ambiguity.
-    originals = Counter(row['originFile'] for row in rows
+    originals = Counter(row['originFile'].casefold() for row in rows
                         if isinstance(row, dict) and isinstance(row.get('originFile'), str))
     planned, destinations = [], set()
     pending = 0
@@ -116,7 +116,7 @@ def plan_ews_downloads(case, packet):
         filename = _filename(original)
         folder, tax_label = tax
         key = (folder, filename.upper())
-        if originals[filename] != 1 or key in destinations:
+        if originals[filename.casefold()] != 1 or key in destinations:
             raise EwsRefused('filename_collision')
         destinations.add(key)
         planned.append(EwsWorkbook(filename, folder, tax_label))
@@ -349,10 +349,16 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 try:
                     save_download(row.filename, temporary)
                     _verify_macro_workbook(temporary)
-                except EwsRefused:
+                except EwsRefused as error:
                     temporary.unlink(missing_ok=True)
+                    reason = str(error)
+                    diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
+                                       kkp_ews_failure=reason if reason in ('response', 'download', 'workbook')
+                                       else 'unknown')
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
+                    diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
+                                       kkp_ews_failure='session')
                     break
                 else:
                     check_cancel()
