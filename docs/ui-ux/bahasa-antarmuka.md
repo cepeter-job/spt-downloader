@@ -127,7 +127,7 @@ Sumber aktif adalah `spt_desktop/ui_copy.py` pada commit baseline, bukan daftar 
 
 ## Sumber detail, browser, dan bantuan yang sudah tersedia
 
-Caption Pengaturan saat ini: **Sumber detail SPT**, nilai **DOM** / **JSON-hybrid (pilot)**, serta **Buka folder log**. Nilai internal mode adalah `dom` / `json-first`, bukan `json-hybrid`. Default desktop baru JSON-hybrid tidak mengubah default CLI/library tanpa opsi (DOM) dan tidak menimpa pilihan sah yang tersimpan. Jangan menampilkan “semua data berasal dari JSON”, menyebut fallback sebagai sukses JSON, atau menjanjikan kecepatan tanpa bukti. Mode capture bukan izin melewati login/CAPTCHA/MFA.
+Caption Pengaturan saat ini: **Sumber detail SPT**, nilai **DOM** / **JSON**, serta **Buka folder log**. Nilai internal mode adalah `dom` / `json-first`, bukan `json-hybrid`. Default desktop baru JSON-hybrid tidak mengubah default CLI/library tanpa opsi (DOM) dan tidak menimpa pilihan sah yang tersimpan. Jangan menampilkan “semua data berasal dari JSON”, menyebut fallback sebagai sukses JSON, atau menjanjikan kecepatan tanpa bukti. Mode capture bukan izin melewati login/CAPTCHA/MFA.
 
 Browser ditampilkan sebagai nilai `msedge` / `chrome` pada widget existing; nama manusiawi Microsoft Edge / Google Chrome adalah kandidat penyelarasan, bukan perilaku yang sudah diterapkan. `app.bugreport` hanya teks bantuan yang sudah dikontrak, bukan tombol yang otomatis mengirim email atau log.
 

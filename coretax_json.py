@@ -606,14 +606,27 @@ def _render_row(row, context):
     return meta
 
 
-def adapt_inventory_page(body: bytes, context: dict) -> dict:
-    """Adapt one original submitted-list response using its owned request context.
+def _validate_page_request(request):
+    """Reject a page request whose own shape cannot be trusted.
 
-    Return page eligibility and literal display/source metadata without changing
-    source bytes or identifiers. Unsupported layouts require whole-page DOM
-    fallback. JsonSafetyError rejects request, identity, snapshot or known caption
-    contradictions; native eligibility does not certify inventory completeness."""
-    request = validate_inventory_binding(context)
+    The browser path validates the full binding before it reaches this reader.
+    The direct-pagination pilot only observes the request, so the fields this
+    reader indexes must be checked here rather than assumed.
+    """
+    if not isinstance(request, dict):
+        raise JsonSafetyError('Page request is not an object')
+    if type(request.get('First')) is not int or request['First'] < 0:
+        raise JsonSafetyError('Invalid page request First')
+    if type(request.get('Rows')) is not int or request['Rows'] <= 0:
+        raise JsonSafetyError('Invalid page request Rows')
+    filters = request.get('Filters')
+    if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
+        raise JsonSafetyError('Invalid page request Filters')
+
+
+def read_inventory_page(body, request, taxpayer_id):
+    """Read the strict submitted envelope for a request validated here."""
+    _validate_page_request(request)
     if not isinstance(body, bytes):
         raise JsonSafetyError('Original list response bytes are required')
     try:
@@ -634,10 +647,10 @@ def adapt_inventory_page(body: bytes, context: dict) -> dict:
     first = request['First']
     if first > total or len(rows) != min(request['Rows'], total - first):
         raise JsonSafetyError('Data row count contradicts request page or declared total')
-    identifiers = validate_inventory_rows(rows, context['taxpayer_id'])
+    identifiers = validate_inventory_rows(rows, taxpayer_id)
     unsupported_filter = False
     for row in rows:
-        if row.get('TaxpayerAggregateIdentifier') != context['taxpayer_id']:
+        if row.get('TaxpayerAggregateIdentifier') != taxpayer_id:
             raise JsonSafetyError('Missing or foreign taxpayer identity in submitted record')
         if 'ReturnSheetStatusCode' in row and row['ReturnSheetStatusCode'] != 'SUBMITTED':
             raise JsonSafetyError('Record status contradicts submitted source')
@@ -661,6 +674,18 @@ def adapt_inventory_page(body: bytes, context: dict) -> dict:
                 unsupported_filter = True
             elif row[field] != condition.get('Value'):
                 raise JsonSafetyError('Record period/filter contradicts request scope')
+    return total, rows, identifiers, unsupported_filter
+
+
+def adapt_inventory_page(body: bytes, context: dict) -> dict:
+    """Adapt one original submitted-list response using its owned request context.
+
+    Return page eligibility and literal display/source metadata without changing
+    source bytes or identifiers. Unsupported layouts require whole-page DOM
+    fallback. JsonSafetyError rejects request, identity, snapshot or known caption
+    contradictions; native eligibility does not certify inventory completeness."""
+    request = validate_inventory_binding(context)
+    total, rows, identifiers, unsupported_filter = read_inventory_page(body, request, context['taxpayer_id'])
     if unsupported_filter:
         return {'eligible': False, 'reason': 'unsupported_request_filter', 'total': total, 'rows': []}
     rendered = []

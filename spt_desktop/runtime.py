@@ -21,6 +21,7 @@ RUNTIME_LOCK = 'locks/runtime.txt'
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
+    'coretax_portal_request.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
@@ -46,7 +47,7 @@ WORKER_FILES = (
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
-    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py',
+    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py', 'spt_desktop/job_maintenance.py',
     'spt_desktop/run_metadata.py',
     'coretax_detail_source.py',
     'spt_desktop/owned_process_cpu.py',

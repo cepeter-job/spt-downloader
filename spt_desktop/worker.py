@@ -31,6 +31,7 @@ from .kkp_plan import KkpDeletion, KkpRefused, parse_input, preview_digest, sele
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
+from .job_maintenance import recent_direct_inventory
 from .job_pruning import seal_completed_job
 
 
@@ -97,9 +98,16 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
                                       on_progress=progress.mpn, check_cancel=check_cancel)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
+                    inventory_options = {}
+                    if detail_source == 'json-first':
+                        inventory_options = {
+                            'direct_pagination_auto': True,
+                            'direct_pagination_baseline': recent_direct_inventory(
+                                root, folder, npwp, year, 'period', check_cancel),
+                        }
                     run=collect_inventory(page,npwp,year,'period',folder,
                         on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
-                        check_cancel=check_cancel)
+                        check_cancel=check_cancel, **inventory_options)
                     check_cancel()
                     if requests is None:
                         raise RuntimeError('A private selection channel is required before detail capture')

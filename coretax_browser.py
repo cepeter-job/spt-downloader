@@ -26,17 +26,20 @@ import os
 import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
+from hashlib import sha256
 from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
-from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
-                          adapt_inventory_page, validate_inventory_rows)
+from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_ENDPOINT,
+                          adapt_inventory_page, read_inventory_page, validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from coretax_corporate import CIT_SOURCE_SHA256
-from coretax_inventory import (InventoryFilterRoute, plan_year_filters, read_period_catalog,
+from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
+                               matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
 
 CELL_JS = r'''(cell) => {
@@ -2600,6 +2603,8 @@ class ListObserver:
         self.sequence = 0
         self.latest = None
         self.request_filter = None
+        self.direct_pagination_pilot = False
+        self._comparing_direct_pages = False
         self.navigation_source = None
         self.navigation_committed = False
         self.navigation_failed = False
@@ -2756,7 +2761,8 @@ class ListObserver:
                 and getattr(request, 'frame', None) == self.page.main_frame):
             self._fail_navigation()
             return
-        if self.navigation_source is None or not self.navigation_committed or self.navigation_failed:
+        if (self._comparing_direct_pages or self.navigation_source is None
+                or not self.navigation_committed or self.navigation_failed):
             return
         posted = self._grid_request(request, request.url)
         if posted is None:
@@ -2772,6 +2778,8 @@ class ListObserver:
         self.pending.pop(id(request), None)
 
     def on_response(self, response):
+        if self._comparing_direct_pages:
+            return
         request = response.request
         if self.navigation_source is not None and self.pending.pop(id(request), None) is not request:
             return
@@ -2822,6 +2830,10 @@ class ListObserver:
                            'sequence': self.sequence, 'first': posted['First'], 'page_size': posted['Rows'],
                            'successful': 200 <= response.status < 300
                            and data.get('IsSuccessful', data.get('isSuccessful')) is True}
+            if self.direct_pagination_pilot and binding is not None and isinstance(posted, dict):
+                # Refuse extra fields rather than silently changing the observed read.
+                if set(posted) == set(keys) and response.url == ORIGIN + SUBMITTED_ENDPOINT:
+                    self.latest['direct_request'] = posted
         except Exception as exc:
             if self.request_filter is not None and isinstance(exc, JsonSafetyError):
                 self.request_filter.error = exc
@@ -2879,6 +2891,50 @@ class ListObserver:
         if not result['successful']:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
+
+    def _fetch_direct_page(self, request):
+        """Read directly from the original submitted document."""
+        source = urlparse(self.navigation_source)
+        javascript = (
+            'async (owned, request) => {'
+            ' const current = () => owned === document && location.origin === request.origin'
+            ' && location.pathname === request.pathname && location.search === request.search;'
+            ' if (!current()) return null;'
+            ' const reply = await (' + CORETAX_BROWSER_REQUEST + ')(request);'
+            ' return current() ? reply : null;'
+            '}'
+        )
+
+        _check_cancel(self.check_cancel)
+        if not self._same_document():
+            return None
+        document = self._document
+        try:
+            reply = document.evaluate(javascript, {
+                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+                'pathname': source.path, 'search': '?' + source.query if source.query else '',
+                'tokenPrefix': CORETAX_SESSION_PREFIX, 'body': request, 'rawResponse': True,
+                'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
+            })
+        except PlaywrightError:
+            # An optional direct request can fail without poisoning the browser path.
+            reply = None
+        _check_cancel(self.check_cancel)
+        return reply if self._same_document() else None
+
+    @contextmanager
+    def direct_requests(self):
+        # Neither the paginator observer nor the filter rewrite owns these POSTs.
+        self._comparing_direct_pages = True
+        try:
+            yield self._fetch_direct_page
+        finally:
+            self._comparing_direct_pages = False
+
+    def compare_direct_pages(self, pages, taxpayer_id):
+        """Replay the exact effective requests after the visible grid is reconciled."""
+        with self.direct_requests() as fetch:
+            return compare_direct_pagination(pages, taxpayer_id, fetch)
 
     def close(self):
         self._navigation_attempt = None
@@ -3008,50 +3064,34 @@ def _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_nu
     }
 
 
-def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, basis,
-                        page_number, folder, source_number, check_cancel):
-    """Adapt a bound submitted page; read only reference captions, not its grid."""
-    _check_cancel(check_cancel)
-    validate_inventory_rows(response['rows'], taxpayer_id)
-    submitted = urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
-    if not submitted:
-        return {'eligible': False, 'reason': 'unobserved_status_schema', 'rows': []}
-    if not isinstance(response.get('body'), bytes):
-        return {'eligible': False, 'reason': 'unavailable_original_response_bytes', 'rows': []}
-    context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_number)
-    # Safety is evaluated before even the narrow reference read or fallback.
-    probe = adapt_inventory_page(response['body'], context)
-    raw_folder = folder / 'listing-responses'
-    raw_folder.mkdir(exist_ok=True)
-    raw_name = f'{source_number:04d}-{page_number:04d}-{response["sequence"]:08d}.json'
-    with (raw_folder / raw_name).open('xb') as handle:
-        handle.write(response['body'])
-    _check_cancel(check_cancel)
-    if not response['rows']:
-        return probe
+_INVENTORY_FORM_CODES = frozenset(family[0] for family in _INVENTORY_FAMILIES.values())
+
+
+def _validate_inventory_families(rows, check_cancel):
+    # Source-only contradictions remain fatal even when no DOM layout is usable.
+    for api_row in rows:
+        _check_cancel(check_cancel)
+        tax_code, form_code = api_row.get('TaxTypeCode'), api_row.get('ReturnSheetTypeCode')
+        family = _INVENTORY_FAMILIES.get(tax_code) if isinstance(tax_code, str) else None
+        if (family and isinstance(form_code, str)
+                and form_code in _INVENTORY_FORM_CODES and form_code != family[0]):
+            raise JsonSafetyError('Return type contradicts source tax family')
+
+
+def _inventory_reference_rows(rows, captions_by_row, check_cancel):
+    """Apply the exact reviewed source-code and caption contract."""
     verified_labels = {
         'TaxTypeCode': {code: family[1] for code, family in _INVENTORY_FAMILIES.items()},
         'ReturnSheetTypeCode': {family[0]: family[2] for family in _INVENTORY_FAMILIES.values()},
         'ReturnSheetStatusCode': {'SUBMITTED': 'Dilaporkan'},
         'ChannelCode': {'TAXPAYER_PORTAL': 'Portal Wajib Pajak'},
     }
-    # Source-only contradictions remain fatal even when no DOM layout is usable.
-    for api_row in response['rows']:
-        _check_cancel(check_cancel)
-        tax_code, form_code = api_row.get('TaxTypeCode'), api_row.get('ReturnSheetTypeCode')
-        family = _INVENTORY_FAMILIES.get(tax_code) if isinstance(tax_code, str) else None
-        if (family and isinstance(form_code, str)
-                and form_code in verified_labels['ReturnSheetTypeCode'] and form_code != family[0]):
-            raise JsonSafetyError('Return type contradicts source tax family')
-    references = table.evaluate(REFERENCE_ROWS_JS)
-    if not references.get('supported'):
-        return {'eligible': False, 'reason': 'unsupported_reference_layout', 'rows': []}
-    if len(references['rows']) != len(response['rows']):
+    if len(captions_by_row) != len(rows):
         raise JsonSafetyError('Reference DOM rows contradict source count')
     labels = {field: {} for field in LOOKUP_HEADERS}
     period_aliases, period_labels = {}, {}
     unsupported = None
-    for api_row, captions in zip(response['rows'], references['rows']):
+    for api_row, captions in zip(rows, captions_by_row, strict=True):
         _check_cancel(check_cancel)
         if 'ReturnSheetModel' in api_row and captions['Model SPT'] != api_row['ReturnSheetModel']:
             raise JsonSafetyError('Reference row order/model differs from source identity')
@@ -3100,19 +3140,167 @@ def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, 
             raise JsonSafetyError('Conflicting captions for a source reference code')
     # Unsupported rows cannot hide a later known identity/caption contradiction.
     if unsupported:
-        return {'eligible': False, 'reason': unsupported, 'rows': []}
+        return None, unsupported
+    return labels, None
+
+
+def _render_inventory_metadata(body, context, labels, captions, raw_name, reference_source):
     context['lookup_labels'] = labels
-    context['timezone'] = page.evaluate('() => Intl.DateTimeFormat().resolvedOptions().timeZone')
-    _check_cancel(check_cancel)
-    result = adapt_inventory_page(response['body'], context)
-    for row, captions in zip(result['rows'], references['rows']):
+    result = adapt_inventory_page(body, context)
+    for row, row_captions in zip(result['rows'], captions):
         # One code can have both reviewed renderings on the same page. Keep each
         # bound row's literal display rather than normalizing it to one label.
-        row['meta']['Masa Pajak'] = captions['Masa Pajak']
+        row['meta']['Masa Pajak'] = row_captions['Masa Pajak']
         row['source_identity']['body_file'] = 'listing-responses/' + raw_name
         row['source_identity']['rendering'] = {'date_format': context['date_format'], 'timezone': context['timezone'],
-                                             'reference_source': 'bound-current-grid-reference-cells'}
+                                             'reference_source': reference_source}
     return result
+
+
+def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, basis,
+                        page_number, folder, source_number, check_cancel):
+    """Adapt a bound submitted page; read only reference captions, not its grid."""
+    _check_cancel(check_cancel)
+    validate_inventory_rows(response['rows'], taxpayer_id)
+    submitted = urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
+    if not submitted:
+        return {'eligible': False, 'reason': 'unobserved_status_schema', 'rows': []}
+    if not isinstance(response.get('body'), bytes):
+        return {'eligible': False, 'reason': 'unavailable_original_response_bytes', 'rows': []}
+    context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_number)
+    # Safety is evaluated before even the narrow reference read or fallback.
+    probe = adapt_inventory_page(response['body'], context)
+    raw_folder = folder / 'listing-responses'
+    raw_folder.mkdir(exist_ok=True)
+    raw_name = f'{source_number:04d}-{page_number:04d}-{response["sequence"]:08d}.json'
+    with (raw_folder / raw_name).open('xb') as handle:
+        handle.write(response['body'])
+    _check_cancel(check_cancel)
+    if not response['rows']:
+        return probe
+    _validate_inventory_families(response['rows'], check_cancel)
+    references = table.evaluate(REFERENCE_ROWS_JS)
+    if not references.get('supported'):
+        return {'eligible': False, 'reason': 'unsupported_reference_layout', 'rows': []}
+    captions = references['rows']
+    labels, unsupported = _inventory_reference_rows(response['rows'], captions, check_cancel)
+    if unsupported:
+        return {'eligible': False, 'reason': unsupported, 'rows': []}
+    context['timezone'] = page.evaluate('() => Intl.DateTimeFormat().resolvedOptions().timeZone')
+    _check_cancel(check_cancel)
+    return _render_inventory_metadata(response['body'], context, labels, captions, raw_name,
+                                      'bound-current-grid-reference-cells')
+
+
+def _direct_baseline(value, npwp, year, basis):
+    if isinstance(value, dict):
+        return matched_inventory_baseline(value, npwp, year, basis)
+    if value is not None:
+        try:
+            with Path(value).open('rb') as handle:
+                return read_direct_baseline(handle, npwp, year, basis)
+        except (OSError, TypeError, ValueError):
+            return None  # Invalid or unavailable optional evidence leaves browser capture in charge.
+    return None
+
+
+def _saved_direct_partition(baseline, source, index):
+    if baseline is None or index >= len(baseline['audit']):
+        return None
+    audit = baseline['audit'][index]
+    if not isinstance(audit, dict) or not isinstance(audit.get('direct_pagination_pilot'), dict):
+        return None
+    partition_keys = ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256')
+    records = [row for row in baseline['records'] if isinstance(row, dict)
+               and row.get('list_url') == source['url']
+               and all(row.get(key) == source.get(key) for key in partition_keys)]
+    total = audit.get('total')
+    if (audit.get('status') != source['label'] or audit.get('result') != 'RECONCILED'
+            or audit.get('used_source') != 'json' or type(total) is not int
+            or total != len(records) or not records
+            or any(audit.get(key) != source.get(key) for key in partition_keys)
+            or audit['direct_pagination_pilot'].get('result') != 'matched'):
+        return None
+    size = records[0].get('list_page_size')
+    if type(size) is not int or not 0 < size <= 100:
+        return None
+    for offset, row in enumerate(records):
+        if (row.get('list_page_size') != size or row.get('list_page') != offset // size + 1
+                or row.get('row_position') != offset % size
+                or not isinstance(row.get('meta'), dict) or not isinstance(row.get('source_identity'), dict)):
+            return None
+    return size, records
+
+
+def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
+    """Return staged pages and a fixed, non-sensitive decision reason."""
+    request = response.get('direct_request')
+    if not saved:
+        return None, 'baseline_unavailable'
+    if not request or response['first'] != 0:
+        return None, 'unsupported_request'
+    if not adapted['eligible']:
+        return None, ('unsupported_date_rendering' if adapted.get('reason') == 'unsupported_date_rendering'
+                      else 'page_one_ineligible')
+    size, records = saved
+    total = response['total']
+    if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
+        return None, 'page_shape_mismatch'
+    head = adapted['rows']
+    if (len(head) != size or any(
+            row['record_id'] != baseline.get('record_id') or row['meta'] != baseline['meta']
+            or row['source_fields'] != baseline.get('source_fields')
+            or row['source_identity']['body_sha256'] != baseline['source_identity'].get('body_sha256')
+            for row, baseline in zip(head, records[:size], strict=True))):
+        return None, 'page_one_mismatch'
+    npwp, year, basis, taxpayer_id = scope
+    first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
+    timezone = head[0]['source_identity']['rendering']['timezone']
+    if timezone != 'Asia/Jakarta':
+        return None, 'unsupported_date_rendering'
+
+    staged = []
+    staged_bytes = 0
+    for first in range(size, total, size):
+        _check_cancel(observer.check_cancel)
+        query = {**request, 'First': first}
+        reply = fetch(query)
+        if (not isinstance(reply, dict) or type(reply.get('status')) is not int
+                or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
+            return None, 'request_failed'
+        body = reply['raw'].encode('utf-8')
+        staged_bytes += len(body)
+        if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
+            return None, 'byte_budget'
+        digest = sha256(body).hexdigest()
+        expected = records[first:first + size]
+        if any(row['source_identity'].get('body_sha256') != digest for row in expected):
+            return None, 'body_digest_mismatch'
+        actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
+        if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
+            return None, 'page_identity_mismatch'
+        _validate_inventory_families(rows, observer.check_cancel)
+        page_number = first // size + 1
+        sequence = observer.sequence + len(staged) + 1
+        context = {**first_context, 'request': query, 'http_status': reply['status'],
+                   'sequence': sequence, 'after_sequence': sequence - 1,
+                   'page': page_number, 'timezone': timezone}
+        captions = [row['meta'] for row in expected]
+        if any(not all(isinstance(caption.get(key), str)
+                       for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
+            return None, 'caption_unverified'
+        labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
+        if unsupported:
+            return None, 'reference_unverified'
+        projected = _render_inventory_metadata(body, context, labels, captions, '',
+                                               'bound-verified-browser-snapshot')
+        if (not projected['eligible'] or any(
+                current['source_fields'] != earlier.get('source_fields') or current['meta'] != earlier['meta']
+                for current, earlier in zip(projected['rows'], expected, strict=True))):
+            return None, 'projection_mismatch'
+        staged.append(({'body': body, 'total': total, 'first': first, 'page_size': size,
+                        'sequence': sequence, 'binding': {**response['binding'], 'request': query}}, projected))
+    return staged, 'exact_match'
 
 
 SEARCH_RESULT_TIMEOUT_MS = 45000
@@ -3322,6 +3510,10 @@ def _verify_inventory_source(page, source, taxpayer_id):
 
 def _open_inventory_source(page, source, taxpayer_id, observer):
     before = observer.sequence
+    if observer.direct_pagination_pilot:
+        # Only the pilot needs a document handle for its later in-page reads.
+        # Bind it during the normal navigation, before any grid request.
+        observer.begin_navigation(source['url'])
     try:
         page.goto(source['url'], wait_until='domcontentloaded', timeout=60000)
     except PlaywrightError as exc:
@@ -3410,10 +3602,14 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 
 @diagnostics.traced('inventory')
-def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None):
+def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
+                      *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect inventory; classify explicit portal warnings before recovery."""
     try:
-        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel)
+        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                                  direct_pagination_pilot=direct_pagination_pilot,
+                                  direct_pagination_baseline=direct_pagination_baseline,
+                                  direct_pagination_auto=direct_pagination_auto)
     except (PlaywrightError, RuntimeError) as exc:
         # Invalid input and source-safety refusals are not a reason to query
         # the page or relabel the original outcome.
@@ -3422,7 +3618,8 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
         raise
 
 
-def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel):
+def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                       *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -3431,6 +3628,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     SPT detail, MPN, financial PDF or publication completion."""
     _check_cancel(check_cancel)
     npwp, year = validate_scope(npwp, year)
+    baseline = _direct_baseline(direct_pagination_baseline, npwp, year, basis)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     batch_path = folder / 'inventory-batches.jsonl'
@@ -3439,6 +3637,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     batch_path.touch()
     row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
+    observer.direct_pagination_pilot = direct_pagination_pilot or direct_pagination_auto or baseline is not None
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
@@ -3528,6 +3727,14 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 if field in source:
                     entry[field] = source[field]
             audit.append(entry)
+            pilot_pages = [] if submitted and (direct_pagination_pilot or direct_pagination_auto) else None
+            saved_partition = _saved_direct_partition(baseline, source, len(audit) - 1) if submitted else None
+            staged = None
+            if direct_pagination_baseline is not None or direct_pagination_auto:
+                entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
+                                              'reason': 'baseline_unavailable' if baseline is None
+                                              else 'partition_unverified' if not saved_partition
+                                              else 'page_shape_mismatch'}
             source_routes = ExitStack()
             try:
                 condition = source.get('list_filter')
@@ -3542,7 +3749,8 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 container = table.element_handle().evaluate_handle('e=>e.closest(\"p-table\")||e.parentElement')
                 if entry['total']:
                     before = observer.sequence
-                    if maximize_page_size(page, container):
+                    size_options = {'max_page_size': saved_partition[0]} if saved_partition else {}
+                    if maximize_page_size(page, container, **size_options):
                         response = observer.wait(before)
                 # Daftar tetap menyediakan Prev walaupun First tersembunyi.
                 previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
@@ -3558,16 +3766,48 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                     raise RuntimeError(f'List reset page limit {max_pages} reached')
                 if response['first'] != 0:
                     raise RuntimeError('List reset did not verify the first page')
+                if (direct_pagination_baseline is not None or direct_pagination_auto) and entry['total'] <= response['page_size']:
+                    entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
                 seen_ids = set()
                 for page_index in range(max_pages):
                     _check_cancel(check_cancel)
                     if response['total'] != entry['total']:
                         raise RuntimeError('Source list changed during capture; rerun with a new output folder')
-                    if condition is not None:
-                        validate_partition_response(response, condition)
-                    adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
-                                                   npwp, year, basis, page_index + 1, folder,
-                                                   len(audit), check_cancel)
+                    direct_page = staged is not None and page_index > 0
+                    if direct_page:
+                        response, adapted = staged[page_index - 1]
+                        raw_name = f'{len(audit):04d}-{page_index + 1:04d}-{response["sequence"]:08d}.json'
+                        with (folder / 'listing-responses' / raw_name).open('xb') as handle:
+                            handle.write(response['body'])
+                        for row in adapted['rows']:
+                            row['source_identity']['body_file'] = 'listing-responses/' + raw_name
+                    else:
+                        if condition is not None:
+                            validate_partition_response(response, condition)
+                        adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
+                                                       npwp, year, basis, page_index + 1, folder,
+                                                       len(audit), check_cancel)
+                    if page_index == 0 and saved_partition and entry['total'] > saved_partition[0]:
+                        filter_route = observer.request_filter
+                        observer.request_filter = None
+                        source_routes.close()
+                        try:
+                            with observer.direct_requests() as fetch:
+                                staged, reason = _verified_direct_tail(
+                                    observer, response, adapted, (npwp, year, basis, taxpayer_id),
+                                    source, saved_partition, max_pages, fetch)
+                        except (JsonSafetyError, UnicodeError):
+                            # Unverified direct data never reaches the browser inventory.
+                            staged, reason = None, 'invalid_response'
+                        finally:
+                            if filter_route is not None:
+                                observer.request_filter = source_routes.enter_context(filter_route)
+                        observer._check_state()
+                        entry['direct_pagination']['reason'] = reason
+                        if staged:
+                            observer.sequence += len(staged)
+                            entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged),
+                                                          'reason': 'exact_match'}
                     entry['requested_source'] = 'json-first'
                     if adapted['eligible']:
                         page_rows = adapted['rows']
@@ -3583,11 +3823,15 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                         entry['used_source'] = 'dom-fallback' if entry.get('used_source', 'dom-fallback') == 'dom-fallback' else 'mixed-pages'
                         entry['fallback_reason'] = adapted['reason']
                     entry.setdefault('metadata_pages', []).append({
-                        'page': page_index + 1, 'used_source': 'json' if adapted['eligible'] else 'dom-fallback',
+                        'page': page_index + 1, 'used_source': (
+                            'json-direct' if direct_page else 'json' if adapted['eligible'] else 'dom-fallback'),
                         'reason': adapted['reason'], 'sequence': response['sequence'],
                     })
-                    if condition is not None:
+                    if condition is not None and not direct_page:
                         entry['metadata_pages'][-1]['filter_rewrite'] = response['binding']['filter_rewrite']
+                    if pilot_pages is not None:
+                        pilot_pages.append((response.get('direct_request'), response['total'],
+                                            tuple(row['record_id'] for row in page_rows)))
                     entry['scanned'] += len(page_rows)
                     if on_progress:
                         on_progress({'completed': len(audit)-1, 'total': len(sources), 'scanned': entry['scanned']})
@@ -3624,6 +3868,10 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                         for record in batch:
                             _check_cancel(check_cancel)
                             handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+                    if staged:
+                        if page_index == len(staged):
+                            break
+                        continue
                     next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
                     if not next_button:
                         break
@@ -3655,6 +3903,12 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
             finally:
                 observer.request_filter = None
                 source_routes.close()
+            seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
+                    and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
+            if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
+                entry['direct_pagination_pilot'] = (
+                    observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
+                    else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})
             (folder / ('inventory-' + str(len(audit)) + '.json')).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding='utf-8')
             if on_progress:
                 on_progress({'completed': len(audit), 'total': len(sources), 'scanned': entry['scanned']})
