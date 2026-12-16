@@ -481,7 +481,7 @@ def test_dom_refusal_reports_exact_gate_without_catalog_or_grid_dispatch(gate, t
     'cross_page_membership', 'ordinal', 'tax_label', 'amount_format', 'amount_difference',
     'date_difference', 'row_content', 'shape'])
 def test_mismatch_diagnostic_categories_are_private(category, tmp_path):
-    from coretax_l3b_pilot import _row_mismatch
+    import coretax_l3b_pilot as pilot_module
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
@@ -504,7 +504,7 @@ def test_mismatch_diagnostic_categories_are_private(category, tmp_path):
             'date_difference': (7, 'other-date'), 'row_content': (1, 'PRIVATE-D')}[category]
         actual[0][index] = value
     with diagnostics.session(tmp_path, 'cli') as log:
-        _row_mismatch(actual, expected, [c, *expected], 500, 500)
+        pilot_module._row_mismatch(actual, expected, [c, *expected], 500, 500)
         assert log.flush()
     event, = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_rows_mismatch']
     assert event['l3b_mismatch_category'] == category
