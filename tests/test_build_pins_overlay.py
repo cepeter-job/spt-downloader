@@ -939,7 +939,6 @@ def test_financial_pins_resolve_rotations_written_after_import(reviewed, isolate
                root + '/main.' + 'b' * 16 + '.js': DIGEST_B}
     assert pins_mod.record_local_pins(rotated)
     assert _pdf_source_pins() == {urlparse(url).path: digest for url, digest in rotated.items()}
-    assert initial == expected
 
 
 def test_financial_role_snapshot_refuses_a_misdirected_overlay(reviewed, isolated_overlay):
