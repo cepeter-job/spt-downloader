@@ -2429,3 +2429,33 @@ live parity before claiming support.
 
 
 2026-12-10 same-selection acceptance on e5405e5: 45/45 complete, 25 native and 20 DOM fallback, list restore 767.90 s versus 409.98 s, 13 L1 and six L2 build gates, one Unifikasi request-failed manifest, 21.48 MiB sealed metadata. The older log does not identify the required-loaded-role refusal or failed request endpoint; do not assert a proven cause from those events. Check PPN catalog readiness before the native build probe, log fixed role/refusal categories and a successful refresh separately from structural eligibility, and classify the exact reviewed Unifikasi endpoints on request failure without logging URLs, exception text or values. Failed requests remain incomplete and no new POST retry is authorized. Use owned goto for live list restoration, with history disabled by default pending a controlled comparison; retain verified relative pagination and instrument navigation, response, page-size and paginator costs separately. Do not sum nested timers into worker wall time. A fresh same-selection live run is required to establish coverage and performance gains.
+
+
+## PPN and Corporate Induk Excel controls (16 December 2026)
+
+PPN DOM Induk renders the exact existing Section X signing and filing-deadline
+dates as captured literals after validating their calendar dates. An observed
+amendment may also render its unique original Ganti SPT sebelumnya checkbox,
+independently of the existing numeric correction amount. Keep the reviewed
+identity, declaration and banking display omissions. Missing, duplicate or
+unsupported new controls remain unresolved.
+
+An original Corporate DOM Induk with the inspected document-grid ownership may
+render the reviewed accounting method, financial-statement controls,
+final-tax eligibility choice, H21 transaction controls, and signed declaration
+fields. Keep the document grids outside Excel and preserve the separately
+verified PDF. Unbound composite companions and undisplayed banking values
+remain in the checkpoint. Do not change the L3/L8 reviewed omissions or invent
+a ratio when the L11-B denominator is zero.
+
+The Corporate Induk v9 control capability accepts one additional exact
+CIT/MAIN/VENDOR tuple. The current CIT consumer is byte-identical to the
+original v9 review. The rotated MAIN and VENDOR are limited to Induk v9 and were
+checked against the existing reference-catalog, decimal, option and checkbox
+consumers. Retain positive loaded-source hashes, exact route and component
+lifetime, structural control receipts, original same-attempt rate catalog
+and the original amount/choice fixed points. Never let the dynamic build
+overlay alone grant these controls or extend this tuple to L10-C, L11-B,
+earlier Induk kinds or the existing stable-negative L7 capability. A prior
+v3 packet has no v9 receipts even if new software can regenerate its workbook.
+Keep its unbound slots and original evidence intact.

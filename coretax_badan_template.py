@@ -262,24 +262,25 @@ _DOM_INDUK_CHOICES = (
 )
 
 
-def _dom_induk_choices(fields, sections):
-    # Exact observed DOM section shape, plus the independent document grid
-    # structure. Do not reinterpret a native DTO or its original JSON ledger.
-    if len(sections) != 1:
-        return {}
+def _dom_induk_shape(sections):
+    # DOM form and original document grids independently establish the owner.
+    # A projected section or the native raw ledger cannot authorize this path.
+    if len(sections) != 1 or not isinstance(sections[0], dict):
+        return False
     section = sections[0]
-    if not isinstance(section, dict):
-        return {}
-    tables = section.get('tables', [])
-    if (set(section) != {'name', 'fields', 'text', 'tables'}
-            or section['name'] != 'Induk' or type(section['text']) is not str
-            or not isinstance(tables, list) or not tables or any(
-                not isinstance(table, dict)
-                or not isinstance(table.get('name'), str)
-                or not re.fullmatch(r'Tabel [1-9][0-9]*', table['name'])
-                or table.get('group') != 'I. LAMPIRAN LAINNYA'
-                or table.get('headers') != ['NO.', 'NAMA DOKUMEN', 'TINDAKAN']
-                for table in tables)):
+    tables = section.get('tables')
+    return (set(section) == {'name', 'fields', 'text', 'tables'}
+            and section['name'] == 'Induk' and type(section['text']) is str
+            and isinstance(tables, list) and bool(tables) and all(
+                isinstance(table, dict) and isinstance(table.get('name'), str)
+                and re.fullmatch(r'Tabel [1-9][0-9]*', table['name'])
+                and table.get('group') == 'I. LAMPIRAN LAINNYA'
+                and table.get('headers') == ['NO.', 'NAMA DOKUMEN', 'TINDAKAN']
+                for table in tables))
+
+
+def _dom_induk_choices(fields, sections):
+    if not _dom_induk_shape(sections):
         return {}
     result = {}
     for group, name, caption in _DOM_INDUK_CHOICES:
@@ -300,6 +301,94 @@ def _dom_induk_choices(fields, sections):
     return result
 
 
+_DOM_INDUK_FINANCIAL = 'B. INFORMASI LAPORAN KEUANGAN'
+_DOM_INDUK_TRANSACTIONS = 'H. PERNYATAAN TRANSAKSI'
+_DOM_INDUK_DECLARATION = 'J. PERNYATAAN'
+_DOM_INDUK_DECLARATION_LABEL = (
+    'Dengan menyadari sepenuhnya akan segala akibatnya termasuk sanksi-sanksi sesuai dengan '
+    'ketentuan perundang-undangan yang berlaku, Saya menyatakan bahwa apa yang telah Saya '
+    'beritahukan di atas adalah benar, lengkap, dan jelas.'
+)
+_DOM_INDUK_REFUND_LABEL = (
+    '21.j. Kelebihan PPh yang bersifat final atas penghasilan dari usaha dengan peredaran '
+    'bruto tertentu yang dapat diajukan pengembalian pajak *'
+)
+_DOM_INDUK_EXTRA_BLOCKS = (
+    ('INFORMASI LAPORAN KEUANGAN', (
+        ('HEADER', 'AccountingMethod', 'Metode Pembukuan/Pencatatan', 'Metode Pembukuan/Pencatatan', 'literal'),
+        (_DOM_INDUK_FINANCIAL, '', '1. Sektor Usaha Laporan Keuangan pada Lampiran 1 *',
+         '1. Sektor Usaha Laporan Keuangan pada Lampiran 1', 'literal'),
+        (_DOM_INDUK_FINANCIAL, 'AuditedFinancialStatements', None, '2. Laporan Keuangan Diaudit', 'radio'),
+        (_DOM_INDUK_FINANCIAL, '', '2.a. Opini Auditor', '2.a. Opini Auditor', 'literal'),
+    )),
+    (_INDUK_INCOME_GROUP[3:], (
+        (_INDUK_INCOME_GROUP, 'IsIncomeUnder', None,
+         '1.a. Penghasilan peredaran bruto tertentu yang dikenakan PPh final', 'radio'),
+    )),
+    (_DOM_INDUK_TRANSACTIONS[3:], (
+        (_DOM_INDUK_TRANSACTIONS, 'IsTransactionWithRelated', None,
+         '21.a. Transaksi hubungan istimewa atau dengan penduduk tax haven country', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsObligationTransferPricing', None,
+         '21.b. Kewajiban menyampaikan Dokumen Penentuan Harga Transfer', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsCapitalInvestmentAffilated', None,
+         '21.c. Penanaman modal pada perusahaan afiliasi', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsDebtFromShareholders', None,
+         '21.d. Utang dari atau piutang kepada pemilik modal atau perusahaan afiliasi', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsDeclareFiscalDepreciation', None,
+         '21.e. Pembebanan biaya penyusutan atau amortisasi fiskal', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsDeclareEntertainmentExpense', None,
+         '21.f. Biaya entertainment, promosi dan penjualan, natura, atau piutang tak tertagih', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsInvestmentOtherIncome', None,
+         '21.g. Fasilitas penanaman modal selain pengurangan penghasilan neto', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsRemainingExcess', None,
+         '21.h. Sisa lebih untuk pembangunan dan pengadaan sarana dan prasarana', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, 'IsReceiveDividendIncome', None,
+         '21.i. Dividen luar negeri yang dilaporkan sebagai bukan objek pajak', 'radio'),
+        (_DOM_INDUK_TRANSACTIONS, '', _DOM_INDUK_REFUND_LABEL,
+         _DOM_INDUK_REFUND_LABEL.removesuffix(' *'), 'money'),
+    )),
+    (_DOM_INDUK_DECLARATION[3:], (
+        (_DOM_INDUK_DECLARATION, 'CheckboxDeclaration', _DOM_INDUK_DECLARATION_LABEL,
+         'Persetujuan pernyataan SPT', 'checkbox'),
+        (_DOM_INDUK_DECLARATION, 'SignBy', None, 'Penandatangan', 'signer'),
+        (_DOM_INDUK_DECLARATION, 'SignerTin', 'NPWP', 'NPWP Penandatangan', 'tin'),
+        (_DOM_INDUK_DECLARATION, 'SignerName', 'Nama', 'Nama Penandatangan', 'literal'),
+        (_DOM_INDUK_DECLARATION, 'SignerPosition', 'Jabatan', 'Jabatan Penandatangan', 'literal'),
+    )),
+)
+
+
+def _dom_induk_extra_value(field, mode):
+    value, label = field.get('value'), field.get('label')
+    if type(value) is not str or not value.strip():
+        return None
+    if mode == 'radio':
+        return label if label in ('Tidak', 'Ya') and {'0': 'Tidak', '1': 'Ya'}.get(value) == label else None
+    if mode == 'checkbox':
+        return {'false': 'Tidak', 'true': 'Ya'}.get(value)
+    if mode == 'signer':
+        return label if label in ('Wajib Pajak', 'Kuasa Wajib Pajak') and value in ('0', '1') else None
+    if mode == 'tin' and not re.fullmatch(r'[0-9]{16}', value):
+        return None
+    return value
+
+
+def _dom_induk_extra(fields):
+    for heading, slots in _DOM_INDUK_EXTRA_BLOCKS:
+        entries = []
+        for group, name, label, destination, mode in slots:
+            matches = [(i, f) for i, f in enumerate(fields) if f.get('group') == group
+                       and f.get('field') == name and (label is None or f.get('label') == label)]
+            if len(matches) != 1:
+                continue
+            index, field = matches[0]
+            value = _dom_induk_extra_value(field, mode)
+            if value is not None:
+                kind = 'money' if mode == 'money' else 'identity'
+                entries.append((index, destination, value, kind))
+        yield heading, entries
+
+
 def _induk(sheet, sections):
     _clean_page(sheet, {'A': 110.7109375, 'B': 49.7109375, 'C': 36})
     sheet.column_dimensions['B'].bestFit = True
@@ -316,6 +405,7 @@ def _induk(sheet, sections):
         ('PENGURANG PPh TERUTANG ', _INDUK_CALCULATIONS[4:8]),
         ('PPh KURANG/LEBIH BAYAR ', _INDUK_CALCULATIONS[8:-1]),
         (None, _INDUK_CALCULATIONS[-1:])]
+    dom_shape = _dom_induk_shape(sections)
     dom_choices = _dom_induk_choices(fields, sections)
     if dom_choices.get(_DOM_INDUK_G_GROUP):
         declarations.insert(-1, (_DOM_INDUK_G_HEADING, []))
@@ -347,6 +437,10 @@ def _induk(sheet, sections):
             used.add(item[0])
             output.append(item)
         blocks.append((heading, output))
+    if dom_shape:
+        extra = list(_dom_induk_extra(fields))
+        used.update(index for _, block in extra for index, *_ in block)
+        blocks.extend(extra)
     row = 2
     separated = False
     for block_index, (heading, block) in enumerate(blocks):

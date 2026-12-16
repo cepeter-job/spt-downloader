@@ -545,3 +545,16 @@ Penggantian beberapa berkas tetap bukan transaksi filesystem atomik saat listrik
 ## Saat mengubah perilaku
 
 Tambahkan fixture sintetis untuk kondisi yang berubah, lalu verifikasi invariant yang relevan: identitas, scope, byte/nilai output setelah gagal, tautan pembetulan, COMPLETE/PARTIAL, Stop, dan kepemilikan proses. Perbaikan tampilan tidak perlu mengubah kontrak event atau capture. Perubahan resource/dependensi harus disertai pembaruan fingerprint, allowlist, dan tes readiness bila kontraknya berubah. Lihat [pengembangan](pengembangan.md) dan [kebijakan Python](python-314.md).
+
+
+Pemetaan tambahan Induk PPN memakai tanggal sumber yang valid secara kalender
+dan pilihan Ganti SPT sebelumnya yang tertangkap pada Pembetulan. Pilihan ini
+tetap terpisah dari sel nominal pembetulan. Identitas tampilan dan rekening
+yang sudah disetujui untuk tidak ditampilkan tetap dicatat dalam Audit.
+
+Induk Badan DOM dapat menampilkan kontrol laporan keuangan, pernyataan
+transaksi dan penandatangan dari pemilik yang telah diperiksa. Grid dokumen
+tetap berada pada checkpoint, dengan PDF terverifikasi diterbitkan terpisah.
+Untuk Induk JSON, rotasi penyedia hanya menambah satu kombinasi hash v9 yang
+ditinjau. Bukti kontrol dan katalog dari pengambilan yang sama tetap wajib.
+Ekspor ulang dari checkpoint v3 tidak memperoleh bukti v9 dari build baru.

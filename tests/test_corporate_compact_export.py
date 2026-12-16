@@ -285,3 +285,31 @@ def test_accounting_defaults_to_zero_decimals_without_rounding_source(tmp_path):
         assert all(report['complete'] for report in reports)
     finally:
         book.close()
+
+
+def test_dom_induk_writes_bound_declaration_fields_without_document_grid(tmp_path):
+    fields = [
+        {'group': 'HEADER', 'field': 'AccountingMethod', 'label': 'Metode Pembukuan/Pencatatan',
+         'value': 'SYNTHETIC METHOD'},
+        {'group': 'B. INFORMASI LAPORAN KEUANGAN', 'field': '', 'label': '2.a. Opini Auditor',
+         'value': 'SYNTHETIC OPINION'},
+        {'group': 'H. PERNYATAAN TRANSAKSI', 'field': 'IsTransactionWithRelated', 'label': 'Ya', 'value': '1'},
+        {'group': 'J. PERNYATAAN', 'field': 'SignerName', 'label': 'Nama', 'value': 'SYNTHETIC SIGNER'},
+    ]
+    documents = {'name': 'Tabel 1', 'group': 'I. LAMPIRAN LAINNYA',
+        'headers': ['NO.', 'NAMA DOKUMEN', 'TINDAKAN'], 'rows': [['1', 'SYNTHETIC.pdf', '']],
+        'complete': True, 'body_row_count': 1}
+    book, reports = export(tmp_path, [section('Induk', fields=fields, tables=[documents])])
+    try:
+        sheet = book['Induk']
+        values = {row[0].value: row[1].value for row in sheet if row[0].value}
+        assert values['Metode Pembukuan/Pencatatan'] == 'SYNTHETIC METHOD'
+        assert values['2.a. Opini Auditor'] == 'SYNTHETIC OPINION'
+        assert values['21.a. Transaksi hubungan istimewa atau dengan penduduk tax haven country'] == 'Ya'
+        assert values['Nama Penandatangan'] == 'SYNTHETIC SIGNER'
+        report, = reports
+        assert report['unmapped_fields'] == 0
+        assert report['unmapped_tables'] == report['unmapped_rows'] == 1
+        assert all(cell.value != 'SYNTHETIC.pdf' for row in sheet for cell in row)
+    finally:
+        book.close()
