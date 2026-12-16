@@ -183,7 +183,8 @@ Halaman pertama tetap diverifikasi di browser. Halaman berikutnya dipakai
 langsung hanya jika respons dan urutannya sama persis dengan bukti tersebut.
 Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
 browser. Opsi ini dapat dipakai dengan pengambilan detail atau
-`--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya.
+`--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
+`reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
 
 ### Live test CLI khusus SPT Badan
 

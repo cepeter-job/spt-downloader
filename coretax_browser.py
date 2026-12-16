@@ -36,6 +36,7 @@ from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_END
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -2893,8 +2894,6 @@ class ListObserver:
 
     def _fetch_direct_page(self, request):
         """Read directly from the original submitted document."""
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
-
         source = urlparse(self.navigation_source)
         javascript = (
             'async (owned, request) => {'
@@ -3200,8 +3199,8 @@ def _direct_baseline(value, npwp, year, basis):
         try:
             with Path(value).open('rb') as handle:
                 return read_direct_baseline(handle, npwp, year, basis)
-        except OSError:
-            return None  # An unavailable optional baseline leaves browser capture in charge.
+        except (OSError, TypeError, ValueError):
+            return None  # Invalid or unavailable optional evidence leaves browser capture in charge.
     return None
 
 
@@ -3234,26 +3233,31 @@ def _saved_direct_partition(baseline, source, index):
 
 
 def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
-    """Stage every remaining page against original bytes from a verified browser baseline."""
+    """Return staged pages and a fixed, non-sensitive decision reason."""
     request = response.get('direct_request')
-    if not saved or not request or not adapted['eligible'] or response['first'] != 0:
-        return None
+    if not saved:
+        return None, 'baseline_unavailable'
+    if not request or response['first'] != 0:
+        return None, 'unsupported_request'
+    if not adapted['eligible']:
+        return None, ('unsupported_date_rendering' if adapted.get('reason') == 'unsupported_date_rendering'
+                      else 'page_one_ineligible')
     size, records = saved
     total = response['total']
     if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
-        return None
+        return None, 'page_shape_mismatch'
     head = adapted['rows']
     if (len(head) != size or any(
             row['record_id'] != baseline.get('record_id') or row['meta'] != baseline['meta']
             or row['source_fields'] != baseline.get('source_fields')
             or row['source_identity']['body_sha256'] != baseline['source_identity'].get('body_sha256')
             for row, baseline in zip(head, records[:size], strict=True))):
-        return None
+        return None, 'page_one_mismatch'
     npwp, year, basis, taxpayer_id = scope
     first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
     timezone = head[0]['source_identity']['rendering']['timezone']
     if timezone != 'Asia/Jakarta':
-        return None
+        return None, 'unsupported_date_rendering'
 
     staged = []
     staged_bytes = 0
@@ -3263,18 +3267,18 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
         reply = fetch(query)
         if (not isinstance(reply, dict) or type(reply.get('status')) is not int
                 or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
-            return None
+            return None, 'request_failed'
         body = reply['raw'].encode('utf-8')
         staged_bytes += len(body)
         if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
-            return None
+            return None, 'byte_budget'
         digest = sha256(body).hexdigest()
         expected = records[first:first + size]
         if any(row['source_identity'].get('body_sha256') != digest for row in expected):
-            return None
+            return None, 'body_digest_mismatch'
         actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
         if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
-            return None
+            return None, 'page_identity_mismatch'
         _validate_inventory_families(rows, observer.check_cancel)
         page_number = first // size + 1
         sequence = observer.sequence + len(staged) + 1
@@ -3284,19 +3288,19 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
         captions = [row['meta'] for row in expected]
         if any(not all(isinstance(caption.get(key), str)
                        for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
-            return None
+            return None, 'caption_unverified'
         labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
         if unsupported:
-            return None
+            return None, 'reference_unverified'
         projected = _render_inventory_metadata(body, context, labels, captions, '',
                                                'bound-verified-browser-snapshot')
         if (not projected['eligible'] or any(
                 current['source_fields'] != earlier.get('source_fields') or current['meta'] != earlier['meta']
                 for current, earlier in zip(projected['rows'], expected, strict=True))):
-            return None
+            return None, 'projection_mismatch'
         staged.append(({'body': body, 'total': total, 'first': first, 'page_size': size,
                         'sequence': sequence, 'binding': {**response['binding'], 'request': query}}, projected))
-    return staged
+    return staged, 'exact_match'
 
 
 SEARCH_RESULT_TIMEOUT_MS = 45000
@@ -3727,7 +3731,10 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
             saved_partition = _saved_direct_partition(baseline, source, len(audit) - 1) if submitted else None
             staged = None
             if direct_pagination_baseline is not None or direct_pagination_auto:
-                entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0}
+                entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
+                                              'reason': 'baseline_unavailable' if baseline is None
+                                              else 'partition_unverified' if not saved_partition
+                                              else 'page_shape_mismatch'}
             source_routes = ExitStack()
             try:
                 condition = source.get('list_filter')
@@ -3786,19 +3793,21 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                         source_routes.close()
                         try:
                             with observer.direct_requests() as fetch:
-                                staged = _verified_direct_tail(
+                                staged, reason = _verified_direct_tail(
                                     observer, response, adapted, (npwp, year, basis, taxpayer_id),
                                     source, saved_partition, max_pages, fetch)
                         except (JsonSafetyError, UnicodeError):
                             # Unverified direct data never reaches the browser inventory.
-                            staged = None
+                            staged, reason = None, 'invalid_response'
                         finally:
                             if filter_route is not None:
                                 observer.request_filter = source_routes.enter_context(filter_route)
                         observer._check_state()
+                        entry['direct_pagination']['reason'] = reason
                         if staged:
                             observer.sequence += len(staged)
-                            entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged)}
+                            entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged),
+                                                          'reason': 'exact_match'}
                     entry['requested_source'] = 'json-first'
                     if adapted['eligible']:
                         page_rows = adapted['rows']
