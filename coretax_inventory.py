@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 
-from coretax_json import JsonSafetyError, validate_period_filter
+from coretax_json import JsonSafetyError, read_inventory_page, validate_period_filter
 from spt_desktop import diagnostics
 
 
@@ -204,6 +204,33 @@ def validate_partition_response(response, condition):
             matches = code in value
         if not matches:
             raise JsonSafetyError('Record period/filter contradicts declared partition')
+
+
+def compare_direct_pagination(pages, taxpayer_id, fetch_page):
+    """Compare complete browser pages with independent responses in original order."""
+    def fallback(reason, matched):
+        return {'result': 'dom_fallback', 'reason': reason, 'compared_pages': matched}
+
+    if not pages or any(request is None for request, _, _ in pages):
+        return fallback('unsupported_request', 0)
+    for matched, (request, expected_total, expected_ids) in enumerate(pages):
+        reply = fetch_page(request)
+        if (not isinstance(reply, dict) or type(reply.get('status')) is not int
+                or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
+            return fallback('request_failed', matched)
+        try:
+            total, _, identifiers, unsupported = read_inventory_page(
+                reply['raw'].encode('utf-8'), request, taxpayer_id)
+        except (JsonSafetyError, UnicodeError):
+            return fallback('invalid_response', matched)
+        if unsupported:
+            return fallback('unsupported_response', matched)
+        if total != expected_total:
+            return fallback('total_mismatch', matched)
+        if tuple(identifiers) != expected_ids:
+            reason = 'order_mismatch' if set(identifiers) == set(expected_ids) else 'identifier_mismatch'
+            return fallback(reason, matched)
+    return {'result': 'matched', 'reason': 'exact_match', 'compared_pages': len(pages)}
 
 
 def read_period_catalog(page):

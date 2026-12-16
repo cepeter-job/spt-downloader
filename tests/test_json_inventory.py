@@ -515,7 +515,8 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                               restored_catalog='valid', restored_metadata=None,
                               restored_api_period=None, page_sizes=None, initial_page_size=2,
                               readiness_defect=None, listing_rows=None, listing_displays=None,
-                              search_language='id-ID', search_redirect=False):
+                              search_language='id-ID', search_redirect=False,
+                              direct_pilot=False, pilot_defect=None):
     """Return only synthetic pages; abort every unregistered network target."""
     from contextlib import contextmanager
     from urllib.parse import urlsplit
@@ -564,7 +565,8 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
     labels = list(EXPECTED_META)
     metrics = {'submitted_full_grid_reads': 0, 'submitted_api_requests': 0,
                'unregistered_requests': 0, 'detail_actions': 0, 'submitted_requests': [],
-               'viewed_record_ids': [], 'auxiliary_requests': 0, 'list_navigations': []}
+               'viewed_record_ids': [], 'auxiliary_requests': 0, 'list_navigations': [],
+               'pilot_requests': []}
     original = Locator.evaluate
 
     def observed_evaluate(locator, expression, *args, **kwargs):
@@ -685,6 +687,9 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
     def opened():
         owned_context = browser.new_context(timezone_id='Asia/Jakarta')
         try:
+            if direct_pilot:
+                owned_context.add_init_script('''sessionStorage.setItem('cats-angular-clientuser:fixture',
+                    JSON.stringify({token_type:'Bearer', access_token:'synthetic-list-session'}));''')
             page = owned_context.new_page()
             page.set_default_timeout(5000)
 
@@ -764,6 +769,32 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                                     row.pop('TaxPeriodCode', None)
                                 else:
                                     row['TaxPeriodCode'] = restored_api_period
+                    if submitted and direct_pilot and request.header_value('authorization') is not None:
+                        assert request.header_value('authorization') == 'Bearer synthetic-list-session'
+                        assert request.header_value('x-dgt-code')
+                        assert request.header_value('request_from') == SOURCE_URL
+                        metrics['pilot_requests'].append(data)
+                        total = len(candidates)
+                        if pilot_defect == 'http':
+                            route.fulfill(status=403)
+                            return
+                        if pilot_defect == 'redirect':
+                            route.fulfill(status=302, headers={'Location': 'https://untrusted.invalid/redirect'})
+                            return
+                        if pilot_defect == 'order':
+                            data_rows = list(reversed(data_rows))
+                        elif pilot_defect == 'ids':
+                            data_rows = [dict(row, RecordId='fixture-different') if i == 0 else row
+                                         for i, row in enumerate(data_rows)]
+                        elif pilot_defect == 'total':
+                            total += 1
+                        elif pilot_defect == 'foreign_taxpayer':
+                            data_rows = [dict(row, TaxpayerAggregateIdentifier='fixture-other-taxpayer')
+                                         for row in data_rows]
+                        elif pilot_defect == 'status':
+                            data_rows = [dict(row, ReturnSheetStatusCode='DRAFT') for row in data_rows]
+                        route.fulfill(json=envelope(data_rows, total=total))
+                        return
                     if submitted:
                         metrics['submitted_api_requests'] += 1
                         metrics['submitted_requests'].append(data)

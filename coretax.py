@@ -562,6 +562,8 @@ def parser():
     cli.add_argument('--reuse-browser', metavar='HTTP_ORIGIN', help='Explicitly reuse a dedicated local Chromium profile launched with --remote-debugging-port=0')
     cli.add_argument('--non-interactive', action='store_true', help='Requires NPWP/year and an authenticated session; never prompts for credentials')
     cli.add_argument('--inventory-only', action='store_true', help='Capture SPT list only; output is explicitly PARTIAL for full-detail scope')
+    cli.add_argument('--pilot-direct-pagination', action='store_true',
+                     help='Compare direct submitted-list pages with a fresh, owned --inventory-only browser traversal')
     cli.add_argument('--spt-badan-only', action='store_true',
                      help='Select only inventoried PPh Badan return details; skip MPN (persist selected IDs for resume)')
     cli.add_argument('--detail-limit', type=int, help='Test-only detail limit; output stays PARTIAL if any return remains unexported')
@@ -748,6 +750,9 @@ def _main(argv=None):
         cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
         cli.error('--detail-source json-only requires --spt-badan-only for live capture')
+    if args.pilot_direct_pagination and (
+            not args.inventory_only or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--pilot-direct-pagination requires a fresh --inventory-only run with an owned browser')
     catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
     if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
@@ -842,7 +847,9 @@ def _main(argv=None):
             work_page.set_viewport_size({'width': 1600, 'height': 1000})
             authenticate(work_page, args.non_interactive)
             if run is None:
-                run = collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages)
+                pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
+                run = collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
+                                        **pilot_options)
                 if args.spt_badan_only:
                     # Full submitted-list metadata is needed to identify the
                     # type. Only the selected Corporate IDs can reach View.

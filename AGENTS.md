@@ -2465,3 +2465,24 @@ The storage dashboard reports the number of newest jobs covered by retention
 and oversized job metadata encountered during the bounded inventory. The
 oversize count is a lower bound when the scan is incomplete. Keep the
 128 MiB limit and existing seal, output verification and deletion rules.
+
+## SPT Dilaporkan direct pagination pilot
+
+The fresh, owned CLI `--inventory-only --pilot-direct-pagination` option
+replays only the exact reviewed submitted-grid POSTs after the existing
+browser traversal reconciles each source partition. Allow only the bound
+same-taxpayer submitted document and exact endpoint, effective filter, order,
+locale, offsets and page size observed from that traversal. Leave unreviewed
+request fields untouched and decline the pilot. Keep credentials in the
+owned browser, use bounded same-origin reads without redirects or retries,
+and stop on cancellation. Direct requests never enter the browser observer
+or filter rewrite as ordinary grid responses.
+
+Require a successful JSON envelope, the same exact total and ordered
+RecordIds on each page, and the existing taxpayer/status/period and page
+cardinality checks. Record only the result category and count of compared
+pages on the inventory audit. Preserve the already verified browser traversal
+and its existing DOM metadata fallback on every outcome. Direct responses
+never enter checkpoints, worksheet inputs or the detail-restore path.
+Matching responses establish pilot parity for that run, not an acceleration
+measurement or a change of defaults.

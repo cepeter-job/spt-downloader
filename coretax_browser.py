@@ -30,13 +30,13 @@ from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
-from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
+from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_ENDPOINT,
                           adapt_inventory_page, validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
 from coretax_corporate import CIT_SOURCE_SHA256
-from coretax_inventory import (InventoryFilterRoute, plan_year_filters, read_period_catalog,
+from coretax_inventory import (InventoryFilterRoute, compare_direct_pagination, plan_year_filters, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
 
 CELL_JS = r'''(cell) => {
@@ -2600,6 +2600,8 @@ class ListObserver:
         self.sequence = 0
         self.latest = None
         self.request_filter = None
+        self.direct_pagination_pilot = False
+        self._comparing_direct_pages = False
         self.navigation_source = None
         self.navigation_committed = False
         self.navigation_failed = False
@@ -2756,7 +2758,8 @@ class ListObserver:
                 and getattr(request, 'frame', None) == self.page.main_frame):
             self._fail_navigation()
             return
-        if self.navigation_source is None or not self.navigation_committed or self.navigation_failed:
+        if (self._comparing_direct_pages or self.navigation_source is None
+                or not self.navigation_committed or self.navigation_failed):
             return
         posted = self._grid_request(request, request.url)
         if posted is None:
@@ -2772,6 +2775,8 @@ class ListObserver:
         self.pending.pop(id(request), None)
 
     def on_response(self, response):
+        if self._comparing_direct_pages:
+            return
         request = response.request
         if self.navigation_source is not None and self.pending.pop(id(request), None) is not request:
             return
@@ -2822,6 +2827,10 @@ class ListObserver:
                            'sequence': self.sequence, 'first': posted['First'], 'page_size': posted['Rows'],
                            'successful': 200 <= response.status < 300
                            and data.get('IsSuccessful', data.get('isSuccessful')) is True}
+            if self.direct_pagination_pilot and binding is not None and isinstance(posted, dict):
+                # Refuse extra fields rather than silently changing the observed read.
+                if set(posted) == set(keys) and response.url == ORIGIN + SUBMITTED_ENDPOINT:
+                    self.latest['direct_request'] = posted
         except Exception as exc:
             if self.request_filter is not None and isinstance(exc, JsonSafetyError):
                 self.request_filter.error = exc
@@ -2879,6 +2888,47 @@ class ListObserver:
         if not result['successful']:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
+
+    def compare_direct_pages(self, pages, taxpayer_id):
+        """Replay the exact effective requests after the visible grid is reconciled."""
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+        source = urlparse(self.navigation_source)
+        javascript = (
+            'async (owned, request) => {'
+            ' const current = () => owned === document && location.origin === request.origin'
+            ' && location.pathname === request.pathname && location.search === request.search;'
+            ' if (!current()) return null;'
+            ' const reply = await (' + CORETAX_BROWSER_REQUEST + ')(request);'
+            ' return current() ? reply : null;'
+            '}'
+        )
+
+        def fetch_page(request):
+            _check_cancel(self.check_cancel)
+            if not self._same_document():
+                return None
+            document = self._document
+            try:
+                reply = document.evaluate(javascript, {
+                    'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+                    'pathname': source.path, 'search': '?' + source.query if source.query else '',
+                    'tokenPrefix': CORETAX_SESSION_PREFIX, 'body': request, 'rawResponse': True,
+                    'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
+                })
+            except PlaywrightError:
+                # The isolated comparison is optional; the browser traversal is already verified.
+                reply = None
+            _check_cancel(self.check_cancel)
+            return reply if self._same_document() else None
+
+        # Compare only after the filter route is removed. The direct POSTs must
+        # never replace the browser response or be rewritten as paginator traffic.
+        self._comparing_direct_pages = True
+        try:
+            return compare_direct_pagination(pages, taxpayer_id, fetch_page)
+        finally:
+            self._comparing_direct_pages = False
 
     def close(self):
         self._navigation_attempt = None
@@ -3410,10 +3460,12 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 
 @diagnostics.traced('inventory')
-def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None):
+def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
+                      *, direct_pagination_pilot=False):
     """Collect inventory; classify explicit portal warnings before recovery."""
     try:
-        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel)
+        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                                  direct_pagination_pilot=direct_pagination_pilot)
     except (PlaywrightError, RuntimeError) as exc:
         # Invalid input and source-safety refusals are not a reason to query
         # the page or relabel the original outcome.
@@ -3422,7 +3474,8 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
         raise
 
 
-def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel):
+def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                       *, direct_pagination_pilot=False):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -3439,6 +3492,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     batch_path.touch()
     row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
+    observer.direct_pagination_pilot = direct_pagination_pilot
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
@@ -3528,6 +3582,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 if field in source:
                     entry[field] = source[field]
             audit.append(entry)
+            pilot_pages = [] if direct_pagination_pilot and submitted else None
             source_routes = ExitStack()
             try:
                 condition = source.get('list_filter')
@@ -3588,6 +3643,9 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                     })
                     if condition is not None:
                         entry['metadata_pages'][-1]['filter_rewrite'] = response['binding']['filter_rewrite']
+                    if pilot_pages is not None:
+                        pilot_pages.append((response.get('direct_request'), response['total'],
+                                            tuple(row['record_id'] for row in page_rows)))
                     entry['scanned'] += len(page_rows)
                     if on_progress:
                         on_progress({'completed': len(audit)-1, 'total': len(sources), 'scanned': entry['scanned']})
@@ -3655,6 +3713,10 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
             finally:
                 observer.request_filter = None
                 source_routes.close()
+            if pilot_pages is not None:
+                entry['direct_pagination_pilot'] = (
+                    observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
+                    else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})
             (folder / ('inventory-' + str(len(audit)) + '.json')).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding='utf-8')
             if on_progress:
                 on_progress({'completed': len(audit), 'total': len(sources), 'scanned': entry['scanned']})

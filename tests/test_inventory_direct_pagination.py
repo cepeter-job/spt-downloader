@@ -1,0 +1,77 @@
+"""Exercise direct submitted-list reads against an independent browser traversal."""
+import pytest
+
+from support_isolated_browser import browser as browser
+from test_json_inventory import synthetic_listing_browser
+
+
+@pytest.mark.parametrize('defect,reason,calls', [
+    (None, 'exact_match', 2),
+    ('order', 'order_mismatch', 1),
+    ('ids', 'identifier_mismatch', 1),
+    ('total', 'total_mismatch', 1),
+    ('foreign_taxpayer', 'invalid_response', 1),
+    ('status', 'invalid_response', 1),
+    ('http', 'request_failed', 1),
+    ('redirect', 'request_failed', 1),
+])
+def test_direct_pagination_preserves_browser_inventory(browser, monkeypatch, tmp_path, defect, reason, calls):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2024, 'period', tmp_path / 'baseline')
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, pilot_defect=defect) as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2024, 'period', tmp_path / 'pilot',
+                                   direct_pagination_pilot=True)
+
+    assert result['inventory_complete'] is baseline['inventory_complete'] is True
+    assert result['records'] == baseline['records']
+    assert result['errors'] == baseline['errors'] == []
+    assert 'direct_pagination_pilot' not in baseline['audit'][0]
+    pilot = result['audit'][0]['direct_pagination_pilot']
+    assert pilot == {'result': 'matched' if defect is None else 'dom_fallback',
+                     'reason': reason, 'compared_pages': 2 if defect is None else 0}
+    assert metrics['pilot_requests'] == metrics['submitted_requests'][:calls]
+    assert all(request['isArchieved'] is False for request in metrics['pilot_requests'])
+    assert metrics['detail_actions'] == metrics['unregistered_requests'] == 0
+
+
+def test_direct_pagination_compares_each_effective_partition(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=True,
+                                   direct_pilot=True) as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2024, 'period', tmp_path,
+                                   direct_pagination_pilot=True)
+
+    assert result['inventory_complete'] is True
+    assert [audit['direct_pagination_pilot']['compared_pages'] for audit in result['audit']] == [2, 1]
+    assert metrics['pilot_requests'] == metrics['submitted_requests']
+    assert [body['First'] for body in metrics['pilot_requests']] == [0, 2, 0]
+    assert all(body['Filters'] for body in metrics['pilot_requests'])
+
+
+def test_partial_browser_inventory_sends_no_direct_requests(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2024, 'period', tmp_path, max_pages=1,
+                                   direct_pagination_pilot=True)
+    assert result['inventory_complete'] is False
+    assert result['audit'][0]['direct_pagination_pilot'] == {
+        'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0}
+    assert metrics['pilot_requests'] == []
+
+
+def test_direct_pagination_preserves_dom_metadata_fallback(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch, unknown=True,
+                                   direct_pilot=True, pilot_defect='order') as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2024, 'period', tmp_path,
+                                   direct_pagination_pilot=True)
+    assert result['inventory_complete'] is True
+    assert result['audit'][0]['used_source'] == 'dom-fallback'
+    assert result['audit'][0]['direct_pagination_pilot']['reason'] == 'order_mismatch'
+    assert [r['record_id'] for r in result['records']] == ['fixture-normal', 'fixture-amend-001']
+    assert metrics['submitted_full_grid_reads'] >= 2

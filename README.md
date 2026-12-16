@@ -158,6 +158,16 @@ Contoh berikut untuk **Command Prompt**. Ganti `NPWP_16_DIGIT_ANDA` dengan NPWP 
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --output "%LOCALAPPDATA%\SPTDownloader-CLI\run-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
+### Pilot pagination langsung SPT Dilaporkan
+
+Tambahkan `--inventory-only --pilot-direct-pagination` pada pengambilan CLI
+baru dengan profil browser khusus. Pilot membandingkan jumlah, RecordId,
+dan urutan tiap halaman API dengan pengambilan browser yang sudah
+direkonsiliasi. Lihat `audit[].direct_pagination_pilot` dalam
+`inventory.json`. Hasil `matched` berarti semua halaman partisi cocok.
+Jika pembandingan gagal, hasil browser yang sudah diverifikasi tetap dipakai,
+termasuk fallback DOM yang berlaku. Pilot tidak mempercepat pengambilan ini.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail
