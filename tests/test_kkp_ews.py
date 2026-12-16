@@ -362,3 +362,18 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     assert controller.poll() is False
     assert events[-1]['status'] == 'COMPLETE'
     assert events[-1]['output'] == str(output)
+
+
+
+def test_stop_reaches_worker_published_during_cancellation(tmp_path):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda event: None)
+    controller.active = True
+    controller.operation = 'kkp_ews'
+    controller.job_id = 'synthetic-ews'
+    worker_input = io.StringIO()
+    worker = SimpleNamespace(stdin=worker_input, poll=lambda: None)
+    controller._cancel = SimpleNamespace(set=lambda: setattr(controller, 'process', worker))
+    controller.stop()
+    assert json.loads(worker_input.getvalue()) == {'command': 'stop', 'job_id': 'synthetic-ews'}

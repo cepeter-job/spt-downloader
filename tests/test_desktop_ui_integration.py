@@ -211,12 +211,12 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
         assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
             app.view.px(8), app.view.px(4))
     body = dialog.winfo_children()[0]
-    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 4
+    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 5
     labels = [w for parent in (body, *body.winfo_children())
               for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
     assert {w.cget('text') for w in labels} == {
         copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
-        copy_text('tools.kkp.help')}
+        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help')}
     for label in labels:
         assert label.cget('style') == 'SPT.Caption.TLabel'
         assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9

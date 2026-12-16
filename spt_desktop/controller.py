@@ -271,6 +271,7 @@ class JobController:
         if self._stop_at is None:
             diagnostics.record('worker.stop', job_id=self.job_id)
             self._stop_at=time.monotonic()+15
+        process=self.process
         if process and process.poll() is None:
             try:
                 process.stdin.write(json.dumps({'command':'stop','job_id':self.job_id})+'\n')
