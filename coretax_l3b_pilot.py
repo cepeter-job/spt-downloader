@@ -36,6 +36,11 @@ def _result(reason, pages=0):
             'reason': reason, 'pages_compared': pages}
 
 
+def _dom_refusal(reason):
+    diagnostics.record('corporate.l3b_dom_gate', l3b_dom_gate=reason)
+    return _result('dom_unverified')
+
+
 def _request_refusal(reason, *, page_size=None, expected=0, observed=0, missing=0, extra=0):
     diagnostics.record('corporate.l3b_request_gate', l3b_request_gate=reason,
                        page_rows=page_size, l3b_expected_pages=expected,
@@ -72,10 +77,16 @@ def _direct_payload(fetch, endpoint, request):
 def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, catalog_loader=None):
     """Compare fresh API rows and the callback totals, without promoting the DOM capture."""
     total = dom.get('source_total')
-    if (dom.get('complete') is not True or dom.get('headers') != _L3_HEADERS[1]
-            or dom.get('footer_spans') != _L3_FOOTER_SPANS[1]
-            or type(total) is not int or total < 0 or dom.get('body_row_count') != total):
-        return _result('dom_unverified')
+    if dom.get('complete') is not True:
+        return _dom_refusal('incomplete')
+    if dom.get('headers') != _L3_HEADERS[1]:
+        return _dom_refusal('headers')
+    if dom.get('footer_spans') != _L3_FOOTER_SPANS[1]:
+        return _dom_refusal('footer_spans')
+    if type(total) is not int or total < 0:
+        return _dom_refusal('source_total')
+    if type(dom.get('body_row_count')) is not int or dom['body_row_count'] != total:
+        return _dom_refusal('body_count')
     if type(page_size) is not int or not 1 <= page_size <= 500:
         return _request_refusal('page_size_invalid')
     if not footer_observed:
@@ -90,9 +101,14 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, cat
                                 missing=len(set(offsets) - set(queries)),
                                 extra=len(set(queries) - set(offsets)))
     footer = dom.get('footer')
-    if (not isinstance(footer, list) or len(footer) != 3 or not isinstance(footer[0], list)
-            or len(footer[0]) != 4 or footer[0][0] != 'JUMLAH'):
-        return _result('dom_unverified')
+    if (not isinstance(footer, list) or len(footer) != 3
+            or any(not isinstance(row, list) or len(row) != 4 for row in footer)):
+        return _dom_refusal('footer_shape')
+    # The exact reviewed L3-B spans and headers bind these two labels.
+    # Live DOM uses TOTAL; the native projection uses JUMLAH. Never rewrite
+    # the checkpoint or permit a generic caption/amount normalization.
+    if footer[0][0] not in ('JUMLAH', 'TOTAL'):
+        return _dom_refusal('footer_label')
     if catalog_loader is not None and labels is None:
         labels = catalog_loader()
         if not isinstance(labels, dict):
@@ -382,7 +398,7 @@ class L3BDirectPilot:
             self.refused = True  # No unfinished source response authorizes replay.
         self._detach()
         if captured.get('complete') is not True:
-            return _result('dom_unverified')
+            return _dom_refusal('incomplete')
         if self.refused or self.document is None or self.scope is None or self.page.url != self.scope[0]:
             return _result('owner_unverified')
         owner = None

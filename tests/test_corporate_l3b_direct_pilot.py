@@ -13,6 +13,7 @@ def reply(payload):
     return {'status': 200, 'raw': json.dumps({'IsSuccessful': True, 'Payload': payload})}
 
 
+@pytest.mark.parametrize('footer_label', ['JUMLAH', 'TOTAL'])
 @pytest.mark.parametrize(('defect', 'reason'), [
     (None, 'exact_match'),
     ('row', 'rows_mismatch'),
@@ -20,10 +21,12 @@ def reply(payload):
     ('total', 'count_mismatch'),
     ('http', 'request_failed'),
 ])
-def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reason):
+def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reason, footer_label):
     import coretax_l3b_pilot as pilot_module
 
     projected = project(*inputs())
+    projected['tables'][1]['footer'][0][0] = footer_label
+    projected['tables'][1]['rows'][-3][0] = footer_label
     view = {**projected['tables'][1], 'pages': 2}
     requests = [request(0), request(10)]
     original_pages = inputs()[1]
@@ -227,7 +230,9 @@ def test_large_l3b_comparison_admits_only_bounded_complete_pages(total, expected
     labels = LABELS['TAX_TYPE_BY_OTHER_PARTIES']
     display = project(*inputs())['tables'][1]['rows'][0]
     pages = (total + 499) // 500
-    footer = [['JUMLAH', '0', '0', ''], ['KREDIT PAJAK LUAR NEGERI', '', '0', ''],
+    # Reproduce the verified live 4654-row checkpoint's public shape and
+    # exact TOTAL caption. All rows and amounts are synthetic.
+    footer = [['TOTAL', '0', '0', ''], ['KREDIT PAJAK LUAR NEGERI', '', '0', ''],
               ['JUMLAH KREDIT PAJAK', '', '0', '']]
     view = {'complete': True, 'headers': HEADERS[1], 'source_total': total,
             'body_row_count': total, 'pages': pages, 'footer_spans': SPANS[1],
@@ -431,3 +436,43 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup, mode,
             assert 'synthetic-l3b-session' not in json.dumps(events)
     finally:
         ctx.close()
+
+
+
+@pytest.mark.parametrize('gate', [
+    'incomplete', 'headers', 'footer_spans', 'source_total', 'body_count',
+    'footer_shape', 'footer_label',
+])
+def test_dom_refusal_reports_exact_gate_without_catalog_or_grid_dispatch(gate, tmp_path):
+    import coretax_l3b_pilot as pilot_module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    view = {**project(*inputs())['tables'][1], 'pages': 2}
+    private = 'SYNTHETIC_PRIVATE_FOOTER'
+    if gate == 'incomplete':
+        view['complete'] = False
+    elif gate == 'headers':
+        view['headers'] = [private]
+    elif gate == 'footer_spans':
+        view['footer_spans'] = []
+    elif gate == 'source_total':
+        view['source_total'] = True
+    elif gate == 'body_count':
+        view['body_row_count'] -= 1
+    elif gate == 'footer_shape':
+        view['footer'][1].pop()
+    else:
+        view['footer'][0][0] = private
+
+    def unexpected(*args):
+        pytest.fail('DOM refusal must not authorize any catalog or grid dispatch')
+
+    with diagnostics.session(tmp_path, 'cli') as log:
+        result = pilot_module.compare_l3b(view, 10, [request(0), request(10)],
+            True, None, unexpected, catalog_loader=unexpected)
+        assert log.flush()
+    assert result == {'result': 'dom_fallback', 'reason': 'dom_unverified', 'pages_compared': 0}
+    event, = [row for row in records(tmp_path) if row['event'] == 'corporate.l3b_dom_gate']
+    assert event['l3b_dom_gate'] == gate
+    assert private not in json.dumps(event)

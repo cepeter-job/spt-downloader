@@ -2511,21 +2511,29 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
         for i in range(count):
             _check_cancel(check_cancel)
             name = prefix + 'Tab ' + str(i + 1)
+            failure_stage = 'tab_eligibility'
             try:
                 tab = tabs.nth(i)
                 if tab.evaluate('(e)=>e.closest(\"li\").classList.contains(\"p-disabled\")||e.getAttribute(\"aria-disabled\")===\"true\"'):
                     continue
+                failure_stage = 'tab_caption'
                 caption = tab.inner_text().strip()
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
+                    failure_stage = 'tab_click'
                     tab.evaluate('(e)=>e.click()')
+                    failure_stage = 'idle_wait'
                     wait_idle(page)
+                    failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
+                failure_stage = 'panel_capture'
                 capture_panel(panel, name)
             except Exception as exc:
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
-                diagnostics.record('capture.partial', level='WARNING', error=exc)
+                diagnostics.record('capture.partial', level='WARNING', error=exc,
+                                   panel_failure_stage=failure_stage, ordinal=i + 1,
+                                   form_ordinal=len(sections) + 1)
                 errors.append({'object': name, 'message': _capture_failure_message(exc)})
 
     view = root.locator('.p-tabview').first

@@ -2591,7 +2591,12 @@ page ordinal and duration only; never record source identifiers or values. Refus
 keep Stop checks between calls. Credentials stay in the browser.
 
 Compare the exact ordered displayed body, source record count, and the two
-live footer-callback amounts in JUMLAH. Keep the overseas and combined
+live footer-callback amounts in the exact reviewed TOTAL (live DOM) or
+JUMLAH (native projection) footer label with matching headers and spans.
+Never rewrite the source caption or relax exact amount equality.
+Record fixed l3b_dom_gate categories for each DOM refusal. A tab eligibility
+timeout is not a panel binding timeout; record the fixed panel_failure_stage
+and local tab ordinal without changing traversal or retry behavior. Keep the overseas and combined
 credit footer lines under existing DOM custody. Store only the fixed pilot
 outcome/reason and page count on the captured table. Fixed reasons are
 `exact_match`, `dom_unverified`, `request_unverified`, `page_budget_or_shape`,

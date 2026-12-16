@@ -192,7 +192,7 @@ Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
 untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
 pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
 privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
-jumlah dari respons footer JUMLAH. Data dan status kelengkapan tetap berasal
+jumlah dari respons footer dengan label DOM TOTAL atau JUMLAH yang terverifikasi. Data dan status kelengkapan tetap berasal
 dari hasil DOM yang sudah ditangkap. Pilot dibatasi 20 halaman,
 60 detik per permintaan, dan 60 detik ? (jumlah halaman + satu footer)
 ditambah 5 detik untuk seluruh perbandingan. Katalog bertanggal memakai
@@ -215,7 +215,7 @@ Arti `reason` pada checkpoint privat:
 | `unverified_response` | Bentuk atau nilai respons tidak didukung |
 | `count_mismatch` | Jumlah baris berbeda |
 | `rows_mismatch` | Urutan atau nilai baris berbeda |
-| `totals_mismatch` | Jumlah JUMLAH berbeda |
+| `totals_mismatch` | Nominal TOTAL/JUMLAH berbeda |
 | `pilot_error` | Kesalahan pilot; hasil DOM tetap dipertahankan |
 
 Observer dipasang sebelum View untuk menangkap permintaan awal pada halaman detail
