@@ -1108,3 +1108,36 @@ def test_kkp_action_buttons_wrap_at_minimum_width(window):
                (dialog.load, dialog.delete_button, dialog.catalog_button, dialog.list_button, dialog.close_button))
     for button in (dialog.catalog_button, dialog.list_button, dialog.close_button):
         assert button.winfo_rootx() + button.winfo_width() <= dialog.winfo_rootx() + dialog.winfo_width()
+
+
+def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
+    root, app, _controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    entry = dialog.settings[0]
+    dialog.focus_force()
+    root.update()
+    assert dialog._url_placeholder.winfo_ismapped()
+    assert str(dialog._url_placeholder.cget('cursor')) == 'xterm'
+    assert dialog.url.get() == ''
+    dialog._url_placeholder.event_generate('<Button-1>', x=4, y=4)
+    root.update()
+    assert root.focus_get() is entry
+    assert not dialog._url_placeholder.winfo_ismapped()
+    assert entry.index('insert') == 0
+    entry.insert(0, 'synthetic')
+    assert dialog.url.get() == 'synthetic'
+    entry.delete(0, 'end')
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    dialog.close_button.focus_set()
+    root.update()
+    assert dialog._url_placeholder.winfo_ismapped()
+    entry.focus_set()
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    entry.insert(0, 'synthetic')
+    dialog.close_button.focus_set()
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    assert dialog.url.get() == 'synthetic'

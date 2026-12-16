@@ -130,8 +130,11 @@ class KkpWindow(tk.Toplevel):
 
         self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
                                          background='SystemWindow', foreground='#64748b',
-                                         font='SPTToolsBody', anchor='w', padx=0, pady=0)
-        self._url_placeholder.bind('<Button-1>', lambda _event: url_entry.focus_set())
+                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
+        self._url_focused = False
+        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
+        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
+        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
         self._placeholder_gap = px(8)
         self.settings = [url_entry]
         self.dates = []
@@ -306,7 +309,8 @@ class KkpWindow(tk.Toplevel):
         self.verified = 0
         self.confirmed = False
         self.existing = set()
-        url_entry.focus_set()
+        # Show the example until the user enters the URL field.
+        self.focus_set()
 
     def _layout_actions(self, *_args):
         if self.catalog_refresh:
@@ -356,8 +360,22 @@ class KkpWindow(tk.Toplevel):
                 return
         self._selected_tax.grid_remove()
 
+    def _focus_url_placeholder(self, _event):
+        self.settings[0].focus_set()
+        self.settings[0].icursor(0)
+        self._url_focus_in()
+        return 'break'
+
+    def _url_focus_in(self, *_args):
+        self._url_focused = True
+        self._update_placeholder()
+
+    def _url_focus_out(self, *_args):
+        self._url_focused = False
+        self._update_placeholder()
+
     def _update_placeholder(self, *_args):
-        if self.url.get() or self._active:
+        if self.url.get() or self._active or self._url_focused:
             self._url_placeholder.place_forget()
         else:
             self._url_placeholder.place(relx=0, x=self._placeholder_gap, rely=.5, anchor='w',
