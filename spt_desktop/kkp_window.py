@@ -555,6 +555,8 @@ class KkpWindow(tk.Toplevel):
                     self.preview.set(row, 'status', copy_text('kkp.delete.absent'))
                 elif event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR'):
                     self.preview.set(row, 'status', copy_text('kkp.row.uncertain'))
+                if event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR', 'BLOCKED'):
+                    self.status.set(self.status.get() + ' ' + copy_text('kkp.delete.incomplete_hint'))
             if self._active and not self.catalog_refresh and not deleting:
                 self._update_retry(event)
             remind = (self._active and not self.catalog_refresh and self.confirmed

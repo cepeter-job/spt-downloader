@@ -64,6 +64,8 @@ def test_controller_stop_and_foreign_job_cannot_authorize_a_pending_answer(tmp_p
     requests = Requests(folder, 'synthetic-job', emit, lambda: None)
     with pytest.raises(RuntimeError, match='synthetic test ends'):
         requests.request('overwrite', {'files': ['resume.xlsx']}, 99)
+
+
 @pytest.mark.parametrize('confirmed', [True, False])
 @pytest.mark.parametrize('indices', [[0], [0, 1]])
 def test_kkp_delete_consent_counts_confirmed_rows(tmp_path, monkeypatch, confirmed, indices):

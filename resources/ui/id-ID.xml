@@ -50,6 +50,7 @@
   <string id="kkp.delete.select_all">Pilih Semua KKP</string>
   <string id="kkp.delete.selected_count">Jumlah KKP terpilih:</string>
   <string id="kkp.delete.pending">Belum diproses</string>
+  <string id="kkp.delete.incomplete_hint">Baris Terhapus sudah terverifikasi; baris Belum diproses tidak dilanjutkan. Periksa baris yang belum pasti sebelum mencoba lagi.</string>
   <string id="kkp.delete.owner_suffix">ID akhir</string>
   <string id="kkp.delete.done">Terhapus</string>
   <string id="kkp.delete.absent">Tidak ada di daftar</string>

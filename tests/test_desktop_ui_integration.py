@@ -766,6 +766,7 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
         assert dialog.preview.set('1', 'status') == copy_text('kkp.delete.done')
     else:
         assert dialog.preview.set('1', 'status').endswith('11111111')
+    assert (copy_text('kkp.delete.incomplete_hint') in dialog.status.get()) == (outcome == 'PARTIAL')
     assert not dialog.retry.winfo_ismapped()
     dialog.close_button.invoke()
 

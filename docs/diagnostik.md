@@ -1622,7 +1622,12 @@ field konteks. Batas fail-closed tetap berlaku.
 
 Event `kkp.delete_candidates` mencatat hanya agregat: `total` inventaris,
 `count` lolos status/kepemilikan, `eligible` lolos seluruh syarat dan
-`rejected` sisanya. Tidak ada caption, identitas, atau isi KKP pada log.
+`rejected` adalah jumlah yang tidak lolos pratinjau lokal (total dikurangi
+eligible), bukan penolakan permintaan penghapusan oleh Coretax. Termasuk
+status/kepemilikan yang tidak memenuhi syarat, kombinasi duplikat, atau
+identitas/kode/periode tidak valid. Selisih total dan count menunjukkan
+kegagalan status/kepemilikan; selisih count dan eligible menunjukkan
+penyaringan tambahan. Tidak ada caption, identitas, atau isi KKP pada log.
 `consent.replied` untuk penghapusan mencatat jumlah baris jika disetujui dan
 0 jika ditolak. Jenis pajak tidak menjadi filter penghapusan.
 

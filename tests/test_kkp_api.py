@@ -757,7 +757,7 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
                                     {'OwnerDataRecordId': selected['OwnerData']['RecordId']})]
 
 
-def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(monkeypatch):
+def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(tmp_path):
     rows = [
         server_row('01012025', tax='VAT_VATR', worksheet='WP_VAT', tax_object='WP_VAT_TOT01'),
         server_row('01012025', tax='ICT_WITR', worksheet='WP_WH', tax_object='WP_WH_TOT02'),
@@ -773,9 +773,6 @@ def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(monkey
         list_rows=lambda **kwargs: baseline,
         read_reference=lambda: kkp_api.parse_reference(reference(), kkp_api.REFERENCE_TYPES),
     )
-    events = []
-    monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
-
     def decline(packet):
         assert len(packet['rows']) == 4
         assert {row['tax'] for row in packet['rows']} == {
@@ -784,8 +781,15 @@ def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(monkey
         }
         return {'delete_indices': [0], 'digest': preview_digest(packet), 'confirm': False}
 
-    assert kkp_api.run_api_deletion(api, decline, lambda: None) == 0
-    assert ('kkp.delete_candidates', dict(operation='kkp', total=7, eligible=4, count=6, rejected=3)) in events
+    with kkp_api.diagnostics.session(tmp_path, 'worker', level='INFO') as log:
+        assert kkp_api.run_api_deletion(api, decline, lambda: None) == 0
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    summary, = [row for line in data.splitlines() if (row := json.loads(line))['event'] == 'kkp.delete_candidates']
+    expected = dict(operation='kkp', total=7, eligible=4, count=6, rejected=3)
+    assert {key: summary[key] for key in expected} == expected
+    for item in baseline:
+        assert item.owner_record_id not in data and item.base_record_id not in data
 
 
 @pytest.mark.parametrize('scenario', ['all', 'subset', 'second_rejected', 'changed_before_second'])
