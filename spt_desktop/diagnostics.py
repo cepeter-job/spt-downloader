@@ -375,7 +375,13 @@ ENUMS = {
     'faktur_boundary': frozenset({'browser_launch', 'login_page', 'login_wait', 'portal_menu', 'module_menu',
         'module_ready', 'session_read', 'session_restore', 'session_check', 'capture', 'browser_close', 'publish',
         'workbook'}),
-    'phase': frozenset({'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
+    'cli_browser_mode': frozenset({'owned', 'reused'}),
+    'cli_auth_mode': frozenset({'existing_session', 'manual'}),
+    'cli_navigation_attempt': frozenset({'initial', 'after_signin'}),
+    'cli_search_route': frozenset({'expected_search', 'other_search_locale', 'other_coretax_route', 'other_origin'}),
+    'phase': frozenset({'cli_driver_startup', 'cli_browser_startup', 'cli_page_startup',
+                       'cli_navigation', 'cli_search_probe', 'cli_authentication', 'cli_search_readiness',
+                       'startup', 'runtime', 'authentication', 'inventory', 'details', 'mpn', 'faktur',
                        'detail', 'table', 'pdf', 'export', 'verify', 'publish', 'rollback', 'cli',
                        'return_detail', 'list_restore', 'list_restore_navigation', 'list_restore_response',
                        'list_restore_history_navigation', 'list_restore_history_response',
@@ -399,7 +405,8 @@ ENUMS = {
     'request_kind': frozenset({'code_exchange', 'other'}),
     'exchange_failure': frozenset({'fetch_exception', 'http_rejected', 'redirect_rejected',
         'response_url_changed', 'callback_changed', 'fulfill_exception'}),
-    'transport_failure': frozenset({'timeout', 'tls', 'dns', 'proxy', 'connection', 'context_closed', 'unknown'}),
+    'transport_failure': frozenset({'timeout', 'tls', 'dns', 'proxy', 'connection', 'context_closed',
+                                    'navigation_aborted', 'unknown'}),
     'reason': frozenset({'waiting_redirect', 'waiting_form', 'login_form_ready',
         'existing_session', 'existing_home', 'origin_blocked', 'origin_mismatch',
         'challenge', 'unsafe_form', 'form_changed', 'readiness_timeout',
@@ -549,10 +556,13 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
+    status = fields.get('cli_http_status')
+    if type(status) is int and 100 <= status <= 599:
+        result['cli_http_status'] = status
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)
-    for name in ('headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
+    for name in ('cli_search_control_visible', 'headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result

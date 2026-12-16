@@ -225,6 +225,17 @@ katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
 halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
 bukti tidak lengkap.
 
+### Diagnosis kegagalan startup CLI
+
+Jika CLI berhenti dengan exit code 1 sebelum inventory, periksa event phase.failed
+pada log diagnostik CLI. Phase cli_driver_startup, cli_browser_startup,
+cli_page_startup, cli_navigation, cli_search_probe, cli_authentication, dan
+cli_search_readiness membedakan tahap yang gagal. Status HTTP, kategori route,
+indikator kontrol pencarian, dan kategori transport_failure hanya dicatat jika
+tersedia; unknown berarti penyebab belum terklasifikasi. Tidak ada URL privat,
+pesan exception mentah, kredensial, token, atau payload yang dicatat. Diagnosis
+ini tidak mengubah alur login, batas waktu, atau keputusan keamanan.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail

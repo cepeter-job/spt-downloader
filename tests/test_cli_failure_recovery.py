@@ -333,3 +333,48 @@ def test_language_mismatch_before_inventory_is_blocked_without_replacing_checkpo
     assert (cli.folder / 'run.json').read_bytes() == cli.old
     assert (cli.folder / 'resume.xlsx').read_bytes() == cli.workbook
     assert cli.closed == ['page', 'context', 'driver']
+
+
+
+@pytest.mark.parametrize('boundary,phase,expected_closed', [
+    ('driver', 'cli_driver_startup', ['driver']),
+    ('browser', 'cli_browser_startup', ['driver']),
+    ('page', 'cli_page_startup', ['context', 'driver']),
+    ('viewport', 'cli_page_startup', ['page', 'context', 'driver']),
+])
+def test_startup_diagnostics_isolate_failing_boundary(cli, monkeypatch, tmp_path, boundary, phase, expected_closed):
+    import coretax
+    from playwright.sync_api import Error
+    from spt_desktop import diagnostics
+
+    def fail(*args, **kwargs):
+        raise Error('BrowserType.launch_persistent_context: Target page, context or browser has been closed\n' + PRIVATE)
+
+    context = SimpleNamespace(new_page=fail if boundary == 'page' else lambda: cli.page,
+                              close=lambda: cli.closed.append('context'))
+    if boundary == 'viewport':
+        cli.page.set_viewport_size = fail
+
+    class Driver:
+        def __enter__(self):
+            if boundary == 'driver':
+                fail()
+            return SimpleNamespace(chromium=SimpleNamespace(
+                launch_persistent_context=fail if boundary == 'browser' else lambda *a, **kw: context))
+
+        def __exit__(self, *args):
+            cli.closed.append('driver')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', Driver)
+    logs = tmp_path / 'startup-log'
+    with diagnostics.session(logs, 'cli') as log:
+        assert cli.invoke() == 1
+        assert log.flush()
+    rows = [json.loads(line) for path in logs.rglob('*.jsonl')
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    failed, = [r for r in rows if r['event'] == 'phase.failed']
+    assert failed['phase'] == phase and failed['transport_failure'] == 'context_closed'
+    assert cli.closed == expected_closed
+    assert (cli.folder / 'run.json').read_bytes() == cli.old
+    assert cli.exports == 0
+    assert PRIVATE not in json.dumps(rows)
