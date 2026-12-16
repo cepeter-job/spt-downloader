@@ -2467,7 +2467,14 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     if structure:
                         captured['source_structure'] = structure
                 if is_l3b and l3b_comparison is not None:
-                    captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
+                    try:
+                        captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
+                    except Exception:
+                        # Optional comparison failure cannot discard reconciled DOM data.
+                        # Stop and confirmed portal access refusals still propagate.
+                        _check_cancel(check_cancel)
+                        captured['direct_api_pilot'] = {
+                            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})

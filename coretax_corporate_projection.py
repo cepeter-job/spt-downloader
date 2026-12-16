@@ -6747,6 +6747,7 @@ _L3_HEADERS = [['NO.', 'PEMOTONG PAJAK / NAMA', 'PEMOTONG PAJAK / NEGARA',
     ['NO.', 'NAMA PEMOTONG/PEMUNGUT', 'NPWPW PEMOTONG/PEMUNGUT', 'Jenis Pajak',
      'DASAR PENGENAAN PAJAK (Rupiah)', 'PPH YANG DIPOTONG/DIPUNGUT (Rupiah)',
      'BUKTI POTONG/SSP/SSPCP - NOMOR', 'BUKTI POTONG/SSP/SSPCP - TANGGAL']]
+_L3_FOOTER_SPANS = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2] for _ in range(3)]]
 _L3_SCALARS = ('OverseasTotalNetIncome', 'OverseasTotalTaxPayable', 'OverseasTotalTaxCredit',
     'OverseasRefundPreviousYear', 'OverseasTotalCalculatedCurrentYear', 'OtherPartiesTotalTaxBase',
     'OtherPartiesIncomeTaxWithheld', 'OtherPartiesIncomeTaxWithheldUsd',
@@ -6923,7 +6924,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
     Normalized page bounds are metadata, never original business identifiers.
     This helper grants no native eligibility or reference/footer transport access.
     """
-    spans = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2]] * 3]
+    spans = _L3_FOOTER_SPANS
     if (tax_type != 'ICT_RCIT' or locale != 'id-ID' or timezone_name != 'Asia/Jakarta'
             or headers != _L3_HEADERS or footer_spans != spans
             or not isinstance(form, dict) or set(form) - {'IncomeOverseas', *_L3_SCALARS}
@@ -7273,7 +7274,7 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
             or not isinstance(ledger, list) or len(ledger) != 4):
         return False
     try:
-        spans = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2]] * 3]
+        spans = _L3_FOOTER_SPANS
         footers, totals = [], []
         for index, table in enumerate(tables):
             if not isinstance(table, dict):

@@ -2565,14 +2565,21 @@ environment, the observed B component and its original complete DOM
 headers, body and footer spans. Replay only successful same-document grid
 POST queries with unchanged filter, order, period, and page size, plus the
 original single-purpose footer POST. Consume only an observed original
-tax-type catalog for labels. Each comparison is bounded to eight pages and
-a 20-second dispatch window. Refuse unsupported or changed shapes and
+tax-type catalog for labels, using the same-document browser clock interval
+for dated versions. Each comparison is bounded to eight pages, 30 seconds
+per request and a total window of 30 seconds per page plus one footer and
+5 seconds overhead. Refuse unsupported or changed shapes and
 keep Stop checks between calls. Credentials stay in the browser.
 
 Compare the exact ordered displayed body, source record count, and the two
 live footer-callback amounts in JUMLAH. Keep the overseas and combined
 credit footer lines under existing DOM custody. Store only the fixed pilot
-outcome/reason and page count on the captured table. Both match and refusal
+outcome/reason and page count on the captured table. Fixed reasons are
+`exact_match`, `dom_unverified`, `request_unverified`, `page_budget_or_shape`,
+`catalog_unverified`, `owner_unverified`, `request_failed`, `unverified_response`,
+`count_mismatch`, `rows_mismatch`, `totals_mismatch` and `pilot_error`.
+An ordinary comparison exception records only `pilot_error`; cancellation
+and confirmed access refusal still propagate. Both match and refusal
 keep the original DOM table authoritative, including its completeness and
 other form/attachment gates. This comparison grants no native publication
 authority, alternate request profile, write permission or speed claim.

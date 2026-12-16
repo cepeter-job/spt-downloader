@@ -2,16 +2,17 @@
 import re
 import time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from playwright.sync_api import Error as PlaywrightError
 
 from coretax_corporate_projection import (
-    _L3_HEADERS, _active_grid_payload, _l3_integer, _l3_usd_exact,
+    _L3_FOOTER_SPANS, _L3_HEADERS, _active_grid_payload, _l3_integer, _l3_usd_exact,
     _number, _project_corporate_catalog, project_l3_domestic_row,
 )
 from coretax_json import (
     CORPORATE_L3_FOOTER_URL, CORPORATE_L3_GRID_URL, CORPORATE_L3_REFERENCE_URLS,
-    ORIGIN, JsonSafetyError, _UnsupportedMetadata, _corporate_json,
+    ORIGIN, JsonSafetyError, _UnsupportedMetadata, _capture_clock_interval, _corporate_json,
 )
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
@@ -22,7 +23,11 @@ _QUERY_KEYS = {'ReturnSheetRecordId', 'PeriodYear', 'First', 'Rows',
                'SortField', 'SortOrder', 'Filters', 'LanguageId'}
 _MAX_PAGES = 8
 _MAX_BYTES = 4 * 1024 * 1024
-_B_SPANS = [[4, 1, 1, 2]] * 3
+# Historical L3-B browser fetches took ~20 seconds/page. Allow headroom
+# without granting unbounded dispatch; include the footer in the total.
+_REQUEST_TIMEOUT_MS = 30_000
+_DISPATCH_OVERHEAD_SECONDS = 5
+_CLOCK_SAMPLE = "doc => doc === document ? ({epoch_ms:Date.now(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}) : null"
 
 
 def _result(reason, pages=0):
@@ -59,7 +64,7 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
     """Compare fresh API rows and the callback totals, without promoting the DOM capture."""
     total = dom.get('source_total')
     if (dom.get('complete') is not True or dom.get('headers') != _L3_HEADERS[1]
-            or dom.get('footer_spans') != _B_SPANS
+            or dom.get('footer_spans') != _L3_FOOTER_SPANS[1]
             or type(total) is not int or total < 0 or dom.get('body_row_count') != total):
         return _result('dom_unverified')
     if type(page_size) is not int or not 1 <= page_size <= 500 or not footer_observed:
@@ -110,22 +115,37 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
 
 
 def _reviewed_url(record):
+    from coretax_browser import list_taxpayer_id
+
     fields = record.get('source_fields', {})
-    source = urlsplit(record.get('list_url', ''))
-    path = re.fullmatch(r'/returnsheets/id-ID/submitted-returnsheets/([A-Za-z0-9-]+)', source.path)
+    list_url = record.get('list_url', '')
+    if not isinstance(fields, dict) or not isinstance(list_url, str):
+        return None
+    try:
+        source = urlsplit(list_url)
+        taxpayer = list_taxpayer_id(list_url)
+    except (RuntimeError, ValueError):
+        return None  # An unverified list identity never authorizes replay.
     return_id = record.get('record_id')
     aggregate = fields.get('AggregateIdentifier')
     period = fields.get('TaxPeriodCode')
     if (record.get('source_status') != 'SPT Dilaporkan' or fields.get('TaxTypeCode') != 'ICT_RCIT'
-            or source.scheme != 'https' or source.netloc != urlsplit(ORIGIN).netloc or not path
-            or source.query or source.fragment
+            or source.netloc != urlsplit(ORIGIN).netloc
+            or not source.path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
+            or source.query or source.fragment or fields.get('TaxpayerAggregateIdentifier') != taxpayer
             or any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9-]+', value)
-                   for value in (return_id, aggregate))
+                   for value in (taxpayer, return_id, aggregate))
             or not isinstance(period, str) or not re.fullmatch(r'0112[0-9]{4}', period)
             or period[-4:] == '0000'):
         return None
     return (f'{ORIGIN}/returnsheets/id-ID/corporate-income-tax-return/'
-            f'{path[1]}/{return_id}/ICT_RCIT/{aggregate}?view=true', period[-4:])
+            f'{taxpayer}/{return_id}/ICT_RCIT/{aggregate}?view=true', period[-4:])
+
+
+def _comparison_budget(pages):
+    if type(pages) is not int or not 1 <= pages <= _MAX_PAGES:
+        return None
+    return (pages + 1) * (_REQUEST_TIMEOUT_MS / 1000) + _DISPATCH_OVERHEAD_SECONDS
 
 
 class L3BDirectPilot:
@@ -143,11 +163,40 @@ class L3BDirectPilot:
         self.refused = False
         self.listening = False
         self.document = None
+        self.attempt = uuid4().hex
+        self.clock_start = None
+
+    def _sample_clock(self):
+        from coretax_browser import _check_cancel
+
+        _check_cancel(self.check_cancel)
+        sample = self.document.evaluate(_CLOCK_SAMPLE)
+        _check_cancel(self.check_cancel)
+        if not isinstance(sample, dict) or set(sample) != {'epoch_ms', 'timezone'}:
+            return None
+        try:
+            _capture_clock_interval({'attempt': self.attempt, 'start_ms': sample['epoch_ms'],
+                                     'end_ms': sample['epoch_ms'], 'timezone': sample['timezone']}, self.attempt)
+        except JsonSafetyError:
+            return None  # An unbound clock cannot select a dated catalog version.
+        return sample
+
+    def _clock_interval(self):
+        end = self._sample_clock()
+        if self.clock_start is None or end is None:
+            return None
+        try:
+            return _capture_clock_interval({
+                'attempt': self.attempt, 'start_ms': self.clock_start['epoch_ms'],
+                'end_ms': end['epoch_ms'], 'timezone': end['timezone']}, self.attempt)
+        except JsonSafetyError:
+            return None  # Reversed or invalid samples cannot authorize dated selection.
 
     def __enter__(self):
         if self.scope and self.page.url == self.scope[0]:
             try:
                 self.document = self.page.evaluate_handle('() => document')
+                self.clock_start = self._sample_clock()
                 self.page.on('request', self._start_request)
                 self.page.on('requestfailed', self._failed_request)
                 self.page.on('response', self._observe)
@@ -276,13 +325,17 @@ class L3BDirectPilot:
             ?.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim()""")
         if not isinstance(size, str) or not re.fullmatch(r'[0-9]{1,3}', size):
             return _result('request_unverified')
+        budget = _comparison_budget(captured.get('pages'))
+        if budget is None:
+            return _result('page_budget_or_shape')
         labels = None
         if self.catalog is not None:
             try:
-                labels = _project_corporate_catalog(_payload(self.catalog), kind=_KIND)['lookups']
+                labels = _project_corporate_catalog(
+                    _payload(self.catalog), kind=_KIND, clock_interval=self._clock_interval())['lookups']
             except (JsonSafetyError, _UnsupportedMetadata):
                 return _result('catalog_unverified')
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + budget
         js = ('async (doc, spec) => {const same = ' + guard + ';'
               'if (!same(doc,spec)) return null;'
               'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -291,13 +344,13 @@ class L3BDirectPilot:
         def fetch(endpoint, body):
             _check_cancel(self.check_cancel)
             left = deadline - time.monotonic()
-            if left <= 0 or self.page.url != expected:
+            if left < 0.001 or self.page.url != expected:
                 return None
             reply = self.document.evaluate(js, {**scope, 'origin': ORIGIN, 'method': 'POST',
                 'path': urlsplit(endpoint).path, 'body': body, 'rawResponse': True,
-                'timeoutMs': min(4000, int(left * 1000)), 'maxChars': _MAX_BYTES,
+                'timeoutMs': min(_REQUEST_TIMEOUT_MS, int(left * 1000)), 'maxChars': _MAX_BYTES,
                 'tokenPrefix': CORETAX_SESSION_PREFIX})
             _check_cancel(self.check_cancel)
-            return reply if self.page.url == expected else None
+            return reply if time.monotonic() <= deadline and self.page.url == expected else None
 
         return compare_l3b(captured, int(size), self.requests.values(), self.footer_observed, labels, fetch)

@@ -1,11 +1,12 @@
 """L3-B direct reads compared with a fully captured DOM table."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from support_isolated_browser import browser as browser
 from test_corporate_l3_native import FOOTER, GRID, REFERENCES, catalog, request
-from test_corporate_l3_projection import HEADERS, SPANS, inputs
+from test_corporate_l3_projection import HEADERS, LABELS, SPANS, inputs, project
 
 
 def reply(payload):
@@ -21,7 +22,6 @@ def reply(payload):
 ])
 def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reason):
     from coretax_l3b_pilot import compare_l3b
-    from test_corporate_l3_projection import LABELS, project
 
     projected = project(*inputs())
     view = {**projected['tables'][1], 'pages': 2}
@@ -62,16 +62,18 @@ def test_direct_grid_refuses_incomplete_dom_or_unobserved_page():
                 ['JUMLAH','0','0',''], ['KREDIT PAJAK LUAR NEGERI','','0',''], ['JUMLAH KREDIT PAJAK','','0','']]}
     assert compare_l3b(view, 10, [request(0)], True, {}, unexpected)['reason'] == 'request_unverified'
 
-def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
+@pytest.mark.parametrize('mode', ['normal', 'versioned', 'cutoff', 'changed-url', 'wrong-owner'])
+def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monkeypatch, mode):
+    import coretax_l3b_pilot as pilot_module
     from coretax_l3b_pilot import L3BDirectPilot
     from coretax_json import ORIGIN
-    from test_corporate_l3_projection import project
 
     return_id = 'fixture-l3b-return'
     route_url = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/' + return_id + '/ICT_RCIT/aggregate?view=true'
     record = {'record_id': return_id, 'source_status': 'SPT Dilaporkan',
               'list_url': ORIGIN + '/returnsheets/id-ID/submitted-returnsheets/taxpayer',
               'source_fields': {'TaxTypeCode': 'ICT_RCIT', 'AggregateIdentifier': 'aggregate',
+                                'TaxpayerAggregateIdentifier': 'taxpayer',
                                 'TaxPeriodCode': '01122025'}}
     reference = REFERENCES['TAX_TYPE_BY_OTHER_PARTIES']
     footer_query = {'ReturnSheetRecordId': return_id}
@@ -83,6 +85,8 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
     _, source_pages, footer = inputs()
     target = {**project(*inputs())['tables'][1], 'pages': 2}
     direct = []
+    ticks = [0.0]
+    monkeypatch.setattr(pilot_module, 'time', SimpleNamespace(monotonic=lambda: ticks[0]))
 
     def respond(route):
         req = route.request
@@ -91,6 +95,11 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
             return
         if req.url == reference and req.method == 'GET':
             payload = catalog('TAX_TYPE_BY_OTHER_PARTIES')
+            if mode in ('versioned', 'cutoff'):
+                payload[0]['Details'] = [
+                    version for row in payload[0]['Details'] for version in (
+                        {**row, 'CodeDescription': 'A OLD ' + row['CodeDescription'], 'ValidTo': '2026-01-01'},
+                        {**row, 'ValidTo': '2030-01-01'})]
         elif req.url == FOOTER and req.method == 'POST':
             assert req.post_data_json == footer_query
             payload = footer
@@ -105,6 +114,7 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
         if req.header_value('authorization') is not None:
             assert req.header_value('authorization') == 'Bearer synthetic-l3b-session'
             direct.append((req.url, req.post_data_json))
+            ticks[0] += 21  # Simulate server-bound latency, without real sleeps.
         route.fulfill(json={'IsSuccessful': True, 'Payload': payload})
 
     ctx = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta')
@@ -112,6 +122,9 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
         ctx.route('**/*', respond)
         page = ctx.new_page()
         page.goto(route_url)
+        page.evaluate("() => {Date.now = () => Date.parse('2026-12-16T00:00:00Z')}")
+        if mode == 'cutoff':
+            page.evaluate("() => {Date.now = () => Date.parse('2025-12-31T23:59:59Z')}")
         with L3BDirectPilot(page, record, None) as pilot:
             page.evaluate("""async (loads) => {
                 for (const {url, request} of loads) {
@@ -120,8 +133,76 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser):
                 }
             }""", [{'url': reference, 'request': None}, {'url': GRID, 'request': request(0, return_id)},
                     {'url': GRID, 'request': request(10, return_id)}, {'url': FOOTER, 'request': footer_query}])
+            if mode == 'cutoff':
+                page.evaluate("() => {Date.now = () => Date.parse('2026-12-16T00:00:00Z')}")
+            elif mode == 'changed-url':
+                page.evaluate("() => history.replaceState(null, '', '?view=false')")
+            elif mode == 'wrong-owner':
+                page.evaluate("() => document.body.append(document.querySelector('table'))")
             result = pilot.compare(page.locator('table'), target)
-        assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
-        assert direct == [(GRID, request(0, return_id)), (GRID, request(10, return_id)), (FOOTER, footer_query)]
+        if mode in ('normal', 'versioned'):
+            assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
+            assert direct == [(GRID, request(0, return_id)), (GRID, request(10, return_id)), (FOOTER, footer_query)]
+            assert ticks[0] == 63
+        else:
+            assert result == {'result': 'dom_fallback',
+                              'reason': 'catalog_unverified' if mode == 'cutoff' else 'owner_unverified',
+                              'pages_compared': 0}
+            assert direct == []
     finally:
         ctx.close()
+
+
+@pytest.mark.parametrize('pages,expected', [(1, 65), (5, 185), (8, 275), (9, None), (0, None), (True, None)])
+def test_comparison_budget_includes_footer_and_refuses_unbounded_pages(pages, expected):
+    from coretax_l3b_pilot import _comparison_budget, _REQUEST_TIMEOUT_MS
+
+    assert _comparison_budget(pages) == expected
+    assert _REQUEST_TIMEOUT_MS == 30_000
+
+
+@pytest.mark.parametrize('defect', [
+    'foreign-origin', 'wrong-status', 'wrong-type', 'wrong-taxpayer', 'missing-taxpayer',
+    'invalid-return', 'invalid-aggregate', 'invalid-period', 'zero-year', 'query',
+    'fragment', 'other-list', 'invalid-fields', 'trailing-slash', None,
+])
+def test_reviewed_url_requires_bound_submitted_identity(defect):
+    from coretax_l3b_pilot import _reviewed_url
+    from coretax_json import ORIGIN
+
+    record = {'record_id': 'return-id', 'source_status': 'SPT Dilaporkan',
+              'list_url': ORIGIN + '/returnsheets/id-ID/submitted-returnsheets/taxpayer',
+              'source_fields': {'TaxTypeCode': 'ICT_RCIT', 'AggregateIdentifier': 'aggregate',
+                                'TaxpayerAggregateIdentifier': 'taxpayer', 'TaxPeriodCode': '01122025'}}
+    fields = record['source_fields']
+    if defect == 'foreign-origin':
+        record['list_url'] = record['list_url'].replace(ORIGIN, 'https://example.invalid')
+    elif defect == 'wrong-status':
+        record['source_status'] = 'other'
+    elif defect == 'wrong-type':
+        fields['TaxTypeCode'] = 'other'
+    elif defect == 'wrong-taxpayer':
+        fields['TaxpayerAggregateIdentifier'] = 'other'
+    elif defect == 'missing-taxpayer':
+        del fields['TaxpayerAggregateIdentifier']
+    elif defect == 'invalid-return':
+        record['record_id'] = 'a/b'
+    elif defect == 'invalid-aggregate':
+        fields['AggregateIdentifier'] = 'a/b'
+    elif defect == 'invalid-period':
+        fields['TaxPeriodCode'] = '012025'
+    elif defect == 'zero-year':
+        fields['TaxPeriodCode'] = '01120000'
+    elif defect == 'query':
+        record['list_url'] += '?x=1'
+    elif defect == 'fragment':
+        record['list_url'] += '#x'
+    elif defect == 'other-list':
+        record['list_url'] = record['list_url'].replace('submitted-returnsheets', 'draft-returnsheets')
+    elif defect == 'invalid-fields':
+        record['source_fields'] = []
+    elif defect == 'trailing-slash':
+        record['list_url'] += '/'
+    expected = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/'
+                'return-id/ICT_RCIT/aggregate?view=true', '2025')
+    assert _reviewed_url(record) == (expected if defect in (None, 'trailing-slash') else None)
