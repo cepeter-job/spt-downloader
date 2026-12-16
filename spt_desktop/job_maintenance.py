@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import job_pruning as pruning
-from .output_windows import DirectoryGuard
+from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _remove_tree
 
 TERMINAL = '.spt-terminal-v1.json'
@@ -70,6 +70,45 @@ def _job_directories(root):
             found.append((info.st_mtime_ns, entry.name, path))
     found.sort(reverse=True)
     return found, recovery
+
+
+def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=lambda: None):
+    """Return the newest usable pilot evidence from the app's own short job history."""
+    # Keep worker inventory dependencies out of the GUI job-maintenance startup path.
+    from coretax_inventory import DIRECT_BASELINE_MAX_BYTES, read_direct_baseline
+
+    check_cancel()
+    try:
+        recent, _ = _job_directories(root)
+    except (OSError, ValueError):
+        return None  # Unsafe or unavailable job history never blocks the new capture.
+    remaining = DIRECT_BASELINE_MAX_BYTES
+    for _, _, folder in recent[:9]:
+        check_cancel()
+        if folder == Path(current_job).absolute():
+            continue
+        try:
+            path = folder / 'inventory.json'
+            with DirectoryGuard() as guard:
+                guard.include(pruning._checked_ancestors(folder))
+                with locked_file(path) as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if size > remaining:
+                        continue
+                    remaining -= size
+                    candidate = read_direct_baseline(handle, npwp, year, basis)
+        except (OSError, ValueError):
+            # Deleted, shared or redirected evidence is ineligible for reuse.
+            continue
+        check_cancel()
+        if candidate and any(
+                isinstance(entry, dict) and isinstance(entry.get('direct_pagination_pilot'), dict)
+                and entry['direct_pagination_pilot'].get('result') == 'matched'
+                and type(entry['direct_pagination_pilot'].get('compared_pages')) is int
+                and entry['direct_pagination_pilot']['compared_pages'] > 1
+                for entry in candidate['audit']):
+            return candidate
+    return None
 
 
 def _terminal_status(job, deadline, *, evidence=None):

@@ -479,6 +479,7 @@ def test_source_payload_is_explicit_and_excludes_outputs_profiles_and_gui():
     assert 'requirements.txt' in runtime.WORKER_FILES
     assert 'locks/runtime.txt' in runtime.WORKER_FILES
     assert 'spt_desktop/run_metadata.py' in runtime.WORKER_FILES
+    assert 'spt_desktop/job_maintenance.py' in runtime.WORKER_FILES
     assert not any(any(x in name for x in ['output/', 'profile/', '.venv/', 'tests/', 'app.py'])
                    for name in runtime.WORKER_FILES)
 

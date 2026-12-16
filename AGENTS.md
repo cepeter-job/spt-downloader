@@ -2466,6 +2466,27 @@ and oversized job metadata encountered during the bounded inventory. The
 oversize count is a lower bound when the scan is incomplete. Keep the
 128 MiB limit and existing seal, output verification and deletion rules.
 
+## SPT Dilaporkan direct pagination pilot
+
+The fresh, owned CLI `--inventory-only --pilot-direct-pagination` option
+replays only the exact reviewed submitted-grid POSTs after the existing
+browser traversal reconciles each source partition. Allow only the bound
+same-taxpayer submitted document and exact endpoint, effective filter, order,
+locale, offsets and page size observed from that traversal. Leave unreviewed
+request fields untouched and decline the pilot. Keep credentials in the
+owned browser, use bounded same-origin reads without redirects or retries,
+and stop on cancellation. Direct requests never enter the browser observer
+or filter rewrite as ordinary grid responses.
+
+Require a successful JSON envelope, the same exact total and ordered
+RecordIds on each page, and the existing taxpayer/status/period and page
+cardinality checks. Record only the result category and count of compared
+pages on the inventory audit. Preserve the already verified browser traversal
+and its existing DOM metadata fallback on every outcome. Direct responses
+never enter checkpoints, worksheet inputs or the detail-restore path.
+Matching responses establish pilot parity for that run, not an acceleration
+measurement or a change of defaults.
+
 ## PPN and Corporate Induk Excel controls (16 December 2026)
 
 PPN DOM Induk renders the exact existing Section X signing and filing-deadline
@@ -2494,3 +2515,40 @@ overlay alone grant these controls or extend this tuple to L10-C, L11-B,
 earlier Induk kinds or the existing stable-negative L7 capability. A prior
 v3 packet has no v9 receipts even if new software can regenerate its workbook.
 Keep its unbound slots and original evidence intact.
+
+### Accelerated CLI pagination using a verified baseline
+
+The optional `--direct-pagination-baseline INVENTORY_JSON` consumes a private
+reconciled pilot inventory for the exact NPWP, year, basis, and effective
+submitted partition. Require all positions, page size, totals, JSON metadata
+and originally browser-verified captions for the partition. Keep a fresh
+browser first page and require exact original hash, metadata and source-field
+agreement before dispatch. Read only later offsets on the same current
+document and request shape. Each response must reproduce the verified raw
+browser page bytes and ordered IDs, retain typed scope and count validation,
+and regenerate identical metadata under the existing caption rules. Missing,
+unreviewed, unsupported or changed evidence keeps the entire partition on
+browser pagination. Stage direct pages with a 32 MiB raw-byte bound before
+checkpointing any of them.
+Retain original bytes and new request/response sequence provenance. The
+option leaves browser-only capture, detail restoration, Stop and the
+comparison pilot available. A newly discovered or changed inventory uses the
+ordinary browser path. Never propagate a prior inventory into published
+output without fresh source agreement.
+
+
+### Windows JSON mode
+
+The Windows **JSON** label keeps internal preference `json-first` and the
+existing detail fallback. The SPT worker may reuse a reconciled, matched
+multi-page inventory with the same NPWP, period year and source scope from its
+own recent job history. Look only at ordinary private job directories and lock
+the selected metadata read, with a bounded recent-job window and cumulative
+byte limit. Missing, redirected, expired-from-retention or different-scope
+evidence remains a normal browser capture. After a partition's complete
+multi-page browser capture with verified metadata, compare direct responses to
+seed evidence for a future run. Do not compare again after fast-path success or
+for a single-page partition. No duplicate baseline file or credentials enter
+settings, logs, published exports or a separate profile. DOM and other desktop
+operations do not activate inventory acceleration. Detail source selection,
+independent View restoration, cancellation and output gates still apply.

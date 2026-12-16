@@ -6,7 +6,7 @@ import tkinter as tk
 import pytest
 
 
-CAPTIONS = ('DOM', 'JSON-hybrid (pilot)')
+CAPTIONS = ('DOM', 'JSON')
 
 
 class StartInput:
