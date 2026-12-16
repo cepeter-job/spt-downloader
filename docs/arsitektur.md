@@ -50,9 +50,18 @@ halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
 dihapus.
 
 Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
-tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
-Disematkan dan membaca data referensi Coretax untuk semua jenis SPT yang
-didukung dengan filter yang sama seperti formulir, tanpa membuka dropdown.
+tersedia di Tools. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
+menggunakan URL Komponen yang Disematkan yang sama dan membaca data referensi
+untuk semua jenis SPT yang didukung dengan filter yang sama seperti formulir.
+Katalog berhasil dimuat ulang tanpa meninggalkan jendela KKP; pembaruan gagal
+mempertahankan katalog sebelumnya. **List KKP yang Sudah Ada** membaca
+inventory lengkap kasus yang terikat pada wajib pajak, termasuk baris yang
+tidak memenuhi syarat penghapusan, lalu menampilkan label di panel kanan.
+Mode list tidak menjalankan create, context update atau delete, tidak meminta
+persetujuan tulis, dan tidak menggunakan filter periode/pilihan SPT.
+Daftar kosong adalah hasil sukses yang sah. Hanya caption yang lewat kanal
+privat job dengan receipt terikat digest; tidak ada ID sumber atau payload
+di stdout/log. Preview dibersihkan jika pengambilan gagal atau URL berubah.
 Saat jenis pajak belum tercantum di katalog, pilihannya diambil dari data
 referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
 pratinjau serta hasil tetap di kanan.

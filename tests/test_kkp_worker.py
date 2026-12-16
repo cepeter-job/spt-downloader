@@ -343,3 +343,43 @@ def test_delete_worker_reports_verified_prefix_of_confirmed_selection(tmp_path, 
     assert terminal['total'] == 2
     assert terminal['status'] == ('PARTIAL' if partial else 'COMPLETE')
     assert not folder.exists()
+
+
+@pytest.mark.parametrize('scenario', ['empty', 'existing', 'bad_receipt', 'wrong_receipt_type'])
+def test_kkp_inventory_worker_delivers_read_only_captions(tmp_path, monkeypatch, scenario):
+    from support_kkp_api import FakeApi, case_payload, server_row
+
+    events, packets, calls = [], [], []
+    folder = tmp_path / 'job'
+    folder.mkdir()
+    rows = [] if scenario == 'empty' else [server_row('01012025')]
+    api = FakeApi(rows=rows, case={**case_payload(), 'Closed': True})
+    browser = SimpleNamespace(close=lambda: calls.append('closed'))
+
+    def request(kind, packet, _percent):
+        assert kind == 'kkp' and packet['step'] == 'inventory'
+        assert calls == ['closed']
+        packets.append(packet)
+        return {'received': 1 if scenario == 'wrong_receipt_type' else True,
+                'digest': 'wrong' if scenario == 'bad_receipt' else preview_digest(packet)}
+
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'run_api_batch', lambda *a, **k: pytest.fail('Inventory started create'))
+    monkeypatch.setattr(worker, 'run_api_deletion', lambda *a, **k: pytest.fail('Inventory started delete'))
+    requests = SimpleNamespace(folder=folder, request=request)
+    job = {'input': {'url': _CASE, 'list_existing': True}, 'account': ''}
+    success = scenario in ('empty', 'existing')
+    assert worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', True, events.append,
+                          lambda: None, requests) == (0 if success else 3)
+    assert len(packets) == 1 and len(packets[0]['rows']) == len(rows)
+    assert api.calls == (['case', 'list', 'reference'] if rows else ['case', 'list'])
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+    terminal = worker.annotate_message(events[-1], 'kkp')
+    assert terminal['status'] == ('COMPLETE' if success else 'BLOCKED')
+    assert terminal['message_code'] == ('kkp.list_complete' if success else 'kkp.list_blocked')
+    assert terminal['processed'] == (len(rows) if success else 0)
+    assert not folder.exists()

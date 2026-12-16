@@ -297,6 +297,12 @@ MESSAGES = {
     "kkp.delete_context_missing": MessageSpec(
         "worker.kkp.delete_context_missing", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.", (), False),
+    "kkp.list_complete": MessageSpec(
+        "worker.kkp.list_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
+        "Daftar KKP yang sudah ada berhasil dimuat dari Coretax.", (), False),
+    "kkp.list_blocked": MessageSpec(
+        "worker.kkp.list_blocked", "terminal", "kkp", "BLOCKED", "kkp", "none",
+        "Daftar KKP yang sudah ada belum dapat diverifikasi dari Coretax.", (), False),
     "kkp.catalog_complete": MessageSpec(
         "worker.kkp.catalog_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
         "Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.", (), False),
@@ -305,7 +311,7 @@ MESSAGES = {
         "Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.", (), False),
     "kkp.catalog_stale": MessageSpec(
         "worker.kkp.catalog_stale", "terminal", "kkp", "BLOCKED", "kkp", "none",
-        "Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.", (), False),
+        "Pilihan katalog tidak tersedia di Coretax. Gunakan Update Jenis KKP SPT Coretax di KKP Generator.", (), False),
     "kkp.cancelled": MessageSpec(
         "worker.kkp.cancelled", "terminal", "kkp", "CANCELLED", "kkp", "none",
         "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), False),

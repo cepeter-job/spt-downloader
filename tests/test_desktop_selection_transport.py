@@ -112,3 +112,41 @@ def test_kkp_generate_consent_counts_confirmed_plan_rows(tmp_path, monkeypatch, 
     assert event == 'consent.replied'
     assert fields['count'] == 2 * int(confirmed)
     assert fields['accepted'] is confirmed
+
+
+@pytest.mark.parametrize(('listing', 'step', 'accepted'), [
+    (True, 'inventory', True), (False, 'inventory', False), (True, 'delete', False),
+])
+def test_kkp_inventory_receipt_is_bound_to_job_mode(tmp_path, listing, step, accepted):
+    from spt_desktop.kkp_plan import preview_digest
+
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.job_id = 'synthetic-job'
+    controller.active = True
+    controller.operation = 'kkp'
+    controller._kkp_inventory_only = listing
+    controller.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': step, 'rows': []}
+    requests = None
+
+    def emit(event):
+        controller._enqueue(event)
+        controller._drain()
+        if not accepted:
+            with pytest.raises(ValueError, match='active operation'):
+                controller.read_request(event)
+            raise RuntimeError('Rejected wrong job mode')
+        assert controller.read_request(event) == packet
+        with pytest.raises(ValueError):
+            controller.respond('kkp', event['request_id'], {'received': 1, 'digest': preview_digest(packet)})
+        assert controller.respond('kkp', event['request_id'], {'received': True, 'digest': preview_digest(packet)})
+        signal = json.loads(controller.process.stdin.getvalue())
+        assert requests.respond(signal['command'], signal['request_id'])
+        assert not controller.respond('kkp', event['request_id'], {'received': True, 'digest': preview_digest(packet)})
+
+    requests = Requests(tmp_path / 'jobs' / controller.job_id, controller.job_id, emit, lambda: None)
+    if accepted:
+        assert requests.request('kkp', packet, 5) == {'received': True, 'digest': preview_digest(packet)}
+    else:
+        with pytest.raises(RuntimeError, match='Rejected wrong job mode'):
+            requests.request('kkp', packet, 5)

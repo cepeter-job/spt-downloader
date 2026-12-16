@@ -27,7 +27,8 @@ from coretax_portal_request import (
 from . import diagnostics
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
-    KkpRefused, KkpRow, KkpWriteNotSent, preview_digest, select_kkp_deletion, select_tax_objects, valid_catalog_label,
+    KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
+    select_tax_objects, valid_catalog_label,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -745,21 +746,37 @@ def _is_deletable(row):
             and state.ews_status in (None, '') and state.owner_status in (None, CREATED))
 
 
-def _delete_preview(rows, references):
+def _reference_labels(references):
     labels = {}
     for kind in REFERENCE_TYPES:
         entries = references[kind]
         counts = Counter(entry.code for entry in entries)
-        labels[kind] = {entry.code: entry.caption for entry in entries if counts[entry.code] == 1}
+        labels[kind] = {entry.code: entry.caption for entry in entries
+                        if counts[entry.code] == 1 and valid_catalog_label(entry.caption)}
+    return labels
+
+
+def _display_period(code):
+    match = _PERIOD_CODE.fullmatch(code)
+    if not match:
+        return code
+    start, end, year = match.groups()
+    first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
+    return f'{first} {year}' if start == end else f'{first} - {last} {year}'
+
+
+def _display_row(row, labels):
+    return dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax),
+                period=_display_period(row.period),
+                worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
+                tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object))
+
+
+def _delete_preview(rows, references):
+    labels = _reference_labels(references)
     preview = []
     for row in rows:
-        start, end, year = _PERIOD_CODE.fullmatch(row.period).groups()
-        first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
-        period = f'{first} {year}' if start == end else f'{first} - {last} {year}'
-        preview.append(dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax), period=period,
-                            worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
-                            tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object),
-                            owner_suffix=row.owner_record_id[-8:]))
+        preview.append(dict(_display_row(row, labels), owner_suffix=row.owner_record_id[-8:]))
     return preview
 
 
@@ -819,6 +836,21 @@ def run_api_deletion(api, request, check_cancel, on_verified=None):
         if on_verified is not None:
             on_verified(ordinal, len(indices))
     return len(indices)
+
+
+def read_api_inventory(api):
+    """List the complete bound taxpayer inventory, not merely deletable drafts."""
+    case = api.read_case()
+    baseline = api.list_rows()
+    if any(row.taxpayer != case.taxpayer for row in baseline):
+        raise KkpRefused('taxpayer')
+    if any(not all(_CODE.fullmatch(code) for code in (row.tax, row.worksheet, row.tax_object))
+           or not _PERIOD_CODE.fullmatch(row.period) for row in baseline):
+        raise KkpRefused('api_shape')
+    labels = _reference_labels(api.read_reference()) if baseline else {}
+    rows = [_display_row(row, labels) for row in sorted(baseline.elements(), key=lambda row: (row.tax, row.period,
+                                                                                           row.key))]
+    return inventory_display_rows({'step': 'inventory', 'rows': rows})
 
 
 def read_api_catalog(api, job):

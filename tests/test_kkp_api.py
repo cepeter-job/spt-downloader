@@ -926,3 +926,29 @@ def test_api_profile_records_guard_refusal_without_extra_dispatch(context, tmp_p
     assert [row['kkp_profile_step'] for row in events] == expected
     assert all(row['kkp_api_route'] == 'list' and row['duration_ms'] >= 0 for row in events)
     assert len(captured) == (0 if refuse_at == 'before' else 1)
+
+
+@pytest.mark.parametrize('scenario', ['empty', 'existing', 'foreign_taxpayer', 'malformed_period'])
+def test_read_api_inventory_includes_all_bound_rows_without_writes(scenario):
+    from support_kkp_api import FakeApi
+
+    rows = [] if scenario == 'empty' else [server_row('01012025'), server_row('02022025', process='OTHER')]
+    if scenario == 'foreign_taxpayer':
+        rows[1]['BaseData']['TaxpayerAggregateIdentifier'] = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    if scenario == 'malformed_period':
+        rows[1]['BaseData']['TaxPeriod'] = 'bad period'
+    api = FakeApi(rows=rows, case={**case_payload(), 'Closed': True})
+    if scenario in ('foreign_taxpayer', 'malformed_period'):
+        with pytest.raises(KkpRefused, match='taxpayer' if scenario == 'foreign_taxpayer' else 'api_shape'):
+            kkp_api.read_api_inventory(api)
+    else:
+        result = kkp_api.read_api_inventory(api)
+        assert len(result) == len(rows)
+        if rows:
+            assert [row['period'] for row in result] == ['Januari 2025', 'Februari 2025']
+            assert all(row['tax'] == 'SPT Masa PPN' for row in result)
+            serialized = json.dumps(result)
+            assert all(row['OwnerData']['RecordId'] not in serialized for row in rows)
+            assert TAXPAYER_TIN not in serialized
+    assert api.calls == (['case', 'list', 'reference'] if scenario == 'existing' else ['case', 'list'])
+    assert not api.creates and not api.contexts and not api.dispatch_attempted

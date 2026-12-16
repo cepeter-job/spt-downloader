@@ -33,6 +33,11 @@
   <string id="tools.kkp">Coretax KKP Generator</string>
   <string id="tools.kkp.help">Siapkan dan tinjau satu batch Kertas Kerja Pemeriksaan.</string>
   <string id="kkp.url">input alamat url (copy/paste) komponen disematkan di coretax</string>
+  <string id="kkp.url.placeholder">https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/xxxxxxxxxxxxxxx</string>
+  <string id="kkp.catalog.refresh">Update Jenis KKP SPT Coretax</string>
+  <string id="kkp.inventory.load">List KKP yang Sudah Ada</string>
+  <string id="kkp.inventory.count">Jumlah KKP:</string>
+  <string id="kkp.inventory.loading">Memuat daftar KKP yang sudah ada di Coretax?</string>
   <string id="kkp.complete.reminder">kkp tergenerate, jangan lupa cek dan posting ke EWS</string>
   <string id="kkp.delete.complete.reminder">hapus kkp selesai</string>
   <string id="kkp.error.url_empty">isi url komponen disematkan dulu</string>
@@ -436,9 +441,11 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.delete_case_closed">Kertas Kerja tidak dapat dihapus karena kasus sudah ditutup.</string>
   <string id="worker.kkp.delete_ews_approved">Kertas Kerja tidak dapat dihapus karena sudah disetujui di EWS.</string>
   <string id="worker.kkp.delete_context_missing">Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.</string>
+  <string id="worker.kkp.list_complete">Daftar KKP yang sudah ada berhasil dimuat dari Coretax.</string>
+  <string id="worker.kkp.list_blocked">Daftar KKP yang sudah ada belum dapat diverifikasi dari Coretax.</string>
   <string id="worker.kkp.catalog_complete">Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.</string>
   <string id="worker.kkp.catalog_blocked">Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.</string>
-  <string id="worker.kkp.catalog_stale">Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.</string>
+  <string id="worker.kkp.catalog_stale">Pilihan katalog tidak tersedia di Coretax. Gunakan Update Jenis KKP SPT Coretax di KKP Generator.</string>
   <string id="worker.kkp.cancelled">Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="worker.kkp.auth_or_consent">Login atau konfirmasi Kertas Kerja belum selesai.</string>
   <string id="worker.kkp.partial">Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.</string>

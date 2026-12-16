@@ -62,6 +62,11 @@ class KkpDeletion:
 
 
 @dataclass(frozen=True)
+class KkpInventory:
+    url: str
+
+
+@dataclass(frozen=True)
 class KkpInput:
     url: str
     start: int
@@ -142,11 +147,16 @@ def parse_input(payload):
     scope = {'url', 'start', 'end', 'taxes'}
     if (not isinstance(payload, dict)
             or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'},
-                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'})):
+                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'},
+                                    {'url', 'list_existing'})):
         raise KkpRefused('input')
     url = payload['url']
     if not isinstance(url, str) or not re.fullmatch(re.escape(ORIGIN + CASE_PATH) + GUID, url):
         raise KkpRefused('route')
+    if 'list_existing' in payload:
+        if payload['list_existing'] is not True:
+            raise KkpRefused('input')
+        return KkpInventory(url)
     if 'delete_existing' in payload:
         if payload['delete_existing'] is not True:
             raise KkpRefused('input')
@@ -199,3 +209,15 @@ def select_kkp_deletion(packet, reply):
             or len(set(indices)) != len(indices) or reply['digest'] != preview_digest(packet)):
         raise KkpRefused('consent')
     return tuple(sorted(indices)) if reply['confirm'] else ()
+
+def inventory_display_rows(packet):
+    """Validate caption-only rows before displaying or acknowledging a read result."""
+    fields = {'tax', 'period', 'worksheet', 'tax_object'}
+    if (not isinstance(packet, dict) or set(packet) != {'step', 'rows'}
+            or packet['step'] != 'inventory' or not isinstance(packet['rows'], list)
+            or len(packet['rows']) > MAX_GRID_ROWS
+            or any(not isinstance(row, dict) or set(row) != fields
+                   or not all(valid_catalog_label(value) for value in row.values())
+                   for row in packet['rows'])):
+        raise KkpRefused('api_shape')
+    return packet['rows']
