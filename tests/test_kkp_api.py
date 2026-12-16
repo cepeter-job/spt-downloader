@@ -729,16 +729,16 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
         assert selected['OwnerData']['RecordId'] not in json.dumps(packet)
         if scenario == 'closed_after_confirmation':
             case['Closed'] = True
-        return {'delete_index': 0, 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet),
+        return {'delete_indices': [0], 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet),
                 'confirm': scenario != 'declined'}
 
     events = []
     monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
     if scenario == 'declined':
-        assert kkp_api.run_api_deletion(api, confirm, check_cancel) is False
+        assert kkp_api.run_api_deletion(api, confirm, check_cancel) == 0
         assert calls == ['case', 'list', 'reference'] and server == [selected, sibling]
     elif reason is None:
-        assert kkp_api.run_api_deletion(api, confirm, check_cancel) is True
+        assert kkp_api.run_api_deletion(api, confirm, check_cancel) == 1
         assert server == [sibling]
         assert calls[-3:] == ['list', 'delete', 'list']
         assert calls.count('list') == (4 if scenario == 'read_timeout_then_recovered' else 3)
@@ -782,7 +782,56 @@ def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(monkey
             'SPT Masa PPh Pasal 21/26', 'SPT Masa PPN',
             'SPT Masa PPh Unifikasi', 'SPT PPh Badan Rupiah',
         }
-        return {'delete_index': 0, 'digest': preview_digest(packet), 'confirm': False}
+        return {'delete_indices': [0], 'digest': preview_digest(packet), 'confirm': False}
 
-    assert kkp_api.run_api_deletion(api, decline, lambda: None) is False
+    assert kkp_api.run_api_deletion(api, decline, lambda: None) == 0
     assert ('kkp.delete_candidates', dict(operation='kkp', total=7, eligible=4, count=6, rejected=3)) in events
+
+
+@pytest.mark.parametrize('scenario', ['all', 'subset', 'second_rejected', 'changed_before_second'])
+def test_multi_delete_reconciles_each_selected_row_and_stops_on_uncertainty(monkeypatch, scenario):
+    rows = [server_row(f'{month:02}{month:02}2025') for month in range(1, 5)]
+    posted = server_row('05052025')
+    posted['BaseData']['EwsStatusFlag'] = 'APPROVED'
+    server = [*rows, posted]
+    calls, verified = [], []
+
+    def list_rows(**kwargs):
+        return kkp_api.parse_rows(server, CASE_ID, for_delete=True)
+
+    def delete(row):
+        calls.append(row.owner_record_id)
+        if scenario == 'second_rejected' and len(calls) == 2:
+            return 'rejected'
+        server[:] = [item for item in server if item['OwnerData']['RecordId'] != row.owner_record_id]
+        return 'ok'
+
+    api = SimpleNamespace(
+        read_case=lambda: kkp_api.parse_case({**case_payload(), 'Closed': False}),
+        list_rows=list_rows, delete=delete,
+        read_reference=lambda: kkp_api.parse_reference(reference(), kkp_api.REFERENCE_TYPES),
+    )
+    selection = [3, 1] if scenario == 'subset' else list(range(4))
+
+    def confirm(packet):
+        assert len(packet['rows']) == 4 and not calls
+        return {'delete_indices': selection, 'digest': preview_digest(packet), 'confirm': True}
+
+    def on_verified(done, total):
+        verified.append((done, total))
+        if scenario == 'changed_before_second' and done == 1:
+            rows[1]['BaseData']['WorkingPaperData'] = '{"synthetic":true}'
+
+    if scenario in ('second_rejected', 'changed_before_second'):
+        reason = 'delete_rejected' if scenario == 'second_rejected' else 'inventory_changed'
+        with pytest.raises(KkpRefused, match=f'^{reason}$'):
+            kkp_api.run_api_deletion(api, confirm, lambda: None, on_verified)
+        expected_calls = [0, 1] if scenario == 'second_rejected' else [0]
+        assert verified == [(1, 4)]
+        assert server == [*rows[1:], posted]
+    else:
+        assert kkp_api.run_api_deletion(api, confirm, lambda: None, on_verified) == len(selection)
+        expected_calls = sorted(selection)
+        assert verified == [(i, len(selection)) for i in range(1, len(selection) + 1)]
+        assert server == [row for i, row in enumerate(rows) if i not in selection] + [posted]
+    assert calls == [rows[i]['OwnerData']['RecordId'] for i in expected_calls]

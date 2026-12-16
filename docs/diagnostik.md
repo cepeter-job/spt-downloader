@@ -1623,5 +1623,11 @@ field konteks. Batas fail-closed tetap berlaku.
 Event `kkp.delete_candidates` mencatat hanya agregat: `total` inventaris,
 `count` lolos status/kepemilikan, `eligible` lolos seluruh syarat dan
 `rejected` sisanya. Tidak ada caption, identitas, atau isi KKP pada log.
-`consent.replied` untuk penghapusan mencatat count 1 jika disetujui dan
+`consent.replied` untuk penghapusan mencatat jumlah baris jika disetujui dan
 0 jika ditolak. Jenis pajak tidak menjadi filter penghapusan.
+
+Live preview berikutnya (build `fbaa1b0`, 16 Desember 2026) mencatat total
+61, count 61, eligible 61, rejected 0; operator membatalkan tanpa penghapusan.
+Kedua warning metadata memiliki konteks storage_inventory, bukan KKP.
+Untuk pemilihan jamak, consent.replied menghitung jumlah baris yang
+dikonfirmasi; progress dan terminal menghitung penghapusan terverifikasi.

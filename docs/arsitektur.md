@@ -85,10 +85,14 @@ Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
 workbook.
 
 **Pilih KKP untuk dihapus** memuat draf Audit lokal dari kasus yang sama.
-Operator memilih satu baris dan mengonfirmasi penghapusan. Worker mengikat
-pilihan ke ID pemilik KKP dari Coretax, memeriksa ulang kasus dan daftar lengkap,
-lalu mengirim satu permintaan penghapusan. Hasil dinyatakan terverifikasi jika
-API mengonfirmasi sukses dan hanya baris yang dipilih hilang dari daftar.
+Operator memilih satu atau beberapa baris (Ctrl/Shift), atau seluruh draf
+yang memenuhi syarat melalui Pilih Semua KKP, lalu mengonfirmasi jumlah.
+Worker mengikat pilihan ke ID pemilik KKP dari Coretax. Sebelum setiap
+penghapusan, kasus dan inventaris lengkap diperiksa ulang. Setiap permintaan
+dikirim sekali dan diverifikasi sebelum melanjutkan baris berikutnya.
+Batch berhenti pada penolakan, perubahan inventaris, atau hasil tidak pasti;
+baris sebelumnya tetap terhitung terverifikasi. Tidak ada penghapusan ulang
+otomatis. COMPLETE hanya jika semua baris yang dikonfirmasi terverifikasi.
 Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
 dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
 membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,

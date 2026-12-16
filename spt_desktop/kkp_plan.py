@@ -188,9 +188,10 @@ def preview_digest(packet):
 
 
 def select_kkp_deletion(packet, reply):
-    index = reply.get('delete_index')
-    if (set(reply) != {'delete_index', 'digest', 'confirm'} or type(reply['confirm']) is not bool
-            or type(index) is not int
-            or not 0 <= index < len(packet['rows']) or reply['digest'] != preview_digest(packet)):
+    indices = reply.get('delete_indices')
+    if (set(reply) != {'delete_indices', 'digest', 'confirm'} or type(reply['confirm']) is not bool
+            or not isinstance(indices, list) or not 1 <= len(indices) <= len(packet['rows']) <= MAX_GRID_ROWS
+            or any(type(index) is not int or not 0 <= index < len(packet['rows']) for index in indices)
+            or len(set(indices)) != len(indices) or reply['digest'] != preview_digest(packet)):
         raise KkpRefused('consent')
-    return index if reply['confirm'] else None
+    return tuple(sorted(indices)) if reply['confirm'] else ()

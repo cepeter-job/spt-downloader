@@ -45,8 +45,11 @@
   <string id="kkp.retry">Coba lagi</string>
   <string id="kkp.delete.load">Pilih KKP untuk dihapus</string>
   <string id="kkp.delete.action">Hapus KKP terpilih</string>
-  <string id="kkp.delete.review">Pilih satu draf Kertas Kerja yang akan dihapus.</string>
-  <string id="kkp.delete.warning">Hapus Kertas Kerja ini dari Coretax? Penghapusan tidak dapat dibatalkan di aplikasi ini.</string>
+  <string id="kkp.delete.review">Pilih satu atau beberapa draf Kertas Kerja (Ctrl/Shift), atau pilih semua.</string>
+  <string id="kkp.delete.warning">Hapus semua Kertas Kerja yang dipilih dari Coretax? Penghapusan tidak dapat dibatalkan di aplikasi ini.</string>
+  <string id="kkp.delete.select_all">Pilih Semua KKP</string>
+  <string id="kkp.delete.selected_count">Jumlah KKP terpilih:</string>
+  <string id="kkp.delete.pending">Belum diproses</string>
   <string id="kkp.delete.owner_suffix">ID akhir</string>
   <string id="kkp.delete.done">Terhapus</string>
   <string id="kkp.delete.absent">Tidak ada di daftar</string>
@@ -420,7 +423,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.verifying">Memverifikasi Kertas Kerja di Coretax…</string>
   <string id="worker.kkp.review">Tinjau pilihan dan pratinjau Kertas Kerja.</string>
   <string id="worker.kkp.complete">Semua baris batch Kertas Kerja terverifikasi di Coretax.</string>
-  <string id="worker.kkp.delete_complete">Penghapusan satu Kertas Kerja terverifikasi di Coretax.</string>
+  <string id="worker.kkp.delete_complete">Penghapusan seluruh Kertas Kerja terpilih terverifikasi di Coretax.</string>
   <string id="worker.kkp.delete_empty">Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.</string>
   <string id="worker.kkp.delete_blocked">Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.</string>
   <string id="worker.kkp.delete_partial">Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.</string>

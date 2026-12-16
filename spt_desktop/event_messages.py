@@ -269,7 +269,7 @@ MESSAGES = {
         "Semua baris batch Kertas Kerja terverifikasi di Coretax.", (), False),
     "kkp.delete_complete": MessageSpec(
         "worker.kkp.delete_complete", "terminal", "kkp", "COMPLETE", "kkp", "none",
-        "Penghapusan satu Kertas Kerja terverifikasi di Coretax.", (), False),
+        "Penghapusan seluruh Kertas Kerja terpilih terverifikasi di Coretax.", (), False),
     "kkp.delete_empty": MessageSpec(
         "worker.kkp.delete_empty", "terminal", "kkp", "BLOCKED", "kkp", "none",
         "Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.", (), False),
