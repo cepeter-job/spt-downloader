@@ -1586,6 +1586,8 @@ Field `reason` terbatas pada `run_metadata_too_large` (batas byte terlampaui),
 `run_metadata_budget` (batas struktur, token, atau kunci terlampaui), dan
 `deadline` (anggaran waktu pembacaan/parsing terlampaui).
 Event ini tidak menyertakan ID job, path, nilai metadata, atau pesan exception.
+Field opsional `job_metadata_context` membedakan inventaris penyimpanan,
+verifikasi seal, dan kelayakan pemangkasan tanpa mengubah batas keamanan.
 Pada jalur sealing, penolakan tersebut juga menghasilkan `jobs.seal_failed`
 dengan reason yang sama; kedua event menjelaskan satu penolakan, bukan dua
 job gagal. Perubahan identitas file atau galat I/O tetap ditangani secara
@@ -1606,3 +1608,20 @@ Event faktur.csv_encoding_rejected hanya menandai penolakan encoding CSV.
 Event pdf.source_rejected memakai pdf_source_reason untuk membedakan pin
 tidak tersedia, skrip belum teramati atau ambigu, probe tidak tersedia,
 digest berbeda, dan dokumen berubah. Keduanya tidak memuat nilai sumber.
+
+### Live acceptance penghapusan KKP - 16 Desember 2026
+
+Build `4d7998a625e17bf6418a1422fc5ca8c87bc9043c`, run `49704200318`.
+Log worker: penghapusan API HTTP 200, pemeriksaan inventaris sebelum dan
+sesudah selesai, terminal COMPLETE (1/1), GUI exit 0; durasi worker 220,72
+detik. Ini bukti rekonsiliasi aplikasi, bukan verifikasi UI Coretax terpisah.
+Log GUI mencatat penolakan metadata terlalu besar dan deadline; satu file
+run.json lama terukur 456.164.303 byte, melampaui batas 128 MiB.
+Sumber persis penolakan lama belum dapat diatribusikan karena belum ada
+field konteks. Batas fail-closed tetap berlaku.
+
+Event `kkp.delete_candidates` mencatat hanya agregat: `total` inventaris,
+`count` lolos status/kepemilikan, `eligible` lolos seluruh syarat dan
+`rejected` sisanya. Tidak ada caption, identitas, atau isi KKP pada log.
+`consent.replied` untuk penghapusan mencatat count 1 jika disetujui dan
+0 jika ditolak. Jenis pajak tidak menjadi filter penghapusan.

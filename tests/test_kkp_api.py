@@ -732,6 +732,8 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
         return {'delete_index': 0, 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet),
                 'confirm': scenario != 'declined'}
 
+    events = []
+    monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
     if scenario == 'declined':
         assert kkp_api.run_api_deletion(api, confirm, check_cancel) is False
         assert calls == ['case', 'list', 'reference'] and server == [selected, sibling]
@@ -745,7 +747,42 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
             kkp_api.run_api_deletion(api, confirm, check_cancel)
         if scenario == 'uncertain_response':
             assert server == [sibling]
+    if scenario not in ('closed_case', 'approved_case', 'missing_context'):
+        summary, = [fields for event, fields in events if event == 'kkp.delete_candidates']
+        eligible = 0 if scenario == 'no_eligible_draft' else 1
+        assert summary == dict(operation='kkp', total=2, eligible=eligible, count=eligible, rejected=2 - eligible)
     assert len(delete_requests) == writes
     if writes:
         assert delete_requests == [('POST', '/casecomponentsworkingpaper/api/workingpaper/delete',
                                     {'OwnerDataRecordId': selected['OwnerData']['RecordId']})]
+
+
+def test_delete_preview_includes_every_eligible_tax_and_counts_other_rows(monkeypatch):
+    rows = [
+        server_row('01012025', tax='VAT_VATR', worksheet='WP_VAT', tax_object='WP_VAT_TOT01'),
+        server_row('01012025', tax='ICT_WITR', worksheet='WP_WH', tax_object='WP_WH_TOT02'),
+        server_row('01012025', tax='ICT_WTR', worksheet='WP_WH', tax_object='WP_WH_TOT03'),
+        server_row('01122025', tax='ICT_RCITR', worksheet='WP_CIT', tax_object='WP_CIT_TOT01'),
+    ]
+    posted = server_row('02022025')
+    posted['BaseData']['EwsStatusFlag'] = 'APPROVED'
+    duplicate_a, duplicate_b = server_row('03032025'), server_row('03032025')
+    baseline = kkp_api.parse_rows([*rows, posted, duplicate_a, duplicate_b], CASE_ID, for_delete=True)
+    api = SimpleNamespace(
+        read_case=lambda: kkp_api.parse_case({**case_payload(), 'Closed': False}),
+        list_rows=lambda **kwargs: baseline,
+        read_reference=lambda: kkp_api.parse_reference(reference(), kkp_api.REFERENCE_TYPES),
+    )
+    events = []
+    monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+
+    def decline(packet):
+        assert len(packet['rows']) == 4
+        assert {row['tax'] for row in packet['rows']} == {
+            'SPT Masa PPh Pasal 21/26', 'SPT Masa PPN',
+            'SPT Masa PPh Unifikasi', 'SPT PPh Badan Rupiah',
+        }
+        return {'delete_index': 0, 'digest': preview_digest(packet), 'confirm': False}
+
+    assert kkp_api.run_api_deletion(api, decline, lambda: None) is False
+    assert ('kkp.delete_candidates', dict(operation='kkp', total=7, eligible=4, count=6, rejected=3)) in events

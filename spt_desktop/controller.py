@@ -316,7 +316,8 @@ class JobController:
             return False
         diagnostics.record('consent.replied', job_id=job_id, kind=kind,
                            accepted=payload.get('confirm', payload.get('overwrite', True)),
-                           count=len(payload['selected_ids']) if kind=='selection' else 0)
+                           count=(len(payload['selected_ids']) if kind == 'selection' else
+                                  int(payload['confirm']) if kind == 'kkp' and step == 'delete' else 0))
         return True
 
     def _drain(self):

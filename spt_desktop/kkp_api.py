@@ -754,6 +754,9 @@ def run_api_deletion(api, request, check_cancel):
                          and re.fullmatch(GUID, row.owner_record_id) and re.fullmatch(GUID, row.base_record_id)
                          and all(_CODE.fullmatch(code) for code in (row.tax, row.worksheet, row.tax_object))
                          and _PERIOD_CODE.fullmatch(row.period)), key=lambda row: (row.tax, row.period, row.key))
+    diagnostics.record('kkp.delete_candidates', operation='kkp', total=sum(baseline.values()),
+                       eligible=len(candidates), count=sum(n for row, n in baseline.items() if _is_deletable(row)),
+                       rejected=sum(baseline.values()) - len(candidates))
     if not candidates:
         raise KkpRefused('delete_empty')
     packet = {'step': 'delete', 'tin_suffix': case.taxpayer_tin[-4:],
