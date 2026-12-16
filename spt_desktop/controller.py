@@ -13,8 +13,8 @@ from . import diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
-                    FAKTUR_WORKBOOK_NAME, KKP_EWS_MONITOR, SPT_EXPORT_FOLDER, downloads_folder,
-                    kkp_ews_case_parts, kkp_ews_output)
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
+                    kkp_ews_case_parts, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
 from .kkp_plan import MAX_GRID_ROWS, parse_input, preview_digest, select_kkp_deletion, select_tax_objects
 from .profile_lifecycle import reap_profiles
@@ -407,18 +407,14 @@ class JobController:
                 event['kkp_create_row']=self._kkp_create_row
         if event.get('output'):
             try:
-                output=Path(event['output']).resolve()
+                path = Path(event['output'])
+                output = path if self.operation == 'kkp_ews' else path.resolve()
                 downloads = downloads_folder().resolve()
                 if self.operation == 'faktur':
                     valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
                              and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
                 elif self.operation == 'kkp_ews':
-                    expected_path = kkp_ews_output(downloads, self.job_id)
-                    monitor = output / KKP_EWS_MONITOR
-                    valid = (output == expected_path and output.is_dir()
-                             and monitor.is_file() and not monitor.is_symlink()
-                             and all((output / name).is_dir() and not (output / name).is_symlink()
-                                     for name in ('SPT Badan', 'SPT PPh 21')))
+                    valid = valid_kkp_ews_output(output, downloads, self.job_id)
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())

@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 import io
 import json
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlsplit
@@ -12,6 +13,7 @@ import xlrd
 from support_isolated_browser import browser as browser, context as context
 from spt_desktop import kkp_ews
 from spt_desktop.auth import AuthBlocked
+from spt_desktop.paths import valid_kkp_ews_output
 from spt_desktop.kkp_ews import (
     EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads,
 )
@@ -31,14 +33,21 @@ def _row(tax, name):
     return {'ewsTypeName': tax, 'originFile': name}
 
 
-def _book():
+def _book(*, workbook=None):
     output = io.BytesIO()
     with ZipFile(output, 'w') as archive:
         archive.writestr('[Content_Types].xml',
                          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                          '<Override PartName="/xl/workbook.xml" '
                          'ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>')
-        archive.writestr('xl/workbook.xml', '<workbook/>')
+        archive.writestr('_rels/.rels',
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="rId1" Target="xl/workbook.xml" '
+                         'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/>'
+                         '</Relationships>')
+        archive.writestr('xl/workbook.xml', workbook or
+                         '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                         '<sheets><sheet name="Synthetic" sheetId="1"/></sheets></workbook>')
     return output.getvalue()
 
 
@@ -79,9 +88,13 @@ def test_preflight_refuses_wrong_case_and_case_insensitive_path_collision():
         plan_ews_downloads(case, _case([
             _row('PPh Pasal 21', 'one.xlsm'), _row('PPh Pasal 21', 'ONE.xlsm'),
         ]))
+    with pytest.raises(EwsRefused):
+        plan_ews_downloads(case, _case([
+            _row('PPh Badan', 'same.xlsm'), _row('PPh Pasal 21', 'same.xlsm'),
+        ]))
 
 
-@pytest.mark.parametrize('bad_body', [None, b'{"error":"session"}'])
+@pytest.mark.parametrize('bad_body', [None, b'{"error":"session"}', _book(workbook='<wrong-workbook/>')])
 def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, bad_body):
     case = EwsCase.parse(URL)
     inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
@@ -111,7 +124,8 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
 
 
-def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch):
+@pytest.mark.parametrize('second_forbidden', [False, True])
+def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden):
     expected_document = _case([
         _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
         _row('PPh Pasal 21', PPH21),
@@ -134,7 +148,10 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
             route.fulfill(body=json.dumps(expected_document), content_type='application/json')
         elif (parts.path == '/api/v1/download-file'
               and query.get('filename', [None])[0] in (BADAN, PPH21)):
-            route.fulfill(body=book, content_type='application/octet-stream')
+            if second_forbidden and query['filename'] == [PPH21]:
+                route.fulfill(status=403)
+            else:
+                route.fulfill(body=book, content_type='application/octet-stream')
         else:
             route.abort()
 
@@ -145,16 +162,22 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     assert kkp_ews.run_kkp_ews(
         {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, playwright_factory=lambda: nullcontext(engine),
-    ) == 0
+    ) == (2 if second_forbidden else 0)
     terminal = events[-1]
-    assert terminal['status'] == 'COMPLETE'
+    assert terminal['status'] == ('PARTIAL' if second_forbidden else 'COMPLETE')
     location = Path(terminal['output'])
     assert location == tmp_path / ('KKP-EWS-' + 'b' * 32) / 'KKP'
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
-    assert (location / 'SPT PPh 21' / PPH21).read_bytes() == book
+    expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
+    pph21 = location / 'SPT PPh 21' / PPH21
+    if second_forbidden:
+        assert not pph21.exists()
+    else:
+        assert pph21.read_bytes() == book
+        expected_rows.append([2, PPH21, 'PPh Pasal 21'])
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
-        assert sheet.row_values(2) == [2, PPH21, 'PPh Pasal 21']
+        assert [sheet.row_values(i) for i in range(sheet.nrows)] == expected_rows
     assert requests == [
         ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
         ('GET', '/api/v1/download-file', {'filename': [BADAN], 'typeField': ['ORIGINAL']}, token),
@@ -231,3 +254,75 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
     assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
     assert starts == [(['--kkp-ews'], 'msedge', False, 'kkp_ews',
                       {'url': URL, 'account': 'synthetic-account'})]
+
+
+
+def test_unrelated_download_with_the_same_filename_cannot_be_saved(tmp_path):
+    source = 'blob:https://ews.intranet.pajak.go.id/'
+    download = SimpleNamespace(url=source + 'different-response', suggested_filename=BADAN)
+    page = SimpleNamespace(
+        expect_download=lambda **kwargs: nullcontext(SimpleNamespace(value=download)),
+        evaluate=lambda expression, request: {'download': source + 'original-response'},
+    )
+    path = tmp_path / BADAN
+    with pytest.raises(EwsRefused):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).save(BADAN, path)
+    assert not path.exists()
+
+
+
+def test_session_loss_after_inventory_publishes_only_the_monitor(tmp_path):
+    def expired(name, path):
+        raise AuthBlocked('synthetic expiry')
+
+    location, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), expired, tmp_path,
+        'f' * 32, lambda: None, lambda *args: None,
+    )
+    assert (saved, total) == (0, 1)
+    assert (location / 'monitor.xls').is_file()
+    assert list((location / 'SPT Badan').iterdir()) == []
+
+
+def test_stop_during_browser_teardown_aborts_publication(tmp_path):
+    from coretax_browser import CaptureCancelled
+
+    stopping = False
+
+    def check_cancel():
+        if stopping:
+            raise CaptureCancelled('synthetic stop')
+
+    def browser_teardown():
+        nonlocal stopping
+        stopping = True
+
+    with pytest.raises(CaptureCancelled):
+        collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+            lambda name, path: path.write_bytes(_book()), tmp_path, '0' * 32,
+            check_cancel, lambda *args: None, before_publish=browser_teardown,
+        )
+    assert not list(tmp_path.iterdir())
+
+
+def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, monkeypatch):
+    job = '1' * 32
+    output = tmp_path / ('KKP-EWS-' + job) / 'KKP'
+    badan = output / 'SPT Badan'
+    badan.mkdir(parents=True)
+    (output / 'SPT PPh 21').mkdir()
+    (output / 'monitor.xls').touch()
+    assert valid_kkp_ews_output(output, tmp_path, job)
+
+    actual_lstat = Path.lstat
+
+    def redirected(path, *args, **kwargs):
+        attributes = actual_lstat(path, *args, **kwargs)
+        if path == badan:
+            return SimpleNamespace(st_mode=attributes.st_mode,
+                                   st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return attributes
+
+    monkeypatch.setattr(Path, 'lstat', redirected)
+    assert not valid_kkp_ews_output(output, tmp_path, job)

@@ -6,7 +6,7 @@
 
 **Accepted design** — Use the verified EWS routes, literal `originFile` names and `.xlsm` extension. The run contains `KKP/SPT Badan`, `KKP/SPT PPh 21` and `KKP/monitor.xls`. Preserve the existing Coretax KKP Generator flow.
 
-- [ ] Write synthetic protocol, classification, filename and workbook round-trip tests. Exercise incorrect case binding, invalid filenames, collisions and incomplete downloads.
-- [ ] Implement the owned EWS session, exact GETs and output publication. Report missing or failed files as partial and record only verified files in the monitor.
-- [ ] Connect the Tools prompt, private worker start payload, progress, Stop and validated output. Extend existing Tk and frozen self-test coverage.
+- [x] Write synthetic protocol, classification, filename and workbook round-trip tests. Exercise incorrect case binding, invalid filenames, collisions and incomplete downloads.
+- [x] Implement the owned EWS session, exact GETs and output publication. Report missing or failed files as partial and record only verified files in the monitor.
+- [x] Connect the Tools prompt, private worker start payload, progress, Stop and validated output. Extend existing Tk and frozen self-test coverage.
 - [ ] Update the output contract and verify the exact branch on GitHub runners.

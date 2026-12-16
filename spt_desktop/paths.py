@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 from pathlib import Path
 import re
+import stat
 import sys
 import uuid
 
@@ -40,6 +41,19 @@ def kkp_ews_output(downloads: Path, job_id: str) -> Path:
     if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid EWS download job ID')
     return downloads / f'KKP-EWS-{job_id}' / 'KKP'
+
+
+def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str) -> bool:
+    expected = kkp_ews_output(downloads, job_id)
+    if path != expected:
+        return False
+    monitor = expected / KKP_EWS_MONITOR
+    for entry in (expected.parent, expected, expected / 'SPT Badan', expected / 'SPT PPh 21', monitor):
+        info = entry.lstat()
+        matches_type = stat.S_ISREG(info.st_mode) if entry == monitor else stat.S_ISDIR(info.st_mode)
+        if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+    return True
 
 
 def reject_windows_device_component(component: str) -> None:

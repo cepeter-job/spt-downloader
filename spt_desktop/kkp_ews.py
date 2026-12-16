@@ -6,7 +6,8 @@ import re
 import tempfile
 import time
 from urllib.parse import urlsplit
-from xml.etree import ElementTree
+# The package reader bounds the UTF-8 XML and rejects declarations before parsing.
+import xml.etree.ElementTree as ElementTree  # nosec B405
 from zipfile import BadZipFile, ZipFile
 
 from coretax_browser import CaptureCancelled
@@ -25,6 +26,10 @@ _MAX_CASE_ROWS = 2000
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
+_CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
+_PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+_OFFICE_DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
+_WORKBOOK_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 _TYPE_FIELDS = {
     'pph badan': ('SPT Badan', 'PPh Badan'),
     'spt pph badan': ('SPT Badan', 'PPh Badan'),
@@ -87,7 +92,7 @@ def plan_ews_downloads(case, packet):
     rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
     if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
         raise EwsRefused('case_inventory')
-    planned, destinations = [], set()
+    planned, originals, destinations = [], set(), set()
     pending = 0
     for row in rows:
         caption = row.get('ewsTypeName') if isinstance(row, dict) else None
@@ -105,8 +110,11 @@ def plan_ews_downloads(case, packet):
         filename = _filename(original)
         folder, tax_label = tax
         key = (folder, filename.upper())
-        if key in destinations:
+        # The download API takes only the original filename, even when two
+        # rows would publish under different local tax folders.
+        if filename in originals or key in destinations:
             raise EwsRefused('filename_collision')
+        originals.add(filename)
         destinations.add(key)
         planned.append(EwsWorkbook(filename, folder, tax_label))
     return planned, pending
@@ -200,7 +208,7 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
         } finally {
             URL.revokeObjectURL(href);
         }
-        return {download: true};
+        return {download: href};
     } catch {
         return {error: 'transport'};
     }
@@ -238,10 +246,12 @@ class EwsReader:
 
         try:
             with self.page.expect_download(timeout=_REQUEST_TIMEOUT_MS + 10_000) as pending:
-                if self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES) != {'download': True}:
+                reply = self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES)
+                blob = reply.get('download')
+                if not isinstance(blob, str) or not blob.startswith(f'blob:{EWS_ORIGIN}/'):
                     raise EwsRefused('download')
             download = pending.value
-            if download.suggested_filename != filename or download.failure() is not None:
+            if download.url != blob or download.suggested_filename != filename or download.failure() is not None:
                 raise EwsRefused('download')
             self.check_cancel()
             download.save_as(str(destination))
@@ -249,25 +259,35 @@ class EwsReader:
             raise EwsRefused('download') from None
 
 
+def _package_xml(archive, name, maximum):
+    parts = [entry for entry in archive.infolist() if entry.filename == name]
+    if len(parts) != 1 or not 0 < parts[0].file_size <= maximum:
+        raise EwsRefused('workbook')
+    data = archive.read(parts[0])
+    upper = data.upper()
+    if b'\x00' in data or b'<!DOCTYPE' in upper or b'<!ENTITY' in upper:
+        raise EwsRefused('workbook')
+    return ElementTree.fromstring(data.decode('utf-8'))  # nosec B314
+
+
 def _verify_macro_workbook(path):
-    """Check the downloaded package without extracting or executing its workbook."""
+    """Check the workbook package without extracting or executing its data."""
     from .output_windows import locked_file
 
     try:
         with locked_file(path) as stream, ZipFile(stream) as archive:
-            contents = archive.getinfo('[Content_Types].xml')
-            workbook = archive.getinfo('xl/workbook.xml')
-            if not 0 < contents.file_size <= 256 * 1024 or not workbook.file_size:
+            manifest = _package_xml(archive, '[Content_Types].xml', 256 * 1024)
+            relations = _package_xml(archive, '_rels/.rels', 256 * 1024)
+            book = _package_xml(archive, 'xl/workbook.xml', 8 * 1024 * 1024)
+            overrides = [item.get('ContentType') for item in manifest.findall(_CONTENT_TYPES_NS + 'Override')
+                         if item.get('PartName') == '/xl/workbook.xml']
+            targets = [item.get('Target') for item in relations.findall(_PACKAGE_REL_NS + 'Relationship')
+                       if item.get('Type') == _OFFICE_DOCUMENT_REL]
+            if (overrides != [_XLSM_WORKBOOK_TYPE] or targets not in (['xl/workbook.xml'], ['/xl/workbook.xml'])
+                    or book.tag != _WORKBOOK_NS + 'workbook'
+                    or book.find(f'{_WORKBOOK_NS}sheets/{_WORKBOOK_NS}sheet') is None):
                 raise EwsRefused('workbook')
-            xml = archive.read(contents)
-            if b'\x00' in xml or b'<!DOCTYPE' in xml.upper():
-                raise EwsRefused('workbook')
-            root = ElementTree.fromstring(xml)  # nosec B314 - small, DTD-free UTF-8 manifest.
-            overrides = root.findall('{http://schemas.openxmlformats.org/package/2006/content-types}Override')
-            if [item.get('ContentType') for item in overrides
-                    if item.get('PartName') == '/xl/workbook.xml'] != [_XLSM_WORKBOOK_TYPE]:
-                raise EwsRefused('workbook')
-    except (BadZipFile, KeyError, ElementTree.ParseError, RuntimeError, OSError):
+    except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError):
         raise EwsRefused('workbook') from None
 
 
@@ -288,7 +308,8 @@ def _write_monitor(path, rows):
         book.save(stream)
 
 
-def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress):
+def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
+                before_publish=None):
     """Publish the original files and matching monitor as one fresh run directory."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path)
@@ -325,8 +346,6 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     temporary.unlink(missing_ok=True)
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
-                    if not saved:
-                        raise
                     break
                 else:
                     check_cancel()
@@ -335,8 +354,10 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 progress(index, total, len(saved))
             check_cancel()
             _write_monitor(bundle / KKP_EWS_MONITOR, saved)
-            check_cancel()
+            if before_publish is not None:
+                before_publish()
             _release_tree(staging, guard, directories)
+            check_cancel()
             move_no_replace(staging, final.parent)
         finally:
             if staging.exists():
@@ -360,22 +381,25 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, playwrigh
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise EwsRefused('account')
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=False)
-        with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
+        with contextlib.ExitStack() as browser_scope:
+            profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
+            playwright = browser_scope.enter_context(system_ca_manager(playwright_factory()))
             check_cancel()
             context = playwright.chromium.launch_persistent_context(
                 str(profile), channel=browser, headless=False, accept_downloads=True,
                 service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
-            try:
-                page = context.pages[0] if context.pages else context.new_page()
-                open_ews_case(page, case, account, login_required, check_cancel)
-                reader = EwsReader(page, case, check_cancel)
-                output, saved, total = collect_ews(
-                    case, reader.inventory(), reader.save, downloads_folder(), job_id,
-                    check_cancel, progress.kkp_ews)
-            finally:
+
+            def close_context():
                 with contextlib.suppress(Exception):
                     context.close()
-        check_cancel()
+
+            browser_scope.callback(close_context)
+            page = context.pages[0] if context.pages else context.new_page()
+            open_ews_case(page, case, account, login_required, check_cancel)
+            reader = EwsReader(page, case, check_cancel)
+            output, saved, total = collect_ews(
+                case, reader.inventory(), reader.save, downloads_folder(), job_id,
+                check_cancel, progress.kkp_ews, before_publish=browser_scope.close)
         if saved == total:
             message = ('Unduhan KKP EWS selesai.' if total
                        else 'Kasus ini tidak memiliki KKP PPh Badan atau PPh Pasal 21.')
