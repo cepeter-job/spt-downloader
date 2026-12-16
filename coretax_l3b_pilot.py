@@ -1,5 +1,7 @@
 """Optional L3-B direct comparison in the same authorized browser document."""
 import re
+from collections import Counter
+from decimal import Decimal, InvalidOperation
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -74,6 +76,52 @@ def _direct_payload(fetch, endpoint, request):
     return _payload(reply['raw'])
 
 
+def _row_mismatch(display, expected, body, first, page_size):
+    # Only fixed categories and positions leave this function. Ignore the
+    # generated ordinal for permutation detection, never for acceptance.
+    row_index = next((i for i, (a, b) in enumerate(zip(display, expected)) if a != b),
+                     min(len(display), len(expected)))
+    column = 0
+    category = 'shape'
+    if row_index < min(len(display), len(expected)):
+        a, b = display[row_index], expected[row_index]
+        if all(isinstance(r, list) and len(r) == 8 and all(isinstance(v, str) for v in r)
+               for r in display + expected):
+            column = next(i + 1 for i, (x, y) in enumerate(zip(a, b)) if x != y)
+            actual = Counter(tuple(r[1:]) for r in display)
+            wanted = Counter(tuple(r[1:]) for r in expected)
+            if actual == wanted and [r[1:] for r in display] != [r[1:] for r in expected]:
+                category = ('same_date_permutation' if [r[7] for r in display] == [r[7] for r in expected]
+                            else 'page_permutation')
+            elif actual != wanted and actual <= Counter(tuple(r[1:]) for r in body if isinstance(r, list) and len(r) == 8
+                                                and all(isinstance(v, str) for v in r)):
+                category = 'cross_page_membership'
+            else:
+                differing = {i for x, y in zip(display, expected) for i in range(8) if x[i] != y[i]}
+                if differing == {0}:
+                    category = 'ordinal'
+                elif differing == {3}:
+                    category = 'tax_label'
+                elif differing and differing <= {4, 5}:
+                    def amount(value):
+                        if not isinstance(value, str) or not re.fullmatch(r'-?(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]+)?', value):
+                            raise InvalidOperation
+                        return Decimal(value.replace('.', '').replace(',', '.'))
+                    try:
+                        equal = all(amount(x[i]) == amount(y[i]) for x, y in zip(display, expected)
+                                    for i in differing if x[i] != y[i])
+                    except InvalidOperation:
+                        equal = False
+                    category = 'amount_format' if equal else 'amount_difference'
+                elif differing == {7}:
+                    category = 'date_difference'
+                else:
+                    category = 'row_content'
+    diagnostics.record('corporate.l3b_rows_mismatch', pages=first // page_size + 1,
+                       l3b_mismatch_row=first + row_index + 1, l3b_mismatch_column=column,
+                       l3b_mismatch_category=category)
+
+
 def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, catalog_loader=None):
     """Compare fresh API rows and the callback totals, without promoting the DOM capture."""
     total = dom.get('source_total')
@@ -130,7 +178,9 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, cat
                 return _result('count_mismatch', checked)
             display = [project_l3_domestic_row(row, position, labels)[0]
                        for position, row in enumerate(rows, first + 1)]
-            if display != dom['rows'][first:first + len(rows)]:
+            expected = dom['rows'][first:first + len(rows)]
+            if display != expected:
+                _row_mismatch(display, expected, dom['rows'][:total], first, page_size)
                 return _result('rows_mismatch', checked)
             checked += 1
         query = {'ReturnSheetRecordId': queries[0]['ReturnSheetRecordId']}

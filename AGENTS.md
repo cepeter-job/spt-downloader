@@ -2607,3 +2607,8 @@ and confirmed access refusal still propagate. Both match and refusal
 keep the original DOM table authoritative, including its completeness and
 other form/attachment gates. This comparison grants no native publication
 authority, alternate request profile, write permission or speed claim.
+
+L3-B mismatch diagnostics report only one-based page, absolute row, column
+(0 for unknown shape), and fixed categories. Same-date permutations and
+cross-page membership are diagnostic hints, not acceptance or proof of
+server ordering. Never sort or normalize rows to obtain a match.

@@ -476,3 +476,39 @@ def test_dom_refusal_reports_exact_gate_without_catalog_or_grid_dispatch(gate, t
     event, = [row for row in records(tmp_path) if row['event'] == 'corporate.l3b_dom_gate']
     assert event['l3b_dom_gate'] == gate
     assert private not in json.dumps(event)
+
+@pytest.mark.parametrize('category', ['same_date_permutation', 'page_permutation',
+    'cross_page_membership', 'ordinal', 'tax_label', 'amount_format', 'amount_difference',
+    'date_difference', 'row_content', 'shape'])
+def test_mismatch_diagnostic_categories_are_private(category, tmp_path):
+    from coretax_l3b_pilot import _row_mismatch
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    a = ['501', 'PRIVATE-A', 'TIN-A', 'label', '1.000', '20', 'SLIP-A', 'date-A']
+    b = ['502', 'PRIVATE-B', 'TIN-B', 'label', '2.000', '30', 'SLIP-B', 'date-A']
+    c = ['500', 'PRIVATE-C', 'TIN-C', 'label', '3.000', '40', 'SLIP-C', 'date-A']
+    if category == 'page_permutation':
+        b[7] = 'date-B'
+    expected = [a, b]
+    actual = [a.copy(), b.copy()]
+    if category in ('same_date_permutation', 'page_permutation'):
+        actual = [['501', *b[1:]], ['502', *a[1:]]]
+    elif category == 'cross_page_membership':
+        actual[0] = ['501', *c[1:]]
+    elif category == 'shape':
+        actual[0].pop()
+    else:
+        index, value = {'ordinal': (0, '999'), 'tax_label': (3, 'other'),
+            'amount_format': (4, '1000'), 'amount_difference': (4, '1001'),
+            'date_difference': (7, 'other-date'), 'row_content': (1, 'PRIVATE-D')}[category]
+        actual[0][index] = value
+    with diagnostics.session(tmp_path, 'cli') as log:
+        _row_mismatch(actual, expected, [c, *expected], 500, 500)
+        assert log.flush()
+    event, = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_rows_mismatch']
+    assert event['l3b_mismatch_category'] == category
+    assert event['pages'] == 2 and event['l3b_mismatch_row'] == 501
+    assert event['l3b_mismatch_column'] == (0 if category == 'shape' else
+        next(i+1 for i, (x,y) in enumerate(zip(actual[0], expected[0])) if x != y))
+    assert 'PRIVATE' not in json.dumps(event) and 'TIN-' not in json.dumps(event)

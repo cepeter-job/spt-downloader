@@ -43,7 +43,7 @@ EVENTS = frozenset({
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
     'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
-    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
+    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
     'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift', 'build.partial_refreshed',
@@ -103,6 +103,9 @@ _CORPORATE_FORM_NAMES = frozenset({
 ENUMS = {
     'l3b_catalog_source': frozenset({'passive', 'reacquired'}),
     'l3b_catalog_outcome': frozenset({'verified', 'unverified'}),
+    'l3b_mismatch_category': frozenset({'shape', 'same_date_permutation', 'page_permutation',
+        'cross_page_membership', 'ordinal', 'tax_label', 'amount_format', 'amount_difference',
+        'date_difference', 'row_content'}),
     'l3b_dom_gate': frozenset({'incomplete', 'headers', 'footer_spans', 'source_total', 'body_count',
                               'footer_shape', 'footer_label'}),
     'panel_failure_stage': frozenset({'tab_eligibility', 'tab_caption', 'tab_click', 'idle_wait',
@@ -447,7 +450,7 @@ COUNTERS = frozenset({
     'faktur_result_title_controls', 'faktur_result_links', 'faktur_result_buttons',
     'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
-    'table_request_finished', 'table_request_failed', 'table_request_pending',
+    'l3b_mismatch_row', 'l3b_mismatch_column', 'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',
     'search_requests', 'search_responses', 'search_failed', 'search_http_1xx', 'search_http_2xx',
     'search_http_3xx', 'search_http_4xx', 'search_http_5xx', 'search_http_401', 'search_http_403', 'search_http_429'})
