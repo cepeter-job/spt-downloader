@@ -118,3 +118,20 @@ def test_malformed_long_string_refuses_before_consuming_remaining_document(monke
 def test_split_string_at_exact_limit(monkeypatch):
     monkeypatch.setattr(metadata, 'MAX_STRING_CHARS', 4)
     assert _parse(b'{"x":"1234","complete":true}', monkeypatch, 1) == {'complete': True}
+
+@pytest.mark.parametrize(('reason', 'error'), [
+    ('run_metadata_too_large', pruning._MetadataTooLarge),
+    ('deadline', TimeoutError),
+])
+def test_run_metadata_refusal_identifies_context(monkeypatch, tmp_path, reason, error):
+    events = []
+
+    def refuse(*args, **kwargs):
+        raise error('synthetic')
+
+    monkeypatch.setattr(pruning, '_stream_run_metadata', refuse)
+    monkeypatch.setattr(pruning.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    with pytest.raises(error):
+        pruning._read_run_metadata(tmp_path / 'run.json', deadline=1, context='storage_inventory')
+    assert events == [('jobs.run_metadata_refused', {
+        'reason': reason, 'job_metadata_context': 'storage_inventory', 'level': 'WARNING'})]

@@ -196,25 +196,25 @@ def _stream_run_metadata(path, *, deadline):
     return projection, ('F', *state, digest.hexdigest())
 
 
-def _read_run_metadata(path, *, deadline):
+def _read_run_metadata(path, *, deadline, context=None):
     """Shared streaming policy; a refusal is never evidence of absence."""
     try:
         return _stream_run_metadata(path, deadline=deadline)
     except _MetadataTooLarge:
         diagnostics.record('jobs.run_metadata_refused',
-                           reason='run_metadata_too_large', level='WARNING')
+                           reason='run_metadata_too_large', job_metadata_context=context, level='WARNING')
         raise
     except RunMetadataBudget:
         diagnostics.record('jobs.run_metadata_refused',
-                           reason='run_metadata_budget', level='WARNING')
+                           reason='run_metadata_budget', job_metadata_context=context, level='WARNING')
         raise
     except (InvalidRunMetadata, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         diagnostics.record('jobs.run_metadata_refused',
-                           reason='run_metadata_malformed', level='WARNING')
+                           reason='run_metadata_malformed', job_metadata_context=context, level='WARNING')
         raise
     except TimeoutError:
         diagnostics.record('jobs.run_metadata_refused',
-                           reason='deadline', level='WARNING')
+                           reason='deadline', job_metadata_context=context, level='WARNING')
         raise
 
 
@@ -340,7 +340,7 @@ def _seal_completed_job(root, job_id, run, final, downloads):
     job = root / 'jobs' / job_id
     _checked_ancestors(job)
     deadline = time.monotonic() + 60
-    saved, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline)
+    saved, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline, context='seal_verification')
     if not isinstance(saved, dict):
         return _seal_refused('run_not_object')
     if (saved.get('complete') is not True or any(
@@ -457,7 +457,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
             or not isinstance(data['files'], dict) or not data['files']
             or len(data['files']) > _LIMIT):
         return _REFUSED
-    run, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline)
+    run, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline, context='prune_eligibility')
     if not isinstance(run, dict):
         return _REFUSED
     if run.get('complete') is not True or verified_run[-1] != data['run_sha256']:

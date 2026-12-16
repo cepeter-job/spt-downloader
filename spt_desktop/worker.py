@@ -27,7 +27,7 @@ from .interaction import ConsentTimeout, Requests, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
-from .kkp_plan import KkpDeletion, KkpRefused, parse_input, preview_digest
+from .kkp_plan import KkpDeletion, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
@@ -353,9 +353,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         if packet['step'] == 'confirm':
             confirmed = False
             total_rows = len(packet['rows'])
-        elif packet['step'] == 'delete':
-            total_rows = 1
         reply = requests.request('kkp', packet, percent)
+        if packet['step'] == 'delete':
+            total_rows = len(select_kkp_deletion(packet, reply))
         if (packet['step'] == 'confirm' and set(reply) == {'confirm', 'digest'}
                 and reply['confirm'] is True and reply['digest'] == preview_digest(packet)):
             confirmed = True
@@ -408,7 +408,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
                 elif deleting:
-                    processed = int(run_api_deletion(api, ask, check_cancel))
+                    processed = run_api_deletion(api, ask, check_cancel, on_verified=verified)
                 else:
                     run_api_batch(api, job, ask, check_cancel, verified, on_create=creating)
             finally:
@@ -421,7 +421,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         elif deleting:
             if not processed:
                 return finish('CANCELLED', 'Penghapusan dibatalkan oleh pengguna.', 4)
-            message = 'Penghapusan satu Kertas Kerja terverifikasi di Coretax.'
+            message = 'Penghapusan seluruh Kertas Kerja terpilih terverifikasi di Coretax.'
         percent = 100
         return finish('COMPLETE', message, 0)
     except CaptureCancelled:

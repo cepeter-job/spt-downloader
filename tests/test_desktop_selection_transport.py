@@ -64,3 +64,28 @@ def test_controller_stop_and_foreign_job_cannot_authorize_a_pending_answer(tmp_p
     requests = Requests(folder, 'synthetic-job', emit, lambda: None)
     with pytest.raises(RuntimeError, match='synthetic test ends'):
         requests.request('overwrite', {'files': ['resume.xlsx']}, 99)
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+@pytest.mark.parametrize('indices', [[0], [0, 1]])
+def test_kkp_delete_consent_counts_confirmed_rows(tmp_path, monkeypatch, confirmed, indices):
+    from spt_desktop import controller as module
+    from spt_desktop.kkp_plan import preview_digest
+
+    ctl = JobController(tmp_path, lambda event: None)
+    ctl.job_id = 'synthetic-job'
+    ctl.active = True
+    ctl.operation = 'kkp'
+    ctl.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': 'delete', 'rows': [{}, {}]}
+    recorded = []
+    monkeypatch.setattr(module.diagnostics, 'record', lambda event, **fields: recorded.append((event, fields)))
+    monkeypatch.setattr(ctl, '_request_active', lambda *args: True)
+    monkeypatch.setattr(ctl, 'read_request', lambda event: packet)
+    monkeypatch.setattr(module, 'write_reply', lambda *args: None)
+    assert ctl.respond('kkp', 'a' * 32, {
+        'delete_indices': indices, 'digest': preview_digest(packet), 'confirm': confirmed})
+    event, fields = recorded[-1]
+    assert event == 'consent.replied'
+    assert fields['count'] == len(indices) * int(confirmed)
+    assert fields['accepted'] is confirmed
