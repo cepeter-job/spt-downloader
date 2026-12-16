@@ -235,17 +235,19 @@ def test_kkp_worker_reports_the_specific_delete_terminal(tmp_path, monkeypatch, 
     api = SimpleNamespace(dispatch_attempted=reason == 'delete_unacknowledged')
     folder = tmp_path / 'job'
     folder.mkdir()
-    requests = SimpleNamespace(folder=folder, request=lambda *_: {'confirm': False})
+    packet = {'step': 'delete', 'rows': [{}]}
+    reply = {'confirm': False, 'delete_indices': [0], 'digest': preview_digest(packet)}
+    requests = SimpleNamespace(folder=folder, request=lambda *_: reply)
 
     def bind_portal(opened, url, _check, *, deletion=False):
         assert opened is page and url == _CASE and deletion
 
-    def delete(_api, ask, _check):
+    def delete(_api, ask, _check, *, on_verified):
         assert _api is api
         if reason:
             raise KkpRefused(reason)
-        assert ask({'step': 'delete'}) == {'confirm': False}
-        return False
+        assert ask(packet) == reply
+        return 0
 
     monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
     monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
@@ -306,3 +308,38 @@ def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_
     assert calls == ['closed'] and not folder.exists()
     assert events[-1]['status'] == ('BLOCKED' if disk_error else 'COMPLETE')
     assert (events[-1]['percent'] == 100) is not disk_error
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_delete_worker_reports_verified_prefix_of_confirmed_selection(tmp_path, monkeypatch, partial):
+    events = []
+    folder = tmp_path / 'job'
+    folder.mkdir()
+    packet = {'step': 'delete', 'rows': [{}, {}, {}]}
+    reply = {'confirm': True, 'delete_indices': [0, 2], 'digest': preview_digest(packet)}
+    requests = SimpleNamespace(folder=folder, request=lambda *_: reply)
+    api = SimpleNamespace(dispatch_attempted=True)
+    browser = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+
+    def delete(_api, ask, _check, *, on_verified):
+        assert ask(packet) == reply
+        on_verified(1, 2)
+        if partial:
+            raise KkpRefused('delete_rejected')
+        on_verified(2, 2)
+        return 2
+
+    monkeypatch.setattr(worker, 'run_api_deletion', delete)
+    job = {'input': {'url': _CASE, 'delete_existing': True}, 'account': ''}
+    code = worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', False, events.append, lambda: None, requests)
+    assert code == (2 if partial else 0)
+    terminal = worker.annotate_message(events[-1], 'kkp')
+    assert terminal['processed'] == (1 if partial else 2)
+    assert terminal['total'] == 2
+    assert terminal['status'] == ('PARTIAL' if partial else 'COMPLETE')
+    assert not folder.exists()

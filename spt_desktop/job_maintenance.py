@@ -100,7 +100,7 @@ def _classification(job, deadline, *, evidence=None):
     except FileNotFoundError:
         run, fingerprint = None, None
     else:
-        run, fingerprint = pruning._read_run_metadata(path, deadline=deadline)
+        run, fingerprint = pruning._read_run_metadata(path, deadline=deadline, context='storage_inventory')
     if evidence is not None:
         evidence['run.json'] = fingerprint
     if run is not None and not isinstance(run, dict):

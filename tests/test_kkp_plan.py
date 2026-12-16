@@ -103,3 +103,24 @@ def test_spans_follow_preview_period_order_with_month_offsets():
     assert job.spans() == [('rupiah', 2025 * 12 + 2, 2025 * 12 + 3),
                            ('ppn', 2025 * 12 + 2, 2025 * 12 + 2), ('ppn', 2025 * 12 + 3, 2025 * 12 + 3)]
     assert job.periods() == [('rupiah', 'Maret - April 2025'), ('ppn', 'Maret 2025'), ('ppn', 'April 2025')]
+
+
+@pytest.mark.parametrize('indices', [[], [0, 0], [True], [-1], [61], 'all', None])
+def test_delete_selection_refuses_invalid_indices(indices):
+    from spt_desktop.kkp_plan import preview_digest, select_kkp_deletion
+
+    packet = {'step': 'delete', 'rows': [{} for _ in range(61)]}
+    with pytest.raises(KkpRefused, match='^consent$'):
+        select_kkp_deletion(packet, {
+            'delete_indices': indices, 'digest': preview_digest(packet), 'confirm': True})
+
+
+def test_delete_selection_accepts_all_61_only_with_explicit_confirmation():
+    from spt_desktop.kkp_plan import preview_digest, select_kkp_deletion
+
+    packet = {'step': 'delete', 'rows': [{} for _ in range(61)]}
+    reply = {'delete_indices': list(reversed(range(61))), 'digest': preview_digest(packet), 'confirm': True}
+    assert select_kkp_deletion(packet, reply) == tuple(range(61))
+    assert select_kkp_deletion(packet, {**reply, 'confirm': False}) == ()
+    with pytest.raises(KkpRefused, match='^consent$'):
+        select_kkp_deletion(packet, {**reply, 'digest': 'stale'})

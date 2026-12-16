@@ -1586,6 +1586,8 @@ Field `reason` terbatas pada `run_metadata_too_large` (batas byte terlampaui),
 `run_metadata_budget` (batas struktur, token, atau kunci terlampaui), dan
 `deadline` (anggaran waktu pembacaan/parsing terlampaui).
 Event ini tidak menyertakan ID job, path, nilai metadata, atau pesan exception.
+Field opsional `job_metadata_context` membedakan inventaris penyimpanan,
+verifikasi seal, dan kelayakan pemangkasan tanpa mengubah batas keamanan.
 Pada jalur sealing, penolakan tersebut juga menghasilkan `jobs.seal_failed`
 dengan reason yang sama; kedua event menjelaskan satu penolakan, bukan dua
 job gagal. Perubahan identitas file atau galat I/O tetap ditangani secara
@@ -1606,3 +1608,58 @@ Event faktur.csv_encoding_rejected hanya menandai penolakan encoding CSV.
 Event pdf.source_rejected memakai pdf_source_reason untuk membedakan pin
 tidak tersedia, skrip belum teramati atau ambigu, probe tidak tersedia,
 digest berbeda, dan dokumen berubah. Keduanya tidak memuat nilai sumber.
+
+### Live acceptance penghapusan KKP - 16 Desember 2026
+
+Build `4d7998a625e17bf6418a1422fc5ca8c87bc9043c`, run `49704200318`.
+Log worker: penghapusan API HTTP 200, pemeriksaan inventaris sebelum dan
+sesudah selesai, terminal COMPLETE (1/1), GUI exit 0; durasi worker 220,72
+detik. Ini bukti rekonsiliasi aplikasi, bukan verifikasi UI Coretax terpisah.
+Log GUI mencatat penolakan metadata terlalu besar dan deadline; satu file
+run.json lama terukur 456.164.303 byte, melampaui batas 128 MiB.
+Sumber persis penolakan lama belum dapat diatribusikan karena belum ada
+field konteks. Batas fail-closed tetap berlaku.
+
+Event `kkp.delete_candidates` mencatat hanya agregat: `total` inventaris,
+`count` lolos status/kepemilikan, `eligible` lolos seluruh syarat dan
+`rejected` adalah jumlah yang tidak lolos pratinjau lokal (total dikurangi
+eligible), bukan penolakan permintaan penghapusan oleh Coretax. Termasuk
+status/kepemilikan yang tidak memenuhi syarat, kombinasi duplikat, atau
+identitas/kode/periode tidak valid. Selisih total dan count menunjukkan
+kegagalan status/kepemilikan; selisih count dan eligible menunjukkan
+penyaringan tambahan. Tidak ada caption, identitas, atau isi KKP pada log.
+`consent.replied` untuk penghapusan mencatat jumlah baris jika disetujui dan
+0 jika ditolak. Jenis pajak tidak menjadi filter penghapusan.
+
+Live preview berikutnya (build `fbaa1b0`, 16 Desember 2026) mencatat total
+61, count 61, eligible 61, rejected 0; operator membatalkan tanpa penghapusan.
+Kedua warning metadata memiliki konteks storage_inventory, bukan KKP.
+Untuk pemilihan jamak, consent.replied menghitung jumlah baris yang
+dikonfirmasi; progress dan terminal menghitung penghapusan terverifikasi.
+
+#### Live acceptance penghapusan jamak - 16 Desember 2026
+
+Build `fbc3b9abc1f21f481724d293c51f7fb13127e048`; dua batch selesai
+COMPLETE, GUI exit 0. Batch pertama 3/3 dari 46 kandidat, batch kedua
+43/43 dari 43 kandidat. Seluruh panggilan API tercatat HTTP 200/ok.
+Consent count masing-masing 3 dan 43, cocok dengan terminal. Tidak ada
+penolakan kandidat pada batch kedua. Dua warning metadata pada GUI
+berkonteks storage_inventory, bukan kegagalan API KKP.
+
+| Ukuran batch | Durasi worker | Setelah konfirmasi sampai selesai | Rata-rata siklus per baris |
+| --- | ---: | ---: | ---: |
+| 3 | 407,45 s | 320,16 s | 106,31 s |
+| 43 | 1.245,76 s | 1.200,74 s | 27,90 s |
+
+Batch 43 sesudah konfirmasi: 43 pembacaan kasus (199,81 s), 86 pembacaan
+daftar (404,45 s), 43 penghapusan (205,92 s). Durasi API total 810,18 s
+dari 1.200,74 s; sisa sekitar 390,56 s meliputi pemeriksaan binding
+browser, perpindahan antarpanggilan, parsing dan penutupan. Durasi fase
+pre-dispatch 300,73 s; post-dispatch 603,55 s (termasuk delete).
+Fase tersebut tumpang tindih dengan durasi API dan tidak dijumlahkan
+lagi. Semua 43 siklus memiliki tepat satu pembacaan daftar sesudah
+penghapusan; tidak ada polling tambahan atau retry timeout yang tercatat.
+Perbedaan latensi antarbatch nyata; tidak ada bukti bahwa overhead
+seluruhnya berasal dari satu fungsi atau jaringan. Pertahankan verifikasi
+per baris. Ukur guard browser, parsing, dan pembacaan daftar secara
+terpisah sebelum usulan optimisasi berikutnya.

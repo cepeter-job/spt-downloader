@@ -283,10 +283,12 @@ class JobController:
         if not self._request_active(job_id,kind,request_id):return False
         request=self.read_request({'job_id':job_id,'type':kind+'_required','request_id':request_id})
         if not isinstance(payload,dict):raise ValueError('Invalid consent response')
+        count = 0
         if kind=='selection':
             if set(payload) != {'selected_ids'}:
                 raise ValueError('Invalid selection response')
             select_records(request,payload['selected_ids'])
+            count = len(payload['selected_ids'])
         elif kind=='kkp':
             step = request.get('step')
             if step == 'confirm':
@@ -296,7 +298,7 @@ class JobController:
             elif step == 'tax_objects':
                 select_tax_objects(request, payload)
             elif step == 'delete':
-                select_kkp_deletion(request, payload)
+                count = len(select_kkp_deletion(request, payload))
             elif (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
                   or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
                 raise ValueError('Invalid KKP option')
@@ -316,7 +318,7 @@ class JobController:
             return False
         diagnostics.record('consent.replied', job_id=job_id, kind=kind,
                            accepted=payload.get('confirm', payload.get('overwrite', True)),
-                           count=len(payload['selected_ids']) if kind=='selection' else 0)
+                           count=count)
         return True
 
     def _drain(self):

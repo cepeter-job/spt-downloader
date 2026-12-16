@@ -171,7 +171,7 @@ original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
 - Preserve NPWP, year, return identifiers and source values exactly. Use only authorized browser access; never bypass login, CAPTCHA, MFA or taxpayer permissions.
 - Authentication session reuse stays inside the dedicated application-owned persistent browser profile. Do not export/import standalone browser cookies or storage-state credentials, or introduce a parallel replay lifecycle without a separately reviewed security design and synthetic integration evidence. A session discovered while waiting for the sign-in form may be reused in manual account mode only after normal search-page readiness verification; a selected saved account with unproved identity must remain blocked. Stop takes priority before reuse.
 - Click only inspected read-only navigation/View controls. KKP creation and
-  single-draft deletion use the explicitly confirmed working-paper API actions
+  selected-draft deletion use the explicitly confirmed working-paper API actions
   below. Never guess row actions,
   submit or cancel returns, generate other remote documents, or send emails.
 - Stop requests take precedence over running capture. Delayed process notifications must not restart a stopped job. Keep limited or failed runs explicitly PARTIAL.

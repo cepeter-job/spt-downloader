@@ -690,8 +690,8 @@ def _verify_deletion(api, row, baseline):
         api.wait(_RESULT_POLL_MS)
 
 
-def run_api_deletion(api, request, check_cancel):
-    """Show eligible drafts, confirm one exact row, and reconcile its removal once."""
+def run_api_deletion(api, request, check_cancel, on_verified=None):
+    """Confirm exact selected drafts and reconcile each removal before the next."""
     case = api.read_case()
     if case.deletion_refusal is not None:
         raise KkpRefused(case.deletion_refusal)
@@ -703,25 +703,31 @@ def run_api_deletion(api, request, check_cancel):
                          and re.fullmatch(GUID, row.owner_record_id) and re.fullmatch(GUID, row.base_record_id)
                          and all(_CODE.fullmatch(code) for code in (row.tax, row.worksheet, row.tax_object))
                          and _PERIOD_CODE.fullmatch(row.period)), key=lambda row: (row.tax, row.period, row.key))
+    diagnostics.record('kkp.delete_candidates', operation='kkp', total=sum(baseline.values()),
+                       eligible=len(candidates), count=sum(n for row, n in baseline.items() if _is_deletable(row)),
+                       rejected=sum(baseline.values()) - len(candidates))
     if not candidates:
         raise KkpRefused('delete_empty')
     packet = {'step': 'delete', 'tin_suffix': case.taxpayer_tin[-4:],
               'rows': _delete_preview(candidates, api.read_reference())}
     check_cancel()
     with diagnostics.measure('kkp_confirmation', operation='kkp'):
-        index = select_kkp_deletion(packet, request(packet))
-    if index is None:
-        return False
-    chosen = candidates[index]
-    current = _require_case(api, case)
-    if current.deletion_refusal is not None:
-        raise KkpRefused(current.deletion_refusal)
-    with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
-        _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
-    check_cancel()
-    with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
-        _verify_deletion(api, chosen, baseline)
-    return True
+        indices = select_kkp_deletion(packet, request(packet))
+    for ordinal, index in enumerate(indices, 1):
+        check_cancel()
+        chosen = candidates[index]
+        current = _require_case(api, case)
+        if current.deletion_refusal is not None:
+            raise KkpRefused(current.deletion_refusal)
+        with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
+            _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
+        check_cancel()
+        with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
+            _verify_deletion(api, chosen, baseline)
+        baseline = baseline - Counter({chosen: 1})
+        if on_verified is not None:
+            on_verified(ordinal, len(indices))
+    return len(indices)
 
 
 def read_api_catalog(api, job):

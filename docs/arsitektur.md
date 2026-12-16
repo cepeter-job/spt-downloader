@@ -74,7 +74,7 @@ Permintaan tulis dikirim sekali. Perubahan lain, hasil ambigu, atau Stop
 mengakhiri batch.
 
 Setelah pembuatan dimulai dan batch gagal atau terhenti, **Coba lagi** muncul
-di sebelah **Muat pilihan dan pratinjau**. Worker baru membaca ulang daftar
+di sebelah **Load dan Buat KKP**. Worker baru membaca ulang daftar
 untuk kasus, wajib pajak, dan urutan pilihan yang sama. Baris yang ditemukan
 ditandai **Sudah ada**. Jika baris yang mungkin sudah dikirim masih belum
 ditemukan, periksa statusnya di Coretax sebelum melanjutkan. Baris yang
@@ -84,11 +84,15 @@ memerlukan konfirmasi baru.
 Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
 workbook.
 
-**Pilih KKP untuk dihapus** memuat draf Audit lokal dari kasus yang sama.
-Operator memilih satu baris dan mengonfirmasi penghapusan. Worker mengikat
-pilihan ke ID pemilik KKP dari Coretax, memeriksa ulang kasus dan daftar lengkap,
-lalu mengirim satu permintaan penghapusan. Hasil dinyatakan terverifikasi jika
-API mengonfirmasi sukses dan hanya baris yang dipilih hilang dari daftar.
+**Pilih dan Hapus KKP** memuat draf Audit lokal dari kasus yang sama.
+Operator memilih satu atau beberapa baris (Ctrl/Shift), atau seluruh draf
+yang memenuhi syarat melalui checklist Pilih Semua KKP, lalu mengonfirmasi jumlah.
+Worker mengikat pilihan ke ID pemilik KKP dari Coretax. Sebelum setiap
+penghapusan, kasus dan inventaris lengkap diperiksa ulang. Setiap permintaan
+dikirim sekali dan diverifikasi sebelum melanjutkan baris berikutnya.
+Batch berhenti pada penolakan, perubahan inventaris, atau hasil tidak pasti;
+baris sebelumnya tetap terhitung terverifikasi. Tidak ada penghapusan ulang
+otomatis. COMPLETE hanya jika semua baris yang dikonfirmasi terverifikasi.
 Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
 dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
 membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,
