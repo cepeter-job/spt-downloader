@@ -2566,9 +2566,10 @@ headers, body and footer spans. Replay only successful same-document grid
 POST queries with unchanged filter, order, period, and page size, plus the
 original single-purpose footer POST. Consume only an observed original
 tax-type catalog for labels, using the same-document browser clock interval
-for dated versions. Each comparison is bounded to eight pages, 30 seconds
-per request and a total window of 30 seconds per page plus one footer and
-5 seconds overhead. Refuse unsupported or changed shapes and
+for dated versions. Each comparison is bounded to 20 pages, 60 seconds
+per request and a total window of 60 seconds per page plus one footer and
+5 seconds overhead. Log grid and footer dispatch timings with fixed outcomes,
+page ordinal and duration only; never record source identifiers or values. Refuse unsupported or changed shapes and
 keep Stop checks between calls. Credentials stay in the browser.
 
 Compare the exact ordered displayed body, source record count, and the two

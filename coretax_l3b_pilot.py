@@ -15,17 +15,18 @@ from coretax_json import (
     ORIGIN, JsonSafetyError, _UnsupportedMetadata, _capture_clock_interval, _corporate_json,
 )
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+from spt_desktop import diagnostics
 
 _KIND = 'TAX_TYPE_BY_OTHER_PARTIES'
 _CATALOG_URL = CORPORATE_L3_REFERENCE_URLS[_KIND]
 _OBSERVED_URLS = (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _CATALOG_URL)
 _QUERY_KEYS = {'ReturnSheetRecordId', 'PeriodYear', 'First', 'Rows',
                'SortField', 'SortOrder', 'Filters', 'LanguageId'}
-_MAX_PAGES = 8
+_MAX_PAGES = 20
 _MAX_BYTES = 4 * 1024 * 1024
-# Historical L3-B browser fetches took ~20 seconds/page. Allow headroom
+# Live DOM RPCs exceeded 40 seconds on a 4654-row L3-B. Allow headroom
 # without granting unbounded dispatch; include the footer in the total.
-_REQUEST_TIMEOUT_MS = 30_000
+_REQUEST_TIMEOUT_MS = 60_000
 _DISPATCH_OVERHEAD_SECONDS = 5
 _CLOCK_SAMPLE = "doc => doc === document ? ({epoch_ms:Date.now(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}) : null"
 
@@ -346,11 +347,27 @@ class L3BDirectPilot:
             left = deadline - time.monotonic()
             if left < 0.001 or self.page.url != expected:
                 return None
-            reply = self.document.evaluate(js, {**scope, 'origin': ORIGIN, 'method': 'POST',
-                'path': urlsplit(endpoint).path, 'body': body, 'rawResponse': True,
-                'timeoutMs': min(_REQUEST_TIMEOUT_MS, int(left * 1000)), 'maxChars': _MAX_BYTES,
-                'tokenPrefix': CORETAX_SESSION_PREFIX})
-            _check_cancel(self.check_cancel)
-            return reply if time.monotonic() <= deadline and self.page.url == expected else None
+            started = time.monotonic()
+            is_grid = endpoint == CORPORATE_L3_GRID_URL
+            event = 'corporate.l3b_api_page_timing' if is_grid else 'corporate.l3b_api_footer_timing'
+            fields = {'pages': body['First'] // body['Rows'] + 1} if is_grid else {}
+            outcome = 'raised'
+            try:
+                reply = self.document.evaluate(js, {**scope, 'origin': ORIGIN, 'method': 'POST',
+                    'path': urlsplit(endpoint).path, 'body': body, 'rawResponse': True,
+                    'timeoutMs': min(_REQUEST_TIMEOUT_MS, int(left * 1000)), 'maxChars': _MAX_BYTES,
+                    'tokenPrefix': CORETAX_SESSION_PREFIX})
+                _check_cancel(self.check_cancel)
+                if time.monotonic() > deadline or self.page.url != expected:
+                    outcome = 'refused'
+                    return None
+                outcome = ('returned' if isinstance(reply, dict) and type(reply.get('status')) is int
+                           and 200 <= reply['status'] < 300 and isinstance(reply.get('raw'), str)
+                           else 'timeout' if isinstance(reply, dict) and reply.get('error') == 'timeout'
+                           else 'refused')
+                return reply
+            finally:
+                diagnostics.record(event, **fields, l3b_api_outcome=outcome,
+                                   duration_ms=(time.monotonic() - started) * 1000)
 
         return compare_l3b(captured, int(size), self.requests.values(), self.footer_observed, labels, fetch)

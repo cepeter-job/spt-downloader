@@ -193,10 +193,13 @@ untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
 pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
 privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
 jumlah dari respons footer JUMLAH. Data dan status kelengkapan tetap berasal
-dari hasil DOM yang sudah ditangkap. Pilot dibatasi delapan halaman,
-30 detik per permintaan, dan 30 detik ? (jumlah halaman + satu footer)
+dari hasil DOM yang sudah ditangkap. Pilot dibatasi 20 halaman,
+60 detik per permintaan, dan 60 detik ? (jumlah halaman + satu footer)
 ditambah 5 detik untuk seluruh perbandingan. Katalog bertanggal memakai
 interval waktu browser yang terikat pada dokumen yang sama.
+Log diagnostik mencatat durasi dan hasil transport tiap halaman API melalui
+corporate.l3b_api_page_timing dan footer melalui corporate.l3b_api_footer_timing,
+tanpa merekam identitas, nilai pajak, payload, atau token.
 
 Arti `reason` pada checkpoint privat:
 

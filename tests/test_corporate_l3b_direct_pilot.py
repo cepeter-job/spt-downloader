@@ -63,9 +63,11 @@ def test_direct_grid_refuses_incomplete_dom_or_unobserved_page():
     assert pilot_module.compare_l3b(view, 10, [request(0)], True, {}, unexpected)['reason'] == 'request_unverified'
 
 @pytest.mark.parametrize('mode', ['normal', 'versioned', 'cutoff', 'changed-url', 'wrong-owner'])
-def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monkeypatch, mode):
+def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monkeypatch, mode, tmp_path):
     import coretax_l3b_pilot as pilot_module
     from coretax_json import ORIGIN
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
 
     return_id = 'fixture-l3b-return'
     route_url = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/' + return_id + '/ICT_RCIT/aggregate?view=true'
@@ -113,7 +115,7 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monk
         if req.header_value('authorization') is not None:
             assert req.header_value('authorization') == 'Bearer synthetic-l3b-session'
             direct.append((req.url, req.post_data_json))
-            ticks[0] += 21  # Simulate server-bound latency, without real sleeps.
+            ticks[0] += 45  # Simulate server-bound latency, without real sleeps.
         route.fulfill(json={'IsSuccessful': True, 'Payload': payload})
 
     ctx = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta')
@@ -138,26 +140,36 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monk
                 page.evaluate("() => history.replaceState(null, '', '?view=false')")
             elif mode == 'wrong-owner':
                 page.evaluate("() => document.body.append(document.querySelector('table'))")
-            result = pilot.compare(page.locator('table'), target)
+            with diagnostics.session(tmp_path, 'cli') as log:
+                result = pilot.compare(page.locator('table'), target)
+                assert log.flush()
+        timing = [r for r in records(tmp_path) if r['event'].startswith('corporate.l3b_api_')]
         if mode in ('normal', 'versioned'):
             assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
             assert direct == [(GRID, request(0, return_id)), (GRID, request(10, return_id)), (FOOTER, footer_query)]
-            assert ticks[0] == 63
+            assert ticks[0] == 135
+            assert [(r['event'], r.get('pages'), r['duration_ms'], r['l3b_api_outcome']) for r in timing] == [
+                ('corporate.l3b_api_page_timing', 1, 45000, 'returned'),
+                ('corporate.l3b_api_page_timing', 2, 45000, 'returned'),
+                ('corporate.l3b_api_footer_timing', None, 45000, 'returned')]
+            assert 'synthetic-l3b-session' not in json.dumps(timing)
+            assert return_id not in json.dumps(timing)
         else:
             assert result == {'result': 'dom_fallback',
                               'reason': 'catalog_unverified' if mode == 'cutoff' else 'owner_unverified',
                               'pages_compared': 0}
             assert direct == []
+            assert timing == []
     finally:
         ctx.close()
 
 
-@pytest.mark.parametrize('pages,expected', [(1, 65), (5, 185), (8, 275), (9, None), (0, None), (True, None)])
+@pytest.mark.parametrize('pages,expected', [(1, 125), (10, 665), (20, 1265), (21, None), (0, None), (True, None)])
 def test_comparison_budget_includes_footer_and_refuses_unbounded_pages(pages, expected):
     import coretax_l3b_pilot as pilot_module
 
     assert pilot_module._comparison_budget(pages) == expected
-    assert pilot_module._REQUEST_TIMEOUT_MS == 30_000
+    assert pilot_module._REQUEST_TIMEOUT_MS == 60_000
 
 
 @pytest.mark.parametrize('defect', [
@@ -205,3 +217,32 @@ def test_reviewed_url_requires_bound_submitted_identity(defect):
     expected = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/'
                 'return-id/ICT_RCIT/aggregate?view=true', '2025')
     assert pilot_module._reviewed_url(record) == (expected if defect in (None, 'trailing-slash') else None)
+
+
+@pytest.mark.parametrize('total,expected_pages', [(4654, 10), (10000, 20), (10001, 0)])
+def test_large_l3b_comparison_admits_only_bounded_complete_pages(total, expected_pages):
+    import coretax_l3b_pilot as pilot_module
+
+    row = inputs()[1][0]['data'][0]
+    labels = LABELS['TAX_TYPE_BY_OTHER_PARTIES']
+    display = project(*inputs())['tables'][1]['rows'][0]
+    pages = (total + 499) // 500
+    footer = [['JUMLAH', '0', '0', ''], ['KREDIT PAJAK LUAR NEGERI', '', '0', ''],
+              ['JUMLAH KREDIT PAJAK', '', '0', '']]
+    view = {'complete': True, 'headers': HEADERS[1], 'source_total': total,
+            'body_row_count': total, 'pages': pages, 'footer_spans': SPANS[1],
+            'footer': footer, 'rows': [
+                [str(i + 1), *display[1:]] for i in range(total)]}
+    requests = [{**request(i), 'Rows': 500} for i in range(0, total, 500)]
+    calls = []
+
+    def fetch(endpoint, query):
+        calls.append(endpoint)
+        if endpoint == FOOTER:
+            return reply({'TaxBase': 0, 'IncomeTax': 0, 'IncomeTaxUsd': 0})
+        return reply({'Data': [row] * min(500, total - query['First']), 'TotalRecords': total})
+
+    result = pilot_module.compare_l3b(view, 500, requests, True, labels, fetch)
+    assert result['pages_compared'] == expected_pages
+    assert result['reason'] == ('exact_match' if expected_pages else 'page_budget_or_shape')
+    assert calls == ([GRID] * expected_pages + [FOOTER] if expected_pages else [])
