@@ -2429,3 +2429,39 @@ live parity before claiming support.
 
 
 2026-12-10 same-selection acceptance on e5405e5: 45/45 complete, 25 native and 20 DOM fallback, list restore 767.90 s versus 409.98 s, 13 L1 and six L2 build gates, one Unifikasi request-failed manifest, 21.48 MiB sealed metadata. The older log does not identify the required-loaded-role refusal or failed request endpoint; do not assert a proven cause from those events. Check PPN catalog readiness before the native build probe, log fixed role/refusal categories and a successful refresh separately from structural eligibility, and classify the exact reviewed Unifikasi endpoints on request failure without logging URLs, exception text or values. Failed requests remain incomplete and no new POST retry is authorized. Use owned goto for live list restoration, with history disabled by default pending a controlled comparison; retain verified relative pagination and instrument navigation, response, page-size and paginator costs separately. Do not sum nested timers into worker wall time. A fresh same-selection live run is required to establish coverage and performance gains.
+
+
+## Faktur encoding, PDF pins and controlled list restoration
+
+Faktur capture and workbook generation share strict encoding and CSV layout
+checks. Preserve the portal bytes and their digest. UTF-8 and BOM-bound UTF-16
+remain the primary encodings. Windows-1252 is limited to the observed
+Detil Objek Faktur layout with an ASCII header and one literal NO_FAKTUR
+column. Require no BOM, invalid UTF-8 bytes and no valid UTF-8 multibyte
+sequences before considering that legacy layout. Decode every legacy byte
+strictly and refuse undefined bytes or forbidden controls. Refusals stay
+PARTIAL with fixed diagnostics and the verified companion export remains
+eligible. Do not rewrite, substitute or log source text.
+
+Resolve the financial POST CIT and MAIN pin pairs from one effective bundle
+snapshot after discovering the inspected control. Hold that mapping through
+loaded-script verification, click and replay. A subsequent attempt may see a
+new overlay. Pin resolution grants no POST and requests no refresh. Retain
+exact loaded resource evidence, document/record binding and the existing
+read-only POST gates. Report only fixed failure categories.
+
+Owned goto remains the default for list restoration. Literal
+SPT_LIST_RESTORE_HISTORY=1 enables the controlled comparison in the CLI or
+owned desktop worker. Only the exact predecessor of a successful same-tab
+View in the same list/page/filter group is eligible. Bound navigation and
+fresh response waits to three seconds each, reject changed ownership and
+disable history after a miss before the normal goto path. Verify the original
+filter/page size/offset and selected row as usual. Run-boundary diagnostics
+label the opt-in and separate timings record history navigation/response.
+Synthetic coverage proves routing and fallback. A same-selection live
+comparison is required before claiming a speedup or changing the default.
+
+The storage dashboard reports the number of newest jobs covered by retention
+and oversized job metadata encountered during the bounded inventory. The
+oversize count is a lower bound when the scan is incomplete. Keep the
+128 MiB limit and existing seal, output verification and deletion rules.

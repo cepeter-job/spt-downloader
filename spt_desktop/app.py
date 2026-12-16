@@ -530,12 +530,13 @@ class App:
         if self._storage_vars is None:
             return
         fields = self._storage_vars
+        count_fields = ('total', 'complete', 'partial', 'failed', 'protected', 'retained', 'oversized')
         if self._storage_pending or self._storage_snapshot is None:
-            for name in ('total', 'complete', 'partial', 'failed', 'protected', 'size'):
+            for name in (*count_fields, 'size'):
                 fields[name].set(copy_text('settings.storage.checking' if self._storage_pending else 'settings.storage.unavailable'))
             return
         snapshot = self._storage_snapshot
-        for name in ('total', 'complete', 'partial', 'failed', 'protected'):
+        for name in count_fields:
             fields[name].set(str(snapshot[name]))
         size = snapshot['estimated_bytes'] / (1024 * 1024)
         prefix = copy_text('settings.storage.lower_bound' if not snapshot['scan_complete'] else 'settings.storage.approximate')
@@ -2048,20 +2049,21 @@ class App:
         storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
-            for name in ('total','complete','partial','failed','protected','size')}
+            for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
         for index,(key,caption) in enumerate((
                 ('total',copy_text('settings.storage.label.total.job')),('complete',copy_text('settings.storage.label.complete')),
                 ('partial',copy_text('settings.storage.label.partial')),('failed',copy_text('settings.storage.label.gagal.dibatalkan')),
-                ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')))):
+                ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')),
+                ('retained',copy_text('settings.storage.label.retained')),('oversized',copy_text('settings.storage.label.oversized')))):
             cell=ttk.Frame(storage_frame, padding=(8,4))
             cell.grid(row=index // 3,column=index % 3,sticky='w',padx=(0,12))
             ttk.Label(cell,text=caption).pack(anchor='w')
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
         ttk.Label(storage_frame,text=copy_text('settings.widget.protected.dapat.termasuk.complete.partial'),
-                  wraplength=540).grid(row=2,column=0,columnspan=3,sticky='w',pady=(6,4))
+                  wraplength=540).grid(row=3,column=0,columnspan=3,sticky='w',pady=(6,4))
         storage_refresh_button=ttk.Button(storage_frame,text=copy_text('settings.widget.perbarui.penggunaan.storage'),
                                           command=self._refresh_storage)
-        storage_refresh_button.grid(row=3,column=0,columnspan=3,sticky='w')
+        storage_refresh_button.grid(row=4,column=0,columnspan=3,sticky='w')
         self._paint_storage()
         traces=[]
         decision_dialog = None

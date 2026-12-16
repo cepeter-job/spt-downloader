@@ -2924,7 +2924,9 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
             observer.begin_navigation(source_url)
             before = observer.sequence
             try:
-                page.go_back(wait_until='domcontentloaded', timeout=60000)
+                with diagnostics.measure('list_restore_history_navigation'):
+                    page.go_back(wait_until='domcontentloaded', timeout=3000)
+                _check_cancel(check_cancel)
             except PlaywrightError:
                 _check_cancel(check_cancel)
                 # A failed optional traversal may have left the original
@@ -2938,7 +2940,8 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
             else:
                 verify_owner()
                 try:
-                    return observer.wait(before, timeout=3)
+                    with diagnostics.measure('list_restore_history_response'):
+                        return observer.wait(before, timeout=3)
                 except ListResponseTimeout:
                     _check_cancel(check_cancel)
                     verify_owner()
@@ -4283,8 +4286,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     observer = None
     active_group, current_response = None, None
-    # Keep the known owned-goto path until live timing proves history is beneficial.
-    history = {'enabled': False, 'detail_url': None, 'group': None}
+    # Keep owned goto as the default until a controlled live comparison.
+    history = {'enabled': os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1',
+               'detail_url': None, 'group': None}
     group_routes = ExitStack()
     run['errors'] = [e for e in run.get('errors', []) if e.get('phase') != 'details']
     scope = [run['npwp'], run['year'], run['year_basis']]

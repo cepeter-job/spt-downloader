@@ -667,6 +667,8 @@ def test_storage_dashboard_shows_aggregate_fields_and_manual_action(settings):
     assert copy_text('settings.storage.label.partial') in labels
     assert copy_text('settings.storage.label.gagal.dibatalkan') in labels
     assert copy_text('settings.storage.label.protected.auto.clean') in labels
+    assert copy_text('settings.storage.label.retained') in labels
+    assert copy_text('settings.storage.label.oversized') in labels
     assert button(dialog, copy_text('settings.widget.hapus.job.partial.gagal'))
     assert button(dialog, 'Perbarui penggunaan storage')
 
@@ -690,7 +692,7 @@ def test_incomplete_manual_cleanup_requires_selected_rows_and_confirmation(
 
     monkeypatch.setattr(gui, 'threading', SimpleNamespace(Thread=ImmediateThread))
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': True,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -743,7 +745,7 @@ def test_incomplete_select_all_tracks_manual_selection_without_skipping_confirma
 
     preview = {
         'total': 3, 'complete': 0, 'partial': 2, 'failed': 1,
-        'protected': 3, 'estimated_bytes': 6144, 'scan_complete': True,
+        'protected': 3, 'retained': 0, 'oversized': 0, 'estimated_bytes': 6144, 'scan_complete': True,
         'removable': tuple(
             {'id': job_id, 'status': 'FAILED' if i == 2 else 'PARTIAL',
              'bytes': (i + 1) * 1024, 'digest': digests[i],
@@ -832,7 +834,7 @@ def test_owned_app_starts_inventory_and_async_auto_prune_only(
         tmp_path, monkeypatch):
     from types import SimpleNamespace
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 1234,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 1234,
                'scan_complete': True, 'removable': ()}
     calls = []
 
@@ -872,7 +874,7 @@ def test_startup_auto_prune_respects_zero_retention(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: pytest.fail('keep_jobs=0 disables pruning'))
@@ -906,7 +908,7 @@ def test_startup_auto_prune_excludes_active_job(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 1, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 1, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: calls.append(kw.get('exclude')) or 0)
@@ -929,7 +931,7 @@ def test_gui_close_does_not_block_on_startup_prune(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: release.wait(10))
@@ -993,7 +995,7 @@ def test_startup_prune_swallows_downloads_and_prune_failures(tmp_path, monkeypat
     monkeypatch.setattr(gui.App, 'check_updates', lambda *a, **kw: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     failures = []
 
@@ -1056,7 +1058,7 @@ def test_incomplete_cleanup_partial_scan_offers_verified_candidates_only(
             self.target()
 
     preview = {'total': 2, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 2, 'estimated_bytes': 4096,
+               'protected': 2, 'retained': 0, 'oversized': 0, 'estimated_bytes': 4096,
                'scan_complete': False,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -1103,7 +1105,7 @@ def test_incomplete_cleanup_partial_scan_without_candidates_stops(
             self.target()
 
     preview = {'total': 1, 'complete': 0, 'partial': 0, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': False, 'removable': ()}
     monkeypatch.setattr(gui, 'threading', SimpleNamespace(Thread=ImmediateThread))
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: preview)
@@ -1149,7 +1151,7 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
     token, digest = 'a' * 32, 'b' * 64
     notices = []
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': True,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -1200,7 +1202,7 @@ def test_incomplete_cleanup_counts_rejected_jobs_not_reason_rows(
     ids = ('a' * 32, 'b' * 32)
     digests = ('c' * 64, 'd' * 64)
     preview = {'total': 2, 'complete': 0, 'partial': 2, 'failed': 0,
-               'protected': 2, 'estimated_bytes': 4096,
+               'protected': 2, 'retained': 0, 'oversized': 0, 'estimated_bytes': 4096,
                'scan_complete': True,
                'removable': tuple(
                    {'id': job_id, 'status': 'PARTIAL', 'bytes': 2048,

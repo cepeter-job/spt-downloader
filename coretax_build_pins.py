@@ -211,16 +211,41 @@ def load_build_pins(path=None):
     reviewed = _reviewed()
     if not reviewed:
         return {}
-    merged = dict(reviewed)
+    return {**reviewed, **dict(_overlay_pins(reviewed).values())}
+
+
+def _overlay_pins(reviewed):
     known = {role_for_url(url) for url in reviewed}
+    pins = {}
     for role, entry in _roles(_base(reviewed)).items():
         if role not in known or not isinstance(entry, dict):
             continue
         url, digest = entry.get('url'), entry.get('digest')
         if not isinstance(url, str) or not _valid({url: digest}):
             continue
-        merged[url] = digest
-    return merged
+        pins[role] = (url, digest)
+    return pins
+
+
+def load_role_pins(roles):
+    """Resolve unique reviewed roles from a single effective bundle snapshot."""
+    reviewed = _reviewed()
+    overlay = _overlay_pins(reviewed)
+    pins = {}
+    for role in roles:
+        known = [(url, digest) for url, digest in reviewed.items() if role_for_url(url) == role]
+        if len(known) != 1:
+            return {}
+        default, = known
+        url, digest = overlay.get(role, default)
+        if (url.rsplit('/', 1)[0] != default[0].rsplit('/', 1)[0]
+                or role_for_url(url) != role
+                or not re.fullmatch(r'(?:[0-9]{3,4}|main|vendor)\.[0-9a-f]{16}\.js',
+                                    url.rsplit('/', 1)[-1])
+                or url in pins):
+            return {}
+        pins[url] = digest
+    return pins
 
 
 def _claim_retry_marker(path, now):

@@ -241,8 +241,10 @@ def test_oversized_metadata_is_isolated_from_verified_partial_cleanup(
     with (oversized / 'run.json').open('wb') as stream:
         stream.truncate(pruning._MAX_RUN_BYTES + 1)
 
-    preview = maintenance.inspect_job_storage(root)
+    preview = maintenance.inspect_job_storage(root, keep=100)
     assert not preview['scan_complete']
+    assert preview['retained'] == 2 and preview['oversized'] == 1
+    assert preview['protected'] == 2
     assert {item['id'] for item in preview['removable']} == {safe.name}
     assert oversized.name not in str(preview['removable'])
     assert maintenance.delete_incomplete_jobs(root, _approve(preview)) == {

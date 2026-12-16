@@ -924,3 +924,28 @@ def test_masa_refresh_reports_required_role_refusal(reviewed, isolated_overlay, 
     assert not isolated_overlay.exists()
     assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
                for f in root.glob('*.jsonl'))
+
+
+def test_financial_pins_resolve_rotations_written_after_import(reviewed, isolated_overlay):
+    from urllib.parse import urlparse
+    from coretax_attachments import _pdf_source_pins
+
+    expected = {urlparse(url).path: digest for url, digest in reviewed.items()
+                if pins_mod.role_for_url(url) in ('cit', 'main')}
+    initial = _pdf_source_pins()
+    assert initial == expected
+    root = next(url.rsplit('/', 1)[0] for url in reviewed if pins_mod.role_for_url(url) == 'cit')
+    rotated = {root + '/525.' + 'a' * 16 + '.js': DIGEST_A,
+               root + '/main.' + 'b' * 16 + '.js': DIGEST_B}
+    assert pins_mod.record_local_pins(rotated)
+    assert _pdf_source_pins() == {urlparse(url).path: digest for url, digest in rotated.items()}
+
+
+def test_financial_role_snapshot_refuses_a_misdirected_overlay(reviewed, isolated_overlay):
+    from coretax_attachments import _pdf_source_pins
+
+    main = next(url for url in reviewed if pins_mod.role_for_url(url) == 'main')
+    _write_overlay(isolated_overlay,
+                   {'main': {'url': main.replace('/id-ID/', '/unreviewed/'), 'digest': DIGEST_B}},
+                   base=pins_mod._base(reviewed))
+    assert _pdf_source_pins() == {}

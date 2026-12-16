@@ -144,7 +144,8 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
     """
     pruning.validate_keep_jobs(keep)
     result = {'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-              'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+              'protected': 0, 'retained': 0, 'oversized': 0,
+              'estimated_bytes': 0, 'scan_complete': True,
               'removable': ()}
     if not pruning._windows():
         return result
@@ -155,6 +156,7 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
             result['scan_complete'] = False
             return result
         result['total'] = len(entries)
+        result['retained'] = min(keep, len(entries))
         authorized = []
         global_deadline = time.monotonic() + 120
         for index, (modified_ns, job_id, job) in enumerate(entries):
@@ -192,6 +194,10 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
                                        'bytes': bytes_used,
                                        'digest': _snapshot_digest(job, inventory),
                                        'modified_ns': modified_ns})
+            except pruning._MetadataTooLarge:
+                result['scan_complete'] = False
+                result['protected'] += 1
+                result['oversized'] += 1
             except (OSError, ValueError, TypeError, KeyError, RecursionError,
                     TimeoutError, UnicodeError):
                 result['scan_complete'] = False
