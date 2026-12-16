@@ -85,3 +85,41 @@ def test_ppn_omits_unknown_fields_context_and_extra_grid_columns_without_mutatin
         assert reports[0]['unmapped_fields'] == 1
     finally:
         workbook.close()
+
+
+def test_dom_amendment_exports_replacement_and_statement_dates(tmp_path):
+    fields = [
+        {'field': '', 'label': 'Normal/Pembetulan', 'group': 'HEADER', 'value': 'Pembetulan'},
+        {'field': '', 'label': 'Ganti SPT sebelumnya', 'group': GROUP_III, 'value': 'false'},
+        {'field': '', 'label': 'Ganti SPT sebelumnya', 'group': GROUP_III, 'value': '-17,00'},
+        {'field': '', 'label': 'Tanggal Penandatanganan SPT', 'group': 'X. PERNYATAAN', 'value': '12-02-2031'},
+        {'field': '', 'label': 'Batas Waktu Penyampaian SPT', 'group': 'X. PERNYATAAN', 'value': '28-02-2031'},
+        {'field': 'BankName', 'label': 'Nama Bank', 'group': GROUP_III, 'value': 'SYNTHETIC BANK'},
+    ]
+    book, reports, _ = export_ppn(tmp_path, [section('Induk', fields=fields)])
+    try:
+        sheet = book['Induk']
+        values = {row[0].value: row[3].value for row in sheet if row[0].value}
+        assert values['Ganti SPT sebelumnya (Jawaban)'] == 'Tidak'
+        assert values['Tanggal Penandatanganan SPT'] == '12-02-2031'
+        assert values['Batas Waktu Penyampaian SPT'] == '28-02-2031'
+        assert sheet['E47'].value == -17
+        assert [f['field'] for f in reports[0]['unmapped_field_identities']] == ['BankName']
+        assert reports[0]['reviewed_redundant_fields'] == 1
+    finally:
+        book.close()
+
+
+def test_dom_statement_date_refuses_invalid_or_nonunique_source(tmp_path):
+    fields = [
+        {'field': '', 'label': 'Tanggal Penandatanganan SPT', 'group': 'X. PERNYATAAN', 'value': '31-02-2031'},
+        {'field': '', 'label': 'Batas Waktu Penyampaian SPT', 'group': 'X. PERNYATAAN', 'value': '28-02-2031'},
+        {'field': '', 'label': 'Batas Waktu Penyampaian SPT', 'group': 'X. PERNYATAAN', 'value': '01-03-2031'},
+    ]
+    book, reports, _ = export_ppn(tmp_path, [section('Induk', fields=fields)])
+    try:
+        assert reports[0]['unmapped_fields'] == 3
+        labels = [row[0].value for row in book['Induk']]
+        assert all(field['label'] not in labels for field in fields)
+    finally:
+        book.close()
