@@ -1189,9 +1189,11 @@ class App:
             return
         if self._interaction_stopped_job == job_id:
             return
-        self._interaction_stopped_job = job_id
         self._close_interaction()
-        self.controller.stop()
+        if self.controller.stop() is False:
+            self.stop_button.state(['disabled'])
+            return
+        self._interaction_stopped_job = job_id
         self._ui_state = mark_stopping(self._ui_state)
         self.status.set(copy_text('main.status.menghentikan.unduhan.data.sementara.tetap'))
         self.view.render(self._ui_state, active=True)

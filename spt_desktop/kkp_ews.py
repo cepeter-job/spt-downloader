@@ -1,4 +1,5 @@
 """Download the original Badan and PPh 21 workbooks from one bound EWS case."""
+from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,7 +9,8 @@ import time
 from urllib.parse import urlsplit
 # The package reader bounds the UTF-8 XML and rejects declarations before parsing.
 import xml.etree.ElementTree as ElementTree  # nosec B405
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import error as ZlibError
 
 from coretax_browser import CaptureCancelled
 from coretax_transport import system_ca_manager
@@ -92,7 +94,11 @@ def plan_ews_downloads(case, packet):
     rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
     if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
         raise EwsRefused('case_inventory')
-    planned, originals, destinations = [], set(), set()
+    # The EWS request identifies a file by filename alone, so rows
+    # outside the requested tax groups also count towards ambiguity.
+    originals = Counter(row['originFile'] for row in rows
+                        if isinstance(row, dict) and isinstance(row.get('originFile'), str))
+    planned, destinations = [], set()
     pending = 0
     for row in rows:
         caption = row.get('ewsTypeName') if isinstance(row, dict) else None
@@ -110,11 +116,8 @@ def plan_ews_downloads(case, packet):
         filename = _filename(original)
         folder, tax_label = tax
         key = (folder, filename.upper())
-        # The download API takes only the original filename, even when two
-        # rows would publish under different local tax folders.
-        if filename in originals or key in destinations:
+        if originals[filename] != 1 or key in destinations:
             raise EwsRefused('filename_collision')
-        originals.add(filename)
         destinations.add(key)
         planned.append(EwsWorkbook(filename, folder, tax_label))
     return planned, pending
@@ -261,7 +264,8 @@ class EwsReader:
 
 def _package_xml(archive, name, maximum):
     parts = [entry for entry in archive.infolist() if entry.filename == name]
-    if len(parts) != 1 or not 0 < parts[0].file_size <= maximum:
+    if (len(parts) != 1 or not 0 < parts[0].file_size <= maximum
+            or parts[0].compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
         raise EwsRefused('workbook')
     data = archive.read(parts[0])
     upper = data.upper()
@@ -281,13 +285,16 @@ def _verify_macro_workbook(path):
             book = _package_xml(archive, 'xl/workbook.xml', 8 * 1024 * 1024)
             overrides = [item.get('ContentType') for item in manifest.findall(_CONTENT_TYPES_NS + 'Override')
                          if item.get('PartName') == '/xl/workbook.xml']
-            targets = [item.get('Target') for item in relations.findall(_PACKAGE_REL_NS + 'Relationship')
+            targets = [(item.get('Target'), item.get('TargetMode', 'Internal'))
+                       for item in relations.findall(_PACKAGE_REL_NS + 'Relationship')
                        if item.get('Type') == _OFFICE_DOCUMENT_REL]
-            if (overrides != [_XLSM_WORKBOOK_TYPE] or targets not in (['xl/workbook.xml'], ['/xl/workbook.xml'])
+            if (manifest.tag != _CONTENT_TYPES_NS + 'Types' or overrides != [_XLSM_WORKBOOK_TYPE]
+                    or relations.tag != _PACKAGE_REL_NS + 'Relationships'
+                    or targets not in ([('xl/workbook.xml', 'Internal')], [('/xl/workbook.xml', 'Internal')])
                     or book.tag != _WORKBOOK_NS + 'workbook'
                     or book.find(f'{_WORKBOOK_NS}sheets/{_WORKBOOK_NS}sheet') is None):
                 raise EwsRefused('workbook')
-    except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError):
+    except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError, ZlibError):
         raise EwsRefused('workbook') from None
 
 

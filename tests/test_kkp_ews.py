@@ -2,10 +2,11 @@ from contextlib import nullcontext
 import io
 import json
 import stat
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlsplit
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import xlrd
@@ -35,7 +36,7 @@ def _row(tax, name):
 
 def _book(*, workbook=None):
     output = io.BytesIO()
-    with ZipFile(output, 'w') as archive:
+    with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
         archive.writestr('[Content_Types].xml',
                          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                          '<Override PartName="/xl/workbook.xml" '
@@ -88,13 +89,25 @@ def test_preflight_refuses_wrong_case_and_case_insensitive_path_collision():
         plan_ews_downloads(case, _case([
             _row('PPh Pasal 21', 'one.xlsm'), _row('PPh Pasal 21', 'ONE.xlsm'),
         ]))
-    with pytest.raises(EwsRefused):
-        plan_ews_downloads(case, _case([
-            _row('PPh Badan', 'same.xlsm'), _row('PPh Pasal 21', 'same.xlsm'),
-        ]))
+    for tax in ('PPh Pasal 21', 'PPN'):
+        with pytest.raises(EwsRefused):
+            plan_ews_downloads(case, _case([
+                _row('PPh Badan', 'same.xlsm'), _row(tax, 'same.xlsm'),
+            ]))
 
 
-@pytest.mark.parametrize('bad_body', [None, b'{"error":"session"}', _book(workbook='<wrong-workbook/>')])
+def _corrupt_workbook_member():
+    data = bytearray(_book())
+    with ZipFile(io.BytesIO(data)) as archive:
+        offset = archive.getinfo('xl/workbook.xml').header_offset
+    name_size, extra_size = struct.unpack_from('<HH', data, offset + 26)
+    data[offset + 30 + name_size + extra_size] = 0xff  # Invalid DEFLATE block type.
+    return bytes(data)
+
+
+@pytest.mark.parametrize('bad_body', [
+    None, b'{"error":"session"}', _book(workbook='<wrong-workbook/>'), _corrupt_workbook_member(),
+])
 def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, bad_body):
     case = EwsCase.parse(URL)
     inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
@@ -326,3 +339,26 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
 
     monkeypatch.setattr(Path, 'lstat', redirected)
     assert not valid_kkp_ews_output(output, tmp_path, job)
+
+
+
+def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, monkeypatch):
+    from spt_desktop import controller as jobs
+
+    events = []
+    controller = jobs.JobController(tmp_path / 'workspace', events.append)
+    controller.active = True
+    controller.operation = 'kkp_ews'
+    controller.job_id = '2' * 32
+    controller.process = SimpleNamespace(poll=lambda: 0, returncode=0, stdin=None, stdout=None, stderr=None)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    output = tmp_path / ('KKP-EWS-' + controller.job_id) / 'KKP'
+    (output / 'SPT Badan').mkdir(parents=True)
+    (output / 'SPT PPh 21').mkdir()
+    (output / 'monitor.xls').touch()
+    controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                         'percent': 100, 'output': str(output)})
+    assert controller.stop() is False
+    assert controller.poll() is False
+    assert events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['output'] == str(output)
