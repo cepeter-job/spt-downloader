@@ -201,7 +201,7 @@ def test_combined_read_pilot_preserves_reviewed_request_and_keeps_writes_legacy(
             {token_type:'Bearer', access_token:'synthetic-token', expires_at:4102444800}));
         document.cookie = 'selectedLanguage=id-ID';
     }""")
-    monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC', raising=False)
+    monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', '0')
     monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', '0')
     legacy = kkp_api.KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
     body = {'Synthetic': 'body'} if method == 'POST' else None
@@ -320,7 +320,8 @@ def test_combined_read_pilot_preserves_bounded_list_retry(context, monkeypatch, 
 def _write_pilot_portal(context, monkeypatch, cancel=lambda: None):
     from spt_desktop import kkp_api
 
-    monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', '1')
+    # Exercise the production default, not an explicit pilot opt-in.
+    monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC', raising=False)
     monkeypatch.delenv('SPT_KKP_COMBINED_READ_RPC', raising=False)
     _serve(context)
     portal = WorkingPaperPage(context.new_page(), _CASE, cancel)
@@ -357,7 +358,7 @@ def test_combined_write_matches_legacy_http_contract(context, monkeypatch, route
     body = {'Synthetic': 'fixture'}
     assert pilot._call(route, body) == (expected, status, document)
     assert len(captured) == 1
-    monkeypatch.delenv('SPT_KKP_COMBINED_WRITE_RPC')
+    monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', '0')
     legacy = kkp_api.KkpApi(portal, lambda: None, pilot.case_id)
     assert legacy._call(route, body) == (expected, status, document)
     assert len(captured) == 2
@@ -430,6 +431,8 @@ def test_combined_write_refusal_preserves_uncertainty_and_never_falls_back(
             return result
 
         monkeypatch.setattr(portal.frame_element, 'evaluate', evaluate)
+    # A refusal or lost RPC must not enter the legacy guard/evaluate path.
+    monkeypatch.setattr(portal, 'guard', lambda: pytest.fail('Unexpected legacy fallback'))
     with pytest.raises(RuntimeError if scenario == 'rpc_lost_after' else KkpRefused, match=reason):
         api.create({'CaseAggregateIdentifier': api.case_id})
     assert portal.frame.evaluate('window.writes') == writes
@@ -524,6 +527,7 @@ def test_combined_write_batch_reconciles_synthetic_inventory(
            'periods': [{'ReferenceDataType': 'PERIOD', 'Details': PERIODS}], 'scenario': scenario,
            'paths': {key: path for key, (_, path) in kkp_api._ROUTES.items()}})
     progress = []
+    monkeypatch.setattr(portal, 'guard', lambda: pytest.fail('Unexpected legacy fallback'))
 
     def consent(packet):
         assert portal.frame.evaluate('window.writes.length') == 0
@@ -555,3 +559,46 @@ def test_combined_write_batch_reconciles_synthetic_inventory(
     if expected_writes and expected_writes[0] == 'context':
         assert writes[0]['body'] == {'AggregateIdentifier': api.case_id, 'Context': {
             'Items': [{'Key': kkp_api.WORKING_PAPER_CONTEXT, 'Value': '{"DocumentsGenerated":false}'}]}}
+
+
+@pytest.mark.parametrize(('read_setting', 'write_setting'), [
+    (None, None), ('1', '1'), ('0', None), (None, '0'),
+    ('0', '0'), ('true', 'true'), ('', ' 0'),
+])
+def test_kkp_rpc_defaults_and_independent_exact_rollbacks(
+        context, monkeypatch, read_setting, write_setting):
+    from spt_desktop import kkp_api
+    from spt_desktop.runtime import worker_environment
+
+    portal, _api = _write_pilot_portal(context, monkeypatch)
+    for name, value in [('SPT_KKP_COMBINED_READ_RPC', read_setting),
+                        ('SPT_KKP_COMBINED_WRITE_RPC', write_setting)]:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    env = worker_environment()
+    # Exercise the effective worker settings, including filtering invalid values.
+    for name in ('SPT_KKP_COMBINED_READ_RPC', 'SPT_KKP_COMBINED_WRITE_RPC'):
+        if name in env:
+            monkeypatch.setenv(name, env[name])
+        else:
+            monkeypatch.delenv(name, raising=False)
+    api = kkp_api.KkpApi(portal, lambda: None, _api.case_id)
+    assert api._combined_reads is (read_setting != '0')
+    assert api._combined_writes is (write_setting != '0')
+    events = []
+    monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    for route, (method, path) in kkp_api._ROUTES.items():
+        context.route('https://coretax.intranet.pajak.go.id' + path,
+                      lambda request: request.fulfill(content_type='application/json',
+                                                      body='{"IsSuccessful":true,"Payload":[]}'))
+        assert api._call(route, {'Synthetic': 'fixture'} if method == 'POST' else None)[0] == 'ok'
+    expected = {route: ('legacy' if read_setting == '0' else 'combined_read')
+                for route in kkp_api._COMBINED_READ_ROUTES}
+    expected.update({route: ('legacy' if write_setting == '0' else 'combined_write')
+                     for route in kkp_api._COMBINED_WRITE_ROUTES})
+    actual = [(fields['kkp_api_route'], fields['kkp_rpc_mode'])
+              for event, fields in events if event == 'kkp.api_call']
+    assert len(actual) == len(expected) == 7
+    assert dict(actual) == expected

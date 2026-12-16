@@ -2,11 +2,15 @@
 
 ## Batasan
 
-PR terpisah setelah #461; default write tetap legacy.
-`SPT_KKP_COMBINED_WRITE_RPC=1` hanya untuk worker KKP,
-bukan persetujuan operator atau izin endpoint tambahan.
-Read default dari #461 tetap berlaku. Tidak ada live write
-yang dilakukan dalam pengembangan ini.
+PR terpisah setelah #461; awalnya write merupakan pilot opt-in.
+Setelah live generate 61/61 dan delete 35/35 terverifikasi,
+combined write menjadi default. Nilai tepat
+`SPT_KKP_COMBINED_WRITE_RPC=0` memilih rollback legacy;
+`1` atau tanpa flag memilih combined. Nilai lain menggunakan default.
+Override hanya untuk worker, bukan bootstrap, persetujuan operator,
+atau izin endpoint tambahan. Read default dari #461 tetap independen.
+Bukti live acceptance: komentar PR #466 7772863034 dan 7774357093.
+Tidak ada write live tambahan untuk promosi default.
 
 ## Kontrak
 

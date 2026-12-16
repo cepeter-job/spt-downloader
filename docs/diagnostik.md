@@ -177,11 +177,13 @@ dan batalkan sebelum konfirmasi tulis. Periksa mode, hasil preview,
 jumlah API, latensi, dan tidak adanya write. Hapus env flag sebelum
 menjalankan ulang aplikasi untuk menggunakan default combined.
 
-Pilot write terpisah: `SPT_KKP_COMBINED_WRITE_RPC=1` memilih
-combined RPC untuk context/update, create, dan delete yang telah
-diizinkan oleh alur KKP. Default tetap legacy; nilai selain 1 tidak
-diteruskan ke worker. Flag bukan persetujuan untuk menulis.
-`kkp_rpc_mode=combined_write` mengidentifikasi hasil API pilot.
+Combined write menjadi default untuk context/update, create, dan delete
+yang telah diizinkan oleh alur KKP. `SPT_KKP_COMBINED_WRITE_RPC=0`
+memilih legacy sebagai rollback eksplisit; `1` atau tanpa flag memilih
+combined. Hanya nilai tepat 0/1 diteruskan ke worker, bukan bootstrap.
+Nilai lain menggunakan default. Read dan write dapat di-rollback secara
+terpisah. Flag bukan persetujuan untuk menulis.
+`kkp_rpc_mode=combined_write` mengidentifikasi hasil API combined.
 Original ElementHandle dan identitas dokumen diperiksa sebelum
 request, di batas fetch aktual, dan setelah respons. Maksimal satu
 fetch per RPC; tidak ada retry atau fallback write. Penolakan

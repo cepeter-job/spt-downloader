@@ -136,9 +136,10 @@ def worker_environment():
     kkp_read_rpc = os.environ.get('SPT_KKP_COMBINED_READ_RPC')
     if kkp_read_rpc in ('0', '1'):
         environment['SPT_KKP_COMBINED_READ_RPC'] = kkp_read_rpc
-    # Separate opt-in, never inherited by bootstrap or enabled by default.
-    if os.environ.get('SPT_KKP_COMBINED_WRITE_RPC') == '1':
-        environment['SPT_KKP_COMBINED_WRITE_RPC'] = '1'
+    # Independent exact comparison/rollback values for KKP writes, not bootstrap.
+    kkp_write_rpc = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC')
+    if kkp_write_rpc in ('0', '1'):
+        environment['SPT_KKP_COMBINED_WRITE_RPC'] = kkp_write_rpc
     return environment
 
 

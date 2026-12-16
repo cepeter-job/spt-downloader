@@ -369,7 +369,8 @@ class KkpApi:
         self.dispatch_attempted = False
         # Live-accepted read transport; exact 0 is the operator rollback.
         self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
-        self._combined_writes = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC') == '1'
+        # Live-accepted write transport; exact 0 is the operator rollback.
+        self._combined_writes = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC') != '0'
 
     def _guard(self, route, step):
         started = time.perf_counter()

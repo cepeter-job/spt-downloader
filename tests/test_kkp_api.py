@@ -468,6 +468,7 @@ def _api(page, token=None):
     portal = SimpleNamespace(frame=page.main_frame, page=page, guard=lambda: None)
     api = KkpApi(portal, lambda: None, CASE_ID)
     api._combined_reads = False  # Frame-only legacy fixture, not a bound portal.
+    api._combined_writes = False
     return api
 
 
@@ -722,7 +723,8 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
 
     frame = SimpleNamespace(evaluate=evaluate)
     api = KkpApi(SimpleNamespace(frame=frame, guard=lambda: None), check_cancel, CASE_ID)
-    api._combined_reads = False  # Legacy fake; bound-portal tests cover combined reads.
+    api._combined_reads = False  # Legacy fake; bound-portal tests cover combined RPCs.
+    api._combined_writes = False
 
     def confirm(packet):
         assert not delete_requests
