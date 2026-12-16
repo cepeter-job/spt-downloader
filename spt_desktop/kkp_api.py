@@ -365,7 +365,8 @@ class KkpApi:
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
-        self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') == '1'
+        # Live-accepted read transport; exact 0 is the operator rollback.
+        self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
 
     def _guard(self, route, step):
         started = time.perf_counter()

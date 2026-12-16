@@ -466,7 +466,9 @@ def _api(page, token=None):
                                           + 'identityprovider:cats-angular-client', JSON.stringify(token));
     }""", token)
     portal = SimpleNamespace(frame=page.main_frame, page=page, guard=lambda: None)
-    return KkpApi(portal, lambda: None, CASE_ID)
+    api = KkpApi(portal, lambda: None, CASE_ID)
+    api._combined_reads = False  # Frame-only legacy fixture, not a bound portal.
+    return api
 
 
 _TOKEN = {'token_type': 'Bearer', 'access_token': 'synthetic-access-token', 'expires_at': 4102444800}
@@ -720,6 +722,7 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
 
     frame = SimpleNamespace(evaluate=evaluate)
     api = KkpApi(SimpleNamespace(frame=frame, guard=lambda: None), check_cancel, CASE_ID)
+    api._combined_reads = False  # Legacy fake; bound-portal tests cover combined reads.
 
     def confirm(packet):
         assert not delete_requests

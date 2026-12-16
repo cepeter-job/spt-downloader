@@ -236,3 +236,40 @@ live request. Sebelum opt-in live, uji preview/katalog read-only
 tanpa konfirmasi penghapusan. Mode log combined_read memisahkan
 hasil pengukuran dari legacy. Untuk penghapusan normal, pilot
 tetap OFF sampai acceptance read-only terverifikasi.
+
+
+## Acceptance dan default combined read
+
+Live exact build f2262898 (PR head bf35664), headless, 45/45
+terhapus COMPLETE, inventory 0, exit 0, 27,192 s setelah consent.
+183 API HTTP200/ok, 180 setelah consent: 135 combined read,
+45 legacy delete; no retries, no dropped events or sequence gaps.
+Legacy delete guards juga cepat, sehingga perbandingan lintas
+sesi tidak mengisolasi efek konsolidasi.
+
+Benchmark A/B sintetis di laptop kantor dengan runtime production
+Python 3.14.8, Playwright 1.66.0, Edge 159.0.4402.55, sandbox on,
+headless, visibility visible, focus false. Tiga browser independen;
+dalam masing-masing browser, same context/page/iframe dan fixture,
+3 pasangan warmup per route, lalu 20 pasangan per route dengan
+urutan AB/BA bergantian, 60 pasangan per route (240 total,
+480 API terukur). Semua request dipenuhi fixture atau diblokir;
+service workers blocked. Tidak ada live request. Fixture chars:
+case 51410, list 58535 (45 baris), reference 155567, period 895.
+Ukur end-to-end _call termasuk guard; periksa method, body, header
+Authorization/request_from/languageid/X-DGT-CODE/Origin/Referer
+dan hasil identik tiap pasangan. Median legacy/combined (ms):
+case 9,495/7,559 (-20,40%), list 16,515/13,130 (-20,49%),
+reference 15,555/13,015 (-16,32%), period 6,831/4,764 (-30,26%).
+P95 legacy/combined (ms): 12,683/9,669; 23,111/16,069;
+19,272/15,640; 9,098/6,771. Combined menang 224/240 pasangan.
+Semua median per route membaik pada tiap putaran.
+Benchmark ini tidak mereproduksi throttle live yang lambat
+dan bukan A/B terhadap server Coretax.
+
+Aktifkan combined read secara default setelah bukti live dan
+benchmark di atas. Override SPT_KKP_COMBINED_READ_RPC=0 memilih
+legacy, =1 memilih combined, nilai lain tidak diteruskan
+oleh worker_environment dan tidak mengubah default.
+Tidak ada fallback otomatis, tidak menggabungkan write atau
+mengurangi pembacaan inventory, tidak mengubah consent/retry.

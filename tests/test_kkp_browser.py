@@ -183,7 +183,8 @@ def test_combined_handle_rpc_read_only_prototype_refuses_changed_binding(context
 
 
 @pytest.mark.parametrize('route', ['case', 'list', 'reference', 'period', 'context', 'create', 'delete'])
-def test_combined_read_pilot_preserves_reviewed_request_and_keeps_writes_legacy(context, monkeypatch, route):
+@pytest.mark.parametrize('setting', [None, '1'])
+def test_combined_read_pilot_preserves_reviewed_request_and_keeps_writes_legacy(context, monkeypatch, route, setting):
     from spt_desktop import kkp_api
 
     captured = []
@@ -200,12 +201,16 @@ def test_combined_read_pilot_preserves_reviewed_request_and_keeps_writes_legacy(
             {token_type:'Bearer', access_token:'synthetic-token', expires_at:4102444800}));
         document.cookie = 'selectedLanguage=id-ID';
     }""")
-    monkeypatch.delenv('SPT_KKP_COMBINED_READ_RPC', raising=False)
+    monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', '0')
     legacy = kkp_api.KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
     body = {'Synthetic': 'body'} if method == 'POST' else None
     expected = legacy._call(route, body)
-    monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', '1')
+    if setting is None:
+        monkeypatch.delenv('SPT_KKP_COMBINED_READ_RPC', raising=False)
+    else:
+        monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', setting)
     pilot = kkp_api.KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
+    assert not legacy._combined_reads and pilot._combined_reads
     calls = []
     original = portal.evaluate_read
     monkeypatch.setattr(portal, 'evaluate_read', lambda *args: (calls.append(True), original(*args))[1])
