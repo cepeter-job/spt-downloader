@@ -36,6 +36,14 @@ def _result(reason, pages=0):
             'reason': reason, 'pages_compared': pages}
 
 
+def _request_refusal(reason, *, page_size=None, expected=0, observed=0, missing=0, extra=0):
+    diagnostics.record('corporate.l3b_request_gate', l3b_request_gate=reason,
+                       page_rows=page_size, l3b_expected_pages=expected,
+                       l3b_observed_pages=observed, l3b_missing_pages=missing,
+                       l3b_extra_pages=extra)
+    return _result('request_unverified')
+
+
 def _grid_request(request, return_id, period_year):
     return (isinstance(request, dict) and set(request) == _QUERY_KEYS
             and request['ReturnSheetRecordId'] == return_id and request['PeriodYear'] == period_year
@@ -68,14 +76,19 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
             or dom.get('footer_spans') != _L3_FOOTER_SPANS[1]
             or type(total) is not int or total < 0 or dom.get('body_row_count') != total):
         return _result('dom_unverified')
-    if type(page_size) is not int or not 1 <= page_size <= 500 or not footer_observed:
-        return _result('request_unverified')
+    if type(page_size) is not int or not 1 <= page_size <= 500:
+        return _request_refusal('page_size_invalid')
+    if not footer_observed:
+        return _request_refusal('footer_unobserved', page_size=page_size)
     offsets = range(0, max(total, 1), page_size)
     if len(offsets) > _MAX_PAGES or dom.get('pages') != len(offsets):
         return _result('page_budget_or_shape')
     queries = {item['First']: item for item in observed if item['Rows'] == page_size}
     if set(queries) != set(offsets):
-        return _result('request_unverified')
+        return _request_refusal('offset_coverage', page_size=page_size,
+                                expected=len(offsets), observed=len(queries),
+                                missing=len(set(offsets) - set(queries)),
+                                extra=len(set(queries) - set(offsets)))
     if total and not isinstance(labels, dict):
         return _result('catalog_unverified')
     footer = dom.get('footer')
@@ -152,8 +165,15 @@ def _comparison_budget(pages):
 class L3BDirectPilot:
     """Capture same-document DOM request evidence without changing normal pagination."""
 
-    def __init__(self, page, record, check_cancel):
+    def __init__(self, page, record, check_cancel, *, before_view=False):
         self.page = page
+        self.source_page = page
+        self.before_view = before_view
+        self.event_source = page.context if before_view else page
+        self.candidate = None
+        self.candidate_frame = None
+        self.view_started = not before_view
+        self.observed_counts = {'grid': 0, 'footer': 0, 'catalog': 0}
         self.record = record
         self.check_cancel = check_cancel
         self.scope = _reviewed_url(record)
@@ -193,14 +213,47 @@ class L3BDirectPilot:
         except JsonSafetyError:
             return None  # Reversed or invalid samples cannot authorize dated selection.
 
+    def _bind_document(self, target):
+        if self.candidate is not None:
+            if target is not self.candidate:
+                self.refused = True
+            return
+        self.candidate = target
+        self.candidate_frame = target.main_frame
+        target.on('framenavigated', self._navigated)
+        self.document = target.evaluate_handle('() => document')
+        self.clock_start = self._sample_clock()
+
+    def _navigated(self, frame):
+        if frame is self.candidate_frame:
+            self.refused = True
+
+    def begin_readonly_view(self):
+        self.view_started = True
+
+    def bind_detail_page(self, detail):
+        try:
+            if self.scope is None or detail.url != self.scope[0] or not self._owned_target(detail):
+                self.refused = True
+                return
+            self._bind_document(detail)
+            self.page = detail
+        except PlaywrightError:
+            self.refused = True
+
+    def _owned_target(self, target):
+        return (target is self.source_page or
+                (self.before_view and target.context is self.source_page.context
+                 and target.opener() is self.source_page))
+
     def __enter__(self):
-        if self.scope and self.page.url == self.scope[0]:
+        if self.scope and (self.before_view or self.page.url == self.scope[0]):
             try:
-                self.document = self.page.evaluate_handle('() => document')
-                self.clock_start = self._sample_clock()
-                self.page.on('request', self._start_request)
-                self.page.on('requestfailed', self._failed_request)
-                self.page.on('response', self._observe)
+                if not self.before_view:
+                    self._bind_document(self.page)
+                self.event_source.on('request', self._start_request)
+                self.event_source.on('requestfailed', self._failed_request)
+                self.event_source.on('response', self._observe)
                 self.listening = True
             except PlaywrightError:
                 self.refused = True  # The optional observer cannot block DOM capture.
@@ -208,11 +261,14 @@ class L3BDirectPilot:
 
     def _detach(self):
         if self.listening:
-            self.page.remove_listener('request', self._start_request)
-            self.page.remove_listener('requestfailed', self._failed_request)
-            self.page.remove_listener('response', self._observe)
+            self.event_source.remove_listener('request', self._start_request)
+            self.event_source.remove_listener('requestfailed', self._failed_request)
+            self.event_source.remove_listener('response', self._observe)
             self.pending.clear()
             self.listening = False
+        if self.candidate is not None:
+            self.candidate.remove_listener('framenavigated', self._navigated)
+            self.candidate = None
 
     def __exit__(self, *_):
         self._detach()
@@ -224,29 +280,37 @@ class L3BDirectPilot:
                 self.document = None
 
     def _start_request(self, request):
-        if self.refused or request.url not in _OBSERVED_URLS:
+        if self.refused or not self.view_started or request.url not in _OBSERVED_URLS:
             return
         try:
-            if (request.frame != self.page.main_frame or request.frame.url != self.scope[0]
+            frame = request.frame
+            target = frame.page
+            if not self._owned_target(target):
+                return
+            if (frame != target.main_frame or frame.url != self.scope[0]
                     or len(self.pending) >= 128):
                 self.refused = True
                 return
-            self.pending[id(request)] = request
+            # Register the request before sampling the document: Playwright can
+            # deliver response events during a synchronous browser evaluation.
+            self.pending[request] = frame
+            self._bind_document(target)
         except PlaywrightError:
             self.refused = True  # Detached or service-worker traffic cannot bind the page.
 
     def _failed_request(self, request):
-        if self.pending.pop(id(request), None) is request:
+        if self.pending.pop(request, None) is not None:
             self.refused = True
 
     def _observe(self, response):
         endpoint = response.url
         request = response.request
-        if self.refused or endpoint not in _OBSERVED_URLS or self.pending.pop(id(request), None) is not request:
+        frame = self.pending.pop(request, None)
+        if self.refused or endpoint not in _OBSERVED_URLS or frame is None:
             return
         try:
-            if (request.url != endpoint or request.frame != self.page.main_frame
-                    or request.frame.url != self.scope[0] or request.redirected_from is not None
+            if (request.url != endpoint or request.frame is not frame or frame is not self.candidate_frame
+                    or frame.url != self.scope[0] or request.redirected_from is not None
                     or response.status != 200):
                 self.refused = True
                 return
@@ -264,6 +328,7 @@ class L3BDirectPilot:
                     self.refused = True
                     return
                 self.catalog = raw
+                self.observed_counts['catalog'] += 1
                 return
             query = request.post_data_json
             if request.method != 'POST' or not isinstance(query, dict):
@@ -272,10 +337,12 @@ class L3BDirectPilot:
             if endpoint == CORPORATE_L3_FOOTER_URL:
                 if query == {'ReturnSheetRecordId': self.record['record_id']}:
                     self.footer_observed = True
+                    self.observed_counts['footer'] += 1
                 else:
                     self.refused = True
             elif _grid_request(query, self.record['record_id'], self.scope[1]) and len(self.requests) < 128:
                 self.requests[(query['Rows'], query['First'])] = query
+                self.observed_counts['grid'] += 1
             else:
                 self.refused = True
         except (AttributeError, PlaywrightError, ValueError):
@@ -286,6 +353,14 @@ class L3BDirectPilot:
         from coretax_browser import _check_cancel
 
         _check_cancel(self.check_cancel)
+        diagnostics.record('corporate.l3b_observation', l3b_grid_observed=self.observed_counts['grid'],
+                           l3b_footer_observed=self.observed_counts['footer'],
+                           l3b_catalog_observed=self.observed_counts['catalog'],
+                           table_request_pending=len(self.pending))
+        if self.candidate is not self.page:
+            self.refused = True
+        if self.pending:
+            self.refused = True  # No unfinished source response authorizes replay.
         self._detach()
         if captured.get('complete') is not True:
             return _result('dom_unverified')
@@ -325,7 +400,7 @@ class L3BDirectPilot:
         size = owner.evaluate("""table => table.closest('p-table')
             ?.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim()""")
         if not isinstance(size, str) or not re.fullmatch(r'[0-9]{1,3}', size):
-            return _result('request_unverified')
+            return _request_refusal('page_size_invalid')
         budget = _comparison_budget(captured.get('pages'))
         if budget is None:
             return _result('page_budget_or_shape')

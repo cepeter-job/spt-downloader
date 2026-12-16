@@ -218,6 +218,13 @@ Arti `reason` pada checkpoint privat:
 | `totals_mismatch` | Jumlah JUMLAH berbeda |
 | `pilot_error` | Kesalahan pilot; hasil DOM tetap dipertahankan |
 
+Observer dipasang sebelum View untuk menangkap permintaan awal pada halaman detail
+yang terikat. Event `corporate.l3b_observation` mencatat jumlah grid, footer,
+katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
+`page_size_invalid`, `footer_unobserved`, dan `offset_coverage` dengan jumlah
+halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
+bukti tidak lengkap.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail

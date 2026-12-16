@@ -2388,9 +2388,9 @@ def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded
 
 @diagnostics.traced('detail')
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                   l3b_direct_pilot=False):
-    pilot = nullcontext(None)
-    if l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                   l3b_direct_pilot=False, l3b_comparison=None):
+    pilot = nullcontext(l3b_comparison)
+    if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
         from coretax_l3b_pilot import L3BDirectPilot
         pilot = L3BDirectPilot(page, record, check_cancel)
     with pilot as comparison:
@@ -4668,17 +4668,29 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 from coretax_json_capture import DetailJsonCapture
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                             ordinal=ordinal, check_cancel=check_cancel)
-                            with session as json_capture:
+                            pilot_session = nullcontext(None)
+                            if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                                from coretax_l3b_pilot import L3BDirectPilot
+                                pilot_session = L3BDirectPilot(page, record, check_cancel, before_view=True)
+                            with session as json_capture, pilot_session as l3b_comparison:
+                                def before_view():
+                                    if on_view is not None:
+                                        on_view()
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.begin_readonly_view()
+
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
                                                                             verify_source=observer._check_state,
-                                                                            on_view=on_view)
+                                                                            on_view=before_view if l3b_comparison is not None else on_view)
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.bind_detail_page(detail)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'
                                     diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
-                                    options = {'l3b_direct_pilot': True} if l3b_direct_pilot else {}
+                                    options = {'l3b_comparison': l3b_comparison} if l3b_comparison is not None else {}
                                     capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
                                                              record=record, folder=folder, **options)
                                 else:

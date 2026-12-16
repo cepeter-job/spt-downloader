@@ -246,3 +246,107 @@ def test_large_l3b_comparison_admits_only_bounded_complete_pages(total, expected
     assert result['pages_compared'] == expected_pages
     assert result['reason'] == ('exact_match' if expected_pages else 'page_budget_or_shape')
     assert calls == ([GRID] * expected_pages + [FOOTER] if expected_pages else [])
+
+
+
+@pytest.mark.parametrize('gate', ['page_size_invalid', 'footer_unobserved', 'offset_coverage'])
+def test_request_refusal_logs_specific_gate_without_dispatch(gate, tmp_path):
+    import coretax_l3b_pilot as pilot_module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    view = {**project(*inputs())['tables'][1], 'pages': 2}
+    size = 0 if gate == 'page_size_invalid' else 10
+    requests = [request(0)] if gate == 'offset_coverage' else [request(0), request(10)]
+
+    def unexpected(*args):
+        pytest.fail('unverified evidence must not dispatch')
+
+    with diagnostics.session(tmp_path, 'cli') as log:
+        result = pilot_module.compare_l3b(
+            view, size, requests, gate != 'footer_unobserved', {}, unexpected)
+        assert log.flush()
+    assert result['reason'] == 'request_unverified'
+    event, = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_request_gate']
+    assert event['l3b_request_gate'] == gate
+    if gate == 'offset_coverage':
+        assert (event['l3b_expected_pages'], event['l3b_observed_pages'],
+                event['l3b_missing_pages'], event['l3b_extra_pages']) == (2, 1, 1, 0)
+    assert requests[0]['ReturnSheetRecordId'] not in json.dumps(event)
+
+
+@pytest.mark.parametrize('popup', [False, True])
+def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
+    import coretax_l3b_pilot as pilot_module
+    from coretax_json import ORIGIN
+
+    record_id = 'early-footer-fixture'
+    listing = ORIGIN + '/returnsheets/id-ID/submitted-returnsheets/taxpayer'
+    detail_url = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/'
+                  + record_id + '/ICT_RCIT/aggregate?view=true')
+    record = {'record_id': record_id, 'source_status': 'SPT Dilaporkan', 'list_url': listing,
+              'source_fields': {'TaxTypeCode': 'ICT_RCIT', 'AggregateIdentifier': 'aggregate',
+                                'TaxpayerAggregateIdentifier': 'taxpayer', 'TaxPeriodCode': '01122025'}}
+    reference = REFERENCES['TAX_TYPE_BY_OTHER_PARTIES']
+    _, pages, footer = inputs()
+    reads = [{'url': reference, 'body': None},
+             {'url': FOOTER, 'body': {'ReturnSheetRecordId': record_id}},
+             {'url': GRID, 'body': request(0, record_id)},
+             {'url': GRID, 'body': request(10, record_id)}]
+    html = ('<rshshr-citr-l3-form><rshshr-citr-l3-grid2><p-table>'
+            '<div class="p-paginator-rpp-options"><span class="p-dropdown-label">10</span></div>'
+            '<table><tbody></tbody></table></p-table></rshshr-citr-l3-grid2></rshshr-citr-l3-form>'
+            '<script>sessionStorage.setItem("cats-angular-clientuser:fixture",'
+            'JSON.stringify({token_type:"Bearer",access_token:"synthetic-l3b-session"}));'
+            '(async()=>{for(const r of ' + json.dumps(reads) + '){'
+            'await (await fetch(r.url,r.body?{method:"POST",body:JSON.stringify(r.body)}:{})).text();'
+            '}window.done=true;})();</script>')
+    dispatched = []
+
+    def respond(route):
+        req = route.request
+        if req.url == listing:
+            route.fulfill(body='<button id="ViewButton">View</button>', content_type='text/html')
+            return
+        if req.url == detail_url:
+            route.fulfill(body=html, content_type='text/html')
+            return
+        if req.url == reference:
+            payload = catalog('TAX_TYPE_BY_OTHER_PARTIES')
+        elif req.url == FOOTER:
+            payload = footer
+        elif req.url == GRID:
+            source = pages[req.post_data_json['First'] // 10]
+            payload = {'Data': source['data'], 'TotalRecords': source['total']}
+        else:
+            route.abort()
+            return
+        if req.header_value('authorization'):
+            dispatched.append(req.url)
+        route.fulfill(json={'IsSuccessful': True, 'Payload': payload})
+
+    ctx = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta')
+    try:
+        ctx.route('**/*', respond)
+        source = ctx.new_page()
+        source.goto(listing)
+        with pilot_module.L3BDirectPilot(source, record, None, before_view=True) as pilot:
+            pilot.begin_readonly_view()
+            if popup:
+                with source.expect_popup() as opened:
+                    source.evaluate('(url)=>window.open(url)', detail_url)
+                detail = opened.value
+            else:
+                source.goto(detail_url)
+                detail = source
+            # Deliberately let all initial network reads finish before binding.
+            detail.wait_for_function('window.done === true')
+            pilot.bind_detail_page(detail)
+            assert pilot.footer_observed is True
+            assert pilot.observed_counts == {'grid': 2, 'footer': 1, 'catalog': 1}
+            target = {**project(*inputs())['tables'][1], 'pages': 2}
+            result = pilot.compare(detail.locator('table'), target)
+            assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
+            assert dispatched == [GRID, GRID, FOOTER]
+    finally:
+        ctx.close()

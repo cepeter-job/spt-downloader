@@ -2562,7 +2562,10 @@ domestic withholding grid, against direct read-only requests after the
 original DOM table has reconciled. Require the bound document, exact
 submitted return route and identity, installed id-ID/Asia/Jakarta display
 environment, the observed B component and its original complete DOM
-headers, body and footer spans. Replay only successful same-document grid
+headers, body and footer spans. Arm the passive context observer immediately before the verified View; bind the
+first eligible main-frame request to its actual document and the selected detail
+page (same tab or owned popup). Refuse navigation or pending source requests.
+Log fixed request-gate categories and aggregate coverage counts only. Replay only successful same-document grid
 POST queries with unchanged filter, order, period, and page size, plus the
 original single-purpose footer POST. Consume only an observed original
 tax-type catalog for labels, using the same-document browser clock interval
