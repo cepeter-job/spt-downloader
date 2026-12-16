@@ -21,7 +21,7 @@ def reply(payload):
     ('http', 'request_failed'),
 ])
 def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reason):
-    from coretax_l3b_pilot import compare_l3b
+    import coretax_l3b_pilot as pilot_module
 
     projected = project(*inputs())
     view = {**projected['tables'][1], 'pages': 2}
@@ -42,7 +42,7 @@ def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reaso
         total = original_pages[0]['total']
         return reply({'Data': rows, 'TotalRecords': total + 1 if defect == 'total' else total})
 
-    result = compare_l3b(view, 10, requests, True, LABELS['TAX_TYPE_BY_OTHER_PARTIES'], fetch)
+    result = pilot_module.compare_l3b(view, 10, requests, True, LABELS['TAX_TYPE_BY_OTHER_PARTIES'], fetch)
     assert result['reason'] == reason
     assert result['result'] == ('matched' if defect is None else 'dom_fallback')
     assert view == {**projected['tables'][1], 'pages': 2}
@@ -52,20 +52,19 @@ def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reaso
 
 
 def test_direct_grid_refuses_incomplete_dom_or_unobserved_page():
-    from coretax_l3b_pilot import compare_l3b
+    import coretax_l3b_pilot as pilot_module
 
     def unexpected(*args):
         pytest.fail('unverified DOM or request should never dispatch')
-    assert compare_l3b({'complete': False}, 10, [], False, None, unexpected)['reason'] == 'dom_unverified'
+    assert pilot_module.compare_l3b({'complete': False}, 10, [], False, None, unexpected)['reason'] == 'dom_unverified'
     view = {'complete': True, 'headers': HEADERS[1], 'source_total': 11, 'body_row_count': 11,
             'pages': 2, 'footer_spans': SPANS[1], 'footer': [
                 ['JUMLAH','0','0',''], ['KREDIT PAJAK LUAR NEGERI','','0',''], ['JUMLAH KREDIT PAJAK','','0','']]}
-    assert compare_l3b(view, 10, [request(0)], True, {}, unexpected)['reason'] == 'request_unverified'
+    assert pilot_module.compare_l3b(view, 10, [request(0)], True, {}, unexpected)['reason'] == 'request_unverified'
 
 @pytest.mark.parametrize('mode', ['normal', 'versioned', 'cutoff', 'changed-url', 'wrong-owner'])
 def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monkeypatch, mode):
     import coretax_l3b_pilot as pilot_module
-    from coretax_l3b_pilot import L3BDirectPilot
     from coretax_json import ORIGIN
 
     return_id = 'fixture-l3b-return'
@@ -125,7 +124,7 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monk
         page.evaluate("() => {Date.now = () => Date.parse('2026-12-16T00:00:00Z')}")
         if mode == 'cutoff':
             page.evaluate("() => {Date.now = () => Date.parse('2025-12-31T23:59:59Z')}")
-        with L3BDirectPilot(page, record, None) as pilot:
+        with pilot_module.L3BDirectPilot(page, record, None) as pilot:
             page.evaluate("""async (loads) => {
                 for (const {url, request} of loads) {
                     const r = await fetch(url, request ? {method:'POST', body: JSON.stringify(request)} : {});
@@ -155,10 +154,10 @@ def test_direct_grid_dispatches_only_observed_reads_from_bound_dom(browser, monk
 
 @pytest.mark.parametrize('pages,expected', [(1, 65), (5, 185), (8, 275), (9, None), (0, None), (True, None)])
 def test_comparison_budget_includes_footer_and_refuses_unbounded_pages(pages, expected):
-    from coretax_l3b_pilot import _comparison_budget, _REQUEST_TIMEOUT_MS
+    import coretax_l3b_pilot as pilot_module
 
-    assert _comparison_budget(pages) == expected
-    assert _REQUEST_TIMEOUT_MS == 30_000
+    assert pilot_module._comparison_budget(pages) == expected
+    assert pilot_module._REQUEST_TIMEOUT_MS == 30_000
 
 
 @pytest.mark.parametrize('defect', [
@@ -167,7 +166,7 @@ def test_comparison_budget_includes_footer_and_refuses_unbounded_pages(pages, ex
     'fragment', 'other-list', 'invalid-fields', 'trailing-slash', None,
 ])
 def test_reviewed_url_requires_bound_submitted_identity(defect):
-    from coretax_l3b_pilot import _reviewed_url
+    import coretax_l3b_pilot as pilot_module
     from coretax_json import ORIGIN
 
     record = {'record_id': 'return-id', 'source_status': 'SPT Dilaporkan',
@@ -205,4 +204,4 @@ def test_reviewed_url_requires_bound_submitted_identity(defect):
         record['list_url'] += '/'
     expected = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/taxpayer/'
                 'return-id/ICT_RCIT/aggregate?view=true', '2025')
-    assert _reviewed_url(record) == (expected if defect in (None, 'trailing-slash') else None)
+    assert pilot_module._reviewed_url(record) == (expected if defect in (None, 'trailing-slash') else None)

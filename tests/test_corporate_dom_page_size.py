@@ -1143,7 +1143,8 @@ def test_l3b_pilot_failure_preserves_dom_or_propagates_stop(page, monkeypatch, c
     else:
         result = capture(page, l3b_direct_pilot=True)
         table = captured_table(result)
-        assert table.pop('direct_api_pilot') == {
+        pilot_result = table.pop('direct_api_pilot')
+        assert pilot_result == {
             'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
         assert table == captured_table(baseline)
         assert result['errors'] == baseline['errors']
