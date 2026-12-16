@@ -262,8 +262,10 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.storage.unavailable">—</string>
   <string id="settings.storage.label.complete">COMPLETE</string>
   <string id="settings.storage.label.gagal.dibatalkan">Gagal / dibatalkan</string>
+  <string id="settings.storage.label.oversized">Metadata job terlalu besar (terdeteksi)</string>
   <string id="settings.storage.label.partial">PARTIAL</string>
   <string id="settings.storage.label.protected.auto.clean">Protected (Auto Clean)</string>
+  <string id="settings.storage.label.retained">Job terbaru yang dipertahankan</string>
   <string id="settings.storage.label.ruang.data.privat">Ruang data privat</string>
   <string id="settings.storage.label.total.job">Total job</string>
   <string id="settings.table.heading.no">No.</string>

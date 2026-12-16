@@ -202,7 +202,7 @@ def _reports(folder, files, check_cancel):
             continue
         year, month, role, kind = match.groups()
         caption = _CAPTIONS[role] if kind == 'Faktur' else 'Detil Objek Faktur'
-        with open_faktur_csv(folder / name, caption) as (columns, _):
+        with open_faktur_csv(folder / name, caption, check=check_cancel) as (columns, _):
             if len(set(columns)) != len(columns) or _KEYS[kind] not in columns:
                 raise FakturIncomplete('Invoice join key is unavailable or ambiguous')
             reports[kind].append(_Report(name, (year, month, role), tuple(columns), caption,
@@ -213,7 +213,7 @@ def _reports(folder, files, check_cancel):
 def _records(folder, reports, columns, check_cancel):
     for report in reports:
         check_cancel()
-        with open_faktur_csv(folder / report.name, report.caption) as (header, records):
+        with open_faktur_csv(folder / report.name, report.caption, check=check_cancel) as (header, records):
             if tuple(header) != report.header:
                 raise FakturIncomplete('Invoice columns changed before joining')
             for row in records:

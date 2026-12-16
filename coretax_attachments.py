@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import uuid
 
 from coretax_browser import list_taxpayer_id, trusted_origin, verify_detail_url
-from coretax_build_pins import load_build_pins, resolve_role_url
+from coretax_build_pins import load_role_pins
 from coretax_exporter import FINANCIAL_LABELS
 from coretax_financial_post import FinancialPost, verify_sources
 from spt_desktop.output_windows import DirectoryGuard, locked_file
@@ -21,16 +21,9 @@ _DOWNLOAD_TIMEOUT_MS = 30000
 _DISCOVERY_READY_SECONDS = 10
 _LABELS = FINANCIAL_LABELS
 
-_PDF_PIN_PATHS = tuple(urlparse(resolve_role_url(role, 'https://coretax.intranet.pajak.go.id' + path)).path
-                       for role, path in (('cit', '/returnsheets/id-ID/525.4e63a9d496f5561d.js'),
-                                          ('main', '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')))
-
 def _pdf_source_pins():
-    pins = load_build_pins()
-    return {urlparse(url).path: digest for url, digest in pins.items()
-            if urlparse(url).path in _PDF_PIN_PATHS}
+    return {urlparse(url).path: digest for url, digest in load_role_pins(('cit', 'main')).items()}
 
-POST_SOURCE_PINS = _pdf_source_pins()
 
 _SCAN = r'''() => {
     const roots = document.querySelectorAll('.main-content');
@@ -369,6 +362,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
     folder = folder.absolute()
     results = []
     sources = None
+    post_pins = {}
     with ExitStack() as lifecycle, DirectoryGuard() as guard:
         lifecycle.callback(_release_nodes, page)
         _include_folder(guard, folder)
@@ -403,7 +397,8 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
                     if control.get('method') == 'POST':
                         if sources is None:
                             try:
-                                sources = verify_sources(page, POST_SOURCE_PINS,
+                                post_pins = _pdf_source_pins()
+                                sources = verify_sources(page, post_pins,
                                     control['document_url'], check_cancel)
                             except Exception:
                                 sources = False
@@ -411,7 +406,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
                         if sources is False:
                             raise ValueError('Financial source build is not supported')
                         transport = operation.enter_context(FinancialPost(page, record, control,
-                            POST_SOURCE_PINS, sources, _SCAN, _verify_page, check_cancel))
+                            post_pins, sources, _SCAN, _verify_page, check_cancel))
                         url = transport.url
                         data = _read_pdf(page, url, check_cancel, control['document_url'],
                                          request=transport.request())

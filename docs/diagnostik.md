@@ -1590,3 +1590,19 @@ Pada jalur sealing, penolakan tersebut juga menghasilkan `jobs.seal_failed`
 dengan reason yang sama; kedua event menjelaskan satu penolakan, bukan dua
 job gagal. Perubahan identitas file atau galat I/O tetap ditangani secara
 fail-closed oleh pemanggil; event ini bukan daftar semua kegagalan verifikasi.
+
+
+Untuk membandingkan pemulihan daftar setelah View pada tab yang sama, mulai
+CLI atau aplikasi dengan SPT_LIST_RESTORE_HISTORY=1 di lingkungan proses.
+Jalankan pembanding tanpa variabel itu pada build, pilihan SPT, mode detail,
+opsi PDF dan kondisi cache yang setara. Periksa kelengkapan hasil dan catatan
+batas operasi list_restore_history_enabled. Gunakan durasi fase list_restore
+sebagai total pemulihan. Fase list_restore_history_navigation dan
+list_restore_history_response berada di dalam total tersebut. Riwayat hanya
+diterima bila respons daftar baru lolos verifikasi. Kegagalan yang aman kembali
+ke goto biasa dan menonaktifkan percobaan riwayat berikutnya.
+
+Event faktur.csv_encoding_rejected hanya menandai penolakan encoding CSV.
+Event pdf.source_rejected memakai pdf_source_reason untuk membedakan pin
+tidak tersedia, skrip belum teramati atau ambigu, probe tidak tersedia,
+digest berbeda, dan dokumen berubah. Keduanya tidak memuat nilai sumber.

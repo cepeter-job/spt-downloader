@@ -529,3 +529,47 @@ def test_history_navigation_error_falls_back_only_from_owned_routes(monkeypatch,
             assert page.navigated == ([LIST_URL] if landing == 'detail' else [LIST_URL, LIST_URL])
     finally:
         observer.close()
+
+
+@pytest.mark.parametrize(('setting', 'expected_gotos', 'expected_backs'), [
+    (None, 2, 0), ('01', 2, 0), ('1', 1, 1),
+])
+def test_collector_wires_only_literal_history_opt_in(
+        tmp_path, monkeypatch, collector, setting, expected_gotos, expected_backs):
+    if setting is None:
+        monkeypatch.delenv('SPT_LIST_RESTORE_HISTORY', raising=False)
+    else:
+        monkeypatch.setenv('SPT_LIST_RESTORE_HISTORY', setting)
+
+    class SameTabPage(SourcePage):
+        gotos = 0
+        backs = 0
+
+        def goto(self, url, **kwargs):
+            self.gotos += 1
+            super().goto(url, **kwargs)
+
+        def evaluate(self, script, expected):
+            assert self.url == DETAIL_URL and expected == LIST_URL
+            return True
+
+        def go_back(self, **kwargs):
+            self.backs += 1
+            self.commit_navigation(LIST_URL)
+            self.emit_grid_response(response())
+
+        def set_viewport_size(self, size):
+            pass
+
+    def same_tab_view(page, *args, verify_source, **kwargs):
+        verify_source()
+        page.commit_navigation(DETAIL_URL)
+        return page, False
+
+    monkeypatch.setattr(driver, 'open_return_readonly', same_tab_view)
+    run = run_fixture()
+    run['records'].append(deepcopy(run['records'][0]))
+    page = SameTabPage()
+    result = driver.collect_details(page, run, tmp_path)
+    assert result['complete'] and collector == [DETAIL_URL, DETAIL_URL]
+    assert (page.gotos, page.backs) == (expected_gotos, expected_backs)

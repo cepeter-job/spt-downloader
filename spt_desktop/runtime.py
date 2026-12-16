@@ -128,6 +128,9 @@ def worker_environment():
     # Separate read-only Win32 child-CPU sampling for existing RPCs.
     if os.environ.get('SPT_DIAG_HOST_CPU') == '1':
         environment['SPT_DIAG_HOST_CPU'] = '1'
+    # Controlled comparison for returning to an exact inspected list.
+    if os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1':
+        environment['SPT_LIST_RESTORE_HISTORY'] = '1'
     return environment
 
 

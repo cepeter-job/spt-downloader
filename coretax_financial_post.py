@@ -6,6 +6,8 @@ import time
 from urllib.parse import urlparse
 import uuid
 
+from playwright.sync_api import Error as PlaywrightError
+
 from coretax_browser import list_taxpayer_id
 from spt_desktop import diagnostics
 
@@ -15,25 +17,28 @@ _BODY_LIMIT = 4096
 _AUTHORIZATION_LIMIT = 64 * 1024
 
 _SOURCE_NODES = r'''({pins, document_url}) => {
-    if (location.href !== document_url) throw new Error('Financial document changed');
+    if (location.href !== document_url) return {state: 'document_changed'};
     if (!window._spt_financial_nodes) Object.defineProperty(window, '_spt_financial_nodes',
         {value: new WeakMap(), configurable: true});
-    return Object.keys(pins).map(path => {
+    const evidence = [];
+    for (const path of Object.keys(pins)) {
         const url = new URL(path, location.origin).href;
         const scripts = [...document.scripts].filter(script=>script.src===url && script.isConnected);
         const loads = performance.getEntriesByType('resource')
             .filter(entry=>entry.name===url && entry.initiatorType==='script');
         // Webpack menghapus tag lazy chunk sesudah load. Timing tetap terikat dokumen.
-        if (scripts.length > 1 || loads.length !== 1) throw new Error('Unsupported financial source');
+        if (!loads.length) return {state: 'script_unobserved'};
+        if (scripts.length > 1 || loads.length !== 1) return {state: 'script_ambiguous'};
         const node = scripts[0], nodes = window._spt_financial_nodes;
         if (node && !nodes.has(node)) nodes.set(node, crypto.randomUUID());
-        return {path, identity: node ? nodes.get(node) : null,
-            loaded_at: loads[0].startTime, duration: loads[0].duration};
-    });
+        evidence.push({path, identity: node ? nodes.get(node) : null,
+            loaded_at: loads[0].startTime, duration: loads[0].duration});
+    }
+    return {state: 'ready', evidence};
 }'''
 
 _SOURCE_HASH = r'''async ({path, limit, document_url}) => {
-    if (location.href !== document_url) throw new Error('Financial document changed');
+    if (location.href !== document_url) return {state: 'document_changed'};
     const url = new URL(path, location.origin).href, controller = new AbortController();
     const timer = setTimeout(()=>controller.abort(), 15000);
     let reader = null;
@@ -76,6 +81,31 @@ def _policy(page):
         raise ValueError('Financial POST requires an owned service-worker-blocked context')
 
 
+def _reject_source(reason):
+    diagnostics.record('pdf.source_rejected', level='WARNING', pdf_source_reason=reason)
+    raise ValueError('Financial source build could not be verified')
+
+
+def _source_probe(page, script, arguments, check_cancel):
+    try:
+        result = page.evaluate(script, arguments)
+    except PlaywrightError:
+        _cancel(check_cancel)
+        _reject_source('probe_unavailable')
+    _cancel(check_cancel)
+    return result
+
+
+def _source_nodes(page, arguments, check_cancel):
+    result = _source_probe(page, _SOURCE_NODES, arguments, check_cancel)
+    state = result.get('state') if isinstance(result, dict) else None
+    if state in ('document_changed', 'script_unobserved', 'script_ambiguous'):
+        _reject_source(state)
+    if state != 'ready' or not isinstance(result.get('evidence'), list):
+        _reject_source('probe_unavailable')
+    return result['evidence']
+
+
 def verify_sources(page, pins, document_url, check_cancel=None):
     """Hash only loaded, pinned public sources, bounded independently of PDF data."""
     _policy(page)
@@ -85,18 +115,21 @@ def verify_sources(page, pins, document_url, check_cancel=None):
             or not isinstance(digest, str) or len(digest) != 64
             or any(char not in '0123456789abcdef' for char in digest)
             for path, digest in pins.items())):
-        raise ValueError('Financial source pins are not supported')
+        _reject_source('pins_unavailable')
     arguments = {'pins': pins, 'document_url': document_url}
-    nodes = page.evaluate(_SOURCE_NODES, arguments)
+    _cancel(check_cancel)
+    nodes = _source_nodes(page, arguments, check_cancel)
     for path, expected in pins.items():
         _cancel(check_cancel)
-        digest = page.evaluate(_SOURCE_HASH, {'path': path, 'limit': _SOURCE_LIMIT,
-                                             'document_url': document_url})
-        _cancel(check_cancel)
+        digest = _source_probe(page, _SOURCE_HASH, {'path': path, 'limit': _SOURCE_LIMIT,
+                                                    'document_url': document_url}, check_cancel)
+        if isinstance(digest, dict) and digest.get('state') == 'document_changed':
+            _reject_source('document_changed')
         if digest != expected:
-            raise ValueError('Financial source build is not supported')
-    if page.evaluate(_SOURCE_NODES, arguments) != nodes:
-        raise ValueError('Financial source document changed')
+            _reject_source('digest_mismatch')
+    if _source_nodes(page, arguments, check_cancel) != nodes:
+        _reject_source('document_changed')
+    _cancel(check_cancel)
     return nodes
 
 
@@ -186,9 +219,9 @@ class FinancialPost:
                     button === document.querySelectorAll('.main-content button')[control.button_index] &&
                     window._spt_financial_nodes?.get(button) === control.identity''', self.control):
             raise ValueError('Inspected financial button was replaced')
-        if self.page.evaluate(_SOURCE_NODES, {'pins': self.pins,
-                'document_url': self.control['document_url']}) != self.sources:
-            raise ValueError('Inspected financial source changed')
+        if _source_nodes(self.page, {'pins': self.pins,
+                'document_url': self.control['document_url']}, self.check_cancel) != self.sources:
+            _reject_source('document_changed')
 
     def _capture(self, request, headers):
         self.guard = 'body'
