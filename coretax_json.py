@@ -606,8 +606,27 @@ def _render_row(row, context):
     return meta
 
 
+def _validate_page_request(request):
+    """Reject a page request whose own shape cannot be trusted.
+
+    The browser path validates the full binding before it reaches this reader.
+    The direct-pagination pilot only observes the request, so the fields this
+    reader indexes must be checked here rather than assumed.
+    """
+    if not isinstance(request, dict):
+        raise JsonSafetyError('Page request is not an object')
+    if type(request.get('First')) is not int or request['First'] < 0:
+        raise JsonSafetyError('Invalid page request First')
+    if type(request.get('Rows')) is not int or request['Rows'] <= 0:
+        raise JsonSafetyError('Invalid page request Rows')
+    filters = request.get('Filters')
+    if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
+        raise JsonSafetyError('Invalid page request Filters')
+
+
 def read_inventory_page(body, request, taxpayer_id):
-    """Read the strict submitted envelope for an already verified request."""
+    """Read the strict submitted envelope for a request validated here."""
+    _validate_page_request(request)
     if not isinstance(body, bytes):
         raise JsonSafetyError('Original list response bytes are required')
     try:

@@ -75,3 +75,23 @@ def test_direct_pagination_preserves_dom_metadata_fallback(browser, monkeypatch,
     assert result['audit'][0]['direct_pagination_pilot']['reason'] == 'order_mismatch'
     assert [r['record_id'] for r in result['records']] == ['fixture-normal', 'fixture-amend-001']
     assert metrics['submitted_full_grid_reads'] >= 2
+
+
+@pytest.mark.parametrize('page_request', [
+    pytest.param('not-a-dict', id='not-object'),
+    pytest.param({'First': '0'}, id='first-string'),
+    pytest.param({'First': 0, 'Rows': '2'}, id='rows-string'),
+    pytest.param({'First': 0, 'Rows': 2}, id='filters-missing'),
+    pytest.param({'First': 0, 'Rows': 2, 'Filters': 'x'}, id='filters-not-list'),
+    pytest.param({'First': 0, 'Rows': 2, 'Filters': ['x']}, id='filters-non-dict'),
+])
+def test_untrusted_page_request_falls_back_instead_of_raising(page_request):
+    """The pilot only observes its request, so a bad shape must not abort the run."""
+    from coretax_inventory import compare_direct_pagination
+
+    def fetch(_request):
+        return {'status': 200,
+                'raw': '{"IsSuccessful": true, "Payload": {"TotalRecords": 2, "Data": []}}'}
+
+    assert compare_direct_pagination([(page_request, 2, ('a', 'b'))], '0000000000000001', fetch) == {
+        'result': 'dom_fallback', 'reason': 'invalid_response', 'compared_pages': 0}
