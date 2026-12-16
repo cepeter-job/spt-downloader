@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import job_pruning as pruning
-from .output_windows import DirectoryGuard
+from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _remove_tree
 
 TERMINAL = '.spt-terminal-v1.json'
@@ -74,9 +74,8 @@ def _job_directories(root):
 
 def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=lambda: None):
     """Return the newest usable pilot evidence from the app's own short job history."""
+    # Keep worker inventory dependencies out of the GUI job-maintenance startup path.
     from coretax_inventory import DIRECT_BASELINE_MAX_BYTES, read_direct_baseline
-
-    from .output_windows import DirectoryGuard, locked_file
 
     check_cancel()
     try:

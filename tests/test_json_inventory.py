@@ -516,7 +516,7 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                               restored_api_period=None, page_sizes=None, initial_page_size=2,
                               readiness_defect=None, listing_rows=None, listing_displays=None,
                               search_language='id-ID', search_redirect=False,
-                              direct_pilot=False, pilot_defect=None):
+                              direct_pilot=False, pilot_defect=None, timezone_id='Asia/Jakarta'):
     """Return only synthetic pages; abort every unregistered network target."""
     from contextlib import contextmanager
     from urllib.parse import urlsplit
@@ -685,7 +685,7 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
 
     @contextmanager
     def opened():
-        owned_context = browser.new_context(timezone_id='Asia/Jakarta')
+        owned_context = browser.new_context(timezone_id=timezone_id)
         try:
             if direct_pilot:
                 owned_context.add_init_script('''sessionStorage.setItem('cats-angular-clientuser:fixture',

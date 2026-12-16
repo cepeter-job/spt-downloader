@@ -97,13 +97,13 @@ def test_untrusted_page_request_falls_back_instead_of_raising(page_request):
         'result': 'dom_fallback', 'reason': 'invalid_response', 'compared_pages': 0}
 
 
-@pytest.mark.parametrize('defect,expected', [
-    (None, 'direct_api'),
-    ('ids', 'dom_fallback'),
-    ('metadata', 'dom_fallback'),
-    ('http', 'dom_fallback'),
+@pytest.mark.parametrize('defect,expected,reason', [
+    (None, 'direct_api', 'exact_match'),
+    ('ids', 'dom_fallback', 'body_digest_mismatch'),
+    ('metadata', 'dom_fallback', 'body_digest_mismatch'),
+    ('http', 'dom_fallback', 'request_failed'),
 ])
-def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypatch, tmp_path, defect, expected):
+def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypatch, tmp_path, defect, expected, reason):
     from coretax_browser import collect_inventory
 
     baseline_dir = tmp_path / 'baseline'
@@ -120,6 +120,7 @@ def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypat
         (item['record_id'], item['meta']) for item in baseline['records']]
     audit = fresh['audit'][0]['direct_pagination']
     assert audit['result'] == expected
+    assert audit['reason'] == reason
     assert [data['First'] for data in metrics['pilot_requests']] == [2]
     assert [data['First'] for data in metrics['submitted_requests']] == (
         [0] if expected == 'direct_api' else [0, 2])
@@ -134,7 +135,8 @@ def test_direct_inventory_rejects_incomplete_baseline(browser, monkeypatch, tmp_
         result = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'capture',
                                    direct_pagination_baseline=invalid)
     assert result['inventory_complete'] is True
-    assert result['audit'][0]['direct_pagination'] == {'result': 'dom_fallback', 'pages': 0}
+    assert result['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'baseline_unavailable'}
     assert metrics['pilot_requests'] == []
 
 
@@ -163,12 +165,38 @@ def test_desktop_json_seeds_and_reuses_private_inventory(browser, monkeypatch, t
                                    direct_pagination_baseline=previous, **hint)
     assert result['inventory_complete'] is True
     if stale:
-        assert result['audit'][0]['direct_pagination'] == {'result': 'dom_fallback', 'pages': 0}
+        assert result['audit'][0]['direct_pagination'] == {
+            'result': 'dom_fallback', 'pages': 0, 'reason': 'body_digest_mismatch'}
         assert result['audit'][0]['direct_pagination_pilot']['result'] == 'matched'
         assert [request['First'] for request in metrics['submitted_requests']] == [0, 2]
         assert [request['First'] for request in metrics['pilot_requests']] == [2, 0, 2]
     else:
-        assert result['audit'][0]['direct_pagination'] == {'result': 'direct_api', 'pages': 1}
+        assert result['audit'][0]['direct_pagination'] == {
+            'result': 'direct_api', 'pages': 1, 'reason': 'exact_match'}
         assert 'direct_pagination_pilot' not in result['audit'][0]
         assert [request['First'] for request in metrics['submitted_requests']] == [0]
         assert [request['First'] for request in metrics['pilot_requests']] == [2]
+
+
+@pytest.mark.parametrize('invalid', [123, [], object(), 'bad\x00path'])
+def test_invalid_optional_baseline_is_refused(invalid):
+    from coretax_browser import _direct_baseline
+
+    assert _direct_baseline(invalid, '0000000000000001', 2025, 'submission') is None
+
+
+def test_non_jakarta_timezone_retains_browser_pagination(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    scope = ('0000000000000001', 2025, 'submission')
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        baseline = collect_inventory(page, *scope, tmp_path / 'baseline', direct_pagination_pilot=True)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   timezone_id='Asia/Makassar') as (page, metrics):
+        fresh = collect_inventory(page, *scope, tmp_path / 'fresh', direct_pagination_baseline=baseline)
+    assert fresh['inventory_complete'] is True
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'unsupported_date_rendering'}
+    assert [r['record_id'] for r in fresh['records']] == [r['record_id'] for r in baseline['records']]
+    assert metrics['pilot_requests'] == []
+    assert [request['First'] for request in metrics['submitted_requests']] == [0, 2]
