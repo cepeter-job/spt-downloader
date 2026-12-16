@@ -17,6 +17,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from coretax_build_pins import DECEMBER_7_VENDOR_SHA256  # noqa: E402
 from coretax_browser import read_detail_checkpoint  # noqa: E402
 from coretax_json import (UNIFIKASI_REFERENCE_URL, _object_pairs, _reference_order_proof,
                           _reject_constant)  # noqa: E402
@@ -33,6 +34,30 @@ MAX_RECORD = 64 * 1024**2
 DEST = {'form': 'INDUK', 'field': 'reference catalogs'}
 IDENTITY = ('key', 'record_id', 'meta', 'list_url', 'list_page', 'list_page_size',
             'row_position', 'source_status')
+
+
+class MigrationRefused(ValueError):
+    """Fixed, privacy-safe operational refusal."""
+
+    def __init__(self, code, age_seconds=None):
+        super().__init__(code)
+        self.code = code
+        self.age_seconds = age_seconds
+
+
+def existing_marker(path):
+    # Age is diagnostic only: a marker is not proof that a process is dead.
+    try:
+        info = _plain(path)
+        age = max(0, int(time.time() - info.st_mtime))
+    except (OSError, ValueError):
+        age = None
+    return MigrationRefused('migration_marker_present', age)
+
+
+def content_identity(info):
+    """Compare copied bytes, not the distinct inode or modification time."""
+    return info[2], info[4]
 
 
 def require(ok, reason):
@@ -115,8 +140,10 @@ def compact_record(record, packets):
     builds = {x['reference_order_build'] for x in catalogue if 'reference_order_build' in x}
     require(len(builds) <= 1, 'ambiguous catalogue order proof')
     proof = {'reference_order_build': next(iter(builds))} if builds else {}
-    historical = (audit['capture'].get('version') == 1 and builds == {
-        '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173'})
+    # Unifikasi has only a vendor-order proof, not the corporate provider tuple.
+    # Exact historical vendor bytes plus full ledger reconstruction are required.
+    historical = (type(audit['capture'].get('version')) is int
+                  and audit['capture']['version'] == 1 and builds == {DECEMBER_7_VENDOR_SHA256})
     _reference_order_proof(proof, projected, historical_v1=historical)
     entries = projected['provenance']
     source = {'event': event}
@@ -195,8 +222,11 @@ def migrate(job, backup_root, *, apply=False):
     marker = job / '.run-migration.lock'
     with DirectoryGuard() as guard:
         guard.include(_checked_ancestors(job))
-        with marker.open('xb'):
-            pass
+        try:
+            with marker.open('xb'):
+                pass
+        except FileExistsError:
+            raise existing_marker(marker) from None
         try:
             original = fingerprint(source)
             require(_MAX_RUN_BYTES < original[2] <= MAX_LEGACY, 'unsupported source size')
@@ -210,11 +240,21 @@ def migrate(job, backup_root, *, apply=False):
             backup_root.mkdir(parents=True, exist_ok=True)
             guard.include(_checked_ancestors(backup_root))
             backup = backup_root / (job.name + '.run.json.original')
-            with locked_file(source) as inp, backup.open('xb') as out:
-                shutil.copyfileobj(inp, out, 1024 * 1024)
-                out.flush()
-                os.fsync(out.fileno())
-            require(fingerprint(backup)[2::2] == original[2::2], 'backup readback mismatch')
+            try:
+                with locked_file(source) as inp, backup.open('xb') as out:
+                    shutil.copyfileobj(inp, out, 1024 * 1024)
+                    out.flush()
+                    os.fsync(out.fileno())
+            except FileExistsError:
+                # A prior verified backup can be reused; never overwrite it.
+                try:
+                    identical = content_identity(fingerprint(backup)) == content_identity(original)
+                except (OSError, ValueError):
+                    identical = False
+                if not identical:
+                    raise MigrationRefused('existing_backup_unverified') from None
+            require(content_identity(fingerprint(backup)) == content_identity(original),
+                    'backup readback mismatch')
             require(fingerprint(source) == original and fingerprint(temporary) == candidate,
                     'source or candidate changed before replacement')
             # The operator must stop processes accessing this job. Windows read
@@ -235,8 +275,13 @@ def main():
     if args.job is not None and not re.fullmatch(r'[a-f0-9]{32}', args.job):
         parser.error('invalid job ID')
     failed = False
-    jobs = args.root / 'jobs'
-    selected = [jobs / args.job] if args.job else sorted(jobs.iterdir())
+    jobs = args.root.absolute() / 'jobs'
+    try:
+        _checked_ancestors(jobs)
+        selected = [jobs / args.job] if args.job else sorted(jobs.iterdir())
+    except (OSError, ValueError):
+        print('REFUSED invalid_jobs_root', flush=True)
+        return 2
     for job in selected:
         try:
             if not re.fullmatch(r'[a-f0-9]{32}', job.name):
@@ -247,7 +292,11 @@ def main():
                 continue
             old, new, counts = migrate(job, args.root / 'migration-backups', apply=args.apply)
             print('APPLIED' if args.apply else 'VERIFIED DRY RUN', old, new, *counts, flush=True)
-        except (Exception, KeyboardInterrupt) as exc:
+        except MigrationRefused as exc:
+            age = () if exc.age_seconds is None else ('age_seconds', exc.age_seconds)
+            print('REFUSED', exc.code, *age, flush=True)
+            failed = True
+        except Exception as exc:
             # Never emit raw paths, identifiers, data values or exception details.
             print('REFUSED', type(exc).__name__, flush=True)
             failed = True
@@ -255,4 +304,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print('INTERRUPTED', flush=True)
+        raise SystemExit(130) from None

@@ -2562,7 +2562,6 @@ settings, logs, published exports or a separate profile. DOM and other desktop
 operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
 
-
 ## Historical checkpoint migration (offline)
 
 Use scripts/migrate_legacy_checkpoint.py only on an inactive private desktop

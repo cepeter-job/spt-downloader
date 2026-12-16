@@ -24,7 +24,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _corporate_rows, _corporate_table,
                           _select_reference_version, _reference_consumer_order, _reference_locale)
 from coretax_masa_bindings import _decimal, _number, _evidence
-from coretax_build_pins import load_build_pins, resolve_role_url
+from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -551,14 +551,7 @@ _L10C_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENG
 # Exact decoded public provider bytes reviewed on 2026-12-07. A rotated
 # custody pin alone does not authorize this additional renderer.
 L10C_CONTROL_KIND = 'corporate-l10c-controls-v2'
-L10C_CONTROL_BUILDS = {
-    ORIGIN + '/returnsheets/id-ID/525.98aaab04bf61e25a.js':
-        'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
-    ORIGIN + '/returnsheets/id-ID/main.d61f01fa867aea90.js':
-        'b9962ab70f213747fb2c1d9da8caa052c4d3cac419355c560a4930475799134d',
-    ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js':
-        '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173',
-}
+L10C_CONTROL_BUILDS = dict(DECEMBER_7_CORPORATE_BUILDS)
 
 
 def l10c_controls_reviewed(builds):

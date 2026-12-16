@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
-from coretax_build_pins import load_build_pins, resolve_role_url
+from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
 
 
@@ -121,7 +121,7 @@ def _reference_order_proof(induk, projected, *, historical_v1=False):
     expected = REFERENCE_ORDER_SHA256
     if historical_v1:
         # The exact vendor reviewed for the December 7 historical capture.
-        expected = '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173'
+        expected = DECEMBER_7_VENDOR_SHA256
     if (present and (type(induk['reference_order_build']) is not str
                      or induk['reference_order_build'] != expected)
             or projected['requires_vendor'] and not present):

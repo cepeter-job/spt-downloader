@@ -45,3 +45,20 @@ bindings and record identities remain unchanged.
 This is an aggregate metadata repair, not a new scrape, a new source
 admission, or a pruning seal. Existing original detail checkpoints may
 remain large. Normal storage deletion eligibility rules are unchanged.
+
+## Interrupted operation recovery
+
+Ctrl+C stops the entire scan (exit 130), not just the current job.
+`migration_marker_present` means the fixed `.run-migration.lock` marker
+already exists; its age in seconds is informational, not proof of staleness.
+Stop all processes that could access the target job and confirm independently
+that no migration is active before manually moving the marker to a private
+recovery folder outside the jobs tree. Preserve any staged candidate for
+inspection; do not publish it manually. Then run a new dry run.
+
+A previous ordinary backup is reused only if its byte count and SHA-256 match
+the current original. `existing_backup_unverified` means that backup cannot
+be reused. Preserve it outside the jobs tree (move it to a distinct private
+recovery name after checking no migration is active) and retry the dry run.
+Never delete or overwrite an unverified original or backup.
+`invalid_jobs_root` means the supplied root lacks a safe, readable jobs tree.
