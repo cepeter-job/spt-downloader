@@ -347,7 +347,7 @@ ENUMS = {
                                   'origin', 'timeout', 'transport', 'too_large'}),
     'kkp_api_owner_id': frozenset({'preserved', 'replaced'}),
     'kkp_profile_step': frozenset({'guard_before', 'guard_after', 'json_decode', 'list_parse', 'fingerprint'}),
-    'kkp_rpc_mode': frozenset({'legacy', 'combined_read'}),
+    'kkp_rpc_mode': frozenset({'legacy', 'combined_read', 'combined_write'}),
     'kkp_visibility_start': frozenset({'visible', 'hidden'}),
     'kkp_visibility_end': frozenset({'visible', 'hidden'}),
     'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),

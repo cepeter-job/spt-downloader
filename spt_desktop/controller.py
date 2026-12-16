@@ -15,7 +15,9 @@ from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
-from .kkp_plan import MAX_GRID_ROWS, parse_input, preview_digest, select_kkp_deletion, select_tax_objects
+from .kkp_plan import (
+    MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
+)
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -118,6 +120,7 @@ class JobController:
         self._percent=0
         self._pending_request=None
         self._seen_requests=set()
+        self._kkp_inventory_only=False
 
     def _enqueue(self,event):
         try:self._queue.put_nowait(event)
@@ -163,6 +166,8 @@ class JobController:
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self.operation=operation
+        self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
+                                    and start_payload['input'].get('list_existing') is True)
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -276,7 +281,13 @@ class JobController:
                 if isinstance(event_type, str) and event_type.endswith('_required') else None)
         if not self._request_active(event.get('job_id'),kind,event.get('request_id')):
             raise ValueError('Consent request is not pending for the active job')
-        return read_message(self.root/'jobs'/self.job_id,self.job_id,event['request_id'])
+        packet = read_message(self.root/'jobs'/self.job_id,self.job_id,event['request_id'])
+        if kind == 'kkp':
+            if self._kkp_inventory_only != (packet.get('step') == 'inventory'):
+                raise ValueError('KKP request does not match the active operation')
+            if self._kkp_inventory_only:
+                inventory_display_rows(packet)
+        return packet
 
     def respond(self,kind,request_id,payload):
         job_id=self.job_id
@@ -291,7 +302,12 @@ class JobController:
             count = len(payload['selected_ids'])
         elif kind=='kkp':
             step = request.get('step')
-            if step == 'confirm':
+            if step == 'inventory':
+                if (not self._kkp_inventory_only or payload != {'received': True, 'digest': preview_digest(request)}
+                        or payload.get('received') is not True):
+                    raise ValueError('Invalid inventory receipt')
+                inventory_display_rows(request)
+            elif step == 'confirm':
                 if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
                         or payload['digest'] != preview_digest(request)):
                     raise ValueError('Invalid KKP confirmation')
@@ -318,9 +334,10 @@ class JobController:
         except (OSError,ValueError):
             self.stop()
             return False
-        diagnostics.record('consent.replied', job_id=job_id, kind=kind,
-                           accepted=payload.get('confirm', payload.get('overwrite', True)),
-                           count=count)
+        if not (kind == 'kkp' and self._kkp_inventory_only):
+            diagnostics.record('consent.replied', job_id=job_id, kind=kind,
+                               accepted=payload.get('confirm', payload.get('overwrite', True)),
+                               count=count)
         return True
 
     def _drain(self):
@@ -346,7 +363,9 @@ class JobController:
                     if self._pending_request is not None:
                         self.stop()
                         continue
-                    diagnostics.record('consent.requested', job_id=self.job_id, kind=event['type'].removesuffix('_required'))
+                    if not (self.operation == 'kkp' and self._kkp_inventory_only):
+                        diagnostics.record('consent.requested', job_id=self.job_id,
+                                           kind=event['type'].removesuffix('_required'))
                     self._seen_requests.add(request_id)
                     self._pending_request=(self.job_id,event['type'].removesuffix('_required'),request_id)
                 self._percent=max(self._percent,min(99,event.get('percent',0)))
@@ -412,6 +431,7 @@ class JobController:
         self._kkp_create_row=0
         self._pending_request=None
         self._seen_requests.clear()
+        self._kkp_inventory_only=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False

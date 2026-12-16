@@ -1619,8 +1619,8 @@ against live headers). The token never reaches Python, logs, files or process
 arguments; a missing or expiring session blocks before anything is sent. No
 other Coretax API write is permitted.
 
-**Settings refresh.** **Update Daftar Jenis KKP SPT** asks for the case URL
-only and uses the same owned login and binding in a read-only mode. The desktop
+**KKP catalog refresh.** **Update Jenis KKP SPT Coretax** uses the existing
+case URL in the KKP window and the same owned login and binding in a read-only mode. The desktop
 submits all supported taxes for the current calendar year independently of the
 Generator's selections. Build worksheet/object captions from reference data
 with the creation form's own filters (tax-return list, worksheet code, valid
@@ -1632,6 +1632,15 @@ complete list per selected tax in the local cache, missing or unreadable
 entries fall back to the bundled list and a failed refresh keeps the previous
 choices. Do not put case URLs, taxpayer identities or credentials in either
 catalog.
+
+**Read-only inventory.** **List KKP yang Sudah Ada** uses the same case URL
+without tax/period choices. Bind the overview, read the case and entire inventory,
+refuse a foreign taxpayer or malformed source, and display caption-only rows
+including non-deletable drafts. Empty inventory is COMPLETE. The job-specific
+private receipt is bound by digest and does not constitute write consent.
+Reject inventory packets for a different job mode and write prompts in list mode.
+Do not expose source IDs, credentials, case URL or raw inventory in logs/stdout.
+Clear failed or stale results. No context update, create or delete.
 
 **Choices and preview.** Choose the worksheet and tax objects upfront in Tools
 for selected taxes with catalog entries; open the first checked tax pane when
