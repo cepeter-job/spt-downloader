@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 import json
+import os
 import re
 import time
 import uuid
@@ -26,7 +27,8 @@ from coretax_portal_request import (
 from . import diagnostics
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
-    KkpRefused, KkpRow, preview_digest, select_kkp_deletion, select_tax_objects, valid_catalog_label,
+    KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
+    select_tax_objects, valid_catalog_label,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -44,6 +46,9 @@ _ROUTES = {
     'reference': ('GET', '/referencedata/api/currentreferencedata/id-ID/' + ','.join(REFERENCE_TYPES)),
     'period': ('GET', '/referencedata/api/currentreferencedata/id-ID/PERIOD'),
 }
+# POST alone is not a write classification: case and list are reviewed reads.
+_COMBINED_READ_ROUTES = frozenset({'case', 'list', 'reference', 'period'})
+_COMBINED_WRITE_ROUTES = frozenset({'context', 'create', 'delete'})
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _RESULT_SECONDS = 15
@@ -299,6 +304,7 @@ def parse_rows(payload, case_id, *, for_delete=False):
         raise KkpRefused('grid_limit' if isinstance(payload, list) else 'api_shape')
     rows = Counter()
     owners = set()
+    fingerprint_ms = 0.0
     for item in payload:
         base = item.get('BaseData') if isinstance(item, dict) else None
         owner = item.get('OwnerData') if isinstance(item, dict) else None
@@ -321,8 +327,14 @@ def parse_rows(payload, case_id, *, for_delete=False):
                         owner.get('WorkingPaperOwnerStatus'))
             if any(value is not None and not isinstance(value, str) for value in statuses):
                 raise KkpRefused('api_shape')
-            deletion_state = DeletionState(*statuses, preview_digest(item))
+            started = time.perf_counter()
+            digest = preview_digest(item)
+            fingerprint_ms += (time.perf_counter() - started) * 1000
+            deletion_state = DeletionState(*statuses, digest)
         rows[ApiRow(*values, taxpayer, deletion_state)] += 1
+    if for_delete:
+        diagnostics.record('kkp.profile', operation='kkp', kkp_api_route='list',
+                           kkp_profile_step='fingerprint', count=len(payload), duration_ms=fingerprint_ms)
     return rows
 
 
@@ -355,16 +367,79 @@ class KkpApi:
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
+        # Live-accepted read transport; exact 0 is the operator rollback.
+        self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
+        # Live-accepted write transport; exact 0 is the operator rollback.
+        self._combined_writes = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC') != '0'
+
+    def _guard(self, route, step):
+        started = time.perf_counter()
+        timings = {}
+        try:
+            result = self.portal.guard()
+            if isinstance(result, dict):
+                timings = {key: result[key] for key in (
+                    'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                    'kkp_guard_renderer_ms', 'kkp_guard_residual_ms') if key in result}
+        finally:
+            diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
+                               kkp_profile_step=step, duration_ms=(time.perf_counter() - started) * 1000,
+                               **timings)
 
     def _call(self, route, body=None, *, period_codes=None):
         method, path = _ROUTES[route]
         self.check_cancel()
-        self.portal.guard()
-        started = time.monotonic()
-        result = self.portal.frame.evaluate(_CALL, {
+        combined_read = self._combined_reads and route in _COMBINED_READ_ROUTES
+        combined_write = self._combined_writes and route in _COMBINED_WRITE_ROUTES
+        combined = combined_read or combined_write
+        mode = 'combined_write' if combined_write else 'combined_read' if combined_read else 'legacy'
+        request = {
             'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
-            'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes,
-        })
+            'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes, 'profile': True,
+        }
+        if not combined:
+            self._guard(route, 'guard_before')
+        started = time.perf_counter()
+        if combined_write:
+            result = self.portal.evaluate_write(_CALL, request)
+        elif combined_read:
+            result = self.portal.evaluate_read(_CALL, request)
+        else:
+            result = self.portal.frame.evaluate(_CALL, request)
+        eval_ms = (time.perf_counter() - started) * 1000
+        timings = {'kkp_eval_ms': eval_ms, 'kkp_rpc_mode': mode}
+        profile = result.get('profile') if isinstance(result, dict) else None
+        if isinstance(profile, dict):
+            for source, target in (
+                ('scriptMs', 'kkp_script_ms'), ('headersMs', 'kkp_fetch_headers_ms'),
+                ('bodyMs', 'kkp_fetch_body_ms'), ('fetchMs', 'kkp_fetch_ms'),
+                ('resourceDurationMs', 'kkp_resource_duration_ms'), ('resourceTtfbMs', 'kkp_resource_ttfb_ms'),
+                ('resourceBodyMs', 'kkp_resource_body_ms'), ('bodyAwaitResidualMs', 'kkp_body_await_residual_ms'),
+            ):
+                value = profile.get(source)
+                if type(value) in (int, float) and 0 <= value <= 604_800_000:
+                    timings[target] = value
+            for source, target, allowed in (
+                ('visibilityStart', 'kkp_visibility_start', ('visible', 'hidden')),
+                ('visibilityEnd', 'kkp_visibility_end', ('visible', 'hidden')),
+                ('resourceState', 'kkp_resource_state', ('matched', 'missing', 'ambiguous', 'incomplete', 'unavailable')),
+            ):
+                value = profile.get(source)
+                if type(value) is str and value in allowed:
+                    timings[target] = value
+            for source, target in (('focusStart', 'kkp_focus_start'), ('focusEnd', 'kkp_focus_end')):
+                value = profile.get(source)
+                if type(value) is bool:
+                    timings[target] = value
+            for source, target in (
+                ('responseChars', 'kkp_response_chars'), ('resourceEncodedBytes', 'kkp_resource_encoded_bytes'),
+                ('resourceDecodedBytes', 'kkp_resource_decoded_bytes'),
+            ):
+                value = profile.get(source)
+                if type(value) is int and 0 <= value <= 1 << 30:
+                    timings[target] = value
+            if 'kkp_script_ms' in timings:
+                timings['kkp_eval_residual_ms'] = max(0.0, eval_ms - timings['kkp_script_ms'])
         if not isinstance(result, dict):
             outcome, status, document = 'malformed', None, None
         elif 'error' in result:
@@ -383,9 +458,15 @@ class KkpApi:
                 outcome = 'malformed'
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
-                           duration_ms=(time.monotonic() - started) * 1000)
+                           duration_ms=(time.perf_counter() - started) * 1000, **timings)
+        if isinstance(result, dict):
+            decode_ms = result.get('decodeMs')
+            if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:
+                diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
+                                   kkp_profile_step='json_decode', duration_ms=decode_ms)
         self.check_cancel()
-        self.portal.guard()
+        if not combined:
+            self._guard(route, 'guard_after')
         return outcome, status, document
 
     def _payload(self, route, body=None, *, retry_list_timeout=False, **options):
@@ -412,7 +493,13 @@ class KkpApi:
     def list_rows(self, *, retry_timeout=False, for_delete=False):
         payload = self._payload('list', {'CaseAggregateIdentifier': self.case_id},
                                 retry_list_timeout=retry_timeout)
-        return parse_rows(payload, self.case_id, for_delete=for_delete)
+        started = time.perf_counter()
+        try:
+            return parse_rows(payload, self.case_id, for_delete=for_delete)
+        finally:
+            diagnostics.record('kkp.profile', operation='kkp', kkp_api_route='list',
+                               kkp_profile_step='list_parse', duration_ms=(time.perf_counter() - started) * 1000,
+                               count=len(payload) if isinstance(payload, list) else None)
 
     def save_working_paper_context(self):
         # Coretax's form saves this default before its first working paper.
@@ -433,7 +520,13 @@ class KkpApi:
     def _write_once(self, route, payload):
         previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
-        outcome, status, _ = self._call(route, payload)
+        try:
+            outcome, status, _ = self._call(route, payload)
+        except KkpWriteNotSent:
+            # Only proven pre-dispatch binding refusal permits rollback of
+            # this attempt's marker. Preserve earlier possible writes.
+            self.dispatch_attempted = previously_dispatched
+            raise
         if outcome in ('token', 'token_expired', 'origin'):
             # The page refused before sending this request.
             self.dispatch_attempted = previously_dispatched
@@ -654,25 +747,42 @@ def _is_deletable(row):
             and state.ews_status in (None, '') and state.owner_status in (None, CREATED))
 
 
-def _delete_preview(rows, references):
+def _reference_labels(references):
     labels = {}
     for kind in REFERENCE_TYPES:
         entries = references[kind]
         counts = Counter(entry.code for entry in entries)
-        labels[kind] = {entry.code: entry.caption for entry in entries if counts[entry.code] == 1}
+        labels[kind] = {entry.code: entry.caption for entry in entries
+                        if counts[entry.code] == 1 and valid_catalog_label(entry.caption)}
+    return labels
+
+
+def _display_period(code):
+    match = _PERIOD_CODE.fullmatch(code)
+    if not match:
+        return code
+    start, end, year = match.groups()
+    first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
+    return f'{first} {year}' if start == end else f'{first} - {last} {year}'
+
+
+def _display_row(row, labels):
+    return dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax),
+                period=_display_period(row.period),
+                worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
+                tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object))
+
+
+def _delete_preview(rows, references):
+    labels = _reference_labels(references)
     preview = []
     for row in rows:
-        start, end, year = _PERIOD_CODE.fullmatch(row.period).groups()
-        first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
-        period = f'{first} {year}' if start == end else f'{first} - {last} {year}'
-        preview.append(dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax), period=period,
-                            worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
-                            tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object),
-                            owner_suffix=row.owner_record_id[-8:]))
+        preview.append(dict(_display_row(row, labels), owner_suffix=row.owner_record_id[-8:]))
     return preview
 
 
 def _verify_deletion(api, row, baseline):
+    """Return the post-delete inventory only after exact, acknowledged reconciliation."""
     expected = baseline - Counter({row: 1})
     outcome = api.delete(row)
     deadline = time.monotonic() + _RESULT_SECONDS
@@ -682,7 +792,7 @@ def _verify_deletion(api, row, baseline):
             _require_rows(expected, observed, 'delete_verification', reason='result')
             if outcome != 'ok':
                 raise KkpRefused('delete_unacknowledged')
-            return
+            return observed
         if outcome == 'rejected':
             raise KkpRefused('delete_rejected')
         if time.monotonic() >= deadline:
@@ -723,11 +833,25 @@ def run_api_deletion(api, request, check_cancel, on_verified=None):
             _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
         check_cancel()
         with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
-            _verify_deletion(api, chosen, baseline)
-        baseline = baseline - Counter({chosen: 1})
+            baseline = _verify_deletion(api, chosen, baseline)
         if on_verified is not None:
             on_verified(ordinal, len(indices))
     return len(indices)
+
+
+def read_api_inventory(api):
+    """List the complete bound taxpayer inventory, not merely deletable drafts."""
+    case = api.read_case()
+    baseline = api.list_rows()
+    if any(row.taxpayer != case.taxpayer for row in baseline):
+        raise KkpRefused('taxpayer')
+    if any(not all(_CODE.fullmatch(code) for code in (row.tax, row.worksheet, row.tax_object))
+           or not _PERIOD_CODE.fullmatch(row.period) for row in baseline):
+        raise KkpRefused('api_shape')
+    labels = _reference_labels(api.read_reference()) if baseline else {}
+    rows = [_display_row(row, labels) for row in sorted(baseline.elements(), key=lambda row: (row.tax, row.period,
+                                                                                           row.key))]
+    return inventory_display_rows({'step': 'inventory', 'rows': rows})
 
 
 def read_api_catalog(api, job):

@@ -5,7 +5,7 @@ only traverse focus or close the fixture. No credentials or real output is read.
 """
 import argparse
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 import json
 import os
 from pathlib import Path

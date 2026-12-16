@@ -29,7 +29,8 @@ def clock(monkeypatch):
 
 def test_manual_home_opens_only_known_search_and_finishes_immediately(monkeypatch):
     clock(monkeypatch);page=Page();events=[]
-    assert auth._wait_ready(page,4,lambda:None,emit=lambda *args:events.append(args))
+    ready = auth._wait_ready(page,4,lambda:None,emit=lambda *args:events.append(args))
+    assert ready
     assert page.navigations==[auth.SEARCH_URL]
     assert page.waits==[]
     assert any('Pencarian WP' in message for stage,message in events)
@@ -37,7 +38,8 @@ def test_manual_home_opens_only_known_search_and_finishes_immediately(monkeypatc
 
 def test_home_alone_is_not_login_success_and_never_navigation_loop(monkeypatch):
     clock(monkeypatch);page=Page(ready_after=False)
-    assert not auth._wait_ready(page,4,lambda:None)
+    ready = auth._wait_ready(page,4,lambda:None)
+    assert not ready
     assert page.navigations==[auth.SEARCH_URL]
 
 
@@ -47,13 +49,15 @@ def test_home_alone_is_not_login_success_and_never_navigation_loop(monkeypatch):
     'https://coretax.intranet.pajak.go.id/home/unknown/'])
 def test_unknown_login_or_application_page_never_guesses_navigation(monkeypatch,url):
     clock(monkeypatch);page=Page(url=url)
-    assert not auth._wait_ready(page,4,lambda:None)
+    ready = auth._wait_ready(page,4,lambda:None)
+    assert not ready
     assert page.navigations==[]
 
 
 def test_already_ready_search_is_reused_without_navigation(monkeypatch):
     clock(monkeypatch);page=Page(url=auth.SEARCH_URL);page.ready=True
-    assert auth._wait_ready(page,4,lambda:None)
+    ready = auth._wait_ready(page,4,lambda:None)
+    assert ready
     assert page.navigations==[]
 
 

@@ -24,10 +24,10 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, select_records
-from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, run_api_batch, run_api_deletion
+from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
-from .kkp_plan import KkpDeletion, KkpRefused, parse_input, preview_digest, select_kkp_deletion
+from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
@@ -343,7 +343,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
     confirmed = False
     catalog_refresh = False
     deleting = False
+    listing = False
     catalog_entries = None
+    inventory_rows = None
     api = None
     processed = total_rows = 0
     create_row = 0
@@ -396,7 +398,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             raise KkpRefused('input')
         job = parse_input(payload['input'])
         deleting = isinstance(job, KkpDeletion)
-        catalog_refresh = not deleting and job.catalog_refresh
+        listing = isinstance(job, KkpInventory)
+        catalog_refresh = not (deleting or listing) and job.catalog_refresh
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise KkpRefused('account')
@@ -410,11 +413,13 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
                 # The owned page binds the exact case and working-paper iframe.
                 # All reads and writes then use Coretax's own API in that iframe.
-                portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting
+                portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting or listing
                           else WorkingPaperPage(page, job.url, check_cancel))
                 api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
+                elif listing:
+                    inventory_rows = read_api_inventory(api)
                 elif deleting:
                     processed = run_api_deletion(api, ask, check_cancel, on_verified=verified)
                 else:
@@ -426,6 +431,15 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         if catalog_refresh:
             save_catalog(root, catalog_entries)
             message = 'Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.'
+        elif listing:
+            packet = {'step': 'inventory', 'rows': inventory_rows}
+            # Private delivery acknowledgement only; never grants write consent.
+            reply = requests.request('kkp', packet, percent)
+            if reply != {'received': True, 'digest': preview_digest(packet)} or reply.get('received') is not True:
+                raise KkpRefused('api_shape')
+            check_cancel()
+            processed = total_rows = len(inventory_rows)
+            message = 'Daftar KKP yang sudah ada berhasil dimuat dari Coretax.'
         elif deleting:
             if not processed:
                 return finish('CANCELLED', 'Penghapusan dibatalkan oleh pengguna.', 4)
@@ -442,6 +456,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                            kkp_refusal_reason=reason, processed=processed, total=total_rows)
         if catalog_refresh:
             return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
+        if listing:
+            return finish('BLOCKED', 'Daftar KKP yang sudah ada belum dapat diverifikasi dari Coretax.', 3)
         if deleting:
             if reason == 'delete_rejected':
                 return finish('PARTIAL', 'Coretax menolak penghapusan Kertas Kerja.', 2)
@@ -468,7 +484,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             return finish(
                 'BLOCKED', 'Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.', 3)
         if not confirmed and reason == 'catalog_stale':
-            return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Perbarui daftar Jenis KKP SPT di Pengaturan.', 3)
+            return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Gunakan Update Jenis KKP SPT Coretax di KKP Generator.', 3)
         if not confirmed and reason in OPEN_BUTTON_REFUSALS:
             return finish('BLOCKED', 'Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.', 3)
         return finish('PARTIAL' if confirmed else 'BLOCKED',

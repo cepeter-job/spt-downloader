@@ -105,6 +105,112 @@ konfirmasi jika semua baris sudah ada.
 tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
 token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
 
+### Profiling bersama inventory KKP
+
+Event `kkp.profile` mengukur langkah tetap `guard_before`,
+`guard_after`, `json_decode`, `list_parse`, dan `fingerprint`.
+`kkp_api_route` membedakan route yang telah diizinkan; `duration_ms`
+adalah durasi masing-masing langkah, `count` pada parse/fingerprint
+adalah jumlah baris (bukan identitas). Fingerprint diagregasi satu kali
+per daftar penghapusan, bukan satu event per baris. Guard sebelum/sesudah
+API tetap dijalankan; event guard juga tercatat bila guard menolak.
+`json_decode` adalah waktu JSON.parse respons dalam iframe, bagian dari
+durasi `kkp.api_call`, bukan tambahan di luar API. `fingerprint` adalah
+bagian dari `list_parse`, bukan tambahan. Jangan menjumlahkan langkah
+yang saling mencakup. `kkp.api_call` mengukur evaluasi iframe termasuk
+transport, decoding, dan serialisasi lintas browser; bukan waktu server
+murni. Tidak ada payload, fingerprint, token, atau ID pada event profil.
+Untuk memisahkan latensi browser dari Coretax, event guard yang
+berhasil juga mencatat `kkp_guard_route_ms` (cek Stop dan route),
+`kkp_guard_frame_ms` (cek detached dan URL frame),
+`kkp_guard_rpc_ms` (round-trip ElementHandle.evaluate),
+`kkp_guard_renderer_ms` (eksekusi pemeriksaan binding di renderer)
+dan `kkp_guard_residual_ms` (RPC dikurangi renderer, minimum nol).
+Guard yang menolak tetap mencatat durasi keseluruhan; rincian guard
+hanya tersedia pada hasil yang sukses. Tidak ada RPC tambahan.
+
+Event `kkp.api_call` mencatat `kkp_eval_ms` (round-trip Frame.evaluate),
+`kkp_script_ms` (waktu script dalam iframe), `kkp_fetch_headers_ms`
+(sampai header respons), `kkp_fetch_body_ms` (response.text),
+`kkp_fetch_ms` (fetch dan body sampai selesai/gagal), dan
+`kkp_eval_residual_ms` (eval dikurangi script, minimum nol).
+Field yang tidak tersedia saat token ditolak, timeout atau respons
+gagal tidak dipalsukan menjadi nol. Durasi browser adalah waktu
+elapsed, bukan CPU murni. Residual mencakup penjadwalan, komunikasi
+Playwright/CDP, serialisasi dan transfer data; bukan pengukuran
+latensi IPC murni. Fetch mencakup jaringan, server dan browser;
+bukan waktu server murni. Jangan menjumlahkan durasi nested.
+Semua field numerik dibatasi; tidak ada URL, body, ID atau token baru.
+
+Observasi tambahan pada event `kkp.api_call`: `kkp_visibility_start/end`
+dan `kkp_focus_start/end` mencatat status dokumen pada awal/akhir
+script (bukan status minimize jendela OS). `kkp_response_chars`
+adalah jumlah code unit teks yang dibaca, bukan byte jaringan.
+`kkp_resource_state` mencatat apakah satu entri Resource Timing
+yang sesuai URL internal, initiator fetch, dan rentang waktu
+ditemukan. Hanya satu kandidat lengkap menghasilkan
+`kkp_resource_duration_ms`, `kkp_resource_ttfb_ms` (requestStart
+ke responseStart), `kkp_resource_body_ms` (responseStart ke
+responseEnd), `kkp_body_await_residual_ms` (responseEnd sampai
+response.text selesai), `kkp_resource_encoded_bytes` dan
+`kkp_resource_decoded_bytes`. Entri yang tidak ada, tidak lengkap
+atau ambigu tidak menghasilkan angka palsu. Korelasi berdasarkan
+URL/waktu adalah petunjuk, bukan ID request yang terbukti unik;
+jangan menyimpulkan latency server/IPC murni dari metrik tersebut.
+Tidak ada probe aktif, request, pembacaan body, atau RPC tambahan.
+URL, body, header dan token tidak dicatat. Resource Timing tidak
+mengubah hasil API ataupun keputusan pengamanan.
+
+Combined RPC aktif secara default hanya untuk case/list/reference/period.
+Environment worker menerima override tepat 0 (legacy/rollback) atau 1
+(combined); tidak diteruskan ke bootstrap. Context/create/delete selalu
+legacy. Event `kkp.api_call` memuat `kkp_rpc_mode` (legacy/combined_read);
+mode combined_read mencakup guard renderer di dalam evaluate,
+bukan dua event guard terpisah. Guard sebelum/sesudah dan Stop
+tetap wajib; hasil ditolak jika route, original iframe, atau
+dokumen berubah. Tidak ada fallback otomatis ke legacy.
+Retry list timeout yang sudah diizinkan tetap maksimal satu kali.
+Untuk membandingkan read-only, tutup aplikasi lalu jalankan EXE dari
+PowerShell dengan `$env:SPT_KKP_COMBINED_READ_RPC = "0"` untuk legacy,
+atau `"1"` untuk combined. Buka katalog atau preview penghapusan
+dan batalkan sebelum konfirmasi tulis. Periksa mode, hasil preview,
+jumlah API, latensi, dan tidak adanya write. Hapus env flag sebelum
+menjalankan ulang aplikasi untuk menggunakan default combined.
+
+Combined write menjadi default untuk context/update, create, dan delete
+yang telah diizinkan oleh alur KKP. `SPT_KKP_COMBINED_WRITE_RPC=0`
+memilih legacy sebagai rollback eksplisit; `1` atau tanpa flag memilih
+combined. Hanya nilai tepat 0/1 diteruskan ke worker, bukan bootstrap.
+Nilai lain menggunakan default. Read dan write dapat di-rollback secara
+terpisah. Flag bukan persetujuan untuk menulis.
+`kkp_rpc_mode=combined_write` mengidentifikasi hasil API combined.
+Original ElementHandle dan identitas dokumen diperiksa sebelum
+request, di batas fetch aktual, dan setelah respons. Maksimal satu
+fetch per RPC; tidak ada retry atau fallback write. Penolakan
+binding yang terbukti terjadi sebelum fetch tidak dianggap
+dispatch baru; kehilangan RPC atau perubahan setelah dispatch
+tetap dianggap hasil tidak pasti. Marker pembuatan/penghapusan
+tetap konservatif pada Stop dan tidak dihapus jika sudah ada
+percobaan sebelumnya. Context initialization tetap mengikuti
+kontrak lama dan wajib diperiksa ulang sebelum create.
+
+Stop diperiksa di Python sebelum dan sesudah RPC sinkron.
+Stop yang datang saat RPC sedang berjalan tidak dapat menarik
+kembali fetch yang sudah dikirim; jangan menafsirkan Stop sebagai
+rollback. Semua consent, pemeriksaan kasus/inventaris sebelum
+write, dan rekonsiliasi setelah write tetap berlaku. Uji sintetis
+saja belum menetapkan kontrak live write. Sebelum mengaktifkan
+pilot pada Coretax, operator harus mengotorisasi batch terpisah
+yang kecil dan memeriksa hasilnya. Untuk rollback tutup aplikasi,
+hapus flag lalu buka ulang; periksa dahulu baris tidak pasti
+melalui preview baru.
+
+Event profil tetap INFO untuk live acceptance; periksa sequence dan
+dropped pada setiap sesi karena antrean log berbatas. Untuk consent
+generate, count adalah jumlah baris rencana yang disetujui (termasuk
+baris Sudah ada), bukan jumlah create; penolakan mencatat 0.
+
+
 ## Diagnostik pemeriksaan pembaruan
 
 `update.check` merekam status pemeriksaan **manifest publik** Cloudflare Worker

@@ -997,8 +997,10 @@ class App:
             self.view.render(self._ui_state, active=False)
             if self._settings_refresh is not None:
                 self._settings_refresh(preserve_status=True)
-            if (self._kkp_catalog_dialog is not None and event.get('status') == 'COMPLETE'
-                    and self._kkp_dialog is not None):
+            if (event.get('status') == 'COMPLETE' and self._kkp_dialog is not None
+                    and (self._kkp_catalog_dialog is not None
+                         or (dialog is not None and dialog._batch_config
+                             and dialog._batch_config.get('catalog_refresh') is True))):
                 self._kkp_dialog.set_catalog(load_catalog(self.workspace))
 
     def download_faktur(self):
@@ -1147,7 +1149,10 @@ class App:
             return
         if getattr(self.controller, 'operation', '') == 'kkp':
             self.controller.stop()
-            catalog_refresh = self._kkp_catalog_dialog is not None
+            dialog = self._kkp_catalog_dialog or self._kkp_dialog
+            catalog_refresh = (self._kkp_catalog_dialog is not None or
+                               (dialog is not None and dialog._batch_config
+                                and dialog._batch_config.get('catalog_refresh') is True))
             message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
             self.status.set(message)
             self.view.set_busy(True, stopping=True)
@@ -2002,8 +2007,10 @@ class App:
 
     def settings(self):
         if self._settings_dialog is not None:
-            self._settings_dialog.focus_set();return
-        if self.controller.active:return
+            self._settings_dialog.focus_set()
+            return None
+        if self.controller.active:
+            return None
         dialog=tk.Toplevel(self.root);dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
         dialog.transient(self.root);dialog.grab_set()
@@ -2042,9 +2049,6 @@ class App:
         update_actions.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
         ttk.Button(update_actions, text=copy_text('settings.widget.cek.pembaruan'),
                    command=lambda: self.check_updates(manual=True)).pack(side='left', padx=(0, 8))
-        catalog_button = ttk.Button(update_actions, text=copy_text('settings.kkp.catalog.refresh'),
-                                    command=lambda: self.show_kkp(catalog_refresh=True))
-        catalog_button.pack(side='left')
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
         storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
@@ -2084,7 +2088,7 @@ class App:
         def refresh(*args,preserve_status=False):
             active=self.controller.active
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
-                    prune_button,incomplete_button,storage_refresh_button,catalog_button]:
+                    prune_button,incomplete_button,storage_refresh_button]:
                 widget.state(['disabled' if active or self._manual_prune_busy else '!disabled'])
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))

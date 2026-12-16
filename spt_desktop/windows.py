@@ -1,6 +1,6 @@
 """Own application instances and worker process trees, never personal browsers."""
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 import hashlib
 from pathlib import Path
 import subprocess  # nosec B404 - Reviewed owned process/runtime lifecycle; no untrusted command text.

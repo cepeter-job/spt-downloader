@@ -60,7 +60,7 @@ EVENTS = frozenset({
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
-    'kkp.delete_candidates',
+    'kkp.delete_candidates', 'kkp.profile',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -352,6 +352,11 @@ ENUMS = {
     'kkp_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed', 'token', 'token_expired',
                                   'origin', 'timeout', 'transport', 'too_large'}),
     'kkp_api_owner_id': frozenset({'preserved', 'replaced'}),
+    'kkp_profile_step': frozenset({'guard_before', 'guard_after', 'json_decode', 'list_parse', 'fingerprint'}),
+    'kkp_rpc_mode': frozenset({'legacy', 'combined_read', 'combined_write'}),
+    'kkp_visibility_start': frozenset({'visible', 'hidden'}),
+    'kkp_visibility_end': frozenset({'visible', 'hidden'}),
+    'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',
@@ -554,7 +559,13 @@ def _safe_fields(fields):
                  'table_advance_renderer_ms', 'table_dom_renderer_ms',
                  'table_rpc_renderer_ms', 'table_rpc_residual_ms',
                  'table_rpc_thread_cpu_ms', 'table_rpc_direct_child_cpu_ms',
-                 'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms'):
+                 'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms',
+                 'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                 'kkp_guard_renderer_ms', 'kkp_guard_residual_ms',
+                 'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
+                 'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
+                 'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
+                 'kkp_body_await_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
@@ -564,7 +575,13 @@ def _safe_fields(fields):
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)
-    for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
+    for name in ('kkp_response_chars', 'kkp_resource_encoded_bytes', 'kkp_resource_decoded_bytes'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 1 << 30:
+            result[name] = value
+    for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
+                 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result

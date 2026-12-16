@@ -6,7 +6,7 @@ import json
 import pytest
 
 from coretax_json import JsonSafetyError
-from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
+import coretax_json_capture as capture_module
 from coretax_masa_json import adapt_masa_detail
 from support_json_network import Context, exchange as network_exchange
 from test_json_capture import Page, DETAIL_URL, SCOPE
@@ -29,7 +29,7 @@ def test_clock_is_sampled_before_view_and_after_final_body_then_replayed_without
 
     page.evaluate = sample
     record = selected()
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
         page.url = DETAIL_URL
         response = exchange(context, page)
         capture.bind_detail_page(page)
@@ -45,7 +45,7 @@ def test_clock_is_sampled_before_view_and_after_final_body_then_replayed_without
         # Repeated drain and offline replay must not sample the present clock.
         page.evaluate = lambda _: pytest.fail('Replay must use recorded clock evidence')
         assert capture.drain() == result
-        assert checkpoint_bodies(tmp_path, result, record, SCOPE) == packets
+        assert capture_module.checkpoint_bodies(tmp_path, result, record, SCOPE) == packets
 
 
 @pytest.mark.parametrize('sample', [None, {'epoch_ms': True, 'timezone': 'Asia/Jakarta'},
@@ -54,7 +54,7 @@ def test_unavailable_or_invalid_browser_clock_does_not_invent_interval(tmp_path,
     context = Context()
     page = Page(context, DETAIL_URL)
     page.evaluate = lambda _: deepcopy(sample)
-    with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         exchange(context, page)
         capture.bind_detail_page(page)
         result = capture.drain()
@@ -67,7 +67,7 @@ def test_backwards_browser_clock_does_not_create_evidence(tmp_path):
     page = Page(context, DETAIL_URL)
     samples = iter([START + 1000, START])
     page.evaluate = lambda _: {'epoch_ms': next(samples), 'timezone': 'Asia/Jakarta'}
-    with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         exchange(context, page)
         capture.bind_detail_page(page)
         assert 'clock_interval' not in capture.drain()
@@ -88,7 +88,7 @@ def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(
         return {'epoch_ms': START, 'timezone': 'Asia/Jakarta'}
 
     page.evaluate = sample
-    with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         initial = exchange(context, page)
         capture.bind_detail_page(page)
         result = capture.drain()
@@ -107,7 +107,6 @@ def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(
                          ids=['json', 'excluded-text', 'excluded-missing-type'])
 def test_final_clock_sample_preserves_prior_drain_timeout_counts(tmp_path, monkeypatch, content_type):
     from types import SimpleNamespace
-    import coretax_json_capture as capture_module
 
     context = Context()
     page = Page(context, DETAIL_URL)
@@ -121,7 +120,7 @@ def test_final_clock_sample_preserves_prior_drain_timeout_counts(tmp_path, monke
         return {'epoch_ms': START, 'timezone': 'Asia/Jakarta'}
 
     page.evaluate = sample
-    with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         initial = network_exchange(context, page, raw=RAW, method='GET', url=REFERENCE_URL, finish=False)
         capture.bind_detail_page(page)
         # Expire the normal drain immediately without sleeping or changing its
@@ -159,7 +158,7 @@ def test_stop_after_clock_sample_prevents_manifest_and_preserves_cleanup(tmp_pat
             raise CaptureCancelled('SYNTHETIC STOP AFTER CLOCK SAMPLE')
 
     with pytest.raises(CaptureCancelled):
-        with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path, check_cancel=stop) as capture:
+        with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path, check_cancel=stop) as capture:
             exchange(context, page)
             capture.bind_detail_page(page)
             capture.drain()
@@ -212,7 +211,7 @@ def test_tampered_clock_manifest_cannot_be_replayed_even_with_rehashed_bytes(tmp
     page = Page(context, DETAIL_URL)
     page.evaluate = lambda _: {'epoch_ms': START, 'timezone': 'Asia/Jakarta'}
     record = selected()
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
         exchange(context, page)
         capture.bind_detail_page(page)
         result = capture.drain()
@@ -223,4 +222,4 @@ def test_tampered_clock_manifest_cannot_be_replayed_even_with_rehashed_bytes(tmp
     path.write_bytes(raw)
     result.update(clock_interval=saved['clock_interval'], manifest_sha256=hashlib.sha256(raw).hexdigest())
     with pytest.raises(JsonSafetyError):
-        checkpoint_bodies(tmp_path, result, record, SCOPE)
+        capture_module.checkpoint_bodies(tmp_path, result, record, SCOPE)

@@ -5,7 +5,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .kkp_plan import (
-    MULTI_OBJECT_TAXES, TAXES, KkpRefused, parse_input, preview_digest, select_tax_objects, valid_tax_objects,
+    MULTI_OBJECT_TAXES, TAXES, KkpRefused, inventory_display_rows, parse_input, preview_digest,
+    select_tax_objects, valid_tax_objects,
 )
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
@@ -127,6 +128,14 @@ class KkpWindow(tk.Toplevel):
         url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
         url_entry.grid(row=1, column=0, sticky='ew')
 
+        self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
+                                         background='SystemWindow', foreground='#64748b',
+                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
+        self._url_focused = False
+        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
+        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
+        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
+        self._placeholder_gap = px(8)
         self.settings = [url_entry]
         self.dates = []
         self.taxes = {}
@@ -136,12 +145,20 @@ class KkpWindow(tk.Toplevel):
         self._retry_config = None
         self._plan_digest = None
         self._delete_selected: tuple[str, ...] = ()
-        self._tax_traces = []
+        self._inventory_received = False
+        self._tax_traces = [(self.url, self.url.trace_add('write', self._update_placeholder))]
+        self._update_placeholder()
+        self.bind('<Destroy>', self._release_tax_traces, add='+')
         panes = ttk.Panedwindow(body, orient='horizontal')
         results = ttk.Frame(panes, style='SPT.Card.TFrame')
         if not catalog_refresh:
+            self.url_error = ttk.Label(body, text=copy_text('kkp.error.url_empty'),
+                                       style='SPT.Error.TLabel', foreground='#b91c1c')
+            self.url_error.grid(row=2, sticky='w', pady=(px(4), 0))
+            self.url_error.grid_remove()
+            self._tax_traces.append((self.url, self.url.trace_add('write', self._clear_url_error)))
             dates = ttk.Frame(body, style='SPT.Card.TFrame')
-            dates.grid(row=2, sticky='w', pady=px(10))
+            dates.grid(row=3, sticky='w', pady=px(10))
             for index, (label, default_month) in enumerate(
                     (('kkp.start', '01'), ('kkp.end', '12'))):
                 month = tk.StringVar(self, default_month)
@@ -157,8 +174,8 @@ class KkpWindow(tk.Toplevel):
                 year_box.grid(row=0, column=column + 2, padx=(0, px(16)))
                 self.settings.extend((month_box, year_box))
 
-            body.rowconfigure(3, weight=1)
-            panes.grid(row=3, sticky='nsew')
+            body.rowconfigure(4, weight=1)
+            panes.grid(row=4, sticky='nsew')
             selection_pane = ttk.Frame(panes, style='SPT.Card.TFrame', padding=(0, 0, px(8), 0))
             selection_pane.columnconfigure(0, weight=1)
             panes.add(selection_pane, weight=1)
@@ -170,8 +187,18 @@ class KkpWindow(tk.Toplevel):
                                 'pph21': copy_text('kkp.tax.pph21'), 'unifikasi': copy_text('kkp.tax.unifikasi'),
                                 'ppn': copy_text('kkp.tax.ppn')}
             short_labels = {'rupiah': copy_text('kkp.tab.rupiah'), 'dolar': copy_text('kkp.tab.dolar')}
-            self._choice_tabs = ttk.Notebook(selection_pane)
+            style = ttk.Style(self)
+            style.configure('SPT.Kkp.TNotebook.Tab', font='SPTToolsBody')
+            style.map('SPT.Kkp.TNotebook.Tab',
+                      foreground=[('selected', '#1d4ed8')], background=[('selected', '#dbeafe')],
+                      font=[('selected', 'SPTToolsLabel')])
+            self._choice_tabs = ttk.Notebook(selection_pane, style='SPT.Kkp.TNotebook')
             self._choice_tabs.enable_traversal()
+            self._selected_tax = tk.Label(selection_pane, anchor='w', background='#dbeafe',
+                                          foreground='#1e3a8a', font='SPTToolsLabel', padx=px(8), pady=px(4))
+            self._selected_tax.grid(row=1, sticky='ew', pady=(0, px(3)))
+            self._selected_tax.grid_remove()
+            self._choice_tabs.bind('<<NotebookTabChanged>>', self._highlight_tax)
             for index, (kind, label) in enumerate(self._tax_labels.items()):
                 variable = tk.BooleanVar(self)
                 self.taxes[kind] = variable
@@ -184,10 +211,9 @@ class KkpWindow(tk.Toplevel):
                 self._choice_tabs.hide(choice)
                 token = variable.trace_add('write', self._show_tax_choices)
                 self._tax_traces.append((variable, token))
-            self._choice_tabs.grid(row=1, sticky='ew')
+            self._choice_tabs.grid(row=2, sticky='ew')
             self._choice_tabs.grid_remove()
             self.set_catalog(catalog or {})
-            self.bind('<Destroy>', self._release_tax_traces, add='+')
 
         review = ttk.Frame(footer, style='SPT.Card.TFrame')
         if not catalog_refresh:
@@ -247,22 +273,62 @@ class KkpWindow(tk.Toplevel):
 
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
         actions.grid(row=2, sticky='ew')
-        self.load = ttk.Button(actions, text=copy_text('kkp.catalog.load' if catalog_refresh else 'kkp.load'),
+        self._actions = actions
+        self._action_gap = px(4)
+        self._primary_actions = ttk.Frame(actions, style='SPT.Card.TFrame')
+        self._secondary_actions = ttk.Frame(actions, style='SPT.Card.TFrame')
+        self.load = ttk.Button(self._primary_actions, text=copy_text('kkp.catalog.load' if catalog_refresh else 'kkp.load'),
                                style='SPT.Primary.TButton',
                                command=self._start)
         self.load.pack(side='left')
-        self.retry = ttk.Button(actions, text=copy_text('kkp.retry'), style='SPT.TButton', command=self._retry)
+        self.retry = ttk.Button(self._primary_actions, text=copy_text('kkp.retry'),
+                                style='SPT.Tools.TButton', command=self._retry)
         self._retry_gap = px(8)
-        self.delete_button = ttk.Button(actions, text=copy_text('kkp.delete.load'), style='SPT.TButton',
+        self.delete_button = ttk.Button(self._primary_actions, text=copy_text('kkp.delete.load'), style='SPT.TButton',
                                         command=self._start_delete)
+        self.catalog_button = ttk.Button(self._secondary_actions, text=copy_text('kkp.catalog.refresh'),
+                                         style='SPT.Tools.TButton', command=self._start_catalog)
+        self.list_button = ttk.Button(self._secondary_actions, text=copy_text('kkp.inventory.load'),
+                                      style='SPT.Tools.TButton', command=self._start_inventory)
         if not catalog_refresh:
-            self.delete_button.pack(side='left', padx=(px(8), 0))
-        self.close_button = ttk.Button(actions, text=copy_text('tools.close'), style='SPT.TButton', command=close)
-        self.close_button.pack(side='right')
+            self.load.configure(style='SPT.Tools.Primary.TButton')
+            self.delete_button.configure(style='SPT.Tools.TButton')
+            self.delete_button.pack(side='left', padx=(px(4), 0))
+            self.catalog_button.pack(side='left')
+            self.list_button.pack(side='left', padx=(px(4), 0))
+        self.close_button = ttk.Button(actions, text=copy_text('tools.close'),
+                                       style='SPT.Tools.TButton', command=close)
+        self._primary_actions.grid(row=0, column=0, sticky='w')
+        actions.columnconfigure(1, weight=1)
+        self.close_button.grid(row=0, column=2, sticky='e')
+        actions.bind('<Configure>', self._layout_actions)
+        self._primary_actions.bind('<Configure>', self._layout_actions)
+        self._secondary_actions.bind('<Configure>', self._layout_actions)
+        self.close_button.bind('<Configure>', self._layout_actions)
+        self._layout_actions()
         self.verified = 0
         self.confirmed = False
         self.existing = set()
-        url_entry.focus_set()
+        # Show the example until the user enters the URL field.
+        self.focus_set()
+
+    def _layout_actions(self, *_args):
+        if self.catalog_refresh:
+            return
+        gap = self._action_gap
+        available = self._actions.winfo_width()
+        required = (self._primary_actions.winfo_reqwidth() + self._secondary_actions.winfo_reqwidth()
+                    + self.close_button.winfo_reqwidth() + 2 * gap)
+        compact = available < required
+        if getattr(self, '_compact_actions', None) == compact:
+            return
+        self._compact_actions = compact
+        if compact:
+            self._secondary_actions.grid(row=1, column=0, columnspan=3, sticky='w', pady=(gap, 0), padx=0)
+            self.close_button.grid(row=0, column=2, sticky='e')
+        else:
+            self._secondary_actions.grid(row=0, column=1, columnspan=1, sticky='w', pady=0, padx=(gap, 0))
+            self.close_button.grid(row=0, column=2, sticky='e')
 
     def set_catalog(self, catalog):
         for kind, choice in self.choice_fields.items():
@@ -280,8 +346,40 @@ class KkpWindow(tk.Toplevel):
             self._choice_tabs.grid()
             if not self._choice_tabs.select():
                 self._choice_tabs.select(checked[0])
+            self._highlight_tax()
         else:
             self._choice_tabs.grid_remove()
+            self._selected_tax.grid_remove()
+
+    def _highlight_tax(self, *_args):
+        selected = self._choice_tabs.select()
+        for kind, choice in self.choice_fields.items():
+            if not self._active and str(choice) == selected and self.taxes[kind].get():
+                self._selected_tax.configure(text=self._tax_labels[kind])
+                self._selected_tax.grid()
+                return
+        self._selected_tax.grid_remove()
+
+    def _focus_url_placeholder(self, _event):
+        self.settings[0].focus_set()
+        self.settings[0].icursor(0)
+        self._url_focus_in()
+        return 'break'
+
+    def _url_focus_in(self, *_args):
+        self._url_focused = True
+        self._update_placeholder()
+
+    def _url_focus_out(self, *_args):
+        self._url_focused = False
+        self._update_placeholder()
+
+    def _update_placeholder(self, *_args):
+        if self.url.get() or self._active or self._url_focused:
+            self._url_placeholder.place_forget()
+        else:
+            self._url_placeholder.place(relx=0, x=self._placeholder_gap, rely=.5, anchor='w',
+                                        relwidth=1, width=-2 * self._placeholder_gap)
 
     def _release_tax_traces(self, event):
         if event.widget is self:
@@ -289,7 +387,30 @@ class KkpWindow(tk.Toplevel):
                 variable.trace_remove('write', token)
             self._tax_traces.clear()
 
+    def _clear_url_error(self, *_args):
+        if (not self._active and self._batch_config and self._batch_config.get('list_existing')
+                and self.url.get() != self._batch_config['url']):
+            self.preview.delete(*self.preview.get_children())
+            self.row_detail.set('')
+            self._inventory_received = False
+            self.status.set('')
+        if self.url.get().strip():
+            self.url_error.grid_remove()
+            self.settings[0].state(['!invalid'])
+
+    def _require_url(self):
+        if not self.url.get().strip():
+            self.status.set('')
+            self.url_error.grid()
+            self.settings[0].state(['invalid'])
+            self.settings[0].focus_set()
+            return False
+        self._clear_url_error()
+        return True
+
     def _start(self):
+        if self._active or (not self.catalog_refresh and not self._require_url()):
+            return
         if self.catalog_refresh:
             year = date.today().year
             start, end = f'{year}-01', f'{year}-12'
@@ -339,6 +460,7 @@ class KkpWindow(tk.Toplevel):
         self._batch_config = deepcopy(config)
         self._plan_digest = None
         self._delete_selected = ()
+        self._inventory_received = False
         if 'retry' not in config:
             self._retry_config = None
             self.preview.delete(*self.preview.get_children())
@@ -348,10 +470,33 @@ class KkpWindow(tk.Toplevel):
         self.confirmed = False
         self.existing.clear()
         self._working(True)
-        self.status.set(copy_text('kkp.catalog.loading' if self.catalog_refresh else 'kkp.loading'))
+        self.status.set(copy_text('kkp.catalog.loading' if config.get('catalog_refresh')
+                                  else 'kkp.inventory.loading' if config.get('list_existing') else 'kkp.loading'))
+
+    def _start_catalog(self):
+        if self._active or self.catalog_refresh or not self._require_url():
+            return
+        year = date.today().year
+        config = {'url': self.url.get(), 'start': f'{year}-01', 'end': f'{year}-12',
+                  'taxes': list(TAXES), 'catalog_refresh': True}
+        self._start_read(config)
+
+    def _start_inventory(self):
+        if self._active or self.catalog_refresh or not self._require_url():
+            return
+        self._start_read({'url': self.url.get(), 'list_existing': True})
+
+    def _start_read(self, config):
+        try:
+            parse_input(config)
+            self._begin(config)
+        except KkpRefused:
+            self.status.set(copy_text('kkp.error.route'))
+        except (ValueError, RuntimeError):
+            self.status.set(copy_text('kkp.error.start'))
 
     def _start_delete(self):
-        if self._active or self.catalog_refresh:
+        if self._active or self.catalog_refresh or not self._require_url():
             return
         config = {'url': self.url.get(), 'delete_existing': True}
         try:
@@ -386,7 +531,8 @@ class KkpWindow(tk.Toplevel):
         self._active = active
         if not self.catalog_refresh:
             self._show_tax_choices()
-        for widget in (*self.settings, self.load, self.delete_button):
+        self._update_placeholder()
+        for widget in (*self.settings, self.load, self.delete_button, self.catalog_button, self.list_button):
             widget.state(['disabled' if active else '!disabled'])
         self.close_button.configure(text=copy_text('action.stop' if active else 'tools.close'))
         self.close_button.state(['!disabled'])
@@ -475,6 +621,25 @@ class KkpWindow(tk.Toplevel):
         if self.catalog_refresh:
             raise ValueError('Catalog refresh cannot request an action')
         step = payload['step']
+        listing = self._batch_config and self._batch_config.get('list_existing') is True
+        if listing:
+            rows = inventory_display_rows(payload)
+            if not self._active:
+                raise ValueError('Inventory result has no active job')
+            self._hide_request()
+            self.preview.configure(selectmode='browse')
+            self.preview.delete(*self.preview.get_children())
+            self.row_detail.set('')
+            for index, row in enumerate(rows, 1):
+                self.preview.insert('', 'end', iid=str(index), values=(
+                    row['tax'], row['period'], row['worksheet'], row['tax_object'], copy_text('kkp.row.existing')))
+            if not self.respond(request_id, {'received': True, 'digest': preview_digest(payload)}):
+                self.preview.delete(*self.preview.get_children())
+                raise ValueError('Inventory receipt refused')
+            self._inventory_received = True
+            return
+        if step == 'inventory' or (self._batch_config and self._batch_config.get('catalog_refresh')):
+            raise ValueError('Unexpected KKP read-only result')
         self.pending = (request_id, step)
         self.preview.configure(selectmode='extended' if step == 'delete' else 'browse')
         if step == 'delete':
@@ -541,7 +706,9 @@ class KkpWindow(tk.Toplevel):
         self.status.set(event.get('message', ''))
         count = event.get('processed')
         deleting = self._batch_config and self._batch_config.get('delete_existing') is True
-        if not deleting and type(count) is int and self.verified < count <= len(self.preview.get_children()):
+        listing = self._batch_config and self._batch_config.get('list_existing') is True
+        refreshing = self._batch_config and self._batch_config.get('catalog_refresh') is True
+        if not (deleting or listing or refreshing) and type(count) is int and self.verified < count <= len(self.preview.get_children()):
             for index in range(self.verified + 1, count + 1):
                 if index not in self.existing:
                     self.preview.set(str(index), 'status', copy_text('kkp.row.created'))
@@ -553,9 +720,9 @@ class KkpWindow(tk.Toplevel):
             self.verified = count
             self.preview.see(self._delete_selected[count - 1])
         if event['type'] == 'terminal':
-            # Only a completed, confirmed generation batch with new verified
-            # rows warrants the EWS reminder. Retire active state before the
-            # modal dialog so a repeated terminal event cannot reopen it.
+            # Only complete, reconciled batches get success reminders. The
+            # generation reminder additionally requires new rows for EWS.
+            # Retire active state before the modal to avoid duplicate popups.
             total = event.get('total')
             if deleting and self.verified < len(self._delete_selected):
                 row = self._delete_selected[self.verified]
@@ -565,9 +732,25 @@ class KkpWindow(tk.Toplevel):
                     self.preview.set(row, 'status', copy_text('kkp.row.uncertain'))
                 if event.get('status') in ('PARTIAL', 'CANCELLED', 'ERROR', 'BLOCKED'):
                     self.status.set(self.status.get() + ' ' + copy_text('kkp.delete.incomplete_hint'))
-            if self._active and not self.catalog_refresh and not deleting:
+            if listing:
+                if (event.get('status') != 'COMPLETE' or not self._inventory_received
+                        or type(count) is not int or type(total) is not int
+                        or count != total or count != len(self.preview.get_children())):
+                    self.preview.delete(*self.preview.get_children())
+                    self.row_detail.set('')
+                    self._inventory_received = False
+                    if event.get('status') == 'COMPLETE':
+                        self.status.set(copy_text('worker.kkp.list_blocked'))
+                else:
+                    self.status.set(self.status.get() + ' ' + copy_text('kkp.inventory.count') + ' ' + str(count))
+            if self._active and not self.catalog_refresh and not (deleting or listing or refreshing):
                 self._update_retry(event)
-            remind = (self._active and not self.catalog_refresh and self.confirmed
+            remind_delete = (self._active and deleting and event.get('status') == 'COMPLETE'
+                             and type(count) is int and type(total) is int
+                             and count == total == self.verified == len(self._delete_selected)
+                             and total > 0)
+            remind = (self._active and not self.catalog_refresh and not (deleting or listing or refreshing)
+                      and self.confirmed
                       and event.get('status') == 'COMPLETE'
                       and type(count) is int and type(total) is int
                       and count == total == self.verified == len(self.preview.get_children())
@@ -578,7 +761,9 @@ class KkpWindow(tk.Toplevel):
                     and self.preview.exists(str(self.verified + 1))):
                 self.preview.set(str(self.verified + 1), 'status', copy_text('kkp.row.uncertain'))
                 self.preview.see(str(self.verified + 1))
-            if remind:
+            if remind_delete:
+                messagebox.showinfo(copy_text('tools.kkp'), copy_text('kkp.delete.complete.reminder'), parent=self)
+            elif remind:
                 messagebox.showinfo(copy_text('tools.kkp'), copy_text('kkp.complete.reminder'), parent=self)
         elif event['type'] == 'stopping':
             self._hide_request()
