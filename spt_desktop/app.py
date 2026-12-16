@@ -2002,8 +2002,10 @@ class App:
 
     def settings(self):
         if self._settings_dialog is not None:
-            self._settings_dialog.focus_set();return
-        if self.controller.active:return
+            self._settings_dialog.focus_set()
+            return None
+        if self.controller.active:
+            return None
         dialog=tk.Toplevel(self.root);dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
         dialog.transient(self.root);dialog.grab_set()
