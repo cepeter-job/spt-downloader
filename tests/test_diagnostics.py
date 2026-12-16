@@ -1347,3 +1347,27 @@ def test_rpc_dispatch_pair_index_is_strictly_bounded(tmp_path):
             if row['event'] == 'table.existing_rpc_started']
     assert [row.get('table_rpc_sequence') for row in rows] == [
         1, 48, None, None, None, None]
+
+
+def test_kkp_rpc_profile_fields_accept_only_bounded_numeric_values():
+    from spt_desktop.diagnostics import _safe_fields
+
+    fields = _safe_fields({'kkp_eval_ms': 10.123, 'kkp_script_ms': 'private',
+                           'kkp_fetch_ms': float('nan'), 'kkp_fetch_body_ms': True,
+                           'kkp_fetch_headers_ms': -1, 'kkp_guard_rpc_ms': 604800001,
+                           'kkp_guard_renderer_ms': 1.234, 'kkp_guard_residual_ms': 2.0})
+    assert fields == {'kkp_eval_ms': 10.12, 'kkp_guard_renderer_ms': 1.23,
+                      'kkp_guard_residual_ms': 2.0}
+
+
+def test_kkp_visibility_and_resource_profile_rejects_untrusted_fields():
+    from spt_desktop.diagnostics import _safe_fields
+
+    assert _safe_fields({'kkp_visibility_start': 'visible', 'kkp_visibility_end': 'private',
+                         'kkp_focus_start': False, 'kkp_focus_end': 1,
+                         'kkp_resource_state': 'matched', 'kkp_response_chars': 123,
+                         'kkp_resource_encoded_bytes': True, 'kkp_resource_decoded_bytes': 2 ** 31,
+                         'kkp_resource_ttfb_ms': 1.234, 'kkp_body_await_residual_ms': float('inf'),
+                         'resource_url': 'private'}) == {
+        'kkp_visibility_start': 'visible', 'kkp_focus_start': False,
+        'kkp_resource_state': 'matched', 'kkp_response_chars': 123, 'kkp_resource_ttfb_ms': 1.23}

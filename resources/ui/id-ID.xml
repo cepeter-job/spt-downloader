@@ -34,6 +34,8 @@
   <string id="tools.kkp.help">Siapkan dan tinjau satu batch Kertas Kerja Pemeriksaan.</string>
   <string id="kkp.url">input alamat url (copy/paste) komponen disematkan di coretax</string>
   <string id="kkp.complete.reminder">kkp tergenerate, jangan lupa cek dan posting ke EWS</string>
+  <string id="kkp.delete.complete.reminder">hapus kkp selesai</string>
+  <string id="kkp.error.url_empty">isi url komponen disematkan dulu</string>
   <string id="kkp.start">Bulan dan tahun awal</string>
   <string id="kkp.end">Bulan dan tahun akhir</string>
   <string id="kkp.tax.rupiah">PPh Badan Rupiah</string>

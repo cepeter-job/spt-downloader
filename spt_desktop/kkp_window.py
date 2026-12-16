@@ -140,8 +140,13 @@ class KkpWindow(tk.Toplevel):
         panes = ttk.Panedwindow(body, orient='horizontal')
         results = ttk.Frame(panes, style='SPT.Card.TFrame')
         if not catalog_refresh:
+            self.url_error = ttk.Label(body, text=copy_text('kkp.error.url_empty'),
+                                       style='SPT.Error.TLabel', foreground='#b91c1c')
+            self.url_error.grid(row=2, sticky='w', pady=(px(4), 0))
+            self.url_error.grid_remove()
+            self._tax_traces.append((self.url, self.url.trace_add('write', self._clear_url_error)))
             dates = ttk.Frame(body, style='SPT.Card.TFrame')
-            dates.grid(row=2, sticky='w', pady=px(10))
+            dates.grid(row=3, sticky='w', pady=px(10))
             for index, (label, default_month) in enumerate(
                     (('kkp.start', '01'), ('kkp.end', '12'))):
                 month = tk.StringVar(self, default_month)
@@ -157,8 +162,8 @@ class KkpWindow(tk.Toplevel):
                 year_box.grid(row=0, column=column + 2, padx=(0, px(16)))
                 self.settings.extend((month_box, year_box))
 
-            body.rowconfigure(3, weight=1)
-            panes.grid(row=3, sticky='nsew')
+            body.rowconfigure(4, weight=1)
+            panes.grid(row=4, sticky='nsew')
             selection_pane = ttk.Frame(panes, style='SPT.Card.TFrame', padding=(0, 0, px(8), 0))
             selection_pane.columnconfigure(0, weight=1)
             panes.add(selection_pane, weight=1)
@@ -289,7 +294,24 @@ class KkpWindow(tk.Toplevel):
                 variable.trace_remove('write', token)
             self._tax_traces.clear()
 
+    def _clear_url_error(self, *_args):
+        if self.url.get().strip():
+            self.url_error.grid_remove()
+            self.settings[0].state(['!invalid'])
+
+    def _require_url(self):
+        if not self.url.get().strip():
+            self.status.set('')
+            self.url_error.grid()
+            self.settings[0].state(['invalid'])
+            self.settings[0].focus_set()
+            return False
+        self._clear_url_error()
+        return True
+
     def _start(self):
+        if self._active or (not self.catalog_refresh and not self._require_url()):
+            return
         if self.catalog_refresh:
             year = date.today().year
             start, end = f'{year}-01', f'{year}-12'
@@ -351,7 +373,7 @@ class KkpWindow(tk.Toplevel):
         self.status.set(copy_text('kkp.catalog.loading' if self.catalog_refresh else 'kkp.loading'))
 
     def _start_delete(self):
-        if self._active or self.catalog_refresh:
+        if self._active or self.catalog_refresh or not self._require_url():
             return
         config = {'url': self.url.get(), 'delete_existing': True}
         try:
@@ -553,9 +575,9 @@ class KkpWindow(tk.Toplevel):
             self.verified = count
             self.preview.see(self._delete_selected[count - 1])
         if event['type'] == 'terminal':
-            # Only a completed, confirmed generation batch with new verified
-            # rows warrants the EWS reminder. Retire active state before the
-            # modal dialog so a repeated terminal event cannot reopen it.
+            # Only complete, reconciled batches get success reminders. The
+            # generation reminder additionally requires new rows for EWS.
+            # Retire active state before the modal to avoid duplicate popups.
             total = event.get('total')
             if deleting and self.verified < len(self._delete_selected):
                 row = self._delete_selected[self.verified]
@@ -567,7 +589,11 @@ class KkpWindow(tk.Toplevel):
                     self.status.set(self.status.get() + ' ' + copy_text('kkp.delete.incomplete_hint'))
             if self._active and not self.catalog_refresh and not deleting:
                 self._update_retry(event)
-            remind = (self._active and not self.catalog_refresh and self.confirmed
+            remind_delete = (self._active and deleting and event.get('status') == 'COMPLETE'
+                             and type(count) is int and type(total) is int
+                             and count == total == self.verified == len(self._delete_selected)
+                             and total > 0)
+            remind = (self._active and not self.catalog_refresh and not deleting and self.confirmed
                       and event.get('status') == 'COMPLETE'
                       and type(count) is int and type(total) is int
                       and count == total == self.verified == len(self.preview.get_children())
@@ -578,7 +604,9 @@ class KkpWindow(tk.Toplevel):
                     and self.preview.exists(str(self.verified + 1))):
                 self.preview.set(str(self.verified + 1), 'status', copy_text('kkp.row.uncertain'))
                 self.preview.see(str(self.verified + 1))
-            if remind:
+            if remind_delete:
+                messagebox.showinfo(copy_text('tools.kkp'), copy_text('kkp.delete.complete.reminder'), parent=self)
+            elif remind:
                 messagebox.showinfo(copy_text('tools.kkp'), copy_text('kkp.complete.reminder'), parent=self)
         elif event['type'] == 'stopping':
             self._hide_request()

@@ -295,6 +295,8 @@ class JobController:
                 if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
                         or payload['digest'] != preview_digest(request)):
                     raise ValueError('Invalid KKP confirmation')
+                # Count confirmed plan rows, including already-present rows.
+                count = len(request['rows']) if payload['confirm'] else 0
             elif step == 'tax_objects':
                 select_tax_objects(request, payload)
             elif step == 'delete':

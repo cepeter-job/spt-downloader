@@ -89,3 +89,26 @@ def test_kkp_delete_consent_counts_confirmed_rows(tmp_path, monkeypatch, confirm
     assert event == 'consent.replied'
     assert fields['count'] == len(indices) * int(confirmed)
     assert fields['accepted'] is confirmed
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_kkp_generate_consent_counts_confirmed_plan_rows(tmp_path, monkeypatch, confirmed):
+    from spt_desktop import controller as module
+    from spt_desktop.kkp_plan import preview_digest
+
+    ctl = JobController(tmp_path, lambda event: None)
+    ctl.job_id = 'synthetic-job'
+    ctl.active = True
+    ctl.operation = 'kkp'
+    ctl.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': 'confirm', 'rows': [{'exists': True}, {'exists': False}]}
+    recorded = []
+    monkeypatch.setattr(module.diagnostics, 'record', lambda event, **fields: recorded.append((event, fields)))
+    monkeypatch.setattr(ctl, '_request_active', lambda *args: True)
+    monkeypatch.setattr(ctl, 'read_request', lambda event: packet)
+    monkeypatch.setattr(module, 'write_reply', lambda *args: None)
+    assert ctl.respond('kkp', 'a' * 32, {'digest': preview_digest(packet), 'confirm': confirmed})
+    event, fields = recorded[-1]
+    assert event == 'consent.replied'
+    assert fields['count'] == 2 * int(confirmed)
+    assert fields['accepted'] is confirmed

@@ -94,10 +94,82 @@ class WorkingPaperPage:
 
     def guard(self):
         """Require the same case route and the same bound, connected list iframe."""
+        started = time.perf_counter()
+        self.guard_route()
+        route_ms = (time.perf_counter() - started) * 1000
+        started = time.perf_counter()
+        if self.frame.is_detached() or self.frame.url != self.frame_url:
+            raise KkpRefused('frame_changed')
+        frame_ms = (time.perf_counter() - started) * 1000
+        started = time.perf_counter()
+        result = self.frame_element.evaluate(
+            '(frame, expected) => { const start = performance.now(); '
+            f'const bound = ({_FRAME_BINDING})(frame, expected); '
+            'return {bound, rendererMs: performance.now() - start}; }', self.frame_url)
+        rpc_ms = (time.perf_counter() - started) * 1000
+        if not isinstance(result, dict) or result.get('bound') is not True:
+            raise KkpRefused('frame_changed')
+        timings = {'kkp_guard_route_ms': route_ms, 'kkp_guard_frame_ms': frame_ms,
+                   'kkp_guard_rpc_ms': rpc_ms}
+        renderer_ms = result.get('rendererMs')
+        if type(renderer_ms) in (int, float) and 0 <= renderer_ms <= 604_800_000:
+            timings['kkp_guard_renderer_ms'] = renderer_ms
+            timings['kkp_guard_residual_ms'] = max(0.0, rpc_ms - renderer_ms)
+        return timings
+
+    def _read_local_guard(self):
         self.guard_route()
         if (self.frame.is_detached() or self.frame.url != self.frame_url
-                or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
+                or self.frame.parent_frame != self.page.main_frame):
             raise KkpRefused('frame_changed')
+
+    def evaluate_read(self, script, request):
+        """One original-handle RPC, with child-realm read and binding checks on both sides."""
+        self._read_local_guard()
+        # Keep the original ElementHandle, not a selector that could reacquire a
+        # replacement. Capture the child document and compare it again after fetch.
+        # The fixed shared script uses the child window's browser primitives;
+        # no dynamic eval, injected script element, or session token transfer.
+        combined = r"""async (frame, args) => {
+            const binding = (__BINDING__);
+            const parent = frame.ownerDocument.defaultView;
+            const reason = () => {
+                try {
+                    if (!parent || parent.location.href !== args.caseUrl)
+                        return 'route_changed';
+                    if (!binding(frame, args.frameUrl) || !frame.contentWindow
+                            || frame.contentWindow.location.href !== args.frameUrl)
+                        return 'frame_changed';
+                    return null;
+                } catch { return 'frame_changed'; }
+            };
+            const before = reason();
+            if (before) return {reason: before};
+            const child = frame.contentWindow, originalDocument = child.document;
+            const result = await (async () => {
+                const {location, sessionStorage, document, performance, AbortController,
+                    URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView} = child;
+                const fetch = child.fetch.bind(child);
+                const setTimeout = child.setTimeout.bind(child);
+                const clearTimeout = child.clearTimeout.bind(child);
+                const btoa = child.btoa.bind(child);
+                return await (__REQUEST__)(args.request);
+            })();
+            const after = reason();
+            if (after) return {reason: after};
+            if (frame.contentWindow !== child || child.document !== originalDocument)
+                return {reason: 'frame_changed'};
+            return {result};
+        }"""
+        combined = combined.replace('__BINDING__', _FRAME_BINDING).replace('__REQUEST__', script)
+        result = self.frame_element.evaluate(combined, {
+            'caseUrl': self.url, 'frameUrl': self.frame_url, 'request': request,
+        })
+        self._read_local_guard()
+        if not isinstance(result, dict) or set(result) != {'result'}:
+            reason = result.get('reason') if isinstance(result, dict) else None
+            raise KkpRefused('route_changed' if reason == 'route_changed' else 'frame_changed')
+        return result['result']
 
     def _open_button_parts(self):
         by_id = self.frame.locator('button[id="createWorkingPaper"]')

@@ -5,16 +5,32 @@ CORETAX_SESSION_PREFIX = 'cats-angular-clientuser:'
 # Mirrors the Coretax browser transport. Callers own the exact route, method,
 # document and operation-specific authorization and response validation.
 CORETAX_BROWSER_REQUEST = r"""async (request) => {
-    if (location.origin !== request.origin) return {error: 'origin'};
+    const profiling = request.profile === true;
+    const scriptStarted = profiling ? performance.now() : 0;
+    const profile = {};
+    // These observations are advisory only; never replace a reviewed request outcome.
+    const observeVisibility = suffix => {
+        if (!profiling) return;
+        try {
+            profile['visibility' + suffix] = document.visibilityState;
+            profile['focus' + suffix] = document.hasFocus();
+        } catch {}
+    };
+    observeVisibility('Start');
+    const finish = result => {
+        observeVisibility('End');
+        return profiling ? {...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}} : result;
+    };
+    if (location.origin !== request.origin) return finish({error: 'origin'});
     const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
-    if (keys.length !== 1) return {error: 'token'};
+    if (keys.length !== 1) return finish({error: 'token'});
     let user;
-    try { user = JSON.parse(sessionStorage.getItem(keys[0])); } catch { return {error: 'token'}; }
+    try { user = JSON.parse(sessionStorage.getItem(keys[0])); } catch { return finish({error: 'token'}); }
     const type = user?.token_type, token = user?.access_token;
     if (typeof type !== 'string' || !/^[A-Za-z]{1,20}$/.test(type) || typeof token !== 'string'
-            || !token || token.length > 65536 || /\s/.test(token)) return {error: 'token'};
+            || !token || token.length > 65536 || /\s/.test(token)) return finish({error: 'token'});
     if (typeof user.expires_at === 'number' && user.expires_at * 1000 < Date.now() + 60000)
-        return {error: 'token_expired'};
+        return finish({error: 'token_expired'});
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
@@ -32,6 +48,7 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), request.timeoutMs);
     let response, text;
+    const fetchStarted = profiling ? performance.now() : 0;
     try {
         response = await fetch(request.path, {method: request.method, headers, body, credentials: 'include',
                                               redirect: 'error', cache: 'no-store', signal: controller.signal});
@@ -57,15 +74,51 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
             parts.push(decoder.decode());
             return {status: response.status, raw: parts.join('')};
         }
+        if (profiling) profile.headersMs = performance.now() - fetchStarted;
+        const bodyStarted = profiling ? performance.now() : 0;
         text = await response.text();
+        if (profiling) {
+            const bodyFinished = performance.now();
+            profile.bodyMs = bodyFinished - bodyStarted;
+            profile.fetchMs = bodyFinished - fetchStarted;
+            profile.responseChars = text.length;
+            // Match only a unique completed resource entry from this fetch window.
+            // Timing can be unavailable or ambiguous; never infer a zero or log the URL.
+            try {
+                const url = new URL(request.path, location.href).href;
+                const entries = performance.getEntriesByName(url, 'resource').filter(entry =>
+                    entry.initiatorType === 'fetch' && entry.startTime >= fetchStarted
+                    && entry.startTime <= bodyFinished);
+                profile.resourceState = entries.length === 0 ? 'missing'
+                    : entries.length > 1 ? 'ambiguous' : 'incomplete';
+                if (entries.length === 1) {
+                    const entry = entries[0];
+                    if (entry.requestStart > 0 && entry.responseStart >= entry.requestStart
+                            && entry.responseEnd >= entry.responseStart && entry.responseEnd <= bodyFinished) {
+                        profile.resourceState = 'matched';
+                        profile.resourceDurationMs = entry.duration;
+                        profile.resourceTtfbMs = entry.responseStart - entry.requestStart;
+                        profile.resourceBodyMs = entry.responseEnd - entry.responseStart;
+                        profile.bodyAwaitResidualMs = bodyFinished - entry.responseEnd;
+                        profile.resourceEncodedBytes = entry.encodedBodySize;
+                        profile.resourceDecodedBytes = entry.decodedBodySize;
+                    }
+                }
+            } catch {
+                profile.resourceState = 'unavailable';
+            }
+        }
     } catch {
-        return {error: controller.signal.aborted ? 'timeout' : 'transport', sent: true};
+        if (profiling) profile.fetchMs = performance.now() - fetchStarted;
+        return finish({error: controller.signal.aborted ? 'timeout' : 'transport', sent: true});
     } finally {
         clearTimeout(timer);
     }
-    if (text.length > request.maxChars) return {error: 'too_large', status: response.status};
+    if (text.length > request.maxChars) return finish({error: 'too_large', status: response.status});
     let json = null;
+    const decodeStarted = profiling ? performance.now() : 0;
     try { json = JSON.parse(text); } catch {}
+    const decodeMs = profiling ? performance.now() - decodeStarted : 0;
     if (json && request.periodCodes && Array.isArray(json.Payload)) {
         // The full PERIOD catalog is large. Return only the requested codes.
         for (const group of json.Payload) {
@@ -73,5 +126,5 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
                 group.Details = group.Details.filter(item => request.periodCodes.includes(item?.Code));
         }
     }
-    return {status: response.status, json};
+    return finish(profiling ? {status: response.status, json, decodeMs} : {status: response.status, json});
 }"""

@@ -132,6 +132,10 @@ def worker_environment():
     # Controlled comparison for returning to an exact inspected list.
     if os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1':
         environment['SPT_LIST_RESTORE_HISTORY'] = '1'
+    # Exact comparison/rollback values for KKP reads only, not bootstrap.
+    kkp_read_rpc = os.environ.get('SPT_KKP_COMBINED_READ_RPC')
+    if kkp_read_rpc in ('0', '1'):
+        environment['SPT_KKP_COMBINED_READ_RPC'] = kkp_read_rpc
     return environment
 
 
