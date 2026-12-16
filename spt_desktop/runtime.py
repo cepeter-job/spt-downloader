@@ -47,7 +47,7 @@ WORKER_FILES = (
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
-    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py',
+    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py', 'spt_desktop/job_maintenance.py',
     'spt_desktop/run_metadata.py',
     'coretax_detail_source.py',
     'spt_desktop/owned_process_cpu.py',
