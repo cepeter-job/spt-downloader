@@ -92,11 +92,11 @@ def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=l
             path = folder / 'inventory.json'
             with DirectoryGuard() as guard:
                 guard.include(pruning._checked_ancestors(folder))
-                size = pruning._plain(path).st_size
-                if size > remaining:
-                    continue
-                remaining -= size
                 with locked_file(path) as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if size > remaining:
+                        continue
+                    remaining -= size
                     candidate = read_direct_baseline(handle, npwp, year, basis)
         except (OSError, ValueError):
             # Deleted, shared or redirected evidence is ineligible for reuse.
