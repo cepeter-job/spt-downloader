@@ -39,7 +39,8 @@ def test_direct_grid_compares_order_count_and_authoritative_totals(defect, reaso
             return {'status': 403}
         if defect == 'row' and query['First'] == 0:
             rows = [{**rows[0], 'Name': 'Changed fixture'}, *rows[1:]]
-        return reply({'Data': rows, 'TotalRecords': 12 if defect == 'total' else original_pages[0]['total']})
+        total = original_pages[0]['total']
+        return reply({'Data': rows, 'TotalRecords': total + 1 if defect == 'total' else total})
 
     result = compare_l3b(view, 10, requests, True, LABELS['TAX_TYPE_BY_OTHER_PARTIES'], fetch)
     assert result['reason'] == reason
