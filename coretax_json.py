@@ -115,11 +115,15 @@ def _reference_locale(payload):
                     raise JsonSafetyError('Reference detail locale contradicts bound request')
 
 
-def _reference_order_proof(induk, projected):
+def _reference_order_proof(induk, projected, *, historical_v1=False):
     """Duplicate ordinary codes depend on the positively hashed loaded vendor."""
     present = 'reference_order_build' in induk
+    expected = REFERENCE_ORDER_SHA256
+    if historical_v1:
+        # The exact vendor reviewed for the December 7 historical capture.
+        expected = '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173'
     if (present and (type(induk['reference_order_build']) is not str
-                     or induk['reference_order_build'] != REFERENCE_ORDER_SHA256)
+                     or induk['reference_order_build'] != expected)
             or projected['requires_vendor'] and not present):
         raise _UnsupportedMetadata('unverified_reference_order_build')
     if present:

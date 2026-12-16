@@ -2561,3 +2561,22 @@ for a single-page partition. No duplicate baseline file or credentials enter
 settings, logs, published exports or a separate profile. DOM and other desktop
 operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
+
+
+## Historical checkpoint migration (offline)
+
+Use scripts/migrate_legacy_checkpoint.py only on an inactive private desktop
+job. Dry run is the default; explicit --apply requires verified backup outside
+the jobs tree before same-directory atomic replacement. Limit the legacy
+aggregate to 512 MiB and each record to 64 MiB; the candidate must pass the
+existing 128 MiB streaming verifier. Reconcile the saved selection, ordered
+identities and each return checkpoint with original manifest/body custody.
+Rebuild the full Unifikasi catalogue ledger from held source and use the
+existing reference catalogue receipt before removing duplicate provenance.
+Preserve all other metadata, original return checkpoints, source packets,
+PDFs and selection. Do not create a pruning seal or change deletion rules.
+Historical corporate v1 replay alone can select the exact reviewed December 7
+CIT/MAIN/VENDOR tuple; current live pins are not widened or persisted.
+Retain all current corporate projection and completeness gates. Unknown
+versions, changed evidence or unsupported layouts refuse the migration.
+See docs/historical-checkpoint-migration.md.
