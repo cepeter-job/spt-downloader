@@ -731,9 +731,31 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
     assert starts == [{'url': case_url, 'delete_existing': True}]
     app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'request_id': 'delete', 'percent': 5})
     assert dialog.advance.instate(['disabled']) and not replies
+    assert dialog.select_all_kkp.winfo_class() == 'TCheckbutton'
+    assert not dialog.select_all_kkp.instate(['selected'])
+    assert dialog.load.cget('text') == 'Load dan Buat KKP'
+    assert dialog.delete_button.cget('text') == 'Pilih dan Hapus KKP'
+    assert dialog.close_button.cget('text') == 'Hentikan Proses'
     if select_all:
         dialog.select_all_kkp.invoke()
         assert set(dialog.preview.selection()) == {'1', '2'}
+        assert dialog.select_all_kkp.instate(['selected'])
+        assert not dialog.advance.instate(['disabled'])
+        dialog.select_all_kkp.invoke()
+        assert not dialog.preview.selection()
+        assert not dialog.select_all_kkp.instate(['selected'])
+        assert dialog.advance.instate(['disabled'])
+        dialog.preview.selection_set('1', '2')
+        dialog.preview.event_generate('<<TreeviewSelect>>')
+        root.update()
+        assert dialog.select_all_kkp.instate(['selected'])
+        dialog.preview.selection_remove('1')
+        dialog.preview.event_generate('<<TreeviewSelect>>')
+        root.update()
+        assert not dialog.select_all_kkp.instate(['selected'])
+        dialog.select_all_kkp.invoke()
+        assert set(dialog.preview.selection()) == {'1', '2'}
+        assert not replies
     else:
         dialog.preview.selection_set('2')
         dialog.preview.event_generate('<<TreeviewSelect>>')

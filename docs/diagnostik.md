@@ -1636,3 +1636,30 @@ Live preview berikutnya (build `fbaa1b0`, 16 Desember 2026) mencatat total
 Kedua warning metadata memiliki konteks storage_inventory, bukan KKP.
 Untuk pemilihan jamak, consent.replied menghitung jumlah baris yang
 dikonfirmasi; progress dan terminal menghitung penghapusan terverifikasi.
+
+#### Live acceptance penghapusan jamak - 16 Desember 2026
+
+Build `fbc3b9abc1f21f481724d293c51f7fb13127e048`; dua batch selesai
+COMPLETE, GUI exit 0. Batch pertama 3/3 dari 46 kandidat, batch kedua
+43/43 dari 43 kandidat. Seluruh panggilan API tercatat HTTP 200/ok.
+Consent count masing-masing 3 dan 43, cocok dengan terminal. Tidak ada
+penolakan kandidat pada batch kedua. Dua warning metadata pada GUI
+berkonteks storage_inventory, bukan kegagalan API KKP.
+
+| Ukuran batch | Durasi worker | Setelah konfirmasi sampai selesai | Rata-rata siklus per baris |
+| --- | ---: | ---: | ---: |
+| 3 | 407,45 s | 320,16 s | 106,31 s |
+| 43 | 1.245,76 s | 1.200,74 s | 27,90 s |
+
+Batch 43 sesudah konfirmasi: 43 pembacaan kasus (199,81 s), 86 pembacaan
+daftar (404,45 s), 43 penghapusan (205,92 s). Durasi API total 810,18 s
+dari 1.200,74 s; sisa sekitar 390,56 s meliputi pemeriksaan binding
+browser, perpindahan antarpanggilan, parsing dan penutupan. Durasi fase
+pre-dispatch 300,73 s; post-dispatch 603,55 s (termasuk delete).
+Fase tersebut tumpang tindih dengan durasi API dan tidak dijumlahkan
+lagi. Semua 43 siklus memiliki tepat satu pembacaan daftar sesudah
+penghapusan; tidak ada polling tambahan atau retry timeout yang tercatat.
+Perbedaan latensi antarbatch nyata; tidak ada bukti bahwa overhead
+seluruhnya berasal dari satu fungsi atau jaringan. Pertahankan verifikasi
+per baris. Ukur guard browser, parsing, dan pembacaan daftar secara
+terpisah sebelum usulan optimisasi berikutnya.

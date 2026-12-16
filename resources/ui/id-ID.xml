@@ -15,7 +15,7 @@
   <string id="form.year.help">Gunakan tahun pajak, bukan tahun pelaporan.</string>
   <string id="form.year.error">Gunakan 4 angka, dari 1900 sampai 2100.</string>
   <string id="action.start">Mulai Sedot</string>
-  <string id="action.stop">Hentikan Sedotan</string>
+  <string id="action.stop">Hentikan Proses</string>
   <string id="action.open_result">Buka folder hasil</string>
   <string id="tools.title">Tools</string>
   <string id="tools.scope">Pilih alat. MPN dan Detail Faktur meminta NPWP dan tahun pajak tersendiri.</string>
@@ -41,9 +41,9 @@
   <string id="kkp.tax.pph21">PPh 21</string>
   <string id="kkp.tax.unifikasi">PPh Unifikasi</string>
   <string id="kkp.tax.ppn">PPN</string>
-  <string id="kkp.load">Muat pilihan dan pratinjau</string>
+  <string id="kkp.load">Load dan Buat KKP</string>
   <string id="kkp.retry">Coba lagi</string>
-  <string id="kkp.delete.load">Pilih KKP untuk dihapus</string>
+  <string id="kkp.delete.load">Pilih dan Hapus KKP</string>
   <string id="kkp.delete.action">Hapus KKP terpilih</string>
   <string id="kkp.delete.review">Pilih satu atau beberapa draf Kertas Kerja (Ctrl/Shift), atau pilih semua.</string>
   <string id="kkp.delete.warning">Hapus semua Kertas Kerja yang dipilih dari Coretax? Penghapusan tidak dapat dibatalkan di aplikasi ini.</string>
@@ -116,7 +116,7 @@ Pilih SPT yang ingin disedot.</string>
   <string id="download.complete.title">File Excel sudah siap</string>
   <string id="download.complete.body">Hasil untuk SPT yang dipilih sudah disimpan dan diperiksa.</string>
   <string id="download.partial.title">Hasil sedotan belum lengkap</string>
-  <string id="download.stopping.title">Menghentikan sedotan…</string>
+  <string id="download.stopping.title">Menghentikan proses…</string>
   <string id="download.cancelled.title">Sedotan dihentikan</string>
   <string id="download.error.title">Sedotan belum berhasil</string>
   <string id="download.blocked.coretax_language">Coretax UI tidak sedang dalam Bahasa Indonesia. Buka Coretax, ganti setting Bahasa Indonesia (ID) dengan format angka Indonesia, lalu ulangi sedot.</string>
@@ -160,12 +160,12 @@ Pilih SPT yang ingin disedot.</string>
   <string id="main.poll.error">Proses tidak dapat dipantau. Periksa koneksi dan buka ulang aplikasi.</string>
   <string id="main.source.label.dom">DOM</string>
   <string id="main.source.label.json.hybrid.pilot">JSON-hybrid (pilot)</string>
-  <string id="main.status.menghentikan.unduhan.data.sementara.tetap">Menghentikan sedotan… data sementara tetap disimpan.</string>
+  <string id="main.status.menghentikan.unduhan.data.sementara.tetap">Menghentikan proses… data sementara tetap disimpan.</string>
   <string id="main.status.menyiapkan.aplikasi.untuk.mengunduh.spt">Menyiapkan aplikasi untuk menyedot SPT.</string>
   <string id="main.status.periksa.kembali.npwp.dan.tahun">Periksa kembali NPWP dan tahun pajak.</string>
   <string id="main.status.proses.belum.bisa.dipantau.menunggu">Proses belum bisa dipantau. Menunggu proses berhenti; hasil belum dinyatakan selesai.</string>
   <string id="main.status.spt.diproses.0.total.terverifikasi">SPT diproses 0/{total}; terverifikasi 0.</string>
-  <string id="main.status.value1.menghentikan.unduhan">{value1} Menghentikan sedotan…</string>
+  <string id="main.status.value1.menghentikan.unduhan">{value1} Menghentikan proses…</string>
   <string id="main.status.value1.value2">{value1} · {value2}</string>
   <!-- overwrite: application presentation only -->
   <string id="overwrite.table.heading.file.yang.akan.diganti">File yang akan diganti</string>

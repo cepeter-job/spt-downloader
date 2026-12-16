@@ -205,8 +205,9 @@ class KkpWindow(tk.Toplevel):
         self.live_objects.bind('<<ListboxSelect>>', self._choice_changed)
         self.advance = ttk.Button(review, command=self._reply, style='SPT.Primary.TButton')
         self.advance.grid(row=1, column=1, padx=(px(8), 0), pady=(px(4), px(8)))
-        self.select_all_kkp = ttk.Button(review, text=copy_text('kkp.delete.select_all'),
-                                         command=self._select_all_delete)
+        self.all_kkp_selected = tk.BooleanVar(self, value=False)
+        self.select_all_kkp = ttk.Checkbutton(review, text=copy_text('kkp.delete.select_all'),
+                                              variable=self.all_kkp_selected, command=self._select_all_delete)
         self.select_all_kkp.grid(row=2, column=0, sticky='w', pady=(0, px(4)))
         self._hide_request()
 
@@ -399,10 +400,14 @@ class KkpWindow(tk.Toplevel):
         self._live_request = None
         self.advance.grid_remove()
         self.select_all_kkp.grid_remove()
+        self.all_kkp_selected.set(False)
 
     def _select_all_delete(self):
         if self.pending is not None and self.pending[1] == 'delete':
-            self.preview.selection_set(*self.preview.get_children())
+            if self.all_kkp_selected.get():
+                self.preview.selection_set(*self.preview.get_children())
+            else:
+                self.preview.selection_remove(*self.preview.selection())
             self._show_row(None)
 
     def _choice_changed(self, _event):
@@ -414,6 +419,8 @@ class KkpWindow(tk.Toplevel):
         selected = self.preview.selection()
         self.row_detail.set('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
         if self.pending is not None and self.pending[1] == 'delete':
+            rows = self.preview.get_children()
+            self.all_kkp_selected.set(bool(rows) and set(selected) == set(rows))
             self.advance.state(['!disabled' if selected else 'disabled'])
 
     def _reply(self):
@@ -473,6 +480,7 @@ class KkpWindow(tk.Toplevel):
         if step == 'delete':
             self.preview.delete(*self.preview.get_children())
             self.row_detail.set('')
+            self.all_kkp_selected.set(False)
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
                 self.preview.insert('', 'end', iid=str(index), values=(
