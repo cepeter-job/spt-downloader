@@ -188,7 +188,7 @@ def self_test(report=None):
             modes=[w for w in widgets if w.winfo_class()=='TCombobox'
                    and tuple(w.cget('values'))==(copy_text('main.source.label.dom'),
                          copy_text('main.source.label.json.hybrid.pilot'))]
-            require(len(modes)==1 and modes[0].get()=='JSON-hybrid (pilot)' and modes[0].instate(['readonly']), "single read-only source selector")
+            require(len(modes)==1 and modes[0].get()=='JSON' and modes[0].instate(['readonly']), "single read-only source selector")
             mode_control={'labels':list(modes[0].cget('values')),'default':app.preferences['detail_source']}
             modes[0].current(1)
             next(w for w in widgets if w.winfo_class()=='TButton' and w.cget('text')==copy_text('settings.widget.simpan')).invoke()

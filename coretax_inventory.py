@@ -206,6 +206,30 @@ def validate_partition_response(response, condition):
             raise JsonSafetyError('Record period/filter contradicts declared partition')
 
 
+DIRECT_BASELINE_MAX_BYTES = 32 * 1024 * 1024
+
+
+def matched_inventory_baseline(inventory, npwp, year, basis):
+    """Admit only complete inventories for the current literal scope."""
+    if (isinstance(inventory, dict) and inventory.get('inventory_complete') is True
+            and (inventory.get('npwp'), inventory.get('year'), inventory.get('year_basis'))
+            == (npwp, year, basis) and inventory.get('errors') == []
+            and isinstance(inventory.get('records'), list) and isinstance(inventory.get('audit'), list)):
+        return inventory
+    return None
+
+
+def read_direct_baseline(handle, npwp, year, basis):
+    raw = handle.read(DIRECT_BASELINE_MAX_BYTES + 1)
+    if len(raw) > DIRECT_BASELINE_MAX_BYTES:
+        return None
+    try:
+        inventory = json.loads(raw)
+    except (UnicodeError, ValueError, RecursionError):
+        return None  # A malformed optional baseline leaves the browser path in charge.
+    return matched_inventory_baseline(inventory, npwp, year, basis)
+
+
 def compare_direct_pagination(pages, taxpayer_id, fetch_page):
     """Compare complete browser pages with independent responses in original order."""
     def fallback(reason, matched):

@@ -37,7 +37,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
 from coretax_corporate import CIT_SOURCE_SHA256
-from coretax_inventory import (InventoryFilterRoute, compare_direct_pagination, plan_year_filters, read_period_catalog,
+from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
+                               matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
 
 CELL_JS = r'''(cell) => {
@@ -2917,11 +2918,10 @@ class ListObserver:
                 'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
             })
         except PlaywrightError:
-            # The isolated comparison is optional; the browser traversal is already verified.
+            # An optional direct request can fail without poisoning the browser path.
             reply = None
         _check_cancel(self.check_cancel)
         return reply if self._same_document() else None
-
 
     @contextmanager
     def direct_requests(self):
@@ -3193,21 +3193,15 @@ def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, 
                                       'bound-current-grid-reference-cells')
 
 
-def _direct_baseline(path, npwp, year, basis):
-    if path is not None:
+def _direct_baseline(value, npwp, year, basis):
+    if isinstance(value, dict):
+        return matched_inventory_baseline(value, npwp, year, basis)
+    if value is not None:
         try:
-            with Path(path).open('rb') as handle:
-                raw = handle.read(32 * 1024 * 1024 + 1)
-            if len(raw) > 32 * 1024 * 1024:
-                return None
-            inventory = json.loads(raw)
-        except (OSError, UnicodeError, ValueError, RecursionError):
-            return None  # An unreadable optional baseline leaves the browser path in charge.
-        if (isinstance(inventory, dict) and inventory.get('inventory_complete') is True
-                and (inventory.get('npwp'), inventory.get('year'), inventory.get('year_basis'))
-                == (npwp, year, basis) and inventory.get('errors') == []
-                and isinstance(inventory.get('records'), list) and isinstance(inventory.get('audit'), list)):
-            return inventory
+            with Path(value).open('rb') as handle:
+                return read_direct_baseline(handle, npwp, year, basis)
+        except OSError:
+            return None  # An unavailable optional baseline leaves browser capture in charge.
     return None
 
 
@@ -3272,7 +3266,7 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
             return None
         body = reply['raw'].encode('utf-8')
         staged_bytes += len(body)
-        if staged_bytes > 32 * 1024 * 1024:
+        if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
             return None
         digest = sha256(body).hexdigest()
         expected = records[first:first + size]
@@ -3605,12 +3599,13 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 @diagnostics.traced('inventory')
 def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
-                      *, direct_pagination_pilot=False, direct_pagination_baseline=None):
+                      *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect inventory; classify explicit portal warnings before recovery."""
     try:
         return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
                                   direct_pagination_pilot=direct_pagination_pilot,
-                                  direct_pagination_baseline=direct_pagination_baseline)
+                                  direct_pagination_baseline=direct_pagination_baseline,
+                                  direct_pagination_auto=direct_pagination_auto)
     except (PlaywrightError, RuntimeError) as exc:
         # Invalid input and source-safety refusals are not a reason to query
         # the page or relabel the original outcome.
@@ -3620,7 +3615,7 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
 
 
 def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
-                       *, direct_pagination_pilot=False, direct_pagination_baseline=None):
+                       *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -3638,7 +3633,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     batch_path.touch()
     row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
-    observer.direct_pagination_pilot = direct_pagination_pilot or baseline is not None
+    observer.direct_pagination_pilot = direct_pagination_pilot or direct_pagination_auto or baseline is not None
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
@@ -3728,10 +3723,10 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 if field in source:
                     entry[field] = source[field]
             audit.append(entry)
-            pilot_pages = [] if direct_pagination_pilot and submitted else None
+            pilot_pages = [] if submitted and (direct_pagination_pilot or direct_pagination_auto) else None
             saved_partition = _saved_direct_partition(baseline, source, len(audit) - 1) if submitted else None
             staged = None
-            if direct_pagination_baseline is not None:
+            if direct_pagination_baseline is not None or direct_pagination_auto:
                 entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0}
             source_routes = ExitStack()
             try:
@@ -3764,7 +3759,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                     raise RuntimeError(f'List reset page limit {max_pages} reached')
                 if response['first'] != 0:
                     raise RuntimeError('List reset did not verify the first page')
-                if direct_pagination_baseline is not None and entry['total'] <= response['page_size']:
+                if (direct_pagination_baseline is not None or direct_pagination_auto) and entry['total'] <= response['page_size']:
                     entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
                 seen_ids = set()
                 for page_index in range(max_pages):
@@ -3899,7 +3894,9 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
             finally:
                 observer.request_filter = None
                 source_routes.close()
-            if pilot_pages is not None:
+            seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
+                    and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
+            if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
                 entry['direct_pagination_pilot'] = (
                     observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
                     else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})

@@ -136,3 +136,39 @@ def test_direct_inventory_rejects_incomplete_baseline(browser, monkeypatch, tmp_
     assert result['inventory_complete'] is True
     assert result['audit'][0]['direct_pagination'] == {'result': 'dom_fallback', 'pages': 0}
     assert metrics['pilot_requests'] == []
+
+
+@pytest.mark.parametrize('stale', [False, True])
+def test_desktop_json_seeds_and_reuses_private_inventory(browser, monkeypatch, tmp_path, stale):
+    from coretax_browser import collect_inventory
+    from spt_desktop.job_maintenance import recent_direct_inventory
+
+    hint = {'direct_pagination_auto': True}
+    old = tmp_path / 'jobs' / ('a' * 32)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission', old, **hint)
+    assert baseline['inventory_complete'] is True
+    assert baseline['audit'][0]['direct_pagination_pilot']['result'] == 'matched'
+    assert [request['First'] for request in metrics['pilot_requests']] == [0, 2]
+
+    fresh = tmp_path / 'jobs' / ('b' * 32)
+    fresh.mkdir()
+    assert recent_direct_inventory(tmp_path, fresh, '0000000000000002', 2025, 'submission') is None
+    previous = recent_direct_inventory(tmp_path, fresh, '0000000000000001', 2025, 'submission')
+    assert previous is not None
+    if stale:
+        previous['records'][-1]['source_identity']['body_sha256'] = 'a' * 64
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2025, 'submission', fresh,
+                                   direct_pagination_baseline=previous, **hint)
+    assert result['inventory_complete'] is True
+    if stale:
+        assert result['audit'][0]['direct_pagination'] == {'result': 'dom_fallback', 'pages': 0}
+        assert result['audit'][0]['direct_pagination_pilot']['result'] == 'matched'
+        assert [request['First'] for request in metrics['submitted_requests']] == [0, 2]
+        assert [request['First'] for request in metrics['pilot_requests']] == [2, 0, 2]
+    else:
+        assert result['audit'][0]['direct_pagination'] == {'result': 'direct_api', 'pages': 1}
+        assert 'direct_pagination_pilot' not in result['audit'][0]
+        assert [request['First'] for request in metrics['submitted_requests']] == [0]
+        assert [request['First'] for request in metrics['pilot_requests']] == [2]

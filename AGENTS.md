@@ -2535,3 +2535,20 @@ option leaves browser-only capture, detail restoration, Stop and the
 comparison pilot available. A newly discovered or changed inventory uses the
 ordinary browser path. Never propagate a prior inventory into published
 output without fresh source agreement.
+
+
+### Windows JSON mode
+
+The Windows **JSON** label keeps internal preference `json-first` and the
+existing detail fallback. The SPT worker may reuse a reconciled, matched
+multi-page inventory with the same NPWP, period year and source scope from its
+own recent job history. Look only at ordinary private job directories and lock
+the selected metadata read, with a bounded recent-job window and cumulative
+byte limit. Missing, redirected, expired-from-retention or different-scope
+evidence remains a normal browser capture. After a partition's complete
+multi-page browser capture with verified metadata, compare direct responses to
+seed evidence for a future run. Do not compare again after fast-path success or
+for a single-page partition. No duplicate baseline file or credentials enter
+settings, logs, published exports or a separate profile. DOM and other desktop
+operations do not activate inventory acceleration. Detail source selection,
+independent View restoration, cancellation and output gates still apply.

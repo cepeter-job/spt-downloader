@@ -8,7 +8,7 @@ Untuk mengetahui perubahan yang sudah masuk `main`, bukti pengujian terbaru, dan
 
 ## Memakai aplikasi Windows
 
-**Status fitur:** kode ini mencakup pemilihan SPT, workbook terpisah untuk setiap masa dan Model SPT literal, PDF keuangan/auditan Badan langsung di folder Excel, template form PPh 21/26/PPN/Unifikasi, sorting jenis pajak, dan logging diagnostik lokal. **JSON-hybrid (pilot)** menjadi bawaan Pengaturan desktop baru; pilihan **DOM** yang sudah disimpan tetap dihormati. CLI/library tetap memakai DOM bila mode tidak diberikan; gunakan `--detail-source json-first` untuk memilih JSON-hybrid secara eksplisit. JSON primer hanya digunakan untuk format teramati yang dapat diverifikasi; format yang belum didukung memakai fallback DOM yang diaudit, bukan mengabaikan kegagalan identitas atau otorisasi. Cocokkan hasil dan artifact dengan commit/run yang akan dipakai; [catatan integrasi lama](docs/README.md#catatan-teknis-dan-bukti-historis) bukan penunjuk build terbaru. Penerimaan manual/live tetap terpisah dari tes sintetis dan build.
+**Status fitur:** kode ini mencakup pemilihan SPT, workbook terpisah untuk setiap masa dan Model SPT literal, PDF keuangan/auditan Badan langsung di folder Excel, template form PPh 21/26/PPN/Unifikasi, sorting jenis pajak, dan logging diagnostik lokal. **JSON** menjadi bawaan Pengaturan desktop baru; pilihan **DOM** yang sudah disimpan tetap dihormati. CLI/library tetap memakai DOM bila mode tidak diberikan; gunakan `--detail-source json-first` untuk memilih JSON-hybrid secara eksplisit. JSON primer hanya digunakan untuk format teramati yang dapat diverifikasi; format yang belum didukung memakai fallback DOM yang diaudit, bukan mengabaikan kegagalan identitas atau otorisasi. Cocokkan hasil dan artifact dengan commit/run yang akan dipakai; [catatan integrasi lama](docs/README.md#catatan-teknis-dan-bukti-historis) bukan penunjuk build terbaru. Penerimaan manual/live tetap terpisah dari tes sintetis dan build.
 
 Unduh artifact produksi `SPTDownloader-Windows-x64-<commit>-python3.14.8-attempt<nomor>` dari run `main` yang berhasil pada [Build Windows app](https://github.com/cepeter-job/spt-downloader/actions/workflows/windows-build.yml). Cocokkan commit, run/attempt, artifact ID, dan profil Python, ekstrak seluruh isinya, lalu jalankan **SPTDownloader.exe**. GUI dan worker memakai CPython 3.14.8 x64/GIL yang sama. Lihat [cara memverifikasi artifact](docs/ci-dan-rilis.md#memverifikasi-artifact).
 
@@ -157,6 +157,14 @@ Contoh berikut untuk **Command Prompt**. Ganti `NPWP_16_DIGIT_ANDA` dengan NPWP 
 ```bat
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --output "%LOCALAPPDATA%\SPTDownloader-CLI\run-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
+
+### Pagination daftar SPT di aplikasi Windows
+
+Mode **JSON** dapat mempercepat pengambilan ulang daftar SPT Dilaporkan untuk
+NPWP dan tahun yang sama. Aplikasi memakai bukti pembandingan dari cache job
+privat. Jika bukti belum ada atau daftar berubah, browser mengambil daftar
+dan membandingkan partisi yang punya lebih dari satu halaman untuk
+pengambilan berikutnya. Mode **DOM** memakai jalur browser.
 
 ### Pilot pagination langsung SPT Dilaporkan
 

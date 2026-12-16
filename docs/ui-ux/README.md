@@ -29,7 +29,7 @@ Pengaturan tetap dialog terpisah pada implementasi Tkinter. Pemilihan dan pengga
 
 Pada jendela lebar, ringkasan berada di samping. Saat ruang menyempit, pindahkan ringkasan ke atas. Jangan menyembunyikan NPWP/tahun aktif, memperkecil teks agar semua muat, atau menambah navigasi hanya untuk meniru dashboard web. Gunakan gulir vertikal bila perlu.
 
-**Belum termasuk:** antrean multi-NPWP, unduhan paralel, riwayat, resume GUI, pemilihan lokasi baru, dark mode, dan migrasi toolkit. Fitur tersebut memerlukan kebutuhan dan keputusan terpisah. Pemilihan SPT dan PDF yang sudah didukung bukan fitur baru dalam redesign ini. **Sudah tersedia:** pilihan sumber detail `DOM` / `JSON-hybrid (pilot)`. Profil desktop baru atau preferensi sumber yang hilang/tidak sah memakai `json-first`; nilai sah yang tersimpan, termasuk DOM, dipertahankan. Default CLI/library tanpa opsi tetap DOM. Mode ini bukan janji semua format selalu memakai JSON atau lebih cepat.
+**Belum termasuk:** antrean multi-NPWP, unduhan paralel, riwayat, resume GUI, pemilihan lokasi baru, dark mode, dan migrasi toolkit. Fitur tersebut memerlukan kebutuhan dan keputusan terpisah. Pemilihan SPT dan PDF yang sudah didukung bukan fitur baru dalam redesign ini. **Sudah tersedia:** pilihan sumber detail `DOM` / `JSON`. Profil desktop baru atau preferensi sumber yang hilang/tidak sah memakai `json-first`; nilai sah yang tersimpan, termasuk DOM, dipertahankan. Default CLI/library tanpa opsi tetap DOM. Mode ini bukan janji semua format selalu memakai JSON atau lebih cepat.
 
 ## 2. Urutan prioritas
 

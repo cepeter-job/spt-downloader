@@ -159,7 +159,7 @@ Pilih SPT yang ingin disedot.</string>
   <string id="main.dialog.title.tidak.dapat.mulai">Tidak dapat mulai</string>
   <string id="main.poll.error">Proses tidak dapat dipantau. Periksa koneksi dan buka ulang aplikasi.</string>
   <string id="main.source.label.dom">DOM</string>
-  <string id="main.source.label.json.hybrid.pilot">JSON-hybrid (pilot)</string>
+  <string id="main.source.label.json.hybrid.pilot">JSON</string>
   <string id="main.status.menghentikan.unduhan.data.sementara.tetap">Menghentikan proses… data sementara tetap disimpan.</string>
   <string id="main.status.menyiapkan.aplikasi.untuk.mengunduh.spt">Menyiapkan aplikasi untuk menyedot SPT.</string>
   <string id="main.status.periksa.kembali.npwp.dan.tahun">Periksa kembali NPWP dan tahun pajak.</string>
@@ -198,7 +198,7 @@ Tahun pajak permintaan: {year}</string>
   <string id="settings.dialog.body.sebagian.job.belum.dapat.diverifikasi">Sebagian job belum dapat diverifikasi atau batas waktu pemeriksaan habis. Tidak ada job yang dihapus; coba lagi setelah masalah selesai.</string>
   <string id="settings.dialog.body.simpan.atau.abaikan.perubahan.pengaturan">Simpan atau abaikan perubahan Pengaturan sebelum memangkas job.</string>
   <string id="settings.dialog.body.simpan.atau.abaikan.perubahan.sebelum">Simpan atau abaikan perubahan sebelum membersihkan job.</string>
-  <string id="settings.dialog.body.sumber.detail.hanya.cli">Mode JSON-only tidak tersedia di aplikasi desktop. Pilih DOM atau JSON-hybrid (pilot) di Pengaturan. JSON-only hanya didukung melalui CLI SPT Badan.</string>
+  <string id="settings.dialog.body.sumber.detail.hanya.cli">Mode JSON-only tidak tersedia di aplikasi desktop. Pilih DOM atau JSON di Pengaturan. JSON-only hanya didukung melalui CLI SPT Badan.</string>
   <string id="settings.dialog.body.tidak.ada.job.lama.bersegel">Tidak ada job lama bersegel COMPLETE dan terverifikasi untuk dipangkas.</string>
   <string id="settings.dialog.body.tidak.ada.job.partial.gagal">Tidak ada job PARTIAL/gagal yang aman dipilih untuk penghapusan.</string>
   <string id="settings.dialog.body.total.job.lama.memenuhi.syarat">{total} job lama memenuhi syarat. Perkiraan ruang: {value2} MiB.
