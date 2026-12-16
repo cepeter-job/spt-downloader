@@ -1,0 +1,303 @@
+"""Optional L3-B direct comparison in the same authorized browser document."""
+import re
+import time
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Error as PlaywrightError
+
+from coretax_corporate_projection import (
+    _L3_HEADERS, _active_grid_payload, _l3_integer, _l3_usd_exact,
+    _number, _project_corporate_catalog, project_l3_domestic_row,
+)
+from coretax_json import (
+    CORPORATE_L3_FOOTER_URL, CORPORATE_L3_GRID_URL, CORPORATE_L3_REFERENCE_URLS,
+    ORIGIN, JsonSafetyError, _UnsupportedMetadata, _corporate_json,
+)
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+_KIND = 'TAX_TYPE_BY_OTHER_PARTIES'
+_CATALOG_URL = CORPORATE_L3_REFERENCE_URLS[_KIND]
+_OBSERVED_URLS = (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _CATALOG_URL)
+_QUERY_KEYS = {'ReturnSheetRecordId', 'PeriodYear', 'First', 'Rows',
+               'SortField', 'SortOrder', 'Filters', 'LanguageId'}
+_MAX_PAGES = 8
+_MAX_BYTES = 4 * 1024 * 1024
+_B_SPANS = [[4, 1, 1, 2]] * 3
+
+
+def _result(reason, pages=0):
+    return {'result': 'matched' if reason == 'exact_match' else 'dom_fallback',
+            'reason': reason, 'pages_compared': pages}
+
+
+def _grid_request(request, return_id, period_year):
+    return (isinstance(request, dict) and set(request) == _QUERY_KEYS
+            and request['ReturnSheetRecordId'] == return_id and request['PeriodYear'] == period_year
+            and request['LanguageId'] == 'id-ID' and request['SortField'] == 'WithholdingSlipsDate'
+            and type(request['SortOrder']) is int and request['SortOrder'] == 1
+            and request['Filters'] == [] and type(request['First']) is int and request['First'] >= 0
+            and type(request['Rows']) is int and 1 <= request['Rows'] <= 500
+            and request['First'] % request['Rows'] == 0)
+
+
+def _payload(raw):
+    envelope = _corporate_json(raw)
+    if not isinstance(envelope, dict) or envelope.get('IsSuccessful') is not True or 'Payload' not in envelope:
+        raise _UnsupportedMetadata('unverified_l3b_reply')
+    return envelope['Payload']
+
+
+def _direct_payload(fetch, endpoint, request):
+    reply = fetch(endpoint, request)
+    if (not isinstance(reply, dict) or type(reply.get('status')) is not int
+            or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
+        raise _UnsupportedMetadata('l3b_direct_request_failed')
+    return _payload(reply['raw'])
+
+
+def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
+    """Compare fresh API rows and the callback totals, without promoting the DOM capture."""
+    total = dom.get('source_total')
+    if (dom.get('complete') is not True or dom.get('headers') != _L3_HEADERS[1]
+            or dom.get('footer_spans') != _B_SPANS
+            or type(total) is not int or total < 0 or dom.get('body_row_count') != total):
+        return _result('dom_unverified')
+    if type(page_size) is not int or not 1 <= page_size <= 500 or not footer_observed:
+        return _result('request_unverified')
+    offsets = range(0, max(total, 1), page_size)
+    if len(offsets) > _MAX_PAGES or dom.get('pages') != len(offsets):
+        return _result('page_budget_or_shape')
+    queries = {item['First']: item for item in observed if item['Rows'] == page_size}
+    if set(queries) != set(offsets):
+        return _result('request_unverified')
+    if total and not isinstance(labels, dict):
+        return _result('catalog_unverified')
+    footer = dom.get('footer')
+    if (not isinstance(footer, list) or len(footer) != 3 or not isinstance(footer[0], list)
+            or len(footer[0]) != 4 or footer[0][0] != 'JUMLAH'):
+        return _result('dom_unverified')
+
+    checked = 0
+    try:
+        for first in offsets:
+            payload = _direct_payload(fetch, CORPORATE_L3_GRID_URL, queries[first])
+            if not _active_grid_payload(payload):
+                return _result('unverified_response', checked)
+            if _l3_integer(payload['TotalRecords']) != total:
+                return _result('count_mismatch', checked)
+            source = payload['Data']
+            rows = [] if total == 0 and source is None else source
+            if not isinstance(rows, list) or len(rows) != min(page_size, total - first):
+                return _result('count_mismatch', checked)
+            display = [project_l3_domestic_row(row, position, labels)[0]
+                       for position, row in enumerate(rows, first + 1)]
+            if display != dom['rows'][first:first + len(rows)]:
+                return _result('rows_mismatch', checked)
+            checked += 1
+        query = {'ReturnSheetRecordId': queries[0]['ReturnSheetRecordId']}
+        amounts = _direct_payload(fetch, CORPORATE_L3_FOOTER_URL, query)
+        if not isinstance(amounts, dict) or set(amounts) != {'TaxBase', 'IncomeTax', 'IncomeTaxUsd'}:
+            return _result('unverified_response', checked)
+        _l3_usd_exact(amounts['IncomeTaxUsd'], nullish=True)
+        totals = [_number(str(_l3_integer(amounts[key], nullish=True)), 0, locale='id-ID')
+                  for key in ('TaxBase', 'IncomeTax')]
+        return _result('exact_match' if footer[0][1:3] == totals else 'totals_mismatch', checked)
+    except (JsonSafetyError, _UnsupportedMetadata) as error:
+        # Never report the exception text, which may describe unsupported input.
+        reason = ('request_failed' if error.args == ('l3b_direct_request_failed',)
+                  else 'unverified_response')
+        return _result(reason, checked)
+
+
+def _reviewed_url(record):
+    fields = record.get('source_fields', {})
+    source = urlsplit(record.get('list_url', ''))
+    path = re.fullmatch(r'/returnsheets/id-ID/submitted-returnsheets/([A-Za-z0-9-]+)', source.path)
+    return_id = record.get('record_id')
+    aggregate = fields.get('AggregateIdentifier')
+    period = fields.get('TaxPeriodCode')
+    if (record.get('source_status') != 'SPT Dilaporkan' or fields.get('TaxTypeCode') != 'ICT_RCIT'
+            or source.scheme != 'https' or source.netloc != urlsplit(ORIGIN).netloc or not path
+            or source.query or source.fragment
+            or any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9-]+', value)
+                   for value in (return_id, aggregate))
+            or not isinstance(period, str) or not re.fullmatch(r'0112[0-9]{4}', period)
+            or period[-4:] == '0000'):
+        return None
+    return (f'{ORIGIN}/returnsheets/id-ID/corporate-income-tax-return/'
+            f'{path[1]}/{return_id}/ICT_RCIT/{aggregate}?view=true', period[-4:])
+
+
+class L3BDirectPilot:
+    """Capture same-document DOM request evidence without changing normal pagination."""
+
+    def __init__(self, page, record, check_cancel):
+        self.page = page
+        self.record = record
+        self.check_cancel = check_cancel
+        self.scope = _reviewed_url(record)
+        self.requests = {}
+        self.pending = {}
+        self.footer_observed = False
+        self.catalog = None
+        self.refused = False
+        self.listening = False
+        self.document = None
+
+    def __enter__(self):
+        if self.scope and self.page.url == self.scope[0]:
+            try:
+                self.document = self.page.evaluate_handle('() => document')
+                self.page.on('request', self._start_request)
+                self.page.on('requestfailed', self._failed_request)
+                self.page.on('response', self._observe)
+                self.listening = True
+            except PlaywrightError:
+                self.refused = True  # The optional observer cannot block DOM capture.
+        return self
+
+    def _detach(self):
+        if self.listening:
+            self.page.remove_listener('request', self._start_request)
+            self.page.remove_listener('requestfailed', self._failed_request)
+            self.page.remove_listener('response', self._observe)
+            self.pending.clear()
+            self.listening = False
+
+    def __exit__(self, *_):
+        self._detach()
+        if self.document is not None:
+            try:
+                self.document.dispose()
+            except PlaywrightError:
+                # A closed page already released its handle.
+                self.document = None
+
+    def _start_request(self, request):
+        if self.refused or request.url not in _OBSERVED_URLS:
+            return
+        try:
+            if (request.frame != self.page.main_frame or request.frame.url != self.scope[0]
+                    or len(self.pending) >= 128):
+                self.refused = True
+                return
+            self.pending[id(request)] = request
+        except PlaywrightError:
+            self.refused = True  # Detached or service-worker traffic cannot bind the page.
+
+    def _failed_request(self, request):
+        if self.pending.pop(id(request), None) is request:
+            self.refused = True
+
+    def _observe(self, response):
+        endpoint = response.url
+        request = response.request
+        if self.refused or endpoint not in _OBSERVED_URLS or self.pending.pop(id(request), None) is not request:
+            return
+        try:
+            if (request.url != endpoint or request.frame != self.page.main_frame
+                    or request.frame.url != self.scope[0] or request.redirected_from is not None
+                    or response.status != 200):
+                self.refused = True
+                return
+            if endpoint == _CATALOG_URL:
+                if request.method != 'GET' or request.post_data is not None:
+                    self.refused = True
+                    return
+                length = response.headers.get('content-length')
+                if length is not None and (not length.isascii() or not length.isdecimal()
+                                           or int(length) > _MAX_BYTES):
+                    self.refused = True
+                    return
+                raw = response.body()
+                if len(raw) > _MAX_BYTES or self.catalog is not None and raw != self.catalog:
+                    self.refused = True
+                    return
+                self.catalog = raw
+                return
+            query = request.post_data_json
+            if request.method != 'POST' or not isinstance(query, dict):
+                self.refused = True
+                return
+            if endpoint == CORPORATE_L3_FOOTER_URL:
+                if query == {'ReturnSheetRecordId': self.record['record_id']}:
+                    self.footer_observed = True
+                else:
+                    self.refused = True
+            elif _grid_request(query, self.record['record_id'], self.scope[1]) and len(self.requests) < 128:
+                self.requests[(query['Rows'], query['First'])] = query
+            else:
+                self.refused = True
+        except (AttributeError, PlaywrightError, ValueError):
+            # A redirected, failed or unrecognized observation grants no dispatch.
+            self.refused = True
+
+    def compare(self, table, captured):
+        from coretax_browser import _check_cancel
+
+        _check_cancel(self.check_cancel)
+        self._detach()
+        if captured.get('complete') is not True:
+            return _result('dom_unverified')
+        if self.refused or self.document is None or self.scope is None or self.page.url != self.scope[0]:
+            return _result('owner_unverified')
+        owner = None
+        try:
+            owner = table.element_handle(timeout=1000)
+            if owner is None:
+                return _result('owner_unverified')
+            return self._compare_owner(owner, captured)
+        except PlaywrightError:
+            return _result('owner_unverified')  # DOM already owns the completed result.
+        finally:
+            if owner is not None:
+                try:
+                    owner.dispose()
+                except PlaywrightError:
+                    # An already closed browser has released the table handle.
+                    pass
+
+    def _compare_owner(self, owner, captured):
+        from coretax_browser import _check_cancel
+
+        expected = self.scope[0]
+        scope = {'url': expected, 'table': owner}
+        guard = """(doc, spec) => {
+            const t = spec.table;
+            const grid = t?.closest('rshshr-citr-l3-grid2');
+            return !!(doc === document && location.href === spec.url && t?.isConnected &&
+                 grid?.closest('rshshr-citr-l3-form') && t.closest('p-table'));
+        }"""
+        if (self.document.evaluate(guard, scope) is not True or
+                self.document.evaluate('() => navigator.language === "id-ID" && '
+                    'Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"') is not True):
+            return _result('owner_unverified')
+        size = owner.evaluate("""table => table.closest('p-table')
+            ?.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim()""")
+        if not isinstance(size, str) or not re.fullmatch(r'[0-9]{1,3}', size):
+            return _result('request_unverified')
+        labels = None
+        if self.catalog is not None:
+            try:
+                labels = _project_corporate_catalog(_payload(self.catalog), kind=_KIND)['lookups']
+            except (JsonSafetyError, _UnsupportedMetadata):
+                return _result('catalog_unverified')
+        deadline = time.monotonic() + 20
+        js = ('async (doc, spec) => {const same = ' + guard + ';'
+              'if (!same(doc,spec)) return null;'
+              'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+              'return same(doc,spec) ? reply : null;}')
+
+        def fetch(endpoint, body):
+            _check_cancel(self.check_cancel)
+            left = deadline - time.monotonic()
+            if left <= 0 or self.page.url != expected:
+                return None
+            reply = self.document.evaluate(js, {**scope, 'origin': ORIGIN, 'method': 'POST',
+                'path': urlsplit(endpoint).path, 'body': body, 'rawResponse': True,
+                'timeoutMs': min(4000, int(left * 1000)), 'maxChars': _MAX_BYTES,
+                'tokenPrefix': CORETAX_SESSION_PREFIX})
+            _check_cancel(self.check_cancel)
+            return reply if self.page.url == expected else None
+
+        return compare_l3b(captured, int(size), self.requests.values(), self.footer_observed, labels, fetch)

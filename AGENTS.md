@@ -2552,3 +2552,27 @@ for a single-page partition. No duplicate baseline file or credentials enter
 settings, logs, published exports or a separate profile. DOM and other desktop
 operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
+
+
+## Corporate L3-B direct API comparison
+
+The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of
+`--spt-badan-only`. It compares one table, the submitted Corporate L3-B
+domestic withholding grid, against direct read-only requests after the
+original DOM table has reconciled. Require the bound document, exact
+submitted return route and identity, installed id-ID/Asia/Jakarta display
+environment, the observed B component and its original complete DOM
+headers, body and footer spans. Replay only successful same-document grid
+POST queries with unchanged filter, order, period, and page size, plus the
+original single-purpose footer POST. Consume only an observed original
+tax-type catalog for labels. Each comparison is bounded to eight pages and
+a 20-second dispatch window. Refuse unsupported or changed shapes and
+keep Stop checks between calls. Credentials stay in the browser.
+
+Compare the exact ordered displayed body, source record count, and the two
+live footer-callback amounts in JUMLAH. Keep the overseas and combined
+credit footer lines under existing DOM custody. Store only the fixed pilot
+outcome/reason and page count on the captured table. Both match and refusal
+keep the original DOM table authoritative, including its completeness and
+other form/attachment gates. This comparison grants no native publication
+authority, alternate request profile, write permission or speed claim.

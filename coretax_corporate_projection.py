@@ -6852,6 +6852,70 @@ def _l3_date(value, *, offline=False, domestic_jakarta_midnight=False):
         raise _UnsupportedMetadata('unsupported_corporate_l3_date') from None
 
 
+def project_l3_domestic_row(row, ordinal, labels):
+    """Render the reviewed L3-B row without granting capture or transport authority."""
+    def text(value):
+        if value is None:
+            return ''
+        if type(value) is not str:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_text')
+        return value
+
+    def number(value):
+        _l3_integer(value)
+        return _number(value, 0, locale='id-ID')
+
+    def label(value):
+        if type(value) is not str or not value or type(labels.get(value)) is not str or not labels[value].strip():
+            raise _UnsupportedMetadata('missing_corporate_l3_reference_label')
+        return labels[value]
+
+    if not isinstance(row, dict) or set(row) not in (_L3_B_ROW_FIELDS, _L3_B_EXTENDED_FIELDS):
+        raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
+    extended = set(row) == _L3_B_EXTENDED_FIELDS
+    if extended:
+        # The pinned grid emits two proved variants: manual rows
+        # (IsManually true, a null TableSource) and grid-sourced rows
+        # (IsManually false, one of the two pinned source grids) with a
+        # bounded nonnegative USD lexeme. Admit exactly those; the
+        # cross-product (a manual row naming a grid source, or a
+        # grid-sourced row with a null source), negative USD, nonzero
+        # Index, non-null Action and malformed/unproved values are
+        # inconsistent and refuse. A manually entered USD amount is
+        # unproved by the pinned consumer, so manual rows keep the
+        # traditional zero-only contract; only grid-sourced rows carry
+        # a nonzero (fractional) USD lexeme.
+        try:
+            usd = _l3_usd_exact(row['IncomeTaxUsd'])
+            index_ok = _l3_integer(row['Index']) == 0
+        except _UnsupportedMetadata:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row') from None
+        if (type(row['IsManually']) is not bool
+                or type(row['TableSource']) not in (str, type(None))
+                or row['TableSource'] not in _L3_B_TABLE_SOURCES
+                or row['Action'] is not None or not index_ok
+                or usd < 0):
+            raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
+        if row['IsManually'] is True:
+            # A manual row has no grid source and no proved USD amount.
+            if row['TableSource'] is not None or usd != 0:
+                raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
+        elif row['TableSource'] not in _L3_B_GRID_SOURCES:
+            # A grid-sourced row names one of the two pinned source grids.
+            raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
+    text(row['RecordId'])
+    # The source-bound bare-label mapping: some pinned L3-B rows carry
+    # "Pasal 23" where the catalog code is ARTICLE23; the resolved
+    # code still must bind through the observed catalog.
+    tax_type = row['TaxType']
+    tax_type = (_L3_B_TAX_TYPE_BARE_LABELS.get(tax_type, tax_type)
+                if type(tax_type) is str else tax_type)
+    return [str(ordinal), text(row['Name']), text(row['TIN']),
+        label(tax_type), number(row['TaxBase']), number(row['IncomeTax']),
+        text(row['WithholdingSlipsNumber']),
+        _l3_date(row['WithholdingSlipsDate'], domestic_jakarta_midnight=True)], extended
+
+
 def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, locale,
                timezone_name, labels):
     """Pure consumer projection; callers must separately prove every packet/owner.
@@ -6945,53 +7009,8 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
             raise _UnsupportedMetadata('incomplete_corporate_l3_pages')
         total = page['total']
         for local_index, row in enumerate(page['data']):
-            if not isinstance(row, dict) or set(row) not in (_L3_B_ROW_FIELDS, _L3_B_EXTENDED_FIELDS):
-                raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
-            extended = set(row) == _L3_B_EXTENDED_FIELDS
-            if extended:
-                # The pinned grid emits two proved variants: manual rows
-                # (IsManually true, a null TableSource) and grid-sourced rows
-                # (IsManually false, one of the two pinned source grids) with a
-                # bounded nonnegative USD lexeme. Admit exactly those; the
-                # cross-product (a manual row naming a grid source, or a
-                # grid-sourced row with a null source), negative USD, nonzero
-                # Index, non-null Action and malformed/unproved values are
-                # inconsistent and refuse. A manually entered USD amount is
-                # unproved by the pinned consumer, so manual rows keep the
-                # traditional zero-only contract; only grid-sourced rows carry
-                # a nonzero (fractional) USD lexeme.
-                try:
-                    usd = _l3_usd_exact(row['IncomeTaxUsd'])
-                    index_ok = _l3_integer(row['Index']) == 0
-                except _UnsupportedMetadata:
-                    raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row') from None
-                if (type(row['IsManually']) is not bool
-                        or type(row['TableSource']) not in (str, type(None))
-                        or row['TableSource'] not in _L3_B_TABLE_SOURCES
-                        or row['Action'] is not None or not index_ok
-                        or usd < 0):
-                    raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
-                if row['IsManually'] is True:
-                    # A manual row has no grid source and no proved USD amount.
-                    if row['TableSource'] is not None or usd != 0:
-                        raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
-                elif row['TableSource'] not in _L3_B_GRID_SOURCES:
-                    # A grid-sourced row names one of the two pinned source grids.
-                    raise _UnsupportedMetadata('unsupported_corporate_l3_domestic_row')
-            text(row['RecordId'])
-            # The source-bound bare-label mapping: some pinned L3-B rows carry
-            # "Pasal 23" where the catalog code is ARTICLE23; the resolved
-            # code still must bind through the observed catalog.
-            tax_type = row['TaxType']
-            tax_type = (_L3_B_TAX_TYPE_BARE_LABELS.get(tax_type, tax_type)
-                        if type(tax_type) is str else tax_type)
-            # NO. is the global 1-based row position across all pages, matching
-            # the DOM grid. local_index restarts at 0 on every page, so it must
-            # never drive the displayed number.
-            brows.append([str(len(brows) + 1), text(row['Name']), text(row['TIN']),
-                label(tax_type, 'TAX_TYPE_BY_OTHER_PARTIES'), number(row['TaxBase']), number(row['IncomeTax']),
-                text(row['WithholdingSlipsNumber']),
-                _l3_date(row['WithholdingSlipsDate'], domestic_jakarta_midnight=True)])
+            row_values, extended = project_l3_domestic_row(row, len(brows) + 1, labels['TAX_TYPE_BY_OTHER_PARTIES'])
+            brows.append(row_values)
             evidence(row['RecordId'], ['Data', local_index, 'RecordId'],
                 {'table': 'L3/domestic', 'row': len(brows) - 1}, source='grid', page_index=page_index,
                 rule='non-displayed-row-key')

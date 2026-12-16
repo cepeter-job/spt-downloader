@@ -572,6 +572,8 @@ def parser():
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+    cli.add_argument('--pilot-l3b-direct-api', action='store_true',
+                     help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',
@@ -758,6 +760,10 @@ def _main(argv=None):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if args.pilot_l3b_direct_api and (
+            args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
+            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--pilot-l3b-direct-api requires fresh --spt-badan-only --detail-source dom with an owned browser')
     catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
     if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
@@ -873,8 +879,10 @@ def _main(argv=None):
                     if ordinal % 5 == 0:
                         current_run['complete'] = False
                         save_output(current_run, folder)
+                detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
                 collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
-                                on_progress=progress, detail_source=args.detail_source, on_view=on_view)
+                                on_progress=progress, detail_source=args.detail_source, on_view=on_view,
+                                **detail_options)
                 if not args.spt_badan_only:
                     collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                 detail_source=args.detail_source)

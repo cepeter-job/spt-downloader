@@ -185,6 +185,15 @@ Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
 browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya.
 
+### Pilot API tabel L3-B
+
+Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
+untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
+pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
+privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
+jumlah dari respons footer JUMLAH. Data dan status kelengkapan tetap berasal
+dari hasil DOM yang sudah ditangkap.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail
