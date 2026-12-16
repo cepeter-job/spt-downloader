@@ -21,6 +21,42 @@ class MessageSpec(NamedTuple):
 
 
 MESSAGES = {
+    "kkp_ews.auth": MessageSpec(
+        "worker.kkp_ews.auth", 'login_required', 'authentication', None, "kkp_ews", 'none',
+        'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.', (), False),
+    "kkp_ews.progress": MessageSpec(
+        "worker.kkp_ews.progress", 'progress', 'kkp_ews', None, "kkp_ews", 'none',
+        'KKP EWS terverifikasi {verified}/{total}.', ('verified', 'total'), False),
+    "kkp_ews.complete": MessageSpec(
+        "worker.kkp_ews.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Unduhan KKP EWS selesai.', (), False),
+    "kkp_ews.empty": MessageSpec(
+        "worker.kkp_ews.empty", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Kasus ini tidak memiliki KKP PPh Badan atau PPh Pasal 21.', (), False),
+    "kkp_ews.partial": MessageSpec(
+        "worker.kkp_ews.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
+        'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.', (), False),
+    "kkp_ews.cancelled": MessageSpec(
+        "worker.kkp_ews.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews", 'none',
+        'Unduhan KKP EWS dihentikan.', (), False),
+    "kkp_ews.controller_cancelled": MessageSpec(
+        "worker.kkp_ews.controller_cancelled", 'terminal', '*', 'CANCELLED', "kkp_ews", 'none',
+        'Unduhan KKP EWS dihentikan.', (), True),
+    "kkp_ews.blocked": MessageSpec(
+        "worker.kkp_ews.blocked", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Login atau akses kasus EWS belum terverifikasi.', (), False),
+    "kkp_ews.invalid": MessageSpec(
+        "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.collision": MessageSpec(
+        "worker.kkp_ews.collision", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.', (), False),
+    "kkp_ews.error": MessageSpec(
+        "worker.kkp_ews.error", 'terminal', 'finished', 'ERROR', "kkp_ews", 'none',
+        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.', (), False),
+    "kkp_ews.controller_error": MessageSpec(
+        "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
+        'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
     "progress.authenticated": MessageSpec(
         "worker.progress.authenticated", "progress", "authentication", None, "export", "none",
         "Sesi Coretax siap.", (), False),
@@ -364,7 +400,7 @@ def _values(event, spec):
 
 
 def _matches(event, spec, operation, local):
-    if (operation not in ('export', 'faktur', 'kkp') or spec.local != local
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or spec.local != local
             or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status

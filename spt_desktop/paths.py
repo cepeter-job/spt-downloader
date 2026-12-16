@@ -12,6 +12,12 @@ FAKTUR_OUTPUT_FOLDER = 'Detail Faktur'
 FAKTUR_AUDIT_NAME = 'Audit_Faktur.csv'
 FAKTUR_WORKBOOK_NAME = 'Faktur Gabungan.xlsx'
 FAKTUR_CSV_FILENAME = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])-(Penjual|Pembeli)-(Faktur|Detail)\.csv')
+EWS_ORIGIN = 'https://ews.intranet.pajak.go.id'
+KKP_EWS_MONITOR = 'monitor.xls'
+_EWS_CASE = re.compile(
+    re.escape(EWS_ORIGIN) + r'/mycase/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})'
+    r'\?caseId=([0-9a-fA-F]{24})'
+)
 UNVERIFIED_TAXPAYER_FOLDER_NAME = 'Nama WP Belum Terverifikasi'
 _EXPORT_STAMP = r'[0-9]{8}-[0-9]{6}-[0-9]{6}'
 SPT_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-[A-Za-z0-9_-]{1,12}')
@@ -21,6 +27,19 @@ FAKTUR_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-([0-9a-f]{12})-faktur')
 # The superscript digits are explicitly reserved for COM/LPT on Windows.
 _DEVICE_STEMS = frozenset({'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'})
 _DEVICE_PORT = re.compile(r'(?:COM|LPT)[1-9¹²³]', re.IGNORECASE)
+
+
+def kkp_ews_case_parts(url: str) -> tuple[str, str]:
+    match = _EWS_CASE.fullmatch(url) if isinstance(url, str) else None
+    if match is None:
+        raise ValueError('Invalid EWS case link')
+    return match[1], match[2]
+
+
+def kkp_ews_output(downloads: Path, job_id: str) -> Path:
+    if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
+        raise ValueError('Invalid EWS download job ID')
+    return downloads / f'KKP-EWS-{job_id}' / 'KKP'
 
 
 def reject_windows_device_component(component: str) -> None:

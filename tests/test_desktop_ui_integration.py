@@ -169,7 +169,7 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
     assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                            copy_text('tools.kkp'), copy_text('tools.close')}
+                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
                for button in (faktur, mpn))
@@ -202,7 +202,7 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
     settle(root)
     dialog = app._tools_dialog
     buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.close'):
+    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews', 'tools.close'):
         button = buttons[copy_text(key)]
         name = button.cget('style')
         expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
@@ -1001,3 +1001,34 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
     getattr(dialog, button_name).invoke()
     assert dialog.status.get() == copy_text('kkp.error.route')
     assert not starts
+
+
+def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monkeypatch, tmp_path):
+    from spt_desktop import app as gui
+
+    root, app, controller, messages = window
+    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+            '?caseId=0123456789abcdef01234567')
+    entered = iter(['https://ews.intranet.pajak.go.id/', case])
+    monkeypatch.setattr(gui.simpledialog, 'askstring', lambda *args, **kwargs: next(entered))
+    started = []
+
+    def start(url, browser, *, account):
+        started.append((url, browser, account))
+        controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp_ews', start, raising=False)
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    assert messages and not started
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert started == [(case, app.preferences['browser'], app.preferences['identifier'])]
+    assert app.stop_button.instate(['!disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
+    assert app._result == tmp_path
+    assert app.open_button.instate(['!disabled'])

@@ -52,6 +52,11 @@ class Progress:
                    f'Detail faktur: {done}/{total} pencarian masa dan peran selesai.',
                    processed=done, total=total)
 
+    def kkp_ews(self, done, total, verified):
+        self._send('kkp_ews', 5 + 90 * self._fraction(done, total),
+                   f'KKP EWS terverifikasi {verified}/{total}.',
+                   processed=done, total=total, verified=verified)
+
     def faktur_publishing(self):
         self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')
 

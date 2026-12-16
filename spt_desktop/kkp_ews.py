@@ -1,0 +1,401 @@
+"""Download the original Badan and PPh 21 workbooks from one bound EWS case."""
+import contextlib
+from dataclasses import dataclass, field
+from pathlib import Path
+import re
+import tempfile
+import time
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
+
+from coretax_browser import CaptureCancelled
+from coretax_transport import system_ca_manager
+
+from . import diagnostics
+from .events import Progress
+from .profile_lifecycle import temporary_profile
+from .auth import AuthBlocked, try_saved_login
+from .credentials import LOGIN_ORIGIN
+from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
+                    downloads_folder, kkp_ews_output, reject_windows_device_component)
+
+
+_MAX_CASE_ROWS = 2000
+_MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
+_REQUEST_TIMEOUT_MS = 60_000
+_XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
+_TYPE_FIELDS = {
+    'pph badan': ('SPT Badan', 'PPh Badan'),
+    'spt pph badan': ('SPT Badan', 'PPh Badan'),
+    'spt badan': ('SPT Badan', 'PPh Badan'),
+    'pph pasal 21': ('SPT PPh 21', 'PPh Pasal 21'),
+    'pph pasal 21/26': ('SPT PPh 21', 'PPh Pasal 21'),
+    'pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
+    'spt pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
+}
+
+
+class EwsRefused(RuntimeError):
+    """A fixed failure category that never includes case data."""
+
+
+@dataclass(frozen=True)
+class EwsCase:
+    url: str = field(repr=False)
+    case_uuid: str = field(repr=False)
+    case_id: str = field(repr=False)
+
+    @classmethod
+    def parse(cls, url):
+        try:
+            case_uuid, case_id = kkp_ews_case_parts(url)
+        except ValueError:
+            raise EwsRefused('case_link') from None
+        return cls(url, case_uuid, case_id)
+
+    @property
+    def detail_path(self):
+        return f'/api/v1/detail-assignment/{self.case_id}'
+
+
+@dataclass(frozen=True)
+class EwsWorkbook:
+    filename: str = field(repr=False)
+    folder: str
+    tax: str
+
+
+def _filename(value):
+    if (not isinstance(value, str) or not value.lower().endswith('.xlsm')
+            or len(value) <= len('.xlsm') or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f\ud800-\udfff]', value)
+            or len(value.encode('utf-16-le')) > 510):
+        raise EwsRefused('original_filename')
+    try:
+        reject_windows_device_component(value)
+    except ValueError:
+        raise EwsRefused('original_filename') from None
+    return value
+
+
+def plan_ews_downloads(case, packet):
+    result = packet.get('result') if isinstance(packet, dict) else None
+    case_uuid = result.get('caseID') if isinstance(result, dict) else None
+    if not isinstance(case_uuid, str) or case_uuid.casefold() != case.case_uuid.casefold():
+        raise EwsRefused('case_binding')
+    excel = result.get('excelfiles')
+    rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
+    if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
+        raise EwsRefused('case_inventory')
+    planned, destinations = [], set()
+    pending = 0
+    for row in rows:
+        caption = row.get('ewsTypeName') if isinstance(row, dict) else None
+        if not isinstance(caption, str) or not caption.strip():
+            raise EwsRefused('case_inventory')
+        caption = caption.strip().casefold()
+        tax = (('SPT Badan', 'PPh Badan') if caption.startswith('pph badan sektor ')
+               else _TYPE_FIELDS.get(caption))
+        if tax is None:
+            continue
+        original = row.get('originFile')
+        if original is None or original == '':
+            pending += 1
+            continue
+        filename = _filename(original)
+        folder, tax_label = tax
+        key = (folder, filename.upper())
+        if key in destinations:
+            raise EwsRefused('filename_collision')
+        destinations.add(key)
+        planned.append(EwsWorkbook(filename, folder, tax_label))
+    return planned, pending
+
+
+def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=300):
+    """Follow the ordinary EWS/Satu login and return only on the exact case tab."""
+    check_cancel()
+    page.goto(case.url, wait_until='domcontentloaded', timeout=30_000)
+    deadline = time.monotonic() + wait_seconds
+    offered_saved_login = notified = reopened = False
+    case_panel = page.get_by_role('tabpanel', name='Kertas Kerja', exact=True)
+    while time.monotonic() < deadline:
+        check_cancel()
+        if page.url == case.url and case_panel.is_visible():
+            return
+        parts = urlsplit(page.url)
+        origin = f'{parts.scheme}://{parts.netloc}'
+        if origin == LOGIN_ORIGIN:
+            if account and not offered_saved_login:
+                offered_saved_login = True
+                if try_saved_login(page, check_cancel, account=account):
+                    continue
+            if not notified:
+                on_login()
+                notified = True
+        elif origin == EWS_ORIGIN:
+            if parts.path.startswith('/errors/'):
+                raise AuthBlocked('EWS access')
+            # The observed Satu callback returns to the EWS home page.
+            if parts.path == '/' and not reopened:
+                reopened = True
+                page.goto(case.url, wait_until='domcontentloaded', timeout=30_000)
+                continue
+        else:
+            raise AuthBlocked('EWS origin')
+        page.wait_for_timeout(250)
+    raise AuthBlocked('EWS login')
+
+
+# The EWS client sends this cookie's decoded value in Authorization. The
+# token, raw case response and download bytes stay within the owned browser.
+_EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
+    if (location.href !== caseUrl) return {error: 'case_binding'};
+    let token;
+    try {
+        const cookie = document.cookie.split('; ').find(value => value.startsWith('DJP-ACCESS-TOKEN='));
+        token = cookie && decodeURIComponent(cookie.slice('DJP-ACCESS-TOKEN='.length).replace(/^"(.*)"$/, '$1'));
+    } catch {
+        return {error: 'session'};
+    }
+    if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
+    const url = new URL(path, location.origin);
+    if (filename !== null) url.search = new URLSearchParams({filename, typeField: 'ORIGINAL'});
+    const timeoutSignal = AbortSignal.timeout(timeout);
+    try {
+        const response = await fetch(url, {method: 'GET', redirect: 'error', credentials: 'same-origin',
+            cache: 'no-store', signal: timeoutSignal, headers: {Authorization: token,
+                Accept: filename === null ? 'application/json' : '*/*'}});
+        if (response.status === 401 || response.status === 403) return {error: 'session'};
+        if (response.status !== 200 || response.url !== url.href || !response.body) return {error: 'response'};
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > byteLimit) {
+                await reader.cancel();
+                return {error: 'size'};
+            }
+            chunks.push(value);
+        }
+        if (!total || location.href !== caseUrl) return {error: 'response'};
+        const data = new Blob(chunks);
+        if (filename === null) {
+            const {result} = JSON.parse(await data.text());
+            const files = result?.excelfiles?.ewsfiles;
+            return {result: {caseID: result?.caseID, excelfiles: {ewsfiles:
+                Array.isArray(files) && files.length <= 2000
+                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile}))
+                    : null}}};
+        }
+        const href = URL.createObjectURL(data);
+        const anchor = document.createElement('a');
+        try {
+            anchor.href = href;
+            anchor.download = filename;
+            anchor.click();
+        } finally {
+            URL.revokeObjectURL(href);
+        }
+        return {download: true};
+    } catch {
+        return {error: 'transport'};
+    }
+}"""
+
+
+class EwsReader:
+    """Use only the case inventory GET and original file GET in the EWS tab."""
+
+    def __init__(self, page, case, check_cancel):
+        self.page = page
+        self.case = case
+        self.check_cancel = check_cancel
+
+    def _get(self, path, filename, byte_limit):
+        self.check_cancel()
+        reply = self.page.evaluate(_EWS_GET, {
+            'caseUrl': self.case.url, 'path': path, 'filename': filename, 'byteLimit': byte_limit,
+            'timeout': _REQUEST_TIMEOUT_MS,
+        })
+        self.check_cancel()
+        if not isinstance(reply, dict):
+            raise EwsRefused('response')
+        if reply.get('error') in ('session', 'case_binding'):
+            raise AuthBlocked('EWS session')
+        if 'error' in reply:
+            raise EwsRefused('response')
+        return reply
+
+    def inventory(self):
+        return self._get(self.case.detail_path, None, 8 * 1024 * 1024)
+
+    def save(self, filename, destination):
+        from playwright.sync_api import Error as PlaywrightError
+
+        try:
+            with self.page.expect_download(timeout=_REQUEST_TIMEOUT_MS + 10_000) as pending:
+                if self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES) != {'download': True}:
+                    raise EwsRefused('download')
+            download = pending.value
+            if download.suggested_filename != filename or download.failure() is not None:
+                raise EwsRefused('download')
+            self.check_cancel()
+            download.save_as(str(destination))
+        except PlaywrightError:
+            raise EwsRefused('download') from None
+
+
+def _verify_macro_workbook(path):
+    """Check the downloaded package without extracting or executing its workbook."""
+    from .output_windows import locked_file
+
+    try:
+        with locked_file(path) as stream, ZipFile(stream) as archive:
+            contents = archive.getinfo('[Content_Types].xml')
+            workbook = archive.getinfo('xl/workbook.xml')
+            if not 0 < contents.file_size <= 256 * 1024 or not workbook.file_size:
+                raise EwsRefused('workbook')
+            xml = archive.read(contents)
+            if b'\x00' in xml or b'<!DOCTYPE' in xml.upper():
+                raise EwsRefused('workbook')
+            root = ElementTree.fromstring(xml)  # nosec B314 - small, DTD-free UTF-8 manifest.
+            overrides = root.findall('{http://schemas.openxmlformats.org/package/2006/content-types}Override')
+            if [item.get('ContentType') for item in overrides
+                    if item.get('PartName') == '/xl/workbook.xml'] != [_XLSM_WORKBOOK_TYPE]:
+                raise EwsRefused('workbook')
+    except (BadZipFile, KeyError, ElementTree.ParseError, RuntimeError, OSError):
+        raise EwsRefused('workbook') from None
+
+
+def _write_monitor(path, rows):
+    from xlwt import Workbook
+
+    book = Workbook(encoding='utf-8')
+    sheet = book.add_sheet('Monitor')
+    sheet.col(0).width = 8 * 256
+    sheet.col(1).width = 90 * 256
+    sheet.col(2).width = 23 * 256
+    for column, caption in enumerate(('no', 'file name', 'Jenis Pajak')):
+        sheet.write(0, column, caption)
+    for index, file in enumerate(rows, 1):
+        for column, value in enumerate((index, file.filename, file.tax)):
+            sheet.write(index, column, value)
+    with path.open('xb') as stream:
+        book.save(stream)
+
+
+def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress):
+    """Publish the original files and matching monitor as one fresh run directory."""
+    from .output import (_directories, _identity, _include_directories, _release_tree,
+                         _remove_owned, _safe_path)
+    from .output_windows import DirectoryGuard, move_no_replace
+
+    check_cancel()
+    rows, pending = plan_ews_downloads(case, inventory)
+    total = len(rows) + pending
+    downloads = _safe_path(downloads)
+    final = kkp_ews_output(downloads, job_id)
+    saved = []
+    directories = _directories(downloads)
+    with DirectoryGuard() as guard:
+        guard.include(directories)
+        staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=downloads))
+        ident = _identity(staging.lstat())
+        try:
+            bundle = staging / 'KKP'
+            bundle.mkdir()
+            for folder in ('SPT Badan', 'SPT PPh 21'):
+                tax_folder = bundle / folder
+                tax_folder.mkdir()
+                _include_directories(directories, tax_folder)
+            guard.include(directories)
+            progress(0, total, 0)
+            for index, row in enumerate(rows, 1):
+                check_cancel()
+                destination = bundle / row.folder / row.filename
+                temporary = staging / 'workbook.tmp'
+                try:
+                    save_download(row.filename, temporary)
+                    _verify_macro_workbook(temporary)
+                except EwsRefused:
+                    temporary.unlink(missing_ok=True)
+                except AuthBlocked:
+                    temporary.unlink(missing_ok=True)
+                    if not saved:
+                        raise
+                    break
+                else:
+                    check_cancel()
+                    move_no_replace(temporary, destination)
+                    saved.append(row)
+                progress(index, total, len(saved))
+            check_cancel()
+            _write_monitor(bundle / KKP_EWS_MONITOR, saved)
+            check_cancel()
+            _release_tree(staging, guard, directories)
+            move_no_replace(staging, final.parent)
+        finally:
+            if staging.exists():
+                _remove_owned(staging, ident, guard, directories)
+    return final, len(saved), total
+
+
+def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, playwright_factory):
+    progress = Progress(job_id, emit)
+
+    def login_required():
+        emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication', 'percent': 0,
+              'message': 'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.'})
+
+    try:
+        check_cancel()
+        if not isinstance(payload, dict) or set(payload) != {'url', 'account'}:
+            raise EwsRefused('input')
+        case = EwsCase.parse(payload['url'])
+        account = payload['account']
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise EwsRefused('account')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=False)
+        with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
+            check_cancel()
+            context = playwright.chromium.launch_persistent_context(
+                str(profile), channel=browser, headless=False, accept_downloads=True,
+                service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
+            try:
+                page = context.pages[0] if context.pages else context.new_page()
+                open_ews_case(page, case, account, login_required, check_cancel)
+                reader = EwsReader(page, case, check_cancel)
+                output, saved, total = collect_ews(
+                    case, reader.inventory(), reader.save, downloads_folder(), job_id,
+                    check_cancel, progress.kkp_ews)
+            finally:
+                with contextlib.suppress(Exception):
+                    context.close()
+        check_cancel()
+        if saved == total:
+            message = ('Unduhan KKP EWS selesai.' if total
+                       else 'Kasus ini tidak memiliki KKP PPh Badan atau PPh Pasal 21.')
+            progress.finished(True, output, message=message)
+            return 0
+        progress.finished(False, output, message='Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.')
+        return 2
+    except CaptureCancelled:
+        progress.finished(False, None, status='CANCELLED', message='Unduhan KKP EWS dihentikan.')
+        return 4
+    except AuthBlocked:
+        progress.finished(False, None, status='BLOCKED', message='Login atau akses kasus EWS belum terverifikasi.')
+        return 3
+    except EwsRefused as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
+        message = ('Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.'
+                   if str(error) == 'filename_collision' else 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.')
+        progress.finished(False, None, status='BLOCKED', message=message)
+        return 3
+    except Exception as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR', message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.')
+        return 1

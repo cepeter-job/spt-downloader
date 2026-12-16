@@ -1,12 +1,19 @@
+from contextlib import nullcontext
 import io
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import ZipFile
 
 import pytest
 import xlrd
 
+from support_isolated_browser import browser as browser, context as context
+from spt_desktop import kkp_ews
+from spt_desktop.auth import AuthBlocked
 from spt_desktop.kkp_ews import (
-    EwsCase, EwsRefused, collect_ews, plan_ews_downloads,
+    EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads,
 )
 
 CASE_UUID = '11111111-2222-4333-8444-555555555555'
@@ -48,8 +55,8 @@ def test_case_link_binds_only_the_reviewed_host_and_path():
 
 def test_inventory_preserves_literal_names_and_expected_tax_folders():
     rows, missing = plan_ews_downloads(EwsCase.parse(URL), _case([
-        _row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21),
-        _row('PPN', 'Unrelated.xlsm'), _row('PPh Pasal 21', None),
+        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
+        _row('PPh Pasal 21', PPH21), _row('PPN', 'Unrelated.xlsm'), _row('PPh Pasal 21', None),
     ]))
     assert [(row.filename, row.folder, row.tax) for row in rows] == [
         (BADAN, 'SPT Badan', 'PPh Badan'), (PPH21, 'SPT PPh 21', 'PPh Pasal 21'),
@@ -102,3 +109,125 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
         ['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan'],
     ]
     assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
+
+
+def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch):
+    expected_document = _case([
+        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
+        _row('PPh Pasal 21', PPH21),
+    ])
+    book = _book()
+    requests = []
+    token = 'Bearer synthetic-test-session'
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': quote(token), 'url': URL}])
+
+    def serve(route):
+        request = route.request
+        if request.url == URL:
+            route.fulfill(body='<section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
+                          content_type='text/html')
+            return
+        parts = urlsplit(request.url)
+        query = parse_qs(parts.query)
+        requests.append((request.method, parts.path, query, request.header_value('authorization')))
+        if parts.path == f'/api/v1/detail-assignment/{CASE_ID}':
+            route.fulfill(body=json.dumps(expected_document), content_type='application/json')
+        elif (parts.path == '/api/v1/download-file'
+              and query.get('filename', [None])[0] in (BADAN, PPH21)):
+            route.fulfill(body=book, content_type='application/octet-stream')
+        else:
+            route.abort()
+
+    context.route('**/*', serve)
+    events = []
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        events.append, lambda: None, playwright_factory=lambda: nullcontext(engine),
+    ) == 0
+    terminal = events[-1]
+    assert terminal['status'] == 'COMPLETE'
+    location = Path(terminal['output'])
+    assert location == tmp_path / ('KKP-EWS-' + 'b' * 32) / 'KKP'
+    assert (location / 'SPT Badan' / BADAN).read_bytes() == book
+    assert (location / 'SPT PPh 21' / PPH21).read_bytes() == book
+    with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
+        sheet = monitor.sheet_by_index(0)
+        assert sheet.row_values(2) == [2, PPH21, 'PPh Pasal 21']
+    assert requests == [
+        ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
+        ('GET', '/api/v1/download-file', {'filename': [BADAN], 'typeField': ['ORIGINAL']}, token),
+        ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token),
+    ]
+
+
+
+def test_existing_output_is_never_replaced(tmp_path):
+    case = EwsCase.parse(URL)
+    existing = tmp_path / ('KKP-EWS-' + 'c' * 32) / 'KKP'
+    existing.mkdir(parents=True)
+    monitor = existing / 'monitor.xls'
+    monitor.write_bytes(b'previous run')
+    with pytest.raises(OSError):
+        collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
+                    tmp_path, 'c' * 32, lambda: None, lambda *args: None)
+    assert monitor.read_bytes() == b'previous run'
+    assert list(tmp_path.iterdir()) == [existing.parent]
+
+
+
+def test_browser_rejects_requests_from_a_page_outside_the_case(context):
+    page = context.new_page()
+    page.goto('about:blank')
+    reader = EwsReader(page, EwsCase.parse(URL), lambda: None)
+    with pytest.raises(AuthBlocked):
+        reader.inventory()
+
+
+def test_worker_honors_stop_before_starting_the_browser(tmp_path):
+    from coretax_browser import CaptureCancelled
+
+    events = []
+
+    def stop():
+        raise CaptureCancelled('synthetic stop')
+
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path, 'd' * 32, 'msedge', events.append, stop,
+        playwright_factory=lambda: pytest.fail('Stop happened before browser launch'),
+    ) == 4
+    assert events[-1]['status'] == 'CANCELLED'
+    assert events[-1]['output'] is None
+
+
+def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path):
+    case = EwsCase.parse(URL)
+    location, saved, total = collect_ews(
+        case, _case([_row('PPh Badan', None)]), lambda name, path: pytest.fail('file unavailable'),
+        tmp_path, 'e' * 32, lambda: None, lambda *args: None,
+    )
+    assert (saved, total) == (0, 1)
+    with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
+        sheet = monitor.sheet_by_index(0)
+        assert sheet.nrows == 1
+        assert sheet.row_values(0) == ['no', 'file name', 'Jenis Pajak']
+
+
+def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda event: None)
+    starts = []
+
+    def start(args, browser, headless, operation, *, start_payload):
+        starts.append((args, browser, headless, operation, start_payload))
+        return 'synthetic-job'
+
+    monkeypatch.setattr(controller, '_start_worker', start)
+    with pytest.raises(ValueError):
+        controller.start_kkp_ews(URL.replace('https:', 'http:'))
+    assert not starts
+    assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
+    assert starts == [(['--kkp-ews'], 'msedge', False, 'kkp_ews',
+                      {'url': URL, 'account': 'synthetic-account'})]

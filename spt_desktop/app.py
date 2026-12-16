@@ -9,7 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,messagebox
+from tkinter import ttk,messagebox,simpledialog
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
@@ -23,7 +23,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder
+from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
@@ -863,7 +863,7 @@ class App:
         self._tools_dialog = dialog
         dialog.title(copy_text('tools.title'))
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 460))
+        configure_dialog(dialog, self.root, size_dip=(600, 520))
 
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
@@ -875,6 +875,7 @@ class App:
             (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
             (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
+            (copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.help'), self.download_kkp_ews),
         )
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
@@ -911,6 +912,37 @@ class App:
 
     def start_mpn(self):
         self._show_tool_scope(faktur=False)
+
+    def download_kkp_ews(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None or self._kkp_dialog is not None
+                or self._kkp_catalog_dialog is not None):
+            return
+        self._close_tools()
+        title = copy_text('tools.kkp_ews')
+        entered = simpledialog.askstring(title, copy_text('tools.kkp_ews.case'), parent=self.root)
+        if entered is None:
+            return
+        url = entered.strip()
+        try:
+            kkp_ews_case_parts(url)
+        except ValueError:
+            messagebox.showerror(title, copy_text('tools.kkp_ews.invalid_case'), parent=self.root)
+            return
+        try:
+            job_id = self.controller.start_kkp_ews(
+                url, self.preferences['browser'], account=self.preferences['identifier'])
+        except (RuntimeError, ValueError):
+            messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
+            return
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('tools.kkp_ews.preparing'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
 
     def show_kkp(self, *, catalog_refresh=False):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy

@@ -1583,6 +1583,18 @@ Use an existing saved JSON capture for offline export/layout checks when appropr
 
 ## Desktop boundaries
 
+**Download KKP EWS** is a read-only Tools job scoped to the operator's exact HTTPS
+EWS My Cases URL. Its own visible browser uses the existing Satu Kemenkeu sign-in
+with manual challenge handling. Use only the case-bound EWS detail-assignment
+GET and the original download-file GET. Keep the URL/case IDs, account, session
+token, literal filenames and workbook contents out of diagnostics and process
+arguments. Preserve the original `.xlsm` bytes and `originFile` basename.
+Route the reviewed PPh Badan and PPh Pasal 21 source captions to `SPT Badan` and
+`SPT PPh 21`. Refuse unsafe names and Windows destination collisions before
+downloading. Publish one fresh `Downloads/KKP-EWS-<job-id>/KKP` per run. Generate
+a BIFF8 `monitor.xls` with `no`, `file name` and `Jenis Pajak` for verified
+files only. An unavailable or failed eligible file makes the run PARTIAL.
+
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login
 and an owned browser. Since the owner-approved change of 14 Dec 2026 the
