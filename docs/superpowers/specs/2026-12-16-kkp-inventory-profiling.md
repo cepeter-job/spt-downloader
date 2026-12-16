@@ -104,3 +104,46 @@ berbeda tetap ada. Periksa sequence/dropped pada setiap run.
 Tes baru menutup jalur guard sebelum dan sesudah API yang menolak.
 Consent generate mencatat jumlah baris rencana terkonfirmasi termasuk
 baris Sudah ada (0 jika ditolak), bukan jumlah request create.
+
+
+## Follow-up pemisahan latensi P1-P5
+
+Snapshot live pada 16:27:12 WIB menunjukkan 7/61 deletion terverifikasi
+dengan seluruh panggilan API yang selesai berstatus ok. Host saat
+pengukuran: RAM bebas 1.334 dari 7.937 MB, CPU load 13%, 8 logical
+cores. Snapshot tunggal tidak membuktikan tekanan RAM/CPU sebagai
+penyebab. Jangan mengubah prioritas proses, browser, atau jaringan
+saat job berlangsung.
+
+P1/P2: ukur round-trip ElementHandle.evaluate di Python, waktu fungsi
+binding di renderer, residual, cek route/Stop, dan cek status/URL frame.
+Pembacaan sublangkah dicatat pada event guard yang sudah ada, tanpa
+RPC tambahan. Semua pemeriksaan dan short circuit refusal dipertahankan.
+
+P3: ukur Frame.evaluate round-trip di Python; dalam script yang sama
+ukur total script, fetch sampai header, pembacaan body, dan total fetch
+termasuk failure. Residual adalah selisih elapsed, bukan IPC murni.
+Jangan menjumlahkan komponen nested; lihat docs/diagnostik.md.
+
+P4: pencarian ulang kontrak source, riwayat commit KKP, dan nama asset
+KKP/workingpaper/Coretax JS/HAR di Downloads tidak menemukan bukti
+bulk yang baru. Tidak membuka atau menempelkan debugger pada browser
+live yang sedang menghapus KKP. Belum ada asset frontend live yang
+diperiksa; perlu inspeksi read-only pada sesi terpisah setelah job
+selesai. Jangan menebak endpoint, mengirim array pada route scalar,
+atau menguji write untuk menemukan kontrak.
+
+P5: dengan 61 perubahan, menghapus pre-read setelah baris pertama
+secara hipotetis mengurangi 122 menjadi 62 list read; berdasarkan
+snapshot 19,68 s/list, 60 list read setara sekitar 1.181 s waktu API
+saja. Namun pre-read mendeteksi perubahan bersamaan sebelum dispatch
+kedua; tes create/delete yang ada membuktikan kebutuhan ini. Tanpa
+conditional write/revision yang diverifikasi, tetap 2N pre/post
+reads. Tidak menghapus guard yang mengikat setiap panggilan API.
+Optimisasi aman berikutnya harus didasarkan pada hasil profil baru,
+bukan pada mengorbankan revalidasi atau mengasumsikan bulk.
+
+Acceptance: jalankan build baru pada batch generate/delete yang
+diizinkan setelah job saat ini selesai; cocokkan event API dan guard,
+bandingkan p50/p95/total residual versus fetch, serta cek dropped dan
+sequence. Artifact lama tidak memuat pengukuran granular baru.

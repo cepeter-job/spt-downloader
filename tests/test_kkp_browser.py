@@ -1,4 +1,6 @@
 """Exercise KKP case and iframe binding with a fully synthetic routed Edge frame."""
+import json
+
 import pytest
 
 from support_isolated_browser import browser as browser, context as context
@@ -41,7 +43,12 @@ def test_binding_records_load_steps_and_never_clicks(context, monkeypatch):
     _serve(context)
     portal = WorkingPaperPage(context.new_page(), _CASE, lambda: None)
     assert portal.frame_url == _FRAME
-    portal.guard()
+    profile = portal.guard()
+    assert set(profile) == {'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                            'kkp_guard_renderer_ms', 'kkp_guard_residual_ms'}
+    assert all(value >= 0 for value in profile.values())
+    assert profile['kkp_guard_residual_ms'] == max(
+        0, profile['kkp_guard_rpc_ms'] - profile['kkp_guard_renderer_ms'])
     timings = [fields for event, fields in events if event == 'kkp.load_timing']
     assert [fields['kkp_load_step'] for fields in timings] == ['navigation', 'frame', 'open_button', 'network_idle']
     assert all(fields['duration_ms'] >= 0 for fields in timings)
@@ -121,3 +128,21 @@ def test_stop_before_navigation_never_loads_the_case(context):
     with pytest.raises(KkpRefused, match='stopped'):
         WorkingPaperPage(page, _CASE, stop)
     assert page.url == 'about:blank'
+
+
+def test_guard_rpc_timings_are_emitted_on_existing_api_profile_event(context, tmp_path):
+    from spt_desktop.kkp_api import KkpApi
+
+    _serve(context)
+    portal = WorkingPaperPage(context.new_page(), _CASE, lambda: None)
+    api = KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
+    with kkp_browser.diagnostics.session(tmp_path, 'worker', level='INFO') as log:
+        api._guard('list', 'guard_before')
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    event, = [row for line in data.splitlines() if (row := json.loads(line))['event'] == 'kkp.profile']
+    assert event['kkp_api_route'] == 'list' and event['kkp_profile_step'] == 'guard_before'
+    assert all(event[key] >= 0 for key in ('kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                                          'kkp_guard_renderer_ms', 'kkp_guard_residual_ms'))
+    assert _CASE not in data and _FRAME not in data
+    assert portal.frame.evaluate('window.clicks') == 0

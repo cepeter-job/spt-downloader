@@ -94,10 +94,28 @@ class WorkingPaperPage:
 
     def guard(self):
         """Require the same case route and the same bound, connected list iframe."""
+        started = time.perf_counter()
         self.guard_route()
-        if (self.frame.is_detached() or self.frame.url != self.frame_url
-                or not self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)):
+        route_ms = (time.perf_counter() - started) * 1000
+        started = time.perf_counter()
+        if self.frame.is_detached() or self.frame.url != self.frame_url:
             raise KkpRefused('frame_changed')
+        frame_ms = (time.perf_counter() - started) * 1000
+        started = time.perf_counter()
+        result = self.frame_element.evaluate(
+            '(frame, expected) => { const start = performance.now(); '
+            f'const bound = ({_FRAME_BINDING})(frame, expected); '
+            'return {bound, rendererMs: performance.now() - start}; }', self.frame_url)
+        rpc_ms = (time.perf_counter() - started) * 1000
+        if not isinstance(result, dict) or result.get('bound') is not True:
+            raise KkpRefused('frame_changed')
+        timings = {'kkp_guard_route_ms': route_ms, 'kkp_guard_frame_ms': frame_ms,
+                   'kkp_guard_rpc_ms': rpc_ms}
+        renderer_ms = result.get('rendererMs')
+        if type(renderer_ms) in (int, float) and 0 <= renderer_ms <= 604_800_000:
+            timings['kkp_guard_renderer_ms'] = renderer_ms
+            timings['kkp_guard_residual_ms'] = max(0.0, rpc_ms - renderer_ms)
+        return timings
 
     def _open_button_parts(self):
         by_id = self.frame.locator('button[id="createWorkingPaper"]')

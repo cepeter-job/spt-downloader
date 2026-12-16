@@ -120,6 +120,28 @@ bagian dari `list_parse`, bukan tambahan. Jangan menjumlahkan langkah
 yang saling mencakup. `kkp.api_call` mengukur evaluasi iframe termasuk
 transport, decoding, dan serialisasi lintas browser; bukan waktu server
 murni. Tidak ada payload, fingerprint, token, atau ID pada event profil.
+Untuk memisahkan latensi browser dari Coretax, event guard yang
+berhasil juga mencatat `kkp_guard_route_ms` (cek Stop dan route),
+`kkp_guard_frame_ms` (cek detached dan URL frame),
+`kkp_guard_rpc_ms` (round-trip ElementHandle.evaluate),
+`kkp_guard_renderer_ms` (eksekusi pemeriksaan binding di renderer)
+dan `kkp_guard_residual_ms` (RPC dikurangi renderer, minimum nol).
+Guard yang menolak tetap mencatat durasi keseluruhan; rincian guard
+hanya tersedia pada hasil yang sukses. Tidak ada RPC tambahan.
+
+Event `kkp.api_call` mencatat `kkp_eval_ms` (round-trip Frame.evaluate),
+`kkp_script_ms` (waktu script dalam iframe), `kkp_fetch_headers_ms`
+(sampai header respons), `kkp_fetch_body_ms` (response.text),
+`kkp_fetch_ms` (fetch dan body sampai selesai/gagal), dan
+`kkp_eval_residual_ms` (eval dikurangi script, minimum nol).
+Field yang tidak tersedia saat token ditolak, timeout atau respons
+gagal tidak dipalsukan menjadi nol. Durasi browser adalah waktu
+elapsed, bukan CPU murni. Residual mencakup penjadwalan, komunikasi
+Playwright/CDP, serialisasi dan transfer data; bukan pengukuran
+latensi IPC murni. Fetch mencakup jaringan, server dan browser;
+bukan waktu server murni. Jangan menjumlahkan durasi nested.
+Semua field numerik dibatasi; tidak ada URL, body, ID atau token baru.
+
 Event profil tetap INFO untuk live acceptance; periksa sequence dan
 dropped pada setiap sesi karena antrean log berbatas. Untuk consent
 generate, count adalah jumlah baris rencana yang disetujui (termasuk

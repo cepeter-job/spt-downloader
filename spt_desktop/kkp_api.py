@@ -56,16 +56,19 @@ _TIN = re.compile(r'[0-9]{15,16}')
 # storage of this same origin, the selected-language header, the request URL
 # header, and the X-DGT-CODE checksum computed over the exact JSON body.
 _CALL = r"""async (request) => {
-    if (location.origin !== request.origin) return {error: 'origin'};
+    const scriptStarted = performance.now();
+    const profile = {};
+    const finish = result => ({...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}});
+    if (location.origin !== request.origin) return finish({error: 'origin'});
     const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
-    if (keys.length !== 1) return {error: 'token'};
+    if (keys.length !== 1) return finish({error: 'token'});
     let user;
-    try { user = JSON.parse(sessionStorage.getItem(keys[0])); } catch { return {error: 'token'}; }
+    try { user = JSON.parse(sessionStorage.getItem(keys[0])); } catch { return finish({error: 'token'}); }
     const type = user?.token_type, token = user?.access_token;
     if (typeof type !== 'string' || !/^[A-Za-z]{1,20}$/.test(type) || typeof token !== 'string'
-            || !token || token.length > 65536 || /\s/.test(token)) return {error: 'token'};
+            || !token || token.length > 65536 || /\s/.test(token)) return finish({error: 'token'});
     if (typeof user.expires_at === 'number' && user.expires_at * 1000 < Date.now() + 60000)
-        return {error: 'token_expired'};
+        return finish({error: 'token_expired'});
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
@@ -83,16 +86,22 @@ _CALL = r"""async (request) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), request.timeoutMs);
     let response, text;
+    const fetchStarted = performance.now();
     try {
         response = await fetch(request.path, {method: request.method, headers, body, credentials: 'include',
                                               redirect: 'error', cache: 'no-store', signal: controller.signal});
+        profile.headersMs = performance.now() - fetchStarted;
+        const bodyStarted = performance.now();
         text = await response.text();
+        profile.bodyMs = performance.now() - bodyStarted;
+        profile.fetchMs = performance.now() - fetchStarted;
     } catch {
-        return {error: controller.signal.aborted ? 'timeout' : 'transport', sent: true};
+        profile.fetchMs = performance.now() - fetchStarted;
+        return finish({error: controller.signal.aborted ? 'timeout' : 'transport', sent: true});
     } finally {
         clearTimeout(timer);
     }
-    if (text.length > request.maxChars) return {error: 'too_large', status: response.status};
+    if (text.length > request.maxChars) return finish({error: 'too_large', status: response.status});
     let json = null;
     const decodeStarted = performance.now();
     try { json = JSON.parse(text); } catch {}
@@ -104,7 +113,7 @@ _CALL = r"""async (request) => {
                 group.Details = group.Details.filter(item => request.periodCodes.includes(item?.Code));
         }
     }
-    return {status: response.status, json, decodeMs};
+    return finish({status: response.status, json, decodeMs});
 }"""
 
 
@@ -418,21 +427,40 @@ class KkpApi:
 
     def _guard(self, route, step):
         started = time.perf_counter()
+        timings = {}
         try:
-            self.portal.guard()
+            result = self.portal.guard()
+            if isinstance(result, dict):
+                timings = {key: result[key] for key in (
+                    'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                    'kkp_guard_renderer_ms', 'kkp_guard_residual_ms') if key in result}
         finally:
             diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
-                               kkp_profile_step=step, duration_ms=(time.perf_counter() - started) * 1000)
+                               kkp_profile_step=step, duration_ms=(time.perf_counter() - started) * 1000,
+                               **timings)
 
     def _call(self, route, body=None, *, period_codes=None):
         method, path = _ROUTES[route]
         self.check_cancel()
         self._guard(route, 'guard_before')
-        started = time.monotonic()
+        started = time.perf_counter()
         result = self.portal.frame.evaluate(_CALL, {
             'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
             'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes,
         })
+        eval_ms = (time.perf_counter() - started) * 1000
+        timings = {'kkp_eval_ms': eval_ms}
+        profile = result.get('profile') if isinstance(result, dict) else None
+        if isinstance(profile, dict):
+            for source, target in (
+                ('scriptMs', 'kkp_script_ms'), ('headersMs', 'kkp_fetch_headers_ms'),
+                ('bodyMs', 'kkp_fetch_body_ms'), ('fetchMs', 'kkp_fetch_ms'),
+            ):
+                value = profile.get(source)
+                if type(value) in (int, float) and 0 <= value <= 604_800_000:
+                    timings[target] = value
+            if 'kkp_script_ms' in timings:
+                timings['kkp_eval_residual_ms'] = max(0.0, eval_ms - timings['kkp_script_ms'])
         if not isinstance(result, dict):
             outcome, status, document = 'malformed', None, None
         elif 'error' in result:
@@ -451,7 +479,7 @@ class KkpApi:
                 outcome = 'malformed'
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
-                           duration_ms=(time.monotonic() - started) * 1000)
+                           duration_ms=(time.perf_counter() - started) * 1000, **timings)
         if isinstance(result, dict):
             decode_ms = result.get('decodeMs')
             if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:

@@ -880,6 +880,11 @@ def test_api_profile_emits_bounded_timing_without_source_data(context, tmp_path,
     assert all(value not in data for value in (row.owner_record_id, row.base_record_id,
                                               TAXPAYER_ID, TAXPAYER_TIN, TAXPAYER_NAME, 'synthetic-access-token'))
     assert len(captured) == 1
+    call, = [row for line in data.splitlines() if (row := json.loads(line))['event'] == 'kkp.api_call']
+    for key in ('kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms', 'kkp_fetch_body_ms',
+                'kkp_fetch_ms', 'kkp_eval_residual_ms'):
+        assert type(call[key]) in (int, float) and call[key] >= 0
+    assert abs(call['kkp_eval_residual_ms'] - max(0, call['kkp_eval_ms'] - call['kkp_script_ms'])) <= 0.02
 
 
 @pytest.mark.parametrize('refuse_at', ['before', 'after'])

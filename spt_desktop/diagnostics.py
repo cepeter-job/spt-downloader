@@ -540,7 +540,11 @@ def _safe_fields(fields):
                  'table_advance_renderer_ms', 'table_dom_renderer_ms',
                  'table_rpc_renderer_ms', 'table_rpc_residual_ms',
                  'table_rpc_thread_cpu_ms', 'table_rpc_direct_child_cpu_ms',
-                 'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms'):
+                 'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms',
+                 'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+                 'kkp_guard_renderer_ms', 'kkp_guard_residual_ms',
+                 'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
+                 'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
