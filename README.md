@@ -224,6 +224,15 @@ katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
 `page_size_invalid`, `footer_unobserved`, dan `offset_coverage` dengan jumlah
 halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
 bukti tidak lengkap.
+Jika katalog TAX_TYPE_BY_OTHER_PARTIES tidak teramati, gunakan GET referensi
+cache-reload yang juga dipakai observer L3 native, hanya setelah bukti grid dan
+footer lengkap. Satu GET pada dokumen detail yang terikat, maksimal 8 detik
+untuk transport dan 4 MiB respons, tanpa redirect. Katalog harus cocok dengan
+jenis, locale, dan versi pada interval jam browser, lalu semua baris tetap
+dibandingkan dengan DOM. Diagnostic corporate.l3b_catalog_acquisition mencatat
+sumber passive/reacquired dan hasil verified/unverified. Indikator resource
+sebelum View hanya petunjuk, bukan bukti cache atau otorisasi replay.
+
 
 ### Diagnosis kegagalan startup CLI
 

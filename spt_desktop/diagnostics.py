@@ -43,7 +43,7 @@ EVENTS = frozenset({
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
     'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
-    'corporate.l3b_request_gate', 'corporate.l3b_observation',
+    'corporate.l3b_request_gate', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
     'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift', 'build.partial_refreshed',
@@ -101,6 +101,8 @@ _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 ENUMS = {
+    'l3b_catalog_source': frozenset({'passive', 'reacquired'}),
+    'l3b_catalog_outcome': frozenset({'verified', 'unverified'}),
     'l3b_request_gate': frozenset({'page_size_invalid', 'footer_unobserved', 'offset_coverage'}),
     'l3b_api_outcome': frozenset({'returned', 'timeout', 'refused', 'raised'}),
     'job_metadata_context': frozenset({'storage_inventory', 'seal_verification', 'prune_eligibility'}),
@@ -562,7 +564,7 @@ def _safe_fields(fields):
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)
-    for name in ('cli_search_control_visible', 'headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
+    for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result

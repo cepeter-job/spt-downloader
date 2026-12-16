@@ -2567,9 +2567,15 @@ first eligible main-frame request to its actual document and the selected detail
 page (same tab or owned popup). Refuse navigation or pending source requests.
 Log fixed request-gate categories and aggregate coverage counts only. Replay only successful same-document grid
 POST queries with unchanged filter, order, period, and page size, plus the
-original single-purpose footer POST. Consume only an observed original
-tax-type catalog for labels, using the same-document browser clock interval
-for dated versions. Each comparison is bounded to 20 pages, 60 seconds
+original single-purpose footer POST. Use the observed original tax-type catalog, or one bounded cache-reload GET
+via the native L3 reference reacquisition primitive if absent and grid/footer
+evidence is complete. The exact singleton endpoint, original document, table,
+route, id-ID locale and Jakarta clock interval must remain bound; reject
+redirects, wrong metadata, oversized/late bodies or unstable versions. The
+reacquired response is temporary comparison evidence, not a native provider
+receipt or publication authorization. Log source and outcome only; a prior
+resource timing entry is a hint, never cache provenance. The reference GET
+has its own 8-second transport budget and 4 MiB limit. Each comparison is bounded to 20 pages, 60 seconds
 per request and a total window of 60 seconds per page plus one footer and
 5 seconds overhead. Log grid and footer dispatch timings with fixed outcomes,
 page ordinal and duration only; never record source identifiers or values. Refuse unsupported or changed shapes and

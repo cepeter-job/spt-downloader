@@ -69,7 +69,7 @@ def _direct_payload(fetch, endpoint, request):
     return _payload(reply['raw'])
 
 
-def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
+def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, catalog_loader=None):
     """Compare fresh API rows and the callback totals, without promoting the DOM capture."""
     total = dom.get('source_total')
     if (dom.get('complete') is not True or dom.get('headers') != _L3_HEADERS[1]
@@ -89,12 +89,16 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch):
                                 expected=len(offsets), observed=len(queries),
                                 missing=len(set(offsets) - set(queries)),
                                 extra=len(set(queries) - set(offsets)))
-    if total and not isinstance(labels, dict):
-        return _result('catalog_unverified')
     footer = dom.get('footer')
     if (not isinstance(footer, list) or len(footer) != 3 or not isinstance(footer[0], list)
             or len(footer[0]) != 4 or footer[0][0] != 'JUMLAH'):
         return _result('dom_unverified')
+    if catalog_loader is not None and labels is None:
+        labels = catalog_loader()
+        if not isinstance(labels, dict):
+            return _result('catalog_unverified')
+    if total and not isinstance(labels, dict):
+        return _result('catalog_unverified')
 
     checked = 0
     try:
@@ -186,6 +190,8 @@ class L3BDirectPilot:
         self.document = None
         self.attempt = uuid4().hex
         self.clock_start = None
+        self.catalog_reacquire_attempted = False
+        self.pre_view_catalog_resource = None
 
     def _sample_clock(self):
         from coretax_browser import _check_cancel
@@ -229,6 +235,18 @@ class L3BDirectPilot:
             self.refused = True
 
     def begin_readonly_view(self):
+        from coretax_browser import _check_cancel
+
+        _check_cancel(self.check_cancel)
+        # Resource timing is only a hint about an earlier load, not authority
+        # to consume cache contents or reuse a prior document's response.
+        if self.scope is not None and self.before_view:
+            try:
+                self.pre_view_catalog_resource = self.source_page.evaluate(
+                    'url => performance.getEntriesByName(url, "resource").length > 0', _CATALOG_URL)
+            except PlaywrightError:
+                self.pre_view_catalog_resource = None
+        _check_cancel(self.check_cancel)
         self.view_started = True
 
     def bind_detail_page(self, detail):
@@ -356,6 +374,7 @@ class L3BDirectPilot:
         diagnostics.record('corporate.l3b_observation', l3b_grid_observed=self.observed_counts['grid'],
                            l3b_footer_observed=self.observed_counts['footer'],
                            l3b_catalog_observed=self.observed_counts['catalog'],
+                           l3b_pre_view_catalog_resource=self.pre_view_catalog_resource,
                            table_request_pending=len(self.pending))
         if self.candidate is not self.page:
             self.refused = True
@@ -404,14 +423,35 @@ class L3BDirectPilot:
         budget = _comparison_budget(captured.get('pages'))
         if budget is None:
             return _result('page_budget_or_shape')
-        labels = None
-        if self.catalog is not None:
+        deadline = None
+
+        def load_labels():
+            from coretax_corporate import _fetch_reference_catalogs
+
+            source = 'passive' if self.catalog is not None else 'reacquired'
+            outcome = 'unverified'
+            started = time.monotonic()
             try:
-                labels = _project_corporate_catalog(
-                    _payload(self.catalog), kind=_KIND, clock_interval=self._clock_interval())['lookups']
-            except (JsonSafetyError, _UnsupportedMetadata):
-                return _result('catalog_unverified')
-        deadline = time.monotonic() + budget
+                raw = self.catalog
+                if raw is None:
+                    if self.catalog_reacquire_attempted:
+                        return None
+                    self.catalog_reacquire_attempted = True
+                    raw = _fetch_reference_catalogs(self.page, [_CATALOG_URL], self.check_cancel,
+                        document=self.document, guard=guard, scope=scope, maximum=_MAX_BYTES)
+                if raw is None or self.document.evaluate(guard, scope) is not True:
+                    return None
+                _check_cancel(self.check_cancel)
+                labels = _project_corporate_catalog(_payload(raw), kind=_KIND,
+                    clock_interval=self._clock_interval())['lookups']
+                outcome = 'verified'
+                return labels
+            except (JsonSafetyError, _UnsupportedMetadata, PlaywrightError, UnicodeError):
+                _check_cancel(self.check_cancel)
+                return None
+            finally:
+                diagnostics.record('corporate.l3b_catalog_acquisition', l3b_catalog_source=source,
+                    l3b_catalog_outcome=outcome, duration_ms=(time.monotonic() - started) * 1000)
         js = ('async (doc, spec) => {const same = ' + guard + ';'
               'if (!same(doc,spec)) return null;'
               'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -419,6 +459,11 @@ class L3BDirectPilot:
 
         def fetch(endpoint, body):
             _check_cancel(self.check_cancel)
+            # Keep the original grid/footer budget separate from the bounded
+            # reference read. No API page is dispatched before labels verify.
+            nonlocal deadline
+            if deadline is None:
+                deadline = time.monotonic() + budget
             left = deadline - time.monotonic()
             if left < 0.001 or self.page.url != expected:
                 return None
@@ -445,4 +490,5 @@ class L3BDirectPilot:
                 diagnostics.record(event, **fields, l3b_api_outcome=outcome,
                                    duration_ms=(time.monotonic() - started) * 1000)
 
-        return compare_l3b(captured, int(size), self.requests.values(), self.footer_observed, labels, fetch)
+        return compare_l3b(captured, int(size), self.requests.values(), self.footer_observed, None, fetch,
+                           catalog_loader=load_labels if self.catalog is not None or captured.get('source_total') else None)

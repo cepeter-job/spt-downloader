@@ -275,10 +275,16 @@ def test_request_refusal_logs_specific_gate_without_dispatch(gate, tmp_path):
     assert requests[0]['ReturnSheetRecordId'] not in json.dumps(event)
 
 
-@pytest.mark.parametrize('popup', [False, True])
-def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
+@pytest.mark.parametrize('popup,mode', [
+    (False, 'passive'), (True, 'passive'), (False, 'cached'), (True, 'cached'),
+    (False, 'bad_kind'), (False, 'bad_locale'), (False, 'http'), (False, 'redirect'),
+    (False, 'oversized'), (False, 'bad_version'), (False, 'bad_offsets'), (False, 'timeout'),
+])
+def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup, mode, tmp_path, monkeypatch):
     import coretax_l3b_pilot as pilot_module
     from coretax_json import ORIGIN
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
 
     record_id = 'early-footer-fixture'
     listing = ORIGIN + '/returnsheets/id-ID/submitted-returnsheets/taxpayer'
@@ -293,6 +299,10 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
              {'url': FOOTER, 'body': {'ReturnSheetRecordId': record_id}},
              {'url': GRID, 'body': request(0, record_id)},
              {'url': GRID, 'body': request(10, record_id)}]
+    if mode != 'passive':
+        reads = reads[1:]
+    if mode == 'bad_offsets':
+        reads = reads[:-1]
     html = ('<rshshr-citr-l3-form><rshshr-citr-l3-grid2><p-table>'
             '<div class="p-paginator-rpp-options"><span class="p-dropdown-label">10</span></div>'
             '<table><tbody></tbody></table></p-table></rshshr-citr-l3-grid2></rshshr-citr-l3-form>'
@@ -302,6 +312,7 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
             'await (await fetch(r.url,r.body?{method:"POST",body:JSON.stringify(r.body)}:{})).text();'
             '}window.done=true;})();</script>')
     dispatched = []
+    catalog_reads = []
 
     def respond(route):
         req = route.request
@@ -312,7 +323,27 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
             route.fulfill(body=html, content_type='text/html')
             return
         if req.url == reference:
+            catalog_reads.append(req.method)
             payload = catalog('TAX_TYPE_BY_OTHER_PARTIES')
+            if len(catalog_reads) > 1:
+                if mode == 'bad_kind':
+                    payload[0]['ReferenceDataType'] = 'COUNTRY_CODE'
+                elif mode == 'bad_locale':
+                    payload[0]['language'] = 'en-US'
+                elif mode == 'http':
+                    route.fulfill(status=403, json={'IsSuccessful': False})
+                    return
+                elif mode == 'redirect':
+                    route.fulfill(status=302, headers={'location': listing})
+                    return
+                elif mode == 'oversized':
+                    route.fulfill(body='x' * (4 * 1024 * 1024 + 1), content_type='application/json')
+                    return
+                elif mode == 'bad_version':
+                    payload[0]['Details'] = [
+                        version for row in payload[0]['Details'] for version in (
+                            {**row, 'ValidTo': '2026-01-01'},
+                            {**row, 'CodeDescription': 'Other', 'ValidTo': '2030-01-01'})]
         elif req.url == FOOTER:
             payload = footer
         elif req.url == GRID:
@@ -330,6 +361,12 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
         ctx.route('**/*', respond)
         source = ctx.new_page()
         source.goto(listing)
+        if mode != 'passive':
+            # The application loaded the catalog before View. Simulate a
+            # cached consumer: the detail itself will not request it again.
+            source.evaluate('async url => {await (await fetch(url)).text()}', reference)
+            source.wait_for_function('url => performance.getEntriesByName(url, "resource").length > 0',
+                                     arg=reference)
         with pilot_module.L3BDirectPilot(source, record, None, before_view=True) as pilot:
             pilot.begin_readonly_view()
             if popup:
@@ -343,10 +380,54 @@ def test_pre_view_observer_retains_initial_footer_and_grid(browser, popup):
             detail.wait_for_function('window.done === true')
             pilot.bind_detail_page(detail)
             assert pilot.footer_observed is True
-            assert pilot.observed_counts == {'grid': 2, 'footer': 1, 'catalog': 1}
+            assert pilot.observed_counts == {'grid': 1 if mode == 'bad_offsets' else 2,
+                                             'footer': 1, 'catalog': int(mode == 'passive')}
+            assert pilot.pre_view_catalog_resource is (mode != 'passive')
             target = {**project(*inputs())['tables'][1], 'pages': 2}
-            result = pilot.compare(detail.locator('table'), target)
-            assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
-            assert dispatched == [GRID, GRID, FOOTER]
+            if mode == 'bad_version':
+                pilot.clock_start = None
+            if mode == 'timeout':
+                import coretax_corporate
+                monkeypatch.setattr(coretax_corporate, '_REFERENCE_REACQUIRE_TIMEOUT_MS', 200)
+                detail.evaluate('''url => {
+                    const original = window.fetch;
+                    window.fetch = (u, options) => {
+                        if (u !== url || options?.cache !== 'reload') return original(u, options);
+                        const body = new ReadableStream({start(controller) {
+                            options.signal.addEventListener('abort', () => {
+                                window.catalogAborted = true;
+                                controller.error(new Error('synthetic abort'));
+                            }, {once:true});
+                        }});
+                        return Promise.resolve({status:200, url, redirected:false, body,
+                            headers:new Headers({'content-type':'application/json'})});
+                    };
+                }''', reference)
+            with diagnostics.session(tmp_path, 'cli') as log:
+                result = pilot.compare(detail.locator('table'), target)
+                assert log.flush()
+            events = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_catalog_acquisition']
+            if mode in ('passive', 'cached'):
+                assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 2}
+                assert dispatched == [GRID, GRID, FOOTER]
+                event, = events
+                assert event['l3b_catalog_outcome'] == 'verified'
+                assert event['l3b_catalog_source'] == ('passive' if mode == 'passive' else 'reacquired')
+            else:
+                assert result == {'result': 'dom_fallback',
+                                  'reason': 'request_unverified' if mode == 'bad_offsets' else 'catalog_unverified',
+                                  'pages_compared': 0}
+                assert dispatched == []
+                if mode == 'bad_offsets':
+                    assert events == []
+                else:
+                    event, = events
+                    assert event['l3b_catalog_outcome'] == 'unverified'
+                    assert event['l3b_catalog_source'] == 'reacquired'
+            assert catalog_reads == ['GET'] * (1 if mode in ('passive', 'bad_offsets', 'timeout') else 2)
+            if mode == 'timeout':
+                assert detail.evaluate('window.catalogAborted === true')
+            assert record_id not in json.dumps(events)
+            assert 'synthetic-l3b-session' not in json.dumps(events)
     finally:
         ctx.close()
