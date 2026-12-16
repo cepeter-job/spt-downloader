@@ -3262,6 +3262,7 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
         return None
 
     staged = []
+    staged_bytes = 0
     for first in range(size, total, size):
         _check_cancel(observer.check_cancel)
         query = {**request, 'First': first}
@@ -3270,6 +3271,9 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
                 or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
             return None
         body = reply['raw'].encode('utf-8')
+        staged_bytes += len(body)
+        if staged_bytes > 32 * 1024 * 1024:
+            return None
         digest = sha256(body).hexdigest()
         expected = records[first:first + size]
         if any(row['source_identity'].get('body_sha256') != digest for row in expected):
@@ -3760,6 +3764,8 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                     raise RuntimeError(f'List reset page limit {max_pages} reached')
                 if response['first'] != 0:
                     raise RuntimeError('List reset did not verify the first page')
+                if direct_pagination_baseline is not None and entry['total'] <= response['page_size']:
+                    entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
                 seen_ids = set()
                 for page_index in range(max_pages):
                     _check_cancel(check_cancel)

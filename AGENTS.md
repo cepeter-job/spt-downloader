@@ -2528,7 +2528,8 @@ document and request shape. Each response must reproduce the verified raw
 browser page bytes and ordered IDs, retain typed scope and count validation,
 and regenerate identical metadata under the existing caption rules. Missing,
 unreviewed, unsupported or changed evidence keeps the entire partition on
-browser pagination. Stage direct pages before checkpointing any of them.
+browser pagination. Stage direct pages with a 32 MiB raw-byte bound before
+checkpointing any of them.
 Retain original bytes and new request/response sequence provenance. The
 option leaves browser-only capture, detail restoration, Stop and the
 comparison pilot available. A newly discovered or changed inventory uses the
