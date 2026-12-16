@@ -161,6 +161,23 @@ Tidak ada probe aktif, request, pembacaan body, atau RPC tambahan.
 URL, body, header dan token tidak dicatat. Resource Timing tidak
 mengubah hasil API ataupun keputusan pengamanan.
 
+Pilot opt-in `SPT_KKP_COMBINED_READ_RPC=1` menggabungkan RPC hanya
+untuk case/list/reference/period. Environment worker menerima hanya
+nilai tepat 1; tidak diteruskan ke bootstrap. Jalur default tetap
+legacy, begitu pula context/create/delete meskipun pilot aktif.
+Event `kkp.api_call` memuat `kkp_rpc_mode` (legacy/combined_read);
+mode combined_read mencakup guard renderer di dalam evaluate,
+bukan dua event guard terpisah. Guard sebelum/sesudah dan Stop
+tetap wajib; hasil ditolak jika route, original iframe, atau
+dokumen berubah. Tidak ada fallback otomatis ke legacy.
+Retry list timeout yang sudah diizinkan tetap maksimal satu kali.
+Untuk acceptance read-only, tutup aplikasi lalu jalankan EXE baru
+dari PowerShell dengan environment tersebut, buka katalog atau
+preview penghapusan dan batalkan sebelum konfirmasi tulis. Periksa
+mode, hasil preview, jumlah API, latensi, dan tidak adanya write.
+Untuk kembali ke jalur biasa, tutup aplikasi dan hapus env flag
+sebelum memulai aplikasi lagi.
+
 Event profil tetap INFO untuk live acceptance; periksa sequence dan
 dropped pada setiap sesi karena antrean log berbatas. Untuk consent
 generate, count adalah jumlah baris rencana yang disetujui (termasuk

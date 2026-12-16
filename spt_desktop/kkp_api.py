@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 import json
+import os
 import re
 import time
 import uuid
@@ -44,6 +45,8 @@ _ROUTES = {
     'reference': ('GET', '/referencedata/api/currentreferencedata/id-ID/' + ','.join(REFERENCE_TYPES)),
     'period': ('GET', '/referencedata/api/currentreferencedata/id-ID/PERIOD'),
 }
+# POST alone is not a write classification: case and list are reviewed reads.
+_COMBINED_READ_ROUTES = frozenset({'case', 'list', 'reference', 'period'})
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _RESULT_SECONDS = 15
@@ -362,6 +365,7 @@ class KkpApi:
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
+        self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') == '1'
 
     def _guard(self, route, step):
         started = time.perf_counter()
@@ -380,14 +384,20 @@ class KkpApi:
     def _call(self, route, body=None, *, period_codes=None):
         method, path = _ROUTES[route]
         self.check_cancel()
-        self._guard(route, 'guard_before')
-        started = time.perf_counter()
-        result = self.portal.frame.evaluate(_CALL, {
+        combined = self._combined_reads and route in _COMBINED_READ_ROUTES
+        request = {
             'origin': ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX, 'method': method, 'path': path, 'body': body,
             'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'periodCodes': period_codes, 'profile': True,
-        })
+        }
+        if not combined:
+            self._guard(route, 'guard_before')
+        started = time.perf_counter()
+        if combined:
+            result = self.portal.evaluate_read(_CALL, request)
+        else:
+            result = self.portal.frame.evaluate(_CALL, request)
         eval_ms = (time.perf_counter() - started) * 1000
-        timings = {'kkp_eval_ms': eval_ms}
+        timings = {'kkp_eval_ms': eval_ms, 'kkp_rpc_mode': 'combined_read' if combined else 'legacy'}
         profile = result.get('profile') if isinstance(result, dict) else None
         if isinstance(profile, dict):
             for source, target in (
@@ -445,7 +455,8 @@ class KkpApi:
                 diagnostics.record('kkp.profile', operation='kkp', kkp_api_route=route,
                                    kkp_profile_step='json_decode', duration_ms=decode_ms)
         self.check_cancel()
-        self._guard(route, 'guard_after')
+        if not combined:
+            self._guard(route, 'guard_after')
         return outcome, status, document
 
     def _payload(self, route, body=None, *, retry_list_timeout=False, **options):

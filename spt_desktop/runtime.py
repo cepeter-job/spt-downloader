@@ -132,6 +132,9 @@ def worker_environment():
     # Controlled comparison for returning to an exact inspected list.
     if os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1':
         environment['SPT_LIST_RESTORE_HISTORY'] = '1'
+    # Exact opt-in for the KKP read-only RPC pilot, never a write route.
+    if os.environ.get('SPT_KKP_COMBINED_READ_RPC') == '1':
+        environment['SPT_KKP_COMBINED_READ_RPC'] = '1'
     return environment
 
 

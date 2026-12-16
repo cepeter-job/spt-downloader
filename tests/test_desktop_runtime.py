@@ -635,3 +635,15 @@ def test_host_cpu_sampling_only_passes_explicit_worker_flag(
         '1' if forward else None)
     assert 'SPT_DIAG_HOST_CPU' not in runtime.bootstrap_environment(tmp_path)
     assert 'SPT_DIAG_HOST_CPU' not in runtime._OS_ENV_ALLOWLIST
+
+
+@pytest.mark.parametrize('value', [None, '0', 'true', '1'])
+def test_kkp_combined_rpc_exact_worker_opt_in(monkeypatch, tmp_path, value):
+    from spt_desktop.runtime import worker_environment, bootstrap_environment
+
+    if value is None:
+        monkeypatch.delenv('SPT_KKP_COMBINED_READ_RPC', raising=False)
+    else:
+        monkeypatch.setenv('SPT_KKP_COMBINED_READ_RPC', value)
+    assert worker_environment().get('SPT_KKP_COMBINED_READ_RPC') == ('1' if value == '1' else None)
+    assert 'SPT_KKP_COMBINED_READ_RPC' not in bootstrap_environment(tmp_path)

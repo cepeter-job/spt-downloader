@@ -206,3 +206,33 @@ bandingkan visibility/focus, resource_state, body network vs
 body-await residual, guard residual dan API residual; evaluasi
 apakah pola berubah antar kondisi browser. Catat incomplete
 atau unmatched resource timing secara eksplisit.
+
+
+## Pilot konsolidasi read-only
+
+Sinkronisasi main e75f71a (#459) memindahkan transport browser
+ke coretax_portal_request.py. Konflik profiling diselesaikan
+dengan satu shared script; profil hanya ketika request.profile
+tepat true, rawResponse SPT tetap memakai kontrak #459.
+
+Pilot SPT_KKP_COMBINED_READ_RPC=1 default OFF, hanya empat route
+read-only (case/list/reference/period). Tetap gunakan original
+ElementHandle; Python mengecek Stop, cached parent/URL/detached
+sebelum dan sesudah RPC. Renderer mengecek route parent dan
+binding serta child URL, mempertahankan identitas dokumen,
+menjalankan shared transport dengan primitive child window
+dan memeriksa ulang sebelum menerima respons. Tidak ada dynamic
+eval, injeksi script element atau token yang keluar dari browser.
+Write/context tetap pada jalur lama dan tidak ada fallback
+otomatis saat pilot menolak. Revalidasi inventory/case dan
+rekonsiliasi batch tidak berubah.
+
+Tes synthetic real Edge membandingkan method, body, authorization,
+request_from, languageid, checksum, Origin/Referer, dan hasil
+pada semua tujuh route; memastikan tiga write route tidak memilih
+pilot; menolak duplicate/route change sebelum/sesudah RPC, token
+hilang/kedaluwarsa, Stop dan bounded list retry. Tidak melakukan
+live request. Sebelum opt-in live, uji preview/katalog read-only
+tanpa konfirmasi penghapusan. Mode log combined_read memisahkan
+hasil pengukuran dari legacy. Untuk penghapusan normal, pilot
+tetap OFF sampai acceptance read-only terverifikasi.
