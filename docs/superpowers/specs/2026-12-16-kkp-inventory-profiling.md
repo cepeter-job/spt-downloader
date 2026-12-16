@@ -50,11 +50,12 @@ Tidak ditemukan kontrak server conditional-write, revision/ETag, atau
 transaksi yang mengikat snapshot pada aksi berikutnya. Karena itu tidak
 mengurangi pemeriksaan jaringan pada PR ini.
 
-Optimisasi lokal: index set key yang sudah ada untuk generate, ditambah
-hanya setelah create terverifikasi; deletion menggunakan Counter
-observed hasil rekonsiliasi yang sama persis dengan expected, tidak
-menghitung ulang pengurangan Counter. Tidak ada perubahan pada
-fingerprint, baseline, urutan dispatch, retry, guard, atau consent.
+Optimisasi lokal: deletion menggunakan Counter observed hasil
+rekonsiliasi yang sama persis dengan expected, tidak menghitung ulang
+pengurangan Counter. Setelah review, generator kembali menggunakan
+baseline sebagai satu sumber kebenaran; indeks set terpisah tidak
+sebanding dengan manfaat pada maksimum 500 baris. Tidak ada perubahan
+pada fingerprint, urutan dispatch, retry, guard, atau otorisasi.
 
 ## P4 - bukti API bulk
 
@@ -77,3 +78,29 @@ Synthetic browser tests menguji event JSONL aktual untuk create/delete
 list, waktu numerik, count, tidak ada identitas/token, dan satu request.
 Tes konkurensi memeriksa pemblokiran write berikutnya setelah inventory
 berubah. CI dan profiling live perlu diverifikasi pada head terbaru.
+
+
+## Follow-up review dan bukti live 16 Desember
+
+Generate COMPLETE 61/61, 121,026 s sesudah konfirmasi, guard total
+2,623 s (2,17%), API list 21,057 s dan API create 89,182 s.
+Snapshot delete 16:22:32 WIB: 4/61 sudah direkonsiliasi, delete kelima
+HTTP 200 dan pembacaan post-delete sudah mendapat HTTP 200 tetapi
+guard setelahnya belum tercatat. Rata-rata 4 siklus 120,33 s; API case
+20,33 s, list 19,68 s, delete 18,63 s; guard sebelum/sesudah sekitar
+4,73/4,76 s per panggilan; fingerprint rata-rata 2,07 ms.
+Bukti ini tidak menunjukkan hang atau retry, tetapi latensi API dan
+RPC browser yang jauh lebih tinggi daripada sesi generate. Penyebab
+transport/server/host spesifik belum diketahui. Jangan mengubah
+proses live yang sedang berjalan atau mengurangi pemeriksaan untuk
+mengatasi latensi tersebut.
+
+Profiling tetap INFO untuk acceptance tanpa konfigurasi tambahan.
+Review mengangkat risiko bounded queue: log generate lengkap 1.432
+event berurutan tanpa dropped, dan snapshot deletion berikutnya
+(16:23:08 WIB, 5 verified) 151 event berurutan tanpa dropped. Belum
+ada bukti queue pressure pada kedua sesi; risiko jika beban logger
+berbeda tetap ada. Periksa sequence/dropped pada setiap run.
+Tes baru menutup jalur guard sebelum dan sesudah API yang menolak.
+Consent generate mencatat jumlah baris rencana terkonfirmasi termasuk
+baris Sudah ada (0 jika ditolak), bukan jumlah request create.

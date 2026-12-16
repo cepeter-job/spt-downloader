@@ -880,3 +880,32 @@ def test_api_profile_emits_bounded_timing_without_source_data(context, tmp_path,
     assert all(value not in data for value in (row.owner_record_id, row.base_record_id,
                                               TAXPAYER_ID, TAXPAYER_TIN, TAXPAYER_NAME, 'synthetic-access-token'))
     assert len(captured) == 1
+
+
+@pytest.mark.parametrize('refuse_at', ['before', 'after'])
+def test_api_profile_records_guard_refusal_without_extra_dispatch(context, tmp_path, refuse_at):
+    captured = []
+    _serve(context, captured, {
+        '/casecomponentsworkingpaper/api/workingpaper/getByCase': (200, {
+            'IsSuccessful': True, 'Payload': [server_row('01012025')]}),
+    })
+    api = _api(context.new_page(), _TOKEN)
+    guard_calls = 0
+
+    def guard():
+        nonlocal guard_calls
+        guard_calls += 1
+        if guard_calls == (1 if refuse_at == 'before' else 2):
+            raise KkpRefused('frame_changed')
+
+    api.portal.guard = guard
+    with kkp_api.diagnostics.session(tmp_path, 'worker', level='INFO') as log:
+        with pytest.raises(KkpRefused, match='^frame_changed$'):
+            api.list_rows(for_delete=True)
+        assert log.flush()
+    data = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    events = [row for line in data.splitlines() if (row := json.loads(line))['event'] == 'kkp.profile']
+    expected = ['guard_before'] if refuse_at == 'before' else ['guard_before', 'json_decode', 'guard_after']
+    assert [row['kkp_profile_step'] for row in events] == expected
+    assert all(row['kkp_api_route'] == 'list' and row['duration_ms'] >= 0 for row in events)
+    assert len(captured) == (0 if refuse_at == 'before' else 1)

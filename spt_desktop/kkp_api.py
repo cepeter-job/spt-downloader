@@ -656,11 +656,10 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
         raise KkpRefused('consent')
     context_initialized = False
     last_created = 0
-    existing_keys = {row.key for row in baseline}
     for index, item in enumerate(planned, 1):
         with diagnostics.detail_context(ordinal=index):
             check_cancel()
-            if item.key in existing_keys:
+            if any(row.key == item.key for row in baseline):
                 continue
             current = _require_case(api, case)
             with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
@@ -685,7 +684,6 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
                 if on_create is not None:
                     on_create(index)
                 baseline = create_and_verify(api, item, baseline, case)
-                existing_keys.add(item.key)
             last_created = index
             on_verified(index)
     if planned and not last_created:
@@ -754,6 +752,7 @@ def _delete_preview(rows, references):
 
 
 def _verify_deletion(api, row, baseline):
+    """Return the post-delete inventory only after exact, acknowledged reconciliation."""
     expected = baseline - Counter({row: 1})
     outcome = api.delete(row)
     deadline = time.monotonic() + _RESULT_SECONDS

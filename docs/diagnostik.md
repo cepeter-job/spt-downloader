@@ -120,6 +120,10 @@ bagian dari `list_parse`, bukan tambahan. Jangan menjumlahkan langkah
 yang saling mencakup. `kkp.api_call` mengukur evaluasi iframe termasuk
 transport, decoding, dan serialisasi lintas browser; bukan waktu server
 murni. Tidak ada payload, fingerprint, token, atau ID pada event profil.
+Event profil tetap INFO untuk live acceptance; periksa sequence dan
+dropped pada setiap sesi karena antrean log berbatas. Untuk consent
+generate, count adalah jumlah baris rencana yang disetujui (termasuk
+baris Sudah ada), bukan jumlah create; penolakan mencatat 0.
 
 
 ## Diagnostik pemeriksaan pembaruan
