@@ -2515,3 +2515,22 @@ overlay alone grant these controls or extend this tuple to L10-C, L11-B,
 earlier Induk kinds or the existing stable-negative L7 capability. A prior
 v3 packet has no v9 receipts even if new software can regenerate its workbook.
 Keep its unbound slots and original evidence intact.
+
+### Accelerated CLI pagination using a verified baseline
+
+The optional `--direct-pagination-baseline INVENTORY_JSON` consumes a private
+reconciled pilot inventory for the exact NPWP, year, basis, and effective
+submitted partition. Require all positions, page size, totals, JSON metadata
+and originally browser-verified captions for the partition. Keep a fresh
+browser first page and require exact original hash, metadata and source-field
+agreement before dispatch. Read only later offsets on the same current
+document and request shape. Each response must reproduce the verified raw
+browser page bytes and ordered IDs, retain typed scope and count validation,
+and regenerate identical metadata under the existing caption rules. Missing,
+unreviewed, unsupported or changed evidence keeps the entire partition on
+browser pagination. Stage direct pages before checkpointing any of them.
+Retain original bytes and new request/response sequence provenance. The
+option leaves browser-only capture, detail restoration, Stop and the
+comparison pilot available. A newly discovered or changed inventory uses the
+ordinary browser path. Never propagate a prior inventory into published
+output without fresh source agreement.

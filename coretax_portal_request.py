@@ -41,7 +41,7 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
                     || !/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(response.headers.get('content-type') || '')
                     || !response.body) return {error: 'response'};
             const stream = response.body.getReader();
-            const decoder = new TextDecoder('utf-8', {fatal: true});
+            const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
             const parts = [];
             let bytes = 0;
             while (true) {

@@ -786,6 +786,8 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                         elif pilot_defect == 'ids':
                             data_rows = [dict(row, RecordId='fixture-different') if i == 0 else row
                                          for i, row in enumerate(data_rows)]
+                        elif pilot_defect == 'metadata':
+                            data_rows = [dict(row, OfficerName='Changed fixture name') for row in data_rows]
                         elif pilot_defect == 'total':
                             total += 1
                         elif pilot_defect == 'foreign_taxpayer':

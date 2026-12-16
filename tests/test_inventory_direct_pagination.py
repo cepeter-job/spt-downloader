@@ -95,3 +95,44 @@ def test_untrusted_page_request_falls_back_instead_of_raising(page_request):
 
     assert compare_direct_pagination([(page_request, 2, ('a', 'b'))], '0000000000000001', fetch) == {
         'result': 'dom_fallback', 'reason': 'invalid_response', 'compared_pages': 0}
+
+
+@pytest.mark.parametrize('defect,expected', [
+    (None, 'direct_api'),
+    ('ids', 'dom_fallback'),
+    ('metadata', 'dom_fallback'),
+    ('http', 'dom_fallback'),
+])
+def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypatch, tmp_path, defect, expected):
+    from coretax_browser import collect_inventory
+
+    baseline_dir = tmp_path / 'baseline'
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission', baseline_dir,
+                                     direct_pagination_pilot=True)
+    assert baseline['inventory_complete'] is True
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, pilot_defect=defect) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline_dir / 'inventory.json')
+    assert fresh['inventory_complete'] is True
+    assert [(item['record_id'], item['meta']) for item in fresh['records']] == [
+        (item['record_id'], item['meta']) for item in baseline['records']]
+    audit = fresh['audit'][0]['direct_pagination']
+    assert audit['result'] == expected
+    assert [data['First'] for data in metrics['pilot_requests']] == [2]
+    assert [data['First'] for data in metrics['submitted_requests']] == (
+        [0] if expected == 'direct_api' else [0, 2])
+
+
+def test_direct_inventory_rejects_incomplete_baseline(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    invalid = tmp_path / 'invalid-inventory.json'
+    invalid.write_text('{"inventory_complete":false}', encoding='utf-8')
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+        result = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'capture',
+                                   direct_pagination_baseline=invalid)
+    assert result['inventory_complete'] is True
+    assert result['audit'][0]['direct_pagination'] == {'result': 'dom_fallback', 'pages': 0}
+    assert metrics['pilot_requests'] == []

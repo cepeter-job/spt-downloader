@@ -168,6 +168,15 @@ direkonsiliasi. Lihat `audit[].direct_pagination_pilot` dalam
 Jika pembandingan gagal, hasil browser yang sudah diverifikasi tetap dipakai,
 termasuk fallback DOM yang berlaku. Pilot tidak mempercepat pengambilan ini.
 
+Untuk mempercepat pengambilan berikutnya dengan lingkup yang sama, gunakan
+`--direct-pagination-baseline "C:\lokasi-privat\inventory.json"` dengan
+`inventory.json` yang direkonsiliasi dan berstatus `matched` dari pilot.
+Halaman pertama tetap diverifikasi di browser. Halaman berikutnya dipakai
+langsung hanya jika respons dan urutannya sama persis dengan bukti tersebut.
+Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
+browser. Opsi ini dapat dipakai dengan pengambilan detail atau
+`--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail
