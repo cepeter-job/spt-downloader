@@ -139,6 +139,31 @@ def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     assert app.stop_button.instate(['!disabled'])
 
 
+def test_settings_refocuses_existing_dialog_without_creating_another(window, monkeypatch):
+    root, app, controller, _ = window
+    dialog = app.settings()
+    assert dialog is app._settings_dialog
+    focused = []
+    monkeypatch.setattr(dialog, 'focus_set', lambda: focused.append(dialog))
+    result = app.settings()
+    assert result is None
+    assert focused == [dialog]
+    assert app._settings_dialog is dialog
+    assert not controller.starts
+
+
+def test_settings_refuses_new_dialog_while_job_is_active(window):
+    root, app, controller, _ = window
+    begin(app)
+    assert controller.active
+    children = tuple(root.winfo_children())
+    result = app.settings()
+    assert result is None
+    assert app._settings_dialog is None
+    assert tuple(root.winfo_children()) == children
+    assert len(controller.starts) == 1
+
+
 def tool_buttons(dialog):
     def descendants(widget):
         for child in widget.winfo_children():
