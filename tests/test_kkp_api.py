@@ -885,6 +885,15 @@ def test_api_profile_emits_bounded_timing_without_source_data(context, tmp_path,
                 'kkp_fetch_ms', 'kkp_eval_residual_ms'):
         assert type(call[key]) in (int, float) and call[key] >= 0
     assert abs(call['kkp_eval_residual_ms'] - max(0, call['kkp_eval_ms'] - call['kkp_script_ms'])) <= 0.02
+    assert call['kkp_visibility_start'] in ('visible', 'hidden')
+    assert call['kkp_visibility_end'] in ('visible', 'hidden')
+    assert type(call['kkp_focus_start']) is bool and type(call['kkp_focus_end']) is bool
+    assert call['kkp_response_chars'] > 0
+    assert call['kkp_resource_state'] in ('matched', 'missing', 'ambiguous', 'incomplete', 'unavailable')
+    if call['kkp_resource_state'] == 'matched':
+        assert all(call[key] >= 0 for key in (
+            'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
+            'kkp_body_await_residual_ms', 'kkp_resource_encoded_bytes', 'kkp_resource_decoded_bytes'))
 
 
 @pytest.mark.parametrize('refuse_at', ['before', 'after'])

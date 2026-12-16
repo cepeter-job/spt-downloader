@@ -146,3 +146,37 @@ def test_guard_rpc_timings_are_emitted_on_existing_api_profile_event(context, tm
                                           'kkp_guard_renderer_ms', 'kkp_guard_residual_ms'))
     assert _CASE not in data and _FRAME not in data
     assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_combined_handle_rpc_read_only_prototype_refuses_changed_binding(context):
+    """Synthetic feasibility only; production transport remains the reviewed iframe call."""
+    reads = []
+
+    def route(request):
+        reads.append(request.request.method)
+        request.fulfill(content_type='application/json', body='{"synthetic":true}')
+
+    _serve(context)
+    context.route('**/synthetic-kkp-read', route)
+    page = context.new_page()
+    portal = WorkingPaperPage(page, _CASE, lambda: None)
+    script = (
+        'async (frame, args) => {'
+        f'const binding = ({kkp_browser._FRAME_BINDING}); '
+        'const guard = () => location.href === args.caseUrl && binding(frame, args.frameUrl) '
+        '&& frame.contentWindow.location.href === args.frameUrl; '
+        'if (!guard()) return {bound:false}; '
+        'const response = await frame.contentWindow.fetch("/synthetic-kkp-read"); '
+        'const payload = await response.json(); '
+        'return guard() ? {bound:true, payload} : {bound:false}; }'
+    )
+    args = {'caseUrl': _CASE, 'frameUrl': _FRAME}
+    assert portal.frame_element.evaluate(script, args) == {'bound': True, 'payload': {'synthetic': True}}
+    assert reads == ['GET']
+    page.evaluate("() => { const host = document.querySelector('iframe'); host.after(host.cloneNode(true)); }")
+    assert portal.frame_element.evaluate(script, args) == {'bound': False}
+    assert reads == ['GET']
+    page.evaluate("() => { document.querySelectorAll('iframe')[1].remove(); }")
+    page.evaluate("() => history.pushState(null, '', '/case-management/id-ID/other')")
+    assert portal.frame_element.evaluate(script, args) == {'bound': False}
+    assert reads == ['GET']

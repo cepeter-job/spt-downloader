@@ -147,3 +147,62 @@ Acceptance: jalankan build baru pada batch generate/delete yang
 diizinkan setelah job saat ini selesai; cocokkan event API dan guard,
 bandingkan p50/p95/total residual versus fetch, serta cek dropped dan
 sequence. Artifact lama tidak memuat pengukuran granular baru.
+
+
+## Follow-up penjadwalan Chromium, konsolidasi RPC dan HTTP body
+
+Live build 870c653 dihentikan 16:56:01 WIB, CANCELLED 3/51,
+tanpa timeout atau refusal API pada run ini. Tiga siklus
+terverifikasi 72,767 / 117,967 / 74,846 s. Setelah konfirmasi,
+13 API selesai (4 case, 6 list, 3 delete), 26 guard selesai:
+guard residual 93,371 s, renderer guard 0,0036 s; API residual
+45,688 s, fetch 144,166 s, body await 95,209 s.
+48 dari 51 pilihan belum dihapus berdasarkan 3 hasil verified;
+preview baru tetap wajib sebelum konfirmasi.
+
+P1: bundle Playwright runtime memuat default chromiumSwitches
+--disable-background-timer-throttling,
+--disable-backgrounding-occluded-windows, --disable-renderer-backgrounding.
+Jangan menduplikasi flags atau mematikan sandbox. Benchmark sintetis
+Edge lokal (venv Playwright 1.65.2, n=5 per mode, seluruh route
+dipenuhi fixture lokal, sandbox aktif): median guard 1,42 ms headless
+dan 1,62 ms headed; 3 RPC 8,26/9,18 ms, prototipe 1 RPC
+5,48/6,33 ms. Kedua dokumen visible/focused. Tes jendela sintetis
+CDP meminta normal/minimized; median guard 1,40/0,95 ms (n=10).
+Keduanya masih melaporkan visible/focused; minimization/occlusion
+yang sebenarnya tidak terbukti oleh tes ini. Tidak mereproduksi
+latensi detik live; lingkungan dan runtime production berbeda.
+Tambahkan observasi pasif visibility dan focus pada awal/akhir
+API, tanpa mengubah prioritas proses, flag launch, atau focus user.
+
+P2: prototipe TEST-ONLY pada fixture sintetis memeriksa original
+ElementHandle, route parent, URL child, dan binding sebelum/sesudah
+fetch child dalam satu RPC. Tes menolak duplicate iframe dan
+perubahan route sebelum request. Potensi teoritis 2 RPC guard
+lebih sedikit per API (8 per siklus 4 API), tetapi perubahan realm
+eksekusi, cancellation dan refusal setelah dispatch harus dikaji.
+Belum diaktifkan pada production, bahkan read route; jangan
+menyatakan kontrak Coretax sudah terverifikasi. Production masih
+menggunakan guard sebelum/sesudah dan frame.evaluate seperti semula.
+
+P3: perlu membedakan transfer body dari keterlambatan scheduling
+atau text decoding. Tambahkan observasi Resource Timing pasif
+dengan korelasi unik kandidat URL internal, initiator fetch dan
+rentang waktu, tanpa URL/isi respons pada log. responseChars
+bukan byte; encoded/decoded byte hanya bila tersedia. TTFB tidak
+identik dengan waktu server; bodyAwaitResidual bukan CPU murni.
+Bila resource entry tidak tersedia/ambigu, laporkan status tanpa
+angka buatan. Tidak ada request atau RPC tambahan.
+
+P4: source, kontrak scalar OwnerDataRecordId dan history tetap
+tidak memberi bukti bulk. Sesi live sudah ditutup; belum ada
+frontend terautentikasi untuk inspeksi read-only. Jangan menebak
+endpoint, menguji write, atau mengirim ulang data lama.
+P5: fingerprint/parsing masih milidetik; tidak ada optimisasi
+yang layak atau perubahan rekonsiliasi.
+
+Acceptance berikut: preview baru, pilih batch yang dimaksudkan;
+bandingkan visibility/focus, resource_state, body network vs
+body-await residual, guard residual dan API residual; evaluasi
+apakah pola berubah antar kondisi browser. Catat incomplete
+atau unmatched resource timing secara eksplisit.

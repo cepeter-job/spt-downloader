@@ -142,6 +142,25 @@ latensi IPC murni. Fetch mencakup jaringan, server dan browser;
 bukan waktu server murni. Jangan menjumlahkan durasi nested.
 Semua field numerik dibatasi; tidak ada URL, body, ID atau token baru.
 
+Observasi tambahan pada event `kkp.api_call`: `kkp_visibility_start/end`
+dan `kkp_focus_start/end` mencatat status dokumen pada awal/akhir
+script (bukan status minimize jendela OS). `kkp_response_chars`
+adalah jumlah code unit teks yang dibaca, bukan byte jaringan.
+`kkp_resource_state` mencatat apakah satu entri Resource Timing
+yang sesuai URL internal, initiator fetch, dan rentang waktu
+ditemukan. Hanya satu kandidat lengkap menghasilkan
+`kkp_resource_duration_ms`, `kkp_resource_ttfb_ms` (requestStart
+ke responseStart), `kkp_resource_body_ms` (responseStart ke
+responseEnd), `kkp_body_await_residual_ms` (responseEnd sampai
+response.text selesai), `kkp_resource_encoded_bytes` dan
+`kkp_resource_decoded_bytes`. Entri yang tidak ada, tidak lengkap
+atau ambigu tidak menghasilkan angka palsu. Korelasi berdasarkan
+URL/waktu adalah petunjuk, bukan ID request yang terbukti unik;
+jangan menyimpulkan latency server/IPC murni dari metrik tersebut.
+Tidak ada probe aktif, request, pembacaan body, atau RPC tambahan.
+URL, body, header dan token tidak dicatat. Resource Timing tidak
+mengubah hasil API ataupun keputusan pengamanan.
+
 Event profil tetap INFO untuk live acceptance; periksa sequence dan
 dropped pada setiap sesi karena antrean log berbatas. Untuk consent
 generate, count adalah jumlah baris rencana yang disetujui (termasuk

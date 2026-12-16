@@ -58,7 +58,18 @@ _TIN = re.compile(r'[0-9]{15,16}')
 _CALL = r"""async (request) => {
     const scriptStarted = performance.now();
     const profile = {};
-    const finish = result => ({...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}});
+    // These observations are advisory only; never replace a reviewed request outcome.
+    const observeVisibility = suffix => {
+        try {
+            profile['visibility' + suffix] = document.visibilityState;
+            profile['focus' + suffix] = document.hasFocus();
+        } catch {}
+    };
+    observeVisibility('Start');
+    const finish = result => {
+        observeVisibility('End');
+        return {...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}};
+    };
     if (location.origin !== request.origin) return finish({error: 'origin'});
     const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
     if (keys.length !== 1) return finish({error: 'token'});
@@ -93,8 +104,35 @@ _CALL = r"""async (request) => {
         profile.headersMs = performance.now() - fetchStarted;
         const bodyStarted = performance.now();
         text = await response.text();
-        profile.bodyMs = performance.now() - bodyStarted;
-        profile.fetchMs = performance.now() - fetchStarted;
+        const bodyFinished = performance.now();
+        profile.bodyMs = bodyFinished - bodyStarted;
+        profile.fetchMs = bodyFinished - fetchStarted;
+        profile.responseChars = text.length;
+        // Match only a unique completed resource entry from this fetch window.
+        // Timing can be unavailable or ambiguous; never infer a zero or log the URL.
+        try {
+            const url = new URL(request.path, location.href).href;
+            const entries = performance.getEntriesByName(url, 'resource').filter(entry =>
+                entry.initiatorType === 'fetch' && entry.startTime >= fetchStarted
+                && entry.startTime <= bodyFinished);
+            profile.resourceState = entries.length === 0 ? 'missing'
+                : entries.length > 1 ? 'ambiguous' : 'incomplete';
+            if (entries.length === 1) {
+                const entry = entries[0];
+                if (entry.requestStart > 0 && entry.responseStart >= entry.requestStart
+                        && entry.responseEnd >= entry.responseStart && entry.responseEnd <= bodyFinished) {
+                    profile.resourceState = 'matched';
+                    profile.resourceDurationMs = entry.duration;
+                    profile.resourceTtfbMs = entry.responseStart - entry.requestStart;
+                    profile.resourceBodyMs = entry.responseEnd - entry.responseStart;
+                    profile.bodyAwaitResidualMs = bodyFinished - entry.responseEnd;
+                    profile.resourceEncodedBytes = entry.encodedBodySize;
+                    profile.resourceDecodedBytes = entry.decodedBodySize;
+                }
+            }
+        } catch {
+            profile.resourceState = 'unavailable';
+        }
     } catch {
         profile.fetchMs = performance.now() - fetchStarted;
         return finish({error: controller.signal.aborted ? 'timeout' : 'transport', sent: true});
@@ -455,9 +493,30 @@ class KkpApi:
             for source, target in (
                 ('scriptMs', 'kkp_script_ms'), ('headersMs', 'kkp_fetch_headers_ms'),
                 ('bodyMs', 'kkp_fetch_body_ms'), ('fetchMs', 'kkp_fetch_ms'),
+                ('resourceDurationMs', 'kkp_resource_duration_ms'), ('resourceTtfbMs', 'kkp_resource_ttfb_ms'),
+                ('resourceBodyMs', 'kkp_resource_body_ms'), ('bodyAwaitResidualMs', 'kkp_body_await_residual_ms'),
             ):
                 value = profile.get(source)
                 if type(value) in (int, float) and 0 <= value <= 604_800_000:
+                    timings[target] = value
+            for source, target, allowed in (
+                ('visibilityStart', 'kkp_visibility_start', ('visible', 'hidden')),
+                ('visibilityEnd', 'kkp_visibility_end', ('visible', 'hidden')),
+                ('resourceState', 'kkp_resource_state', ('matched', 'missing', 'ambiguous', 'incomplete', 'unavailable')),
+            ):
+                value = profile.get(source)
+                if type(value) is str and value in allowed:
+                    timings[target] = value
+            for source, target in (('focusStart', 'kkp_focus_start'), ('focusEnd', 'kkp_focus_end')):
+                value = profile.get(source)
+                if type(value) is bool:
+                    timings[target] = value
+            for source, target in (
+                ('responseChars', 'kkp_response_chars'), ('resourceEncodedBytes', 'kkp_resource_encoded_bytes'),
+                ('resourceDecodedBytes', 'kkp_resource_decoded_bytes'),
+            ):
+                value = profile.get(source)
+                if type(value) is int and 0 <= value <= 1 << 30:
                     timings[target] = value
             if 'kkp_script_ms' in timings:
                 timings['kkp_eval_residual_ms'] = max(0.0, eval_ms - timings['kkp_script_ms'])

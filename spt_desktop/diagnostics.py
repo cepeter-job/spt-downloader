@@ -347,6 +347,9 @@ ENUMS = {
                                   'origin', 'timeout', 'transport', 'too_large'}),
     'kkp_api_owner_id': frozenset({'preserved', 'replaced'}),
     'kkp_profile_step': frozenset({'guard_before', 'guard_after', 'json_decode', 'list_parse', 'fingerprint'}),
+    'kkp_visibility_start': frozenset({'visible', 'hidden'}),
+    'kkp_visibility_end': frozenset({'visible', 'hidden'}),
+    'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',
@@ -544,14 +547,21 @@ def _safe_fields(fields):
                  'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
                  'kkp_guard_renderer_ms', 'kkp_guard_residual_ms',
                  'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
-                 'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms'):
+                 'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
+                 'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
+                 'kkp_body_await_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)
-    for name in ('headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present', 'handler_present'):
+    for name in ('kkp_response_chars', 'kkp_resource_encoded_bytes', 'kkp_resource_decoded_bytes'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 1 << 30:
+            result[name] = value
+    for name in ('headless', 'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result
