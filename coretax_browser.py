@@ -3372,6 +3372,10 @@ def _verify_inventory_source(page, source, taxpayer_id):
 
 def _open_inventory_source(page, source, taxpayer_id, observer):
     before = observer.sequence
+    if observer.direct_pagination_pilot:
+        # Only the pilot needs a document handle for its later in-page reads.
+        # Bind it during the normal navigation, before any grid request.
+        observer.begin_navigation(source['url'])
     try:
         page.goto(source['url'], wait_until='domcontentloaded', timeout=60000)
     except PlaywrightError as exc:
