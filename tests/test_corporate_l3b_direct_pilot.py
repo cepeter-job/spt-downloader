@@ -584,3 +584,156 @@ def test_l3b_literal_article23_renderer_branch_at_second_page(variant, reason, t
         assert calls == [GRID, GRID, FOOTER]
     else:
         assert FOOTER not in calls
+
+@pytest.mark.parametrize(('variant', 'mask', 'position', 'name_kind', 'order'), [
+    ('edge', 2, 'same_position', 'edge_whitespace', 'unresolved'),
+    ('space', 2, 'same_position', 'whitespace', 'unresolved'),
+    ('nfc', 2, 'same_position', 'unicode_canonical', 'unresolved'),
+    ('nfkc', 2, 'same_position', 'unicode_compatibility', 'unresolved'),
+    ('case', 2, 'same_position', 'case_only', 'unresolved'),
+    ('name_amount', 18, 'same_position', 'different', 'unresolved'),
+    ('swap', 86, 'same_page', 'different', 'same_date_permutation'),
+    ('cross', 86, 'other_page', 'different', 'cross_page_membership'),
+    ('duplicate', 2, 'ambiguous', 'different', 'unresolved'),
+    ('absent', 66, 'absent', 'different', 'unresolved'),
+])
+def test_page7_evidence_is_private_and_does_not_relax_equality(
+        variant, mask, position, name_kind, order, tmp_path):
+    import coretax_l3b_pilot as pilot_module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    # Historical DOM has a unique identity at row 3055, surrounded by
+    # same-date records. These are synthetic hypotheses, not recovered API rows.
+    a = ['3055', 'PRIVATE A', 'TIN-A', 'ARTICLE23', '10', '1', 'SLIP-A', 'date']
+    b = ['3056', 'PRIVATE B', 'TIN-B', 'PPh Pasal 23', '20', '1', 'SLIP-B', 'date']
+    c = ['2999', 'PRIVATE C', 'TIN-C', 'ARTICLE23', '30', '1', 'SLIP-C', 'date']
+    expected = [a, b]
+    actual = [a.copy(), b.copy()]
+    body = [c.copy() for _ in range(3054)] + expected
+    if variant == 'edge':
+        actual[0][1] = ' PRIVATE A '
+    elif variant == 'space':
+        actual[0][1] = 'PRIVATE  A'
+    elif variant == 'nfc':
+        a[1] = 'PRIVATE \u00e9'
+        actual[0][1] = 'PRIVATE e\u0301'
+    elif variant == 'nfkc':
+        actual[0][1] = 'PRIVATE \uff21'
+    elif variant == 'case':
+        actual[0][1] = 'private a'
+    elif variant == 'name_amount':
+        actual[0][1], actual[0][4] = 'PRIVATE D', '11'
+    elif variant == 'swap':
+        actual = [[a[0], *b[1:3], a[3], *b[4:]], [b[0], *a[1:3], b[3], *a[4:]]]
+    elif variant == 'cross':
+        body = [a.copy() for _ in range(3054)] + expected
+        for i, row in enumerate(body[:3054]):
+            row[2], row[6] = 'unrelated', str(i)
+        body[2998] = c
+        actual[0] = [a[0], *c[1:]]
+    elif variant == 'duplicate':
+        body[0] = a.copy()
+        actual[0][1] = 'PRIVATE D'
+    elif variant == 'absent':
+        actual[0][1], actual[0][6] = 'PRIVATE D', 'SLIP-X'
+    with diagnostics.session(tmp_path, 'cli') as log:
+        prefix = body[3000:3054]
+        pilot_module._row_mismatch(prefix + actual, prefix + expected, body, 3000, 500)
+        assert log.flush()
+    event, = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_mismatch_evidence']
+    assert event['l3b_mismatch_row'] == 3055 and event['pages'] == 7
+    assert event['l3b_difference_mask'] == mask
+    assert event['l3b_identity_position'] == position
+    assert event['l3b_name_difference'] == name_kind
+    assert event['l3b_order_evidence'] == order
+    if position == 'same_position':
+        assert event['l3b_identity_row'] == 3055
+        assert event['l3b_identity_difference_mask'] == mask
+    elif position == 'same_page':
+        assert event['l3b_identity_row'] == 3056
+        assert event['l3b_identity_difference_mask'] == 9
+    elif position == 'other_page':
+        assert event['l3b_identity_row'] == 2999
+        assert event['l3b_identity_difference_mask'] == 1
+    else:
+        assert 'l3b_identity_row' not in event
+    assert actual != expected
+    assert all(secret not in json.dumps(event) for secret in ('PRIVATE', 'TIN-', 'SLIP-'))
+
+
+def test_mismatch_masks_reject_unbounded_or_noninteger_fields(tmp_path):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    with diagnostics.session(tmp_path, 'cli') as log:
+        diagnostics.record('corporate.l3b_mismatch_evidence', l3b_difference_mask=256,
+                           l3b_identity_difference_mask=True, l3b_name_difference='PRIVATE')
+        assert log.flush()
+    event, = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_mismatch_evidence']
+    assert 'l3b_difference_mask' not in event
+    assert 'l3b_identity_difference_mask' not in event
+    assert 'l3b_name_difference' not in event
+
+@pytest.mark.parametrize('variant', ['exact', 'name_whitespace', 'same_date_swap'])
+def test_live_page7_shape_preserves_exact_match_gate(variant, tmp_path):
+    import coretax_l3b_pilot as pilot_module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    # Reproduce the saved live table size, page boundary and first mismatch
+    # position with entirely synthetic values. The historical API body is
+    # absent; these variants deliberately remain hypotheses.
+    _, pages, footer = inputs()
+    total = 4654
+    source_rows = [{**pages[0]['data'][0], 'RecordId': f'fixture-{i}',
+                    'Name': f'PRIVATE NAME {i}', 'TIN': f'fixture-tin-{i}',
+                    'WithholdingSlipsNumber': f'fixture-slip-{i}', 'TaxType': 'ARTICLE23'}
+                   for i in range(total)]
+    labels = dict(LABELS['TAX_TYPE_BY_OTHER_PARTIES'])
+    display = [pilot_module.project_l3_domestic_row(r, i, labels)[0]
+               for i, r in enumerate(pilot_module._payload(reply(source_rows)['raw']), 1)]
+    for row in display[500:]:
+        row[3] = 'ARTICLE23'
+    view = {'complete': True, 'headers': HEADERS[1], 'source_total': total,
+            'body_row_count': total, 'pages': 10, 'footer_spans': SPANS[1],
+            'footer': [['TOTAL', '50', '40', ''], ['KREDIT PAJAK LUAR NEGERI', '', '0', ''],
+                       ['JUMLAH KREDIT PAJAK', '', '40', '']],
+            'rows': display}
+    if variant == 'name_whitespace':
+        source_rows[3054]['Name'] += ' '
+    elif variant == 'same_date_swap':
+        source_rows[3054], source_rows[3055] = source_rows[3055], source_rows[3054]
+    calls = []
+
+    def fetch(endpoint, query):
+        calls.append(endpoint)
+        if endpoint == FOOTER:
+            return reply(footer)
+        first = query['First']
+        return reply({'Data': source_rows[first:first + 500], 'TotalRecords': total})
+
+    requests = [{**request(i), 'Rows': 500} for i in range(0, total, 500)]
+    before = json.dumps(view, sort_keys=True)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        result = pilot_module.compare_l3b(view, 500, requests, True, labels, fetch)
+        assert log.flush()
+    assert json.dumps(view, sort_keys=True) == before
+    events = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_mismatch_evidence']
+    if variant == 'exact':
+        assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 10}
+        assert calls == [GRID] * 10 + [FOOTER]
+        assert events == []
+    else:
+        assert result == {'result': 'dom_fallback', 'reason': 'rows_mismatch', 'pages_compared': 6}
+        assert calls == [GRID] * 7
+        event, = events
+        assert event['l3b_mismatch_row'] == 3055 and event['pages'] == 7
+        if variant == 'name_whitespace':
+            assert event['l3b_difference_mask'] == 2
+            assert event['l3b_identity_position'] == 'same_position'
+            assert event['l3b_identity_name_difference'] == 'edge_whitespace'
+        else:
+            assert event['l3b_identity_row'] == 3056
+            assert event['l3b_order_evidence'] == 'same_date_permutation'
+        assert 'PRIVATE' not in json.dumps(event) and 'fixture-slip' not in json.dumps(event)

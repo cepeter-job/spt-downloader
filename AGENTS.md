@@ -2639,3 +2639,12 @@ CIT/MAIN/VENDOR tuple; current live pins are not widened or persisted.
 Retain all current corporate projection and completeness gates. Unknown
 versions, changed evidence or unsupported layouts refuse the migration.
 See docs/historical-checkpoint-migration.md.
+
+For L3-B row mismatches, compare first mismatched row and its unique visible
+TIN/slip-number pair in memory only. The diagnostic evidence event records
+8-bit column masks (bit zero is column one), row positions, mismatch counts,
+fixed name-format categories and order hints excluding only ordinal/tax-label
+presentation. Empty or duplicate identity pairs never authorize alignment.
+These hints cannot change the comparison, sort rows, normalize text, or
+grant acceptance. No raw values, identity digests or character samples leave
+the comparison.

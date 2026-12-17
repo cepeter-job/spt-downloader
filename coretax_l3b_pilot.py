@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 import time
+import unicodedata
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -76,6 +77,77 @@ def _direct_payload(fetch, endpoint, request):
     return _payload(reply['raw'])
 
 
+def _mismatch_row_shape(row):
+    return isinstance(row, list) and len(row) == 8 and all(isinstance(v, str) for v in row)
+
+
+def _mismatch_mask(a, b):
+    return sum(1 << i for i, (x, y) in enumerate(zip(a, b)) if x != y)
+
+
+def _mismatch_identity(row):
+    # Both visible identity fields must be nonempty. They are used only
+    # in memory, never as telemetry or as a replacement for row equality.
+    return (row[2], row[6]) if row[2] and row[6] else None
+
+
+def _name_difference(a, b):
+    if a == b:
+        return 'exact'
+    if a.strip() == b.strip():
+        return 'edge_whitespace'
+    if ' '.join(a.split()) == ' '.join(b.split()):
+        return 'whitespace'
+    if unicodedata.normalize('NFC', a) == unicodedata.normalize('NFC', b):
+        return 'unicode_canonical'
+    if unicodedata.normalize('NFKC', a) == unicodedata.normalize('NFKC', b):
+        return 'unicode_compatibility'
+    if a.casefold() == b.casefold():
+        return 'case_only'
+    return 'different'
+
+
+def _row_mismatch_evidence(display, expected, body, row_index, first, page_size):
+    a, b = display[row_index], expected[row_index]
+    identity = _mismatch_identity(a)
+    matches = [i for i, row in enumerate(body) if _mismatch_row_shape(row)
+               and identity is not None and _mismatch_identity(row) == identity]
+    position = 'unavailable' if identity is None else 'absent'
+    evidence = {}
+    if len(matches) > 1:
+        position = 'ambiguous'
+    elif len(matches) == 1:
+        index = matches[0]
+        other = body[index]
+        position = ('same_position' if index == first + row_index else
+                    'same_page' if first <= index < first + len(expected) else 'other_page')
+        evidence = {'l3b_identity_row': index + 1,
+                    'l3b_identity_difference_mask': _mismatch_mask(a, other),
+                    'l3b_identity_name_difference': _name_difference(a[1], other[1])}
+    # Ignore ONLY the display-dependent label and generated ordinal here.
+    # This detects a permutation even when the literal caption changes at
+    # page boundaries. It does not grant acceptance or prove source identity.
+    def content(row):
+        return tuple(row[1:3] + row[4:])
+
+    actual = [content(r) for r in display]
+    wanted = [content(r) for r in expected]
+    order = 'unresolved'
+    if actual == wanted:
+        order = 'same_order'
+    elif Counter(actual) == Counter(wanted):
+        order = ('same_date_permutation' if [r[7] for r in display] == [r[7] for r in expected]
+                 else 'page_permutation')
+    elif Counter(actual) <= Counter(content(r) for r in body if _mismatch_row_shape(r)):
+        order = 'cross_page_membership'
+    diagnostics.record('corporate.l3b_mismatch_evidence', pages=first // page_size + 1,
+                       l3b_mismatch_row=first + row_index + 1,
+                       l3b_difference_mask=_mismatch_mask(a, b),
+                       l3b_page_mismatch_rows=sum(x != y for x, y in zip(display, expected)),
+                       l3b_identity_position=position, l3b_name_difference=_name_difference(a[1], b[1]),
+                       l3b_order_evidence=order, **evidence)
+
+
 def _row_mismatch(display, expected, body, first, page_size):
     # Only fixed categories and positions leave this function. Ignore the
     # generated ordinal for permutation detection, never for acceptance.
@@ -85,8 +157,8 @@ def _row_mismatch(display, expected, body, first, page_size):
     category = 'shape'
     if row_index < min(len(display), len(expected)):
         a, b = display[row_index], expected[row_index]
-        if all(isinstance(r, list) and len(r) == 8 and all(isinstance(v, str) for v in r)
-               for r in display + expected):
+        if all(_mismatch_row_shape(r) for r in display + expected):
+            _row_mismatch_evidence(display, expected, body, row_index, first, page_size)
             column = next(i + 1 for i, (x, y) in enumerate(zip(a, b)) if x != y)
             actual = Counter(tuple(r[1:]) for r in display)
             wanted = Counter(tuple(r[1:]) for r in expected)
