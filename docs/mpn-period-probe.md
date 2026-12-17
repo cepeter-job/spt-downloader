@@ -156,3 +156,38 @@ Stop on identity or other safety failures. Existing guarded/all-years
 production modes remain available. Scope-only list/detail bootstrap and
 publication custody must be implemented only after the coverage contract
 is proved.
+
+
+## Native scoped-only opt-in
+
+The live coverage probe at 81a2640 matched all four predicates against the
+903-parent baseline. This enables an explicit candidate production mode,
+not a new default:
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
+
+Use page size 50. The initial owned all-years page is a bootstrap only;
+no full all-years inventory is captured. From the original PERIOD catalog,
+read notIn (known codes minus positive controls), notIn (all valid
+known codes), and isNull. Require matching original positive-control
+fingerprints and complete empty unknown/null inventories. Then capture
+native IN pages as the actual parent inventory, with a separate origin,
+strict identity/pagination checks and exact positive-control year overlap.
+One completed observed in-year Detail Transaksi is reused before direct
+detail reads; its parent must be the first scoped parent. If this parent
+is not on the first owned bootstrap page, if no positive control can be
+established, or if any guard fails, remain PARTIAL. Empty selected year
+can complete with a known out-of-year bootstrap and complete empty IN.
+A completely empty bootstrap refuses because the control cannot be proved.
+No automatic fallback, browser storage manipulation or source rewriting.
+
+Private scoped-only proof contains original bootstrap and three independent
+guard receipts, held during export/replay with the selected list/detail
+originals. MPN data rows and their source provenance should match the
+all-years baseline; Audit sheet intentionally records the smaller parent
+count and scoped acquisition. On the previous dataset the expected IN
+inventory is three requests, unknown/null two each, plus the positive
+control (and normal UI bootstrap). Live control size and end-to-end speed
+must be measured. Positive live null/malformed records were not observed;
+therefore keep opt-in and use the same authorized taxpayer for acceptance.
+Explicit rollback: --mpn-year-scoped or --mpn-all-years.

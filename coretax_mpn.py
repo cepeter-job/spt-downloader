@@ -31,6 +31,8 @@ CURRENT_SOURCE_PINS = {
 }
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
+SCOPED_POST_ORIGIN = 'scoped-post-v1'
+SCOPED_ONLY_MODE = 'scoped-only-in-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
 ROW_KEYS = ('record_id', 'header_id', 'period_code', 'period_label', 'transaction_date',
             'posting_date', 'transaction_number', 'accounting_type', 'accounting_detail',
@@ -215,6 +217,17 @@ def mpn_parent_filters_match(request, *, inventory_scope):
     expected = [('IsCancelled', '0', 'equals'), *mpn_scope_filters(inventory_scope)]
     return (isinstance(filters, list) and len(filters) == len(expected)
             and all(any(mpn_filter_matches(rule, *spec) for rule in filters) for spec in expected))
+
+
+def mpn_scoped_filters_match(request, codes):
+    if (not isinstance(request, dict) or not isinstance(request.get('Filters'), list)
+            or not isinstance(codes, list) or not codes):
+        return False
+    rules = request['Filters']
+    matches = [rule for rule in rules if mpn_filter_matches(rule, 'PeriodCode', codes, 'in')]
+    return (len(matches) == 1
+            and mpn_parent_filters_match({'Filters': [r for r in rules if r is not matches[0]]},
+                                         inventory_scope=DEBIT_NONZERO_INVENTORY))
 
 
 def mpn_preparation_date_query(request, *, inventory_scope):
@@ -668,16 +681,20 @@ def validate_mpn(run):
     scope_mode = value.get('year_scope_mode')
     scope_proof = value.get('year_scope_proof')
     if scope_mode is not None or scope_proof is not None:
-        if scope_mode != 'guarded-in-v1' or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+        if scope_mode not in ('guarded-in-v1', SCOPED_ONLY_MODE) or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
             raise MpnSafetyError('MPN year scope declaration is unsupported')
         if scope_proof is None:
             if value['status'] == 'COMPLETE':
                 raise MpnSafetyError('MPN guarded year scope lacks original proof')
         else:
             if not value['evidence'] or 'attempt' not in value:
-                raise MpnSafetyError('MPN scoped proof lacks all-years witness')
-            from coretax_mpn_period_probe import validate_year_scope_proof
-            validate_year_scope_proof(scope_proof)
+                raise MpnSafetyError('MPN scoped proof lacks original evidence')
+            if scope_mode == SCOPED_ONLY_MODE:
+                from coretax_mpn_period_probe import validate_scoped_only_proof
+                validate_scoped_only_proof(scope_proof)
+            else:
+                from coretax_mpn_period_probe import validate_year_scope_proof
+                validate_year_scope_proof(scope_proof)
     for binding in value.get('bindings', []):
         if not isinstance(binding, dict) or 'origin' not in binding:
             continue
@@ -685,6 +702,7 @@ def validate_mpn(run):
         if type(origin) is not str or not (
                 kind == 'catalog' and origin in ('observed-get-v1', 'adapter-get-v1')
                 or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN
+                or kind == 'list' and origin == SCOPED_POST_ORIGIN and scope_mode == SCOPED_ONLY_MODE
                 or kind == 'list' and origin == TERMINAL_PROBE_ORIGIN
                 and binding.get('terminal_role') == 'empty-probe-v1'):
             raise MpnSafetyError('MPN evidence origin is unsupported')
@@ -720,7 +738,7 @@ def validate_provenance(rows, provenance, evidence):
                 raise MpnSafetyError('MPN qualified provenance has an invalid original row binding')
 
 
-def _reconcile_held(run, readers):
+def _reconcile_held(run, readers, scoped_context=None):
     value = run.get('mpn', {})
     if 'attempt' not in value:
         return  # Pure/legacy render fixtures declare no browser-attempt custody.
@@ -737,6 +755,15 @@ def _reconcile_held(run, readers):
     seen_paths = set()
     direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     inventory_scope = value.get('inventory_scope')
+    scoped_only = value.get('year_scope_mode') == SCOPED_ONLY_MODE
+
+    def list_filters(request):
+        if scoped_only:
+            return (scoped_context is not None
+                    and mpn_scoped_filters_match(request, scoped_context['plan']['codes'])
+                    and request == {**scoped_context['initial'], 'First': request['First']})
+        return mpn_parent_filters_match(request, inventory_scope=inventory_scope)
+
     original_list_query = None
     list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
     direct_list_started = False
@@ -801,9 +828,9 @@ def _reconcile_held(run, readers):
         mode = binding.get('total_mode', 'fixed-v1')
         query = normalized_mpn_query(request)
         if role == 'empty-probe-v1':
-            if (rounded_tail is None or binding.get('origin') != TERMINAL_PROBE_ORIGIN
+            if (rounded_tail is None or binding.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
                     or request != {**original_list_query, 'First': rounded_tail}
-                    or not mpn_parent_filters_match(request, inventory_scope=inventory_scope)
+                    or not list_filters(request)
                     or query != list_query or list_first != len(headers)
                     or binding.get('parent_id') is not None
                     or list_total != rounded_tail):
@@ -816,7 +843,13 @@ def _reconcile_held(run, readers):
             raise MpnSafetyError('MPN terminal probe origin has no proof role')
         if rounded_tail is not None and kind == 'list':
             raise MpnSafetyError('MPN list page follows rounded tail without probe')
-        if direct_api:
+        if scoped_only and kind == 'list':
+            if (binding.get('origin') != SCOPED_POST_ORIGIN or not list_filters(request)
+                    or request['First'] != 0 and headers and (
+                        observed_detail_parent not in detail_offsets
+                        or detail_offsets[observed_detail_parent][0] != detail_offsets[observed_detail_parent][1])):
+                raise MpnSafetyError('MPN scoped-only native list lacks its reviewed bootstrap')
+        elif direct_api:
             direct = binding.get('origin') == DIRECT_POST_ORIGIN
             if direct:
                 observed_progress = detail_offsets.get(observed_detail_parent)
@@ -851,12 +884,16 @@ def _reconcile_held(run, readers):
             elif kind == 'detail':
                 if observed_detail_parent is not None and observed_detail_parent != request[identity]:
                     raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
+                if scoped_only and (scoped_context is None or not scoped_context['year_rows']
+                        or request[identity] != scoped_context['year_rows'][0]['RecordId']
+                        or request[identity] not in current_list_ids):
+                    raise MpnSafetyError('MPN scoped-only observed detail lacks its bootstrap parent')
                 observed_detail_parent = request[identity]
         if kind == 'list':
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
                     or list_query is not None and list_query != query
-                    or not mpn_parent_filters_match(request, inventory_scope=inventory_scope)):
+                    or not list_filters(request)):
                 raise MpnSafetyError('MPN held parent inventory query changed')
             if original_list_query is None:
                 original_list_query = request
@@ -878,6 +915,16 @@ def _reconcile_held(run, readers):
                         or not mpn_parent_matches_scope(header, inventory_scope)):
                     raise MpnSafetyError('MPN held parent identity/scope changed')
                 identifier, fingerprint = header['RecordId'], _source_digest(header)
+                if scoped_only:
+                    if (type(header.get('PeriodCode')) is not str
+                            or header['PeriodCode'] not in scoped_context['plan']['codes']
+                            or identifier in headers
+                            or identifier in scoped_context['year_fingerprints']
+                            and scoped_context['year_fingerprints'][identifier] != fingerprint):
+                        raise MpnSafetyError('MPN scoped-only held parent period/identity changed')
+                    if not headers and (not scoped_context['year_rows']
+                            or identifier != scoped_context['year_rows'][0]['RecordId']):
+                        raise MpnSafetyError('MPN scoped-only first held parent differs from observed bootstrap')
                 if role == 'rounded-tail-v1' and identifier in header_hashes:
                     raise MpnSafetyError('MPN rounded terminal parent is duplicated')
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:
@@ -928,6 +975,13 @@ def _reconcile_held(run, readers):
             if year_of_code is not None and year_of_code != run['year']:
                 detail_offsets[parent] = (0, 0)
     complete = value['status'] == 'COMPLETE'
+    if scoped_only and complete and (
+            scoped_context is None
+            or any(header_hashes.get(key) != digest for key, digest in scoped_context['year_fingerprints'].items())
+            or headers and observed_detail_parent != next(iter(headers))
+            or {key:header_hashes[key] for key,header in headers.items()
+                if header['PeriodCode'] in scoped_context['controls']} != scoped_context['selected_control']):
+        raise MpnSafetyError('MPN scoped-only held inventory/observed detail coverage is incomplete')
     if rounded_tail is not None and not terminal_proved and (complete or value['inventory_complete']):
         raise MpnSafetyError('MPN rounded terminal inventory has no original empty probe')
     if complete and (list_total is None or list_first != list_total or any(
@@ -1011,10 +1065,15 @@ def mpn_custody(run, folder, check_cancel=None):
             decode_mpn(raw)
             stream.seek(0)
             readers.append((item, stream))
-        _reconcile_held(run, readers)
-        scoped_readers = []
-        proof = run.get('mpn', {}).get('year_scope_proof')
-        if proof is not None:
+        scoped_readers, scoped_context = [], None
+        value = run.get('mpn', {})
+        proof = value.get('year_scope_proof')
+        if proof is not None and value.get('year_scope_mode') == SCOPED_ONLY_MODE:
+            from coretax_mpn_period_probe import hold_scoped_only_proof
+            scoped_context, scoped_readers = hold_scoped_only_proof(
+                run, root, readers, stack, guard, check_cancel)
+        _reconcile_held(run, readers, scoped_context)
+        if proof is not None and value.get('year_scope_mode') != SCOPED_ONLY_MODE:
             from coretax_mpn_period_probe import hold_year_scope_proof
             scoped_readers = hold_year_scope_proof(run, root, readers, stack, guard, check_cancel)
         yield readers

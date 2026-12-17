@@ -1,4 +1,5 @@
 """MPN native period investigations and guarded production scope proof."""
+from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
 import json
@@ -117,10 +118,18 @@ def compare(expected, actual):
 
 def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=None, baseline_pins=None,
          candidate_rule=None, prepared=False, expected_code=None, byte_limit=PROBE_BUDGET,
-         catalog_sha256=None, request_byte_limit=None):
+         catalog_sha256=None, request_byte_limit=None, owned_bootstrap=False):
     """Fresh owned Accounting UI, one bounded sequential diagnostic scan."""
     started = time.monotonic()
-    if not prepared:
+    if owned_bootstrap:
+        if (baseline_query is None or ui.pins != baseline_pins
+                or ui.observer.latest.get('list') is not ui.list_snapshot
+                or not ui.catalog_frozen or ui.reference_raw is None
+                or hashlib.sha256(ui.reference_raw).hexdigest() != catalog_sha256
+                or period_plan(ui.reference_raw, ui.run['year']) != plan
+                or ui.list_snapshot.get('request', {}).get('TaxpayerAggregateIdentifier') != ui.taxpayer):
+            raise MpnSafetyError('MPN scoped coverage bootstrap ownership changed')
+    elif not prepared:
         if baseline_query is not None:
             ui.observer.experimental_baseline = deepcopy(baseline_query)
             ui.observer.diagnostic_directory = directory
@@ -590,7 +599,8 @@ def coverage_cases(partition):
     )
 
 
-def replay_coverage_pages(run, directory, receipt, initial, expected, check_cancel=None):
+def replay_coverage_pages(run, directory, receipt, initial, expected, check_cancel=None, *,
+                          hold=None, return_rows=False):
     """Independently hold and reconcile diagnostic-only original pages.
 
     Unlike production custody, a mismatch is a valid diagnostic outcome.
@@ -601,10 +611,14 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
     pages = receipt['pages']
     if not isinstance(pages, list) or not 1 <= len(pages) <= 1000:
         raise MpnSafetyError('MPN coverage page count is invalid')
-    from contextlib import ExitStack
-    actual = {}
+    actual, periods, retained = {}, {}, []
     first, previous, mode, rounded, closed, total_bytes = 0, None, None, False, False, 0
-    with DirectoryGuard() as guard, ExitStack() as stack:
+    with ExitStack() as local:
+        if hold is None:
+            guard = local.enter_context(DirectoryGuard())
+            stack = local
+        else:
+            guard, stack = hold
         guard.include(_mpn_directories(directory))
         for index, item in enumerate(pages, 1):
             if check_cancel:
@@ -650,6 +664,8 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
                         or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
                     raise MpnSafetyError('MPN coverage original row identity changed')
                 actual[row['RecordId']] = _source_digest(row)
+                periods[row['RecordId']] = row.get('PeriodCode')
+            retained.append((item, stream))
             if state in ('terminal', 'empty-probe'):
                 closed = True
             elif state == 'rounded':
@@ -659,7 +675,8 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
                 first += len(rows)
         if not closed:
             raise MpnSafetyError('MPN coverage original inventory lacks terminal proof')
-        return {**compare(expected, actual), 'pages': len(pages), 'bytes': total_bytes}
+        result = {**compare(expected, actual), 'pages': len(pages), 'bytes': total_bytes}
+        return (result, actual, periods, retained) if return_rows else result
 
 
 def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
@@ -750,3 +767,289 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
         _atomic_checkpoint(root / 'summary.json', report)
     print('MPN scoped-only coverage investigation:', json.dumps(report, ensure_ascii=False))
     return report
+
+
+# Native scoped-only is explicitly opt-in while positive live null/malformed
+# examples remain unavailable. It never falls back after a failed guard.
+SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
+SCOPED_GUARDS = ('not-in-known-control', 'not-in-known', 'is-null')
+
+
+def scoped_bootstrap_context(run, request, raw, catalog_raw):
+    """Derive all predicates from an owned first-page witness and catalog."""
+    if (not isinstance(request, dict) or request.get('First') != 0
+            or type(request.get('First')) is not int or request.get('Rows') != 50
+            or type(request.get('Rows')) is not int
+            or request.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+            or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
+        raise MpnSafetyError('MPN scoped-only bootstrap query is unproved')
+    if (set(request) != {'TaxpayerAggregateIdentifier','First','Rows','SortField',
+                         'SortOrder','LanguageId','Filters'}
+            or request['SortField'] != 'PostingDate' or type(request['SortOrder']) is not int
+            or request['SortOrder'] != -1 or request['LanguageId'] not in ('en-US','id-ID')):
+        raise MpnSafetyError('MPN scoped-only bootstrap shape changed')
+    body = decode_mpn(raw)
+    if body.get('IsSuccessful') is not True or not isinstance(body.get('Payload'), dict):
+        raise MpnUnsupported('MPN scoped-only bootstrap envelope is unsupported')
+    payload = body['Payload']
+    page_contract(payload,0,50,None,None)
+    plan = period_plan(catalog_raw,run['year'])
+    _, inventories = captured_catalogs(decode_mpn(catalog_raw),include_codes=True)
+    known = sorted(code for code in inventories['PERIOD'] if period_code_year(code) is not None)
+    if not known or len(known)>COVERAGE_CODE_LIMIT:
+        raise MpnUnsupported('MPN scoped-only catalog exceeds supported bound')
+    if plan['missing_labels']:
+        raise MpnUnsupported('MPN scoped-only year catalog labels are ambiguous')
+    known_set, selected = set(known), set(plan['codes'])
+    parents, year_rows = {}, []
+    for row in payload['Data']:
+        if (not isinstance(row,dict) or not _identity(row.get('RecordId'))
+                or row['RecordId'] in parents
+                or row.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+                or row.get('TaxpayerTIN') != run['npwp'] or row.get('IsCancelled') is not False
+                or not mpn_parent_matches_scope(row,DEBIT_NONZERO_INVENTORY)):
+            raise MpnSafetyError('MPN scoped-only bootstrap parent identity changed')
+        code = row.get('PeriodCode')
+        if type(code) is not str or code not in known_set:
+            raise MpnUnsupported('MPN scoped-only bootstrap includes unknown period')
+        parents[row['RecordId']] = (code,_source_digest(row))
+        if code in selected:
+            year_rows.append(row)
+    observed = {code for code,_ in parents.values()}
+    controls = [min(subset) for subset in (observed & selected,observed - selected) if subset]
+    if not controls:
+        raise MpnUnsupported('MPN scoped-only positive control unavailable')
+    control_rows = {key:digest for key,(code,digest) in parents.items() if code in controls}
+    def rule(mode,value):
+        return {'PropertyName':'PeriodCode','MatchMode':mode,'Value':value,
+                'CaseSensitive':True,'AsString':False}
+    rules = {
+        'not-in-known-control':rule('notIn',[code for code in known if code not in controls]),
+        'not-in-known':rule('notIn',known),
+        'is-null':rule('isNull',None),
+    }
+    initial = {**deepcopy(request),'First':0}
+    initial['Filters'].append(alternative_rule('in',plan['codes'],run['year']))
+    return {'plan':plan,'query':deepcopy(request),'initial':initial,
+            'catalog_sha256':hashlib.sha256(catalog_raw).hexdigest(),
+            'controls':controls,'control_rows':control_rows,'rules':rules,
+            'year_rows':year_rows,
+            'year_fingerprints':{row['RecordId']:_source_digest(row) for row in year_rows}}
+
+
+def validate_scoped_guard(name,context,actual,periods):
+    if name == 'not-in-known-control':
+        if (not context['control_rows'] or any(actual.get(key)!=digest
+                for key,digest in context['control_rows'].items())
+                or any(type(code) is not str or code not in context['controls']
+                       for code in periods.values())):
+            raise MpnUnsupported('MPN scoped-only positive control or unknown period coverage failed')
+    elif name in ('not-in-known','is-null'):
+        if actual:
+            raise MpnUnsupported('MPN scoped-only unknown or null period inventory is nonempty')
+    else:
+        raise MpnSafetyError('MPN scoped-only unexpected guard')
+
+
+def scoped_guard_query(context,name):
+    query=deepcopy(context['query'])
+    query['Filters'].append(deepcopy(context['rules'][name]))
+    if len(json.dumps(query,ensure_ascii=False,separators=(',',':')).encode('utf-8')) > COVERAGE_REQUEST_BUDGET:
+        raise MpnUnsupported('MPN scoped-only guard query exceeds byte budget')
+    return query
+
+
+def prepare_scoped_only(ui,private,max_pages,guard):
+    """Bootstrap one observed in-year detail, then establish exclusion guards.
+
+    Do not page the unfiltered grid. Nonempty selected inventory without an
+    observed first-page in-year anchor refuses instead of inventing a detail.
+    """
+    ui._freeze_catalog()
+    if ui.reference_raw is None:
+        ui._acquire_reference(ui.list_snapshot)
+    bootstrap = ui.list_snapshot
+    if (bootstrap.get('diagnostic_only') or bootstrap.get('preparation_only')
+            or bootstrap.get('origin') is not None):
+        raise MpnSafetyError('MPN scoped-only requires an observed list bootstrap')
+    context = scoped_bootstrap_context(ui.run,bootstrap['request'],bootstrap['raw'],ui.reference_raw)
+    directory=private/'scoped-only'
+    directory.mkdir(exist_ok=False)
+    guard.include(_mpn_directories(directory))
+    with (directory/'bootstrap.json').open('xb') as stream:
+        stream.write(bootstrap['raw'])
+        stream.flush()
+        os.fsync(stream.fileno())
+    proof={'format':SCOPED_ONLY_FORMAT,'catalog_sha256':context['catalog_sha256'],
+           'source_pins':deepcopy(ui.pins),
+           'bootstrap':{'path':'bootstrap.json','sha256':hashlib.sha256(bootstrap['raw']).hexdigest(),
+                        'bytes':len(bootstrap['raw']),'request':deepcopy(bootstrap['request'])},
+           'guards':{}}
+    # Preserve the real first detail source, including the verified DOM
+    # projection if available. It is consumed exactly once on the IN page.
+    prefetched=None
+    if context['year_rows']:
+        parent=context['year_rows'][0]
+        prefetched=[]
+        detail_bytes=0
+        for detail,dom in ui.detail_pages(parent,max_pages):
+            detail_bytes+=len(detail['raw'])
+            if detail_bytes>PROBE_BUDGET:
+                raise MpnUnsupported('MPN scoped-only observed detail bootstrap exceeds byte budget')
+            prefetched.append((detail,dom))
+        if not prefetched or getattr(ui,'_direct_detail_query',None) is None:
+            raise MpnUnsupported('MPN scoped-only observed detail bootstrap incomplete')
+    for name in SCOPED_GUARDS:
+        ui._stop()
+        path=directory/name
+        path.mkdir(exist_ok=False)
+        guard.include(_mpn_directories(path))
+        query=scoped_guard_query(context,name)
+        query_bytes=len(json.dumps(query,separators=(',',':')).encode('utf-8'))
+        scan(ui,{},context['plan'],path,scoped=False,
+             max_pages=min(max_pages,1000,COVERAGE_RECEIPT_QUERY_BUDGET//query_bytes),
+             baseline_query=context['query'],baseline_pins=proof['source_pins'],
+             candidate_rule=context['rules'][name],catalog_sha256=context['catalog_sha256'],
+             request_byte_limit=COVERAGE_REQUEST_BUDGET,owned_bootstrap=True)
+        receipt=json.loads((path/'diagnostic-receipt.json').read_text(encoding='utf-8'))
+        _,actual,periods,_=replay_coverage_pages(ui.run,path,receipt,query,{},ui.check_cancel,return_rows=True)
+        validate_scoped_guard(name,context,actual,periods)
+        if name=='not-in-known-control':
+            context['selected_control']={key:actual[key] for key,code in periods.items()
+                                         if code in context['plan']['codes']}
+        proof['guards'][name]=receipt['pages']
+    validate_scoped_only_proof(proof)
+    ui.scoped_inventory_query=deepcopy(context['initial'])
+    return context,proof,prefetched
+
+
+def scoped_inventory_pages(ui,context,max_pages):
+    """Admit native IN originals, never diagnostic snapshots."""
+    from coretax_mpn import SCOPED_POST_ORIGIN,mpn_scoped_filters_match
+    first,previous,mode,rounded,closed=0,None,None,False,False
+    actual, actual_controls={}, {}
+    selected=set(context['plan']['codes'])
+    selected_controls=selected & set(context['controls'])
+    anchor=context['year_rows'][0]['RecordId'] if context['year_rows'] else None
+    for _ in range(max_pages):
+        ui._stop()
+        query={**context['initial'],'First':first}
+        snapshot=ui._direct_page('list',query,ui.list_snapshot,scoped_inventory=True)
+        if (snapshot.get('origin')!=SCOPED_POST_ORIGIN or snapshot.get('diagnostic_only')
+                or snapshot['request']!=query or snapshot['first']!=first or snapshot['page_size']!=50
+                or not mpn_scoped_filters_match(query,context['plan']['codes'])):
+            raise MpnSafetyError('MPN scoped-only inventory binding changed')
+        body=decode_mpn(snapshot['raw'])
+        if body.get('IsSuccessful') is not True:
+            raise MpnUnsupported('MPN scoped-only inventory response failed')
+        payload=body['Payload']
+        rows=payload['Data']
+        if rounded:
+            validate_terminal_probe(payload,first,50,len(actual))
+            state='empty-probe'
+        else:
+            mode,previous,state=page_contract(payload,first,50,previous,mode)
+        for row in rows:
+            identifier=row.get('RecordId')
+            if (not _identity(identifier) or identifier in actual
+                    or row.get('TaxpayerAggregateIdentifier')!=ui.taxpayer
+                    or row.get('TaxpayerTIN')!=ui.run['npwp'] or row.get('IsCancelled') is not False
+                    or not mpn_parent_matches_scope(row,DEBIT_NONZERO_INVENTORY)
+                    or type(row.get('PeriodCode')) is not str or row['PeriodCode'] not in selected):
+                raise MpnSafetyError('MPN scoped-only parent identity or period changed')
+            digest=_source_digest(row)
+            if identifier in context['year_fingerprints'] and context['year_fingerprints'][identifier]!=digest:
+                raise MpnSafetyError('MPN scoped-only observed parent changed')
+            if not actual and identifier!=anchor:
+                raise MpnUnsupported('MPN scoped-only first detail bootstrap unavailable')
+            actual[identifier]=digest
+            if row['PeriodCode'] in selected_controls:
+                actual_controls[identifier]=digest
+        if state=='rounded':
+            snapshot['terminal_role']='rounded-tail-v1'
+        elif state=='empty-probe':
+            snapshot['terminal_role']='empty-probe-v1'
+        snapshot['total_mode']=mode
+        ui.list_snapshot=snapshot
+        yield snapshot
+        if ui.observer.latest.get('list') is not snapshot:
+            raise MpnSafetyError('MPN scoped-only list changed during detail capture')
+        if state in ('terminal','empty-probe'):
+            closed=True
+            break
+        if state=='rounded':
+            rounded=True
+            first+=50
+        else:
+            first+=len(rows)
+    if (not closed or actual_controls!=context['selected_control']
+            or any(actual.get(key)!=digest for key,digest in context['year_fingerprints'].items())):
+        raise MpnUnsupported('MPN scoped-only inventory or observed coverage incomplete')
+
+
+def validate_scoped_only_proof(proof):
+    if (not isinstance(proof,dict) or set(proof)!={'format','catalog_sha256','source_pins','bootstrap','guards'}
+            or proof['format']!=SCOPED_ONLY_FORMAT or type(proof['catalog_sha256']) is not str
+            or not re.fullmatch(r'[0-9a-f]{64}',proof['catalog_sha256'])
+            or not isinstance(proof['source_pins'],dict) or not proof['source_pins']
+            or not isinstance(proof['guards'],dict) or set(proof['guards'])!=set(SCOPED_GUARDS)):
+        raise MpnSafetyError('MPN scoped-only proof declaration invalid')
+    item=proof['bootstrap']
+    if (not isinstance(item,dict) or set(item)!={'path','sha256','bytes','request'}
+            or item['path']!='bootstrap.json' or type(item['sha256']) is not str
+            or not re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
+            or type(item['bytes']) is not int or not 0<item['bytes']<=MAX_BODY
+            or not isinstance(item['request'],dict)):
+        raise MpnSafetyError('MPN scoped-only bootstrap declaration invalid')
+    total=0
+    for pages in proof['guards'].values():
+        if not isinstance(pages,list) or not 1<=len(pages)<=1000:
+            raise MpnSafetyError('MPN scoped-only guard page declaration invalid')
+        for page in pages:
+            if (not isinstance(page,dict) or type(page.get('bytes')) is not int
+                    or not 0<page['bytes']<=MAX_BODY):
+                raise MpnSafetyError('MPN scoped-only guard byte declaration invalid')
+            total+=page['bytes']
+    if total>COVERAGE_RESPONSE_BUDGET:
+        raise MpnSafetyError('MPN scoped-only guard budget exceeded')
+
+
+def hold_scoped_only_proof(run,root,readers,stack,guard,check_cancel=None):
+    proof=run['mpn']['year_scope_proof']
+    validate_scoped_only_proof(proof)
+    catalog=None
+    bindings={b['path']:b for b in run['mpn']['bindings']}
+    for item,stream in readers:
+        if bindings[item['path']]['kind']=='catalog':
+            if catalog is not None:
+                raise MpnSafetyError('MPN scoped-only catalog duplicated')
+            stream.seek(0)
+            catalog=stream.read(MAX_BODY+1)
+    if (catalog is None or hashlib.sha256(catalog).hexdigest()!=proof['catalog_sha256']
+            or proof['source_pins']!=run['mpn']['source_pins']):
+        raise MpnSafetyError('MPN scoped-only catalog or provider changed')
+    directory=root/'mpn'/run['mpn']['attempt']/'scoped-only'
+    guard.include(_mpn_directories(directory))
+    if any(p.name.casefold()=='scoped-only' and p.name!='scoped-only' for p in directory.parent.iterdir()):
+        raise MpnSafetyError('MPN scoped-only directory contains a case alias')
+    item=proof['bootstrap']
+    if any(p.name.casefold()==item['path'] and p.name!=item['path'] for p in directory.iterdir()):
+        raise MpnSafetyError('MPN scoped-only bootstrap contains a case alias')
+    stream=stack.enter_context(locked_file(directory/item['path']))
+    raw=stream.read(MAX_BODY+1)
+    if len(raw)!=item['bytes'] or hashlib.sha256(raw).hexdigest()!=item['sha256']:
+        raise MpnSafetyError('MPN scoped-only bootstrap bytes changed')
+    context=scoped_bootstrap_context(run,item['request'],raw,catalog)
+    held=[(item,stream)]
+    for name in SCOPED_GUARDS:
+        if any(p.name.casefold()==name and p.name!=name for p in directory.iterdir()):
+            raise MpnSafetyError('MPN scoped-only guard directory contains a case alias')
+        _,actual,periods,retained=replay_coverage_pages(
+            run,directory/name,{'pages':proof['guards'][name]},scoped_guard_query(context,name),{},
+            check_cancel,hold=(guard,stack),return_rows=True)
+        validate_scoped_guard(name,context,actual,periods)
+        if name=='not-in-known-control':
+            context['selected_control']={key:actual[key] for key,code in periods.items()
+                                         if code in context['plan']['codes']}
+        held.extend(retained)
+    return context,held

@@ -17,7 +17,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
                          DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
-                         mpn_experimental_anchor_matches)
+                         mpn_experimental_anchor_matches, mpn_scoped_filters_match,
+                         SCOPED_POST_ORIGIN, SCOPED_ONLY_MODE)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -394,6 +395,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             diagnostic_probe = (kind == 'list' and self.direct_action is not None
                                 and self.direct_action.get('period_probe') is True
                                 and self.direct_action['request'] is request)
+            scoped_inventory = (kind == 'list' and self.direct_action is not None
+                                and self.direct_action.get('scoped_inventory') is True
+                                and self.direct_action['request'] is request)
             anchor = (kind == 'list' and self.experimental_baseline is not None
                       and self.direct_action is None and action is not None and action is self._action
                       and action['attempt'] is attempt and action['request'] is request
@@ -466,7 +470,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                        mpn_paginator_kind=kind, **cardinality)
                     raise
                 terminal_role = 'empty-probe-v1'
-            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+            elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
                     and posted['First'] == 0 and action is not None and action is self._action
                     and action['attempt'] is attempt and action['request'] is request
                     and self.direct_action is None and not self._binding_document and self._document is not None
@@ -475,7 +479,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                     and 'Index' in payload and payload['Index'] is None):
                 rounded_terminal_total(payload, 0, posted['Rows'], None)
                 terminal_role = 'rounded-tail-v1'
-            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+            elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
                     and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
                     and previous['first'] + previous['page_size'] == posted['First']
                     and len(previous['rows']) == previous['page_size'] == posted['Rows']
@@ -488,12 +492,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 rounded_terminal_total(payload, posted['First'], posted['Rows'], previous['total'])
                 terminal_role = 'rounded-tail-v1'
             reason = 'response_offset_exceeds_total'
-            if not diagnostic_probe and terminal_role is None and posted['First'] > total:
+            if not (diagnostic_probe or scoped_inventory) and terminal_role is None and posted['First'] > total:
                 raise MpnUnsupported('MPN page count does not reconcile')
             expected = min(posted['Rows'], total - posted['First'])
             cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
-            if not diagnostic_probe and terminal_role is None and len(rows) != expected:
+            if not (diagnostic_probe or scoped_inventory) and terminal_role is None and len(rows) != expected:
                 if self._preparation_short_page(posted, payload, rows, total, kind, action, attempt, request):
                     from spt_desktop import diagnostics
                     cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
@@ -525,6 +529,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'parent_id': self.parent_id if kind == 'detail' else None}
             if self.direct_action is not None and self.direct_action['request'] is request:
                 self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
+            if scoped_inventory:
+                self.latest[kind]['origin'] = 'scoped-post-v1'
             if diagnostic_probe:
                 self.latest[kind]['origin'] = 'period-probe-diagnostic-v1'
                 self.latest[kind]['diagnostic_only'] = True
@@ -685,9 +691,9 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
 
 
 def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
-                on_progress=None, check_cancel=None, direct_api=False, year_scoped=False):
-    if year_scoped and not direct_api:
-        raise ValueError('MPN year-scoped mode requires direct API')
+                on_progress=None, check_cancel=None, direct_api=False, year_scoped=False, scoped_only=False):
+    if (year_scoped or scoped_only) and not direct_api or year_scoped and scoped_only:
+        raise ValueError('MPN scoped mode requires explicit exclusive direct API')
     if check_cancel:
         check_cancel()
     from spt_desktop.output_windows import DirectoryGuard
@@ -696,11 +702,11 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
         guard.include(_mpn_directories(root))
         return _collect_mpn_owned(page, run, root, detail_source=detail_source,
             max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard,
-            direct_api=direct_api, year_scoped=year_scoped)
+            direct_api=direct_api, year_scoped=year_scoped, scoped_only=scoped_only)
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard, direct_api=False, year_scoped=False):
+                       on_progress, check_cancel, guard, direct_api=False, year_scoped=False, scoped_only=False):
     """Capture owned non-cancelled Debit parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
@@ -723,6 +729,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
     value.pop('year_scope_proof', None)
     if year_scoped:
         value['year_scope_mode'] = 'guarded-in-v1'
+    elif scoped_only:
+        value['year_scope_mode'] = SCOPED_ONLY_MODE
     if direct_api:
         value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
     else:
@@ -772,7 +780,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             binding['origin'] = snapshot.get('origin', 'observed-get-v1')
         else:
             binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
-            if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+            if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
                 binding['origin'] = snapshot['origin']
             if 'terminal_role' in snapshot:
                 binding['terminal_role'] = snapshot['terminal_role']
@@ -808,10 +816,27 @@ No partial DOM page is combined with another source. Raw pages stay private.
             capture_stage = 'parent_inventory'
             value['source_pins'] = deepcopy(ui.pins)
             retain_catalog()
+            scoped_context, prefetched = None, None
+            if scoped_only:
+                from coretax_mpn_period_probe import prepare_scoped_only, scoped_inventory_pages
+                capture_stage = 'year_scope'
+                scoped_context, proof, prefetched = prepare_scoped_only(ui, private, max_pages, guard)
+                retain_catalog()
+                value['year_scope_proof'] = proof
+                pages_iter = scoped_inventory_pages(ui, scoped_context, max_pages)
+                capture_stage = 'parent_inventory'
+            else:
+                pages_iter = ui.list_pages(max_pages)
+
+            def list_filters(request):
+                if scoped_context is not None:
+                    return mpn_scoped_filters_match(request, scoped_context['plan']['codes'])
+                return mpn_parent_filters_match(request, inventory_scope=value['inventory_scope'])
+
             first, total, pages, total_mode = 0, None, 0, None
             tail_pending = terminal_proved = False
             initial_query = None
-            for snapshot in ui.list_pages(max_pages):
+            for snapshot in pages_iter:
                 stop()
                 retain_catalog()
                 pages += 1
@@ -819,9 +844,9 @@ No partial DOM page is combined with another source. Raw pages stay private.
                     raise MpnUnsupported('MPN parent page cap reached')
                 role = snapshot.get('terminal_role')
                 if role == 'empty-probe-v1':
-                    if (not tail_pending or terminal_proved or snapshot.get('origin') != TERMINAL_PROBE_ORIGIN
+                    if (not tail_pending or terminal_proved or snapshot.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
                             or snapshot.get('kind') != 'list' or snapshot.get('total_mode') != 'frontier-v1'
-                            or not mpn_parent_filters_match(snapshot['request'], inventory_scope=value['inventory_scope'])
+                            or not list_filters(snapshot['request'])
                             or snapshot['request'] != {**initial_query, 'First': total}
                             or snapshot['first'] != total or snapshot['page_size'] != initial_query['Rows']
                             or snapshot['rows'] != [] or snapshot.get('parent_id') is not None):
@@ -843,7 +868,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
                     initial_query = deepcopy(snapshot['request'])
                 headers, total = _accept_snapshot(snapshot, 'list', first, total, total_mode=total_mode)
                 scope = value['inventory_scope']
-                if (not mpn_parent_filters_match(snapshot['request'], inventory_scope=scope)
+                if (not list_filters(snapshot['request'])
                         or not all(mpn_parent_matches_scope(header, scope) for header in headers)):
                     raise MpnSafetyError('MPN parent snapshot does not prove nonzero Debit scope')
                 if role == 'rounded-tail-v1':
@@ -889,7 +914,13 @@ No partial DOM page is combined with another source. Raw pages stay private.
                     detail_rows, detail_events, dom_pages = [], [], []
                     detail_first, detail_total, detail_page_count, detail_mode = 0, None, 0, None
                     capture_stage = 'parent_detail'
-                    for detail_snapshot, dom in ui.detail_pages(header, max_pages):
+                    if scoped_only and prefetched is not None:
+                        if identifier != scoped_context['year_rows'][0]['RecordId']:
+                            raise MpnSafetyError('MPN scoped-only prefetched detail parent changed')
+                        detail_iter, prefetched = prefetched, None
+                    else:
+                        detail_iter = ui.detail_pages(header, max_pages)
+                    for detail_snapshot, dom in detail_iter:
                         stop()
                         retain_catalog()
                         detail_page_count += 1
@@ -978,8 +1009,15 @@ No partial DOM page is combined with another source. Raw pages stay private.
             ui.finish()
             if value['audit']:
                 value['status'] = 'PARTIAL'
-            elif not year_scoped:
+            elif not year_scoped and not scoped_only:
                 value['status'] = 'COMPLETE'
+        if scoped_only and not value['audit']:
+            from coretax_mpn import mpn_custody
+            candidate = {**run, 'complete': True, 'mpn': {**value, 'status': 'COMPLETE'}}
+            with mpn_custody(candidate, folder, check_cancel=check_cancel):
+                pass
+            value['status'] = 'COMPLETE'
+            diagnostics.record('mpn.scoped_only_verified', pages=pages, mpn_actual_rows=value['headers'])
         if year_scoped and not value['audit']:
             # Keep the actual checkpoint incomplete until native IN coverage
             # has been independently established. The observed bootstrap and
@@ -1002,7 +1040,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             diagnostics.record('mpn.guarded_year_scope_verified', pages=len(proof['pages']),
                                mpn_actual_rows=proof['parents'])
     except MpnSafetyError as error:
-        if year_scoped and 'year_scope_proof' not in value:
+        if scoped_only or year_scoped and 'year_scope_proof' not in value:
             value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
@@ -1014,7 +1052,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
         checkpoint()
         raise
     except (MpnUnsupported, PlaywrightError) as error:
-        if year_scoped and 'year_scope_proof' not in value:
+        if scoped_only or year_scoped and 'year_scope_proof' not in value:
             value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
@@ -1024,12 +1062,12 @@ No partial DOM page is combined with another source. Raw pages stay private.
         value['status'] = 'PARTIAL'
         value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
     except KeyboardInterrupt:
-        if year_scoped and 'year_scope_proof' not in value:
+        if scoped_only or year_scoped and 'year_scope_proof' not in value:
             value['inventory_complete'] = False
         value['status'] = 'PARTIAL'
         raise
     stop()
-    if year_scoped and 'year_scope_proof' not in value:
+    if (scoped_only or year_scoped) and value['status'] != 'COMPLETE':
         value['inventory_complete'] = False
     run['complete'] = spt_complete and value['status'] == 'COMPLETE'
     checkpoint()

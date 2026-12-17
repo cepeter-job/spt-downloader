@@ -1148,10 +1148,17 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False):
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False,
+                     scoped_inventory=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
+        if scoped_inventory and (
+                period_probe or terminal_probe or kind != 'list'
+                or not getattr(self, 'scoped_inventory_query', None)
+                or type(query.get('First')) is not int or query['First'] < 0 or query['First'] % 50
+                or query != {**self.scoped_inventory_query, 'First': query['First']}):
+            raise MpnSafetyError('MPN scoped inventory dispatch is unproved')
         if period_probe and (terminal_probe or kind != 'list' or not getattr(self, 'period_probe_enabled', False)
                              or type(query.get('First')) is not int or query['First'] < 0
                              or query['First'] % 50
@@ -1179,7 +1186,8 @@ class AccountingUI:
         marker, source_marker = observer.sequence, self.source_sequence
         document = observer._document
         observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
-                                  'terminal_probe': terminal_probe, 'period_probe': period_probe}
+                                  'terminal_probe': terminal_probe, 'period_probe': period_probe,
+                                  'scoped_inventory': scoped_inventory}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1201,6 +1209,7 @@ class AccountingUI:
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
             expected_origin = ('period-probe-diagnostic-v1' if period_probe else
+                               'scoped-post-v1' if scoped_inventory else
                                TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
             if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
