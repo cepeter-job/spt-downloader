@@ -245,6 +245,9 @@ Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
 yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
 Jika berbeda, program mencoba satu reset paginator yang terinspeksi
 (First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
+Grup kosong dengan total API nol boleh tanpa total paginator DOM jika
+baris isi benar-benar kosong dan tabel lengkap; total yang bertentangan
+tetap ditolak. Error Playwright saat recovery mempertahankan bukti PARTIAL.
 Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
 dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
 ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B

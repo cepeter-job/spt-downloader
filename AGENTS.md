@@ -2659,6 +2659,10 @@ accept only matching complete DOM. If still contradictory, keep partial
 evidence and refuse COMPLETE; missing or duplicate owners also refuse.
 Recheck old completed corporate DOM checkpoints against held original
 L9 totals before resume, without changing historical original bytes.
+A verified zero total may reconcile a complete, owned, genuinely empty DOM
+body without a reported paginator total; any explicit contradictory or invalid
+total still refuses. Playwright recovery errors preserve prior PARTIAL evidence;
+Stop and safety failures still propagate. No source value is fabricated.
 Unsupported original shapes do not establish a total. Conflicting verified
 totals retain safety-error authority.
 
