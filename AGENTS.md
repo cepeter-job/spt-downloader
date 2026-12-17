@@ -2648,3 +2648,11 @@ presentation. Empty or duplicate identity pairs never authorize alignment.
 These hints cannot change the comparison, sort rows, normalize text, or
 grant acceptance. No raw values, identity digests or character samples leave
 the comparison.
+
+For L3-B direct parity only, project the validated Name field through the
+existing CELL_JS text-node whitespace contract: ECMAScript /\s+/g to one
+ASCII space, then trim. The transformation is deterministic, independent
+of the expected DOM name, and happens before full exact comparison.
+Do not apply Python Unicode whitespace rules, Unicode normalization, case
+folding, or this projection to other columns, native JSON output or DOM
+checkpoints. Log only the count of changed projected names per page.

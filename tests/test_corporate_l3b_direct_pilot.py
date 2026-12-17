@@ -675,15 +675,16 @@ def test_mismatch_masks_reject_unbounded_or_noninteger_fields(tmp_path):
     assert 'l3b_identity_difference_mask' not in event
     assert 'l3b_name_difference' not in event
 
-@pytest.mark.parametrize('variant', ['exact', 'name_whitespace', 'same_date_swap'])
+@pytest.mark.parametrize('variant', ['exact', 'name_whitespace', 'same_date_swap',
+                                     'different_name', 'noncanonical_dom', 'other_column'])
 def test_live_page7_shape_preserves_exact_match_gate(variant, tmp_path):
     import coretax_l3b_pilot as pilot_module
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
     # Reproduce the saved live table size, page boundary and first mismatch
-    # position with entirely synthetic values. The historical API body is
-    # absent; these variants deliberately remain hypotheses.
+    # position with entirely synthetic values. Live diagnostics prove a
+    # name-only whitespace mismatch; the original API text was not retained.
     _, pages, footer = inputs()
     total = 4654
     source_rows = [{**pages[0]['data'][0], 'RecordId': f'fixture-{i}',
@@ -701,7 +702,13 @@ def test_live_page7_shape_preserves_exact_match_gate(variant, tmp_path):
                        ['JUMLAH KREDIT PAJAK', '', '40', '']],
             'rows': display}
     if variant == 'name_whitespace':
-        source_rows[3054]['Name'] += ' '
+        source_rows[3054]['Name'] = '  PRIVATE\t\u00a0NAME\n3054 '
+    elif variant == 'different_name':
+        source_rows[3054]['Name'] = ' PRIVATE OTHER 3054 '
+    elif variant == 'noncanonical_dom':
+        view['rows'][3054][1] = 'PRIVATE  NAME 3054'
+    elif variant == 'other_column':
+        source_rows[3054]['WithholdingSlipsNumber'] += ' '
     elif variant == 'same_date_swap':
         source_rows[3054], source_rows[3055] = source_rows[3055], source_rows[3054]
     calls = []
@@ -720,20 +727,102 @@ def test_live_page7_shape_preserves_exact_match_gate(variant, tmp_path):
         assert log.flush()
     assert json.dumps(view, sort_keys=True) == before
     events = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_mismatch_evidence']
-    if variant == 'exact':
+    name_events = [r for r in records(tmp_path) if r['event'] == 'corporate.l3b_name_whitespace']
+    if variant in ('exact', 'name_whitespace'):
         assert result == {'result': 'matched', 'reason': 'exact_match', 'pages_compared': 10}
         assert calls == [GRID] * 10 + [FOOTER]
         assert events == []
+        if variant == 'name_whitespace':
+            event, = name_events
+            assert event['pages'] == 7 and event['count'] == 1
+            assert 'PRIVATE' not in json.dumps(event)
+        else:
+            assert name_events == []
     else:
         assert result == {'result': 'dom_fallback', 'reason': 'rows_mismatch', 'pages_compared': 6}
         assert calls == [GRID] * 7
         event, = events
         assert event['l3b_mismatch_row'] == 3055 and event['pages'] == 7
-        if variant == 'name_whitespace':
+        if variant in ('different_name', 'noncanonical_dom'):
             assert event['l3b_difference_mask'] == 2
             assert event['l3b_identity_position'] == 'same_position'
-            assert event['l3b_identity_name_difference'] == 'edge_whitespace'
+            assert event['l3b_identity_name_difference'] == (
+                'different' if variant == 'different_name' else 'whitespace')
+        elif variant == 'other_column':
+            assert event['l3b_difference_mask'] == 64
+            assert event['l3b_identity_position'] == 'absent'
         else:
             assert event['l3b_identity_row'] == 3056
             assert event['l3b_order_evidence'] == 'same_date_permutation'
         assert 'PRIVATE' not in json.dumps(event) and 'fixture-slip' not in json.dumps(event)
+
+
+def test_name_projection_matches_real_table_js_and_not_python_whitespace(browser):
+    import coretax_browser as driver
+    import coretax_l3b_pilot as pilot_module
+
+    # Include the ECMAScript/Python differences, controls and combining text.
+    # Only synthetic cells are constructed; no portal traffic.
+    names = [
+        ('  PT   EXAMPLE  ', 'PT EXAMPLE'),
+        ('PT\tEXAMPLE', 'PT EXAMPLE'),
+        ('PT\r\nEXAMPLE', 'PT EXAMPLE'),
+        ('PT\u00a0EXAMPLE', 'PT EXAMPLE'),
+        ('\ufeffPT\u2028\u2029EXAMPLE\ufeff', 'PT EXAMPLE'),
+        ('PT\u0085EXAMPLE', 'PT\u0085EXAMPLE'),
+        ('PT\u001c\u001d\u001e\u001fEXAMPLE', 'PT\u001c\u001d\u001e\u001fEXAMPLE'),
+        ('PT\u200bEXAMPLE', 'PT\u200bEXAMPLE'),
+        ('PT e\u0301', 'PT e\u0301'),
+        ('PT \uff21', 'PT \uff21'),
+        ('pt EXAMPLE', 'pt EXAMPLE'),
+        ('\t\u00a0\ufeff', ''),
+        ('', ''),
+        ('<PT> & EXAMPLE', '<PT> & EXAMPLE'),
+    ]
+    # Exhaustively test every code point for which either runtime's
+    # whitespace rule could differ, including the full Unicode BMP.
+    for code in (9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760,
+                 6158, *range(8192, 8204), 8232, 8233, 8239, 8287, 12288, 65279):
+        char = chr(code)
+        raw = char + 'A' + char + 'B' + char
+        expected = 'A B' if code in (9, 10, 11, 12, 13, 32, 160, 5760,
+                                    *range(8192, 8203), 8232, 8233, 8239, 8287,
+                                    12288, 65279) else raw
+        names.append((raw, expected))
+
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.set_content('<table><tbody></tbody></table>')
+        page.evaluate("""names => {
+          const body=document.querySelector('tbody');
+          for(const name of names){
+            const cell=body.insertRow().insertCell();
+            cell.style.whiteSpace='pre';
+            const title=document.createElement('span');
+            title.className='p-column-title';
+            title.textContent='not part of the name';
+            cell.append(title);
+            const span=document.createElement('span');
+            span.textContent=name;
+            cell.append(span);
+          }
+        }""", [raw for raw, _ in names])
+        actual = page.locator('table').evaluate(driver.TABLE_JS)['rows']
+        assert actual == [[expected] for _, expected in names]
+        assert [pilot_module._project_dom_name(raw) for raw, _ in names] == [
+            expected for _, expected in names]
+        assert page.locator('td').first.evaluate('(cell)=>cell.innerText') != actual[0][0]
+    finally:
+        context.close()
+
+
+def test_native_l3_name_remains_source_preserving():
+    import coretax_l3b_pilot as pilot_module
+
+    _, pages, _ = inputs()
+    raw = {**pages[0]['data'][0], 'Name': ' PRIVATE\t\u00a0NAME '}
+    source, = pilot_module._payload(reply([raw])['raw'])
+    labels = LABELS['TAX_TYPE_BY_OTHER_PARTIES']
+    result, _ = pilot_module.project_l3_domestic_row(source, 1, labels)
+    assert result[1] == raw['Name']

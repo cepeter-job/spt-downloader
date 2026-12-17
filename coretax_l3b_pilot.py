@@ -77,6 +77,17 @@ def _direct_payload(fetch, endpoint, request):
     return _payload(reply['raw'])
 
 
+# ECMAScript WhiteSpace + LineTerminator, exactly the \s set used by
+# coretax_browser.CELL_JS. Python \s also accepts U+0085 and U+001C..001F
+# but omits U+FEFF; neither Python split nor Unicode normalization is equivalent.
+_NAME_DOM_WHITESPACE = re.compile(r'[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+')
+
+
+def _project_dom_name(value):
+    """Project only the validated L3-B Name into the DOM text-node contract."""
+    return _NAME_DOM_WHITESPACE.sub(' ', value).strip(' ')
+
+
 def _mismatch_row_shape(row):
     return isinstance(row, list) and len(row) == 8 and all(isinstance(v, str) for v in row)
 
@@ -257,6 +268,17 @@ def compare_l3b(dom, page_size, observed, footer_observed, labels, fetch, *, cat
             # branch, after normal row/catalog validation; never treat the
             # bare Pasal 23 alias or an unknown code as the literal code.
             literal_count = 0
+            name_count = 0
+            for projected in display:
+                # CELL_JS joins text nodes, collapses ECMAScript whitespace
+                # and trims. Project the source Name independently of DOM
+                # values; leave every other column and native output intact.
+                name = _project_dom_name(projected[1])
+                name_count += name != projected[1]
+                projected[1] = name
+            if name_count:
+                diagnostics.record('corporate.l3b_name_whitespace', pages=first // page_size + 1,
+                                   count=name_count)
             for source_row, projected, captured in zip(rows, display, expected):
                 if (source_row['TaxType'] == 'ARTICLE23'
                         and labels.get('ARTICLE23') == 'PPh Pasal 23'
