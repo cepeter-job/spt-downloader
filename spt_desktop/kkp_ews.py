@@ -2,7 +2,6 @@
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 import re
 import tempfile
@@ -543,11 +542,12 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
     expected = {'npwp': npwp, 'year': int(scope.name), 'year_basis': 'period',
                 'taxpayer_name': taxpayer_name}
-    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    home, resume, _ = _attachment_scope_folder(expected, downloads, stamp, job_id,
+    home, resume, _ = _attachment_scope_folder(expected, downloads, '', job_id,
                                                 check_cancel, suffix='kkp-ews')
-    scope = kkp_ews_scope(downloads, home.parent, allow_missing=True)
+    scope = kkp_ews_scope(downloads, home, allow_missing=True)
     final = kkp_ews_output(scope, job_id, home=home)
+    if final.exists():
+        raise FileExistsError('Existing KKP EWS output requires explicit replacement consent')
     saved = []
     directories = _directories(downloads)
     _include_directories(directories, home)
@@ -603,11 +603,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             if before_publish is not None:
                 before_publish()
             check_cancel()
-            _case_component(scope, final.parent.parent.name)
-            _prepare_directory(final.parent.parent, guard, directories)
-            _case_component(final.parent.parent, final.parent.name)
-            _prepare_directory(final.parent, guard, directories)
-            _case_component(final.parent, job_id)
+            _case_component(scope, final.name)
             _release_tree(staging, guard, directories)
             check_cancel()
             move_no_replace(staging, final)

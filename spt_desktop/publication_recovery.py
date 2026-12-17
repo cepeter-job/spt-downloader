@@ -14,7 +14,7 @@ import sys
 import uuid
 
 from .output_windows import DirectoryGuard, delete_verified, locked_file
-from .paths import SPT_EXPORT_FOLDER
+from .paths import SPT_EXPORT_FOLDER, unified_year_folder
 
 
 _MAX_MANIFEST = 64 * 1024 * 1024
@@ -128,13 +128,19 @@ def _recover_one(source, downloads, notice):
         raise ValueError('Publication recovery scope or path changed')
     run = _read(source / 'run.json')
     target = output._safe_path(saved['target'])
-    if (target.parent != output._parent(run, downloads)
-            or not SPT_EXPORT_FOLDER.fullmatch(target.name)
+    # Recovery must use the literal source-derived path even while resume.xlsx
+    # is displaced; it cannot require a currently readable resume to resolve.
+    from .paths import safe_taxpayer_name
+    parent = output._safe_path(downloads / f"{run['npwp']} - {safe_taxpayer_name(run['taxpayer_name'])}" / str(run['year']))
+    canonical = (unified_year_folder(target) and target.parent.parent == downloads
+                 and target.parent.name.startswith(f"{run['npwp']} - ")
+                 and target.name == str(run['year']))
+    if (not (canonical or (target.parent == parent and SPT_EXPORT_FOLDER.fullmatch(target.name)))
             or saved['scope'] != [run['npwp'], run['year'], run['year_basis']]):
         raise ValueError('Publication recovery target does not match the saved scope')
     selected, _ = output._selected(run)
     before, entries, directory_rows = saved['before'], saved['entries'], saved['directories']
-    if (not isinstance(before, dict) or not before or not all(_state(state) for state in before.values())
+    if (not isinstance(before, dict) or (not before and not canonical) or not all(_state(state) for state in before.values())
             or not isinstance(entries, list) or len(entries) > len(selected)
             or (saved['state'] == 'committed' and len(entries) != len(selected))
             or not isinstance(directory_rows, dict)):

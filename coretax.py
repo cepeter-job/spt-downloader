@@ -4,7 +4,7 @@ Login CLI diselesaikan pengguna di browser. Validasi data bersama dipakai oleh
 CLI dan worker desktop; batas keamanannya dijelaskan di docs/arsitektur.md.
 """
 from spt_desktop import diagnostics
-from spt_desktop.paths import reject_windows_device_component
+from spt_desktop.paths import reject_windows_device_component, unified_year_folder, separate_output_child
 import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
@@ -103,6 +103,8 @@ def workbook_files(folder, exclude=None):
             if entry.is_symlink() or getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0) & 1024:
                 raise ValueError('Invalid source workbook path: reparse point')
             if entry.is_dir(follow_symlinks=False):
+                if current == folder and unified_year_folder(folder) and separate_output_child(entry.name):
+                    continue
                 stack.append(path)
             elif path.suffix.casefold() == '.xlsx':
                 found.add(path.relative_to(folder).as_posix())

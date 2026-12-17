@@ -86,6 +86,9 @@ def _valid_faktur_output(output, downloads, job_id, scope):
         return False
     npwp, year = scope
     parts = output.relative_to(downloads).parts
+    if (len(parts) == 3 and parts[0].startswith(f'{npwp} - ')
+            and parts[1] == str(year) and parts[2] == FAKTUR_OUTPUT_FOLDER):
+        return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
     if (len(parts) != 5 or not parts[0].startswith(f'{npwp} - ')
             or parts[1] != str(year) or parts[-2:] != (FAKTUR_OUTPUT_FOLDER, job_id)):
         return False
