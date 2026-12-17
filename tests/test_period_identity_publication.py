@@ -27,7 +27,7 @@ def bytes_in(folder):
 
 
 @pytest.mark.parametrize('captured', [True, False])
-def test_same_id_new_literal_period_publishes_separately_without_rewriting_old_files(tmp_path, captured):
+def test_same_id_new_literal_period_refused_without_rewriting_old_files(tmp_path, captured):
     downloads = tmp_path / 'Downloads'
     previous = one_run('Januari - Desember 2025')
     coretax.save_output(previous, tmp_path / 'old-job')
@@ -35,22 +35,20 @@ def test_same_id_new_literal_period_publishes_separately_without_rewriting_old_f
     original = bytes_in(old)
     new = one_run('01122025', captured=captured)
     coretax.save_output(new, tmp_path / 'new-job')
-    assert output.existing_outputs(new, downloads) is None, 'A retained same-ID filename must require a separate folder'
-    final = output.publish_workbooks(new, tmp_path / 'new-job', downloads, 'synthetic-new')
-    assert final != old and final.parent == old.parent
+    # The stable year directory cannot hold two incompatible indexes.
+    # Reject the new publication; keep the previously approved public result
+    # and the entire independently verified private capture.
+    private = bytes_in(tmp_path / 'new-job')
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.existing_outputs(new, downloads)
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.publish_workbooks(new, tmp_path / 'new-job', downloads, 'synthetic-new')
     assert bytes_in(old) == original
-    assert set(bytes_in(final)) == set(new['output_files'])
+    assert bytes_in(tmp_path / 'new-job') == private
+    assert list(old.parent.iterdir()) == [old]
     coretax.verify_outputs(previous, old)
-    coretax.verify_outputs(new, final)
-    wb = load_workbook(final / 'resume.xlsx')
-    try:
-        assert wb['Ringkasan']['B6'].value == 'PARTIAL'
-        assert wb['Ringkasan']['B7'].value == 1
-        assert wb['Ringkasan']['B8'].value == int(captured)
-        assert wb['Daftar SPT']['D5'].value == '01122025'
-        assert (final / wb['Daftar SPT']['A5'].hyperlink.target).is_file()
-    finally:
-        wb.close()
+    coretax.verify_outputs(new, tmp_path / 'new-job')
+
 
 
 def test_period_identity_fallback_still_validates_retained_workbook_scope(tmp_path):
@@ -87,7 +85,7 @@ def test_period_identity_fallback_rejects_corrupted_retained_pdf(tmp_path):
     assert bytes_in(old) == before
 
 
-def test_separate_period_folders_preserve_their_own_declared_pdf_bytes_and_links(tmp_path):
+def test_conflicting_period_preserves_public_and_private_pdf_bytes_and_links(tmp_path):
     previous = one_run('Januari - Desember 2025')
     old_pdf = declare_pdf(previous['records'][0], tmp_path / 'old-job')
     old_bytes = old_pdf.read_bytes()
@@ -97,15 +95,19 @@ def test_separate_period_folders_preserve_their_own_declared_pdf_bytes_and_links
     new = one_run('01122025')
     declare_pdf(new['records'][0], tmp_path / 'new-job', CHANGED_PDF)
     coretax.save_output(new, tmp_path / 'new-job')
-    final = output.publish_workbooks(new, tmp_path / 'new-job', tmp_path / 'Downloads', 'synthetic-new')
-    assert final != old and bytes_in(old) == before
-    for run, folder, data in [(previous, old, old_bytes), (new, final, CHANGED_PDF)]:
+    private = bytes_in(tmp_path / 'new-job')
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.publish_workbooks(new, tmp_path / 'new-job', tmp_path / 'Downloads', 'synthetic-new')
+    assert bytes_in(old) == before
+    assert bytes_in(tmp_path / 'new-job') == private
+    for run, folder, data in [(previous, old, old_bytes), (new, tmp_path / 'new-job', CHANGED_PDF)]:
         relative = run['records'][0]['attachments'][0]['relative_path']
         assert (folder / relative).read_bytes() == data
-        assert {p.relative_to(folder).as_posix() for p in folder.rglob('*.pdf')} == {relative}
         for name in run['output_files']:
-            assert_audit_targets(folder, name, {relative: data})
+            if name.endswith('.xlsx'):
+                assert_audit_targets(folder, name, {relative: data})
         coretax.verify_outputs(run, folder)
+
 
 
 def test_same_literal_period_still_requires_overwrite_consent(tmp_path):
@@ -163,3 +165,21 @@ def test_duplicate_ids_across_old_physical_workbooks_cannot_escape_into_a_new_fo
         output.publish_workbooks(new, tmp_path / 'new-job', downloads, 'synthetic-new')
     assert bytes_in(old) == before
     assert list(old.parent.iterdir()) == [old]
+
+
+def test_conflicting_canonical_snapshot_cannot_authorize_overwrite(tmp_path):
+    downloads = tmp_path / 'Downloads'
+    old = one_run('Januari - Desember 2025')
+    coretax.save_output(old, tmp_path / 'old-job')
+    published = output.publish_workbooks(old, tmp_path / 'old-job', downloads, 'synthetic-old')
+    before = bytes_in(published)
+    new = one_run('01122025')
+    coretax.save_output(new, tmp_path / 'new-job')
+    private = bytes_in(tmp_path / 'new-job')
+    snapshot = output._inspect(new, downloads, published)
+    assert snapshot['period_identity_conflict']
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.publish_workbooks(new, tmp_path / 'new-job', downloads, 'synthetic-new',
+                                 overwrite=True, expected_outputs=snapshot)
+    assert bytes_in(published) == before
+    assert bytes_in(tmp_path / 'new-job') == private

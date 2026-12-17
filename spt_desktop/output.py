@@ -461,7 +461,7 @@ def _approved_existing_pdfs(run, target, actual, corporate_files, *, validate_al
     with pdf_custody(previous, target):
         pass
 
-def _inspect(run, downloads, target):
+def _inspect(run, downloads, target, *, historical=False):
     names, selected_identities = _selected(run)
     parent = _parent(run, downloads)
     target = _safe_path(target)
@@ -548,7 +548,7 @@ def _inspect(run, downloads, target):
     legacy_layout = (any(layout == 'legacy' for layout, entries in identities.values())
                      or (flat_selected_pdfs and nested_pdfs))
     _approved_existing_pdfs(run, target, actual_pdfs, corporate_files,
-                            validate_all=legacy_layout or period_identity_conflict)
+                            validate_all=historical or legacy_layout or period_identity_conflict)
     for name, fingerprint in {**fingerprints, **pdf_states, **json_states}.items():
         if _fingerprint(coretax.output_path(target, name)) != fingerprint:
             raise ValueError('Existing output bytes changed during consent inspection')
@@ -568,6 +568,15 @@ def existing_outputs(run, downloads):
     if not parent.exists():
         return None
     snapshot = _inspect(run, downloads, parent)
+    if not snapshot['workbooks']:
+        # A new canonical index must not silently bypass the validation that
+        # previously guarded the separate-result migration. Inspect matching
+        # historical receipts in place, including every declared complete PDF
+        # and the resume-to-first-form links. Never authorize their replacement.
+        for receipt, scope, _ in _year_receipts(parent, run['npwp'], run['year']):
+            if receipt.parent != parent and scope['year_basis'] == run['year_basis']:
+                _inspect(run, downloads, receipt.parent, historical=True)
+
     # Historical timestamp folders are read-only. A conflicting canonical
     # scope must be explicitly resolved; never fork or silently overwrite it.
     if (_private_json(run) and (parent / 'json').exists()
@@ -582,7 +591,7 @@ def _revalidate(run, downloads, snapshot):
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get('target'), str):
         raise ValueError('Invalid output consent snapshot')
     try:
-        current = _inspect(run, downloads, snapshot['target'])
+        current = existing_outputs(run, downloads)
     except FileNotFoundError as error:
         raise ValueError('Output changed since consent') from error
     if current != snapshot:
