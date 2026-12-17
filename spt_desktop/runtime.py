@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess  # nosec B404 - Reviewed owned process/runtime lifecycle; no untrusted command text.
 import sys
 import tempfile
@@ -267,16 +268,90 @@ def locked_requirements(path):
     return expected
 
 
+# Five attempts, at most 750 ms of deliberate waiting per filesystem operation.
+_RESOURCE_RETRY_DELAYS = (0.05, 0.10, 0.20, 0.40)
+
+
+def _resource_access(name, stage, operation, cancelled):
+    for attempt in range(1, len(_RESOURCE_RETRY_DELAYS) + 2):
+        _cancel(cancelled)
+        try:
+            return operation()
+        except OSError as error:
+            retry = ((isinstance(error, PermissionError)
+                      or getattr(error, 'winerror', None) in (32, 33))
+                     and attempt <= len(_RESOURCE_RETRY_DELAYS))
+            diagnostics.record('runtime.resource_access', level='WARNING' if retry else 'ERROR',
+                               runtime_resource=name, runtime_resource_stage=stage,
+                               runtime_resource_outcome='retry' if retry else 'failed',
+                               runtime_resource_attempt=attempt, error=error)
+            if not retry:
+                raise
+            _cancel(cancelled)
+            time.sleep(_RESOURCE_RETRY_DELAYS[attempt - 1])
+    raise AssertionError('Unreachable resource retry state')
+
+
+def _resource_is_file(path):
+    # Path.is_file() can suppress access errors on Python 3.14. Only genuine
+    # absence is a cache miss; permission failures must be retried or refused.
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def _atomic_resource_write(destination, data, name, cancelled, *, mode_source=None):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.resource-',
+                                         suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode_source is not None:
+            shutil.copymode(mode_source, temporary)
+        _cancel(cancelled)
+        os.replace(temporary, destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError as error:
+                # A cleanup failure must not mask the original write/cancel
+                # outcome. The uniquely named temporary is never a worker file.
+                diagnostics.record('runtime.resource_access', level='ERROR',
+                                   runtime_resource=name, runtime_resource_stage='temporary_cleanup',
+                                   runtime_resource_outcome='failed',
+                                   runtime_resource_attempt=1, error=error)
+
+
+def _sync_resource(name, destination, data, cancelled, *, mode_source=None):
+    _resource_access(name, 'destination_mkdir',
+                     lambda: destination.parent.mkdir(parents=True, exist_ok=True), cancelled)
+    present = _resource_access(name, 'destination_check',
+                               lambda: _resource_is_file(destination), cancelled)
+    if present:
+        current = _resource_access(name, 'destination_read', destination.read_bytes, cancelled)
+        if current == data:
+            return
+    _resource_access(name, 'destination_write',
+                     lambda: _atomic_resource_write(destination, data, name, cancelled,
+                                                    mode_source=mode_source), cancelled)
+
+
 def _uv(root, source, env, cancelled):
     # Frozen builds own their verified tool; even --version must not execute PATH uv.
     installed = None if getattr(sys, 'frozen', False) else shutil.which('uv')
     candidates = [Path(installed)] if installed else []
     bundled = source / 'tools' / 'uv.exe'
-    if bundled.is_file():
-        target = root / 'tools' / 'uv.exe'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.is_file() or target.read_bytes() != bundled.read_bytes():
-            shutil.copy2(bundled, target)
+    name = 'tools/uv.exe'
+    if _resource_access(name, 'source_check', lambda: _resource_is_file(bundled), cancelled):
+        target = root / name
+        data = _resource_access(name, 'source_read', bundled.read_bytes, cancelled)
+        _sync_resource(name, target, data, cancelled, mode_source=bundled)
         candidates.append(target)
     for candidate in candidates:
         try:
@@ -288,35 +363,36 @@ def _uv(root, source, env, cancelled):
     raise RuntimeError('uv yang sesuai tidak tersedia. Gunakan executable resmi beserta resource-nya.')
 
 
-def _resources(source, root):
+def _resources(source, root, cancelled):
     digest = hashlib.sha256()
     app = root / 'app'
     for name in WORKER_FILES:
         original = source / name
-        if not original.is_file():
+        if not _resource_access(name, 'source_check', lambda: _resource_is_file(original), cancelled):
             raise RuntimeError(f'Resource aplikasi tidak lengkap: {name}')
-        data = original.read_bytes()
+        data = _resource_access(name, 'source_read', original.read_bytes, cancelled)
         digest.update(name.encode('utf-8') + b'\0' + data)
-        destination = app / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.is_file() or destination.read_bytes() != data:
-            destination.write_bytes(data)
-    identity = source / 'build-info.json'
-    destination = app / 'build-info.json'
-    if identity.is_file():
-        metadata = read_build_info(source)
+        _sync_resource(name, app / name, data, cancelled)
+    name = 'build-info.json'
+    identity = source / name
+    destination = app / name
+    if _resource_access(name, 'source_check', lambda: _resource_is_file(identity), cancelled):
+        metadata = _resource_access(name, 'source_read',
+                                    lambda: read_build_info(source, strict_io=True), cancelled)
         if metadata is None:
             raise RuntimeError('Metadata build aplikasi tidak valid.')
         data = json.dumps(metadata, sort_keys=True).encode('ascii')
         digest.update(b'build-info.json\0' + data)
-        if not destination.is_file() or destination.read_bytes() != data:
-            destination.write_bytes(data)
+        _sync_resource(name, destination, data, cancelled)
     else:
         # A source checkout must not inherit the identity of an older frozen build.
-        destination.unlink(missing_ok=True)
-    expected = locked_requirements(app / RUNTIME_LOCK)
+        _resource_access(name, 'destination_remove', lambda: destination.unlink(missing_ok=True), cancelled)
+    expected = _resource_access(RUNTIME_LOCK, 'destination_read',
+                                lambda: locked_requirements(app / RUNTIME_LOCK), cancelled)
     direct = {}
-    for line in (app / 'requirements.txt').read_text(encoding='utf-8').splitlines():
+    requirements = _resource_access('requirements.txt', 'destination_read',
+                                    lambda: (app / 'requirements.txt').read_text(encoding='utf-8'), cancelled)
+    for line in requirements.splitlines():
         line = line.strip()
         if not line or line.startswith('#'):
             continue
@@ -345,7 +421,7 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
     root.mkdir(parents=True, exist_ok=True)
     source = resource_root()
     on_status('Memeriksa resource dan Python worker…')
-    fingerprint, expected = _resources(source, root)
+    fingerprint, expected = _resources(source, root, cancelled)
     fingerprint = hashlib.sha256(f'{fingerprint}\0{version}\0{UV_VERSION}'.encode('ascii')).hexdigest()
     environment = bootstrap_environment(root)
     python = root / 'runtime' / 'Scripts' / 'python.exe'
