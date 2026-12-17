@@ -1631,8 +1631,8 @@ against live headers). The token never reaches Python, logs, files or process
 arguments; a missing or expiring session blocks before anything is sent. No
 other Coretax API write is permitted.
 
-**Settings refresh.** **Update Daftar Jenis KKP SPT** asks for the case URL
-only and uses the same owned login and binding in a read-only mode. The desktop
+**KKP catalog refresh.** **Update Jenis KKP SPT Coretax** uses the existing
+case URL in the KKP window and the same owned login and binding in a read-only mode. The desktop
 submits all supported taxes for the current calendar year independently of the
 Generator's selections. Build worksheet/object captions from reference data
 with the creation form's own filters (tax-return list, worksheet code, valid
@@ -1645,6 +1645,15 @@ entries fall back to the bundled list and a failed refresh keeps the previous
 choices. Do not put case URLs, taxpayer identities or credentials in either
 catalog.
 
+**Read-only inventory.** **List KKP yang Sudah Ada** uses the same case URL
+without tax/period choices. Bind the overview, read the case and entire inventory,
+refuse a foreign taxpayer or malformed source, and display caption-only rows
+including non-deletable drafts. Empty inventory is COMPLETE. The job-specific
+private receipt is bound by digest and does not constitute write consent.
+Reject inventory packets for a different job mode and write prompts in list mode.
+Do not expose source IDs, credentials, case URL or raw inventory in logs/stdout.
+Clear failed or stale results. No context update, create or delete.
+
 **Choices and preview.** Choose the worksheet and tax objects upfront in Tools
 for selected taxes with catalog entries; open the first checked tax pane when
 none is selected and focus an incomplete choice. For a selected tax without
@@ -1654,10 +1663,14 @@ every caption to exact codes from the current reference data; a saved choice
 that no longer exists is a stale catalog choice and blocks. Preview one Badan
 row for the chosen period range and one row per inclusive month and selected
 object for each selected Masa type; period codes are `MMMMYYYY` and must exist
-with the previewed caption (a range across years is refused). Unifikasi
-permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final and Pasal 26
-objects under one worksheet; PPh 21 and PPN permit combining their available
-objects; Badan uses one object. Use Pemeriksaan business process, Audit owner
+with the exact previewed caption in the active PERIOD reference. For a fiscal
+range crossing years, query both year-anchor candidates and require exactly
+one matching active code; never split a Badan fiscal range or guess a year
+anchor. Inventory/delete previews resolve reversed-month codes by reference
+caption, not by inferred year. PPh 21,
+Unifikasi and PPN permit any nonempty unique subset, including all objects
+offered by the selected worksheet in the current reference catalog. Badan
+uses one object. Use Pemeriksaan business process, Audit owner
 and blank comment. Require the case business process `AUDIT`, owner `Audit`
 and the main case taxpayer; refuse ambiguous client-context entries and the
 unreviewed client-context `TIN` taxpayer override. The approved range is at most 12 months. Coretax has no
@@ -1922,7 +1935,8 @@ rules do not weaken capture/custody/publication checks or alter desktop outcomes
 
 - The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows reserve enough vertical space for the summary and initial inputs; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
 - The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
-- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update that explicit allowlist when adding worker modules; never recursively package workspace/profile/output directories.
+- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
+- The Windows GUI sets the default process-token owner to the token user before creating diagnostics or workspace files. Under the instance lock, normalize only allowlisted generated cache paths with existing WRITE_OWNER/WRITE_DAC access and fully inherited DACLs. Re-submit and verify the exact inherited DACL during file-only ownership changes; never grant privileges, edit ACEs, mutate directory ACLs, follow aliases/hardlinks, or recursively change private workspace/dependency trees. Resource and ready-marker verification remains mandatory before worker execution.
 - The GUI owns a **minimal subprocess environment policy** in `spt_desktop.runtime.worker_environment` and `bootstrap_environment`. Do not forward `os.environ.copy()` to the worker, Python probes or uv. Retain only approved Windows OS/profile/temp paths, HTTP(S)/SOCKS proxy, and certificate trust variables; force fixed safe Python startup settings; exclude inherited Node/Playwright/Python debug/preload controls and external uv index/config flags. Synthetic tests must verify unsafe injection denial and supported corporate proxy/CA compatibility. Never log proxy/CA environment values. See [worker environment policy](docs/worker-environment.md).
 - Windows Job Objects must contain suspended children **before** resuming them; uv-created virtualenv Python launchers can spawn an interpreter before Python code runs. Preserve start authorization, cooperative cancellation, 15-second forced owned-tree cleanup and main-thread-only UI callbacks. Success requires terminal COMPLETE, matching exit code, verified output and completed owned cleanup—not a zero exit alone.
 - Saved credentials belong only to Windows Credential Manager and exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields; otherwise manual visible login. No MFA/CAPTCHA bypass.
@@ -2564,3 +2578,98 @@ for a single-page partition. No duplicate baseline file or credentials enter
 settings, logs, published exports or a separate profile. DOM and other desktop
 operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
+
+
+## Corporate L3-B direct API comparison
+
+The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of
+`--spt-badan-only`. It compares one table, the submitted Corporate L3-B
+domestic withholding grid, against direct read-only requests after the
+original DOM table has reconciled. Require the bound document, exact
+submitted return route and identity, installed id-ID/Asia/Jakarta display
+environment, the observed B component and its original complete DOM
+headers, body and footer spans. Arm the passive context observer immediately before the verified View; bind the
+first eligible main-frame request to its actual document and the selected detail
+page (same tab or owned popup). Refuse navigation or pending source requests.
+Log fixed request-gate categories and aggregate coverage counts only. Replay only successful same-document grid
+POST queries with unchanged filter, order, period, and page size, plus the
+original single-purpose footer POST. Use the observed original tax-type catalog, or one bounded cache-reload GET
+via the native L3 reference reacquisition primitive if absent and grid/footer
+evidence is complete. The exact singleton endpoint, original document, table,
+route, id-ID locale and Jakarta clock interval must remain bound; reject
+redirects, wrong metadata, oversized/late bodies or unstable versions. The
+reacquired response is temporary comparison evidence, not a native provider
+receipt or publication authorization. Log source and outcome only; a prior
+resource timing entry is a hint, never cache provenance. The reference GET
+has its own 8-second transport budget and 4 MiB limit. Each comparison is bounded to 20 pages, 60 seconds
+per request and a total window of 60 seconds per page plus one footer and
+5 seconds overhead. Log grid and footer dispatch timings with fixed outcomes,
+page ordinal and duration only; never record source identifiers or values. Refuse unsupported or changed shapes and
+keep Stop checks between calls. Credentials stay in the browser.
+
+Compare the exact ordered displayed body, source record count, and the two
+live footer-callback amounts in the exact reviewed TOTAL (live DOM) or
+JUMLAH (native projection) footer label with matching headers and spans.
+Never rewrite the source caption or relax exact amount equality.
+Record fixed l3b_dom_gate categories for each DOM refusal. A tab eligibility
+timeout is not a panel binding timeout; record the fixed panel_failure_stage
+and local tab ordinal without changing traversal or retry behavior. Keep the overseas and combined
+credit footer lines under existing DOM custody. Store only the fixed pilot
+outcome/reason and page count on the captured table. Fixed reasons are
+`exact_match`, `dom_unverified`, `request_unverified`, `page_budget_or_shape`,
+`catalog_unverified`, `owner_unverified`, `request_failed`, `unverified_response`,
+`count_mismatch`, `rows_mismatch`, `totals_mismatch` and `pilot_error`.
+An ordinary comparison exception records only `pilot_error`; cancellation
+and confirmed access refusal still propagate. Both match and refusal
+keep the original DOM table authoritative, including its completeness and
+other form/attachment gates. This comparison grants no native publication
+authority, alternate request profile, write permission or speed claim.
+
+L3-B mismatch diagnostics report only one-based page, absolute row, column
+(0 for unknown shape), and fixed categories. Same-date permutations and
+cross-page membership are diagnostic hints, not acceptance or proof of
+server ordering. Never sort or normalize rows to obtain a match.
+
+For the L3-B direct parity pilot only, the reviewed l3bcit renderer can show
+literal ARTICLE23 while its async caption is unresolved (November 1 renderer
+evidence; December 16 checkpoint row 502). Project that exact literal branch
+only when the same-position raw API TaxType is ARTICLE23 and the verified
+catalog resolves it to PPh Pasal 23. Do not equate the bare Pasal 23 source
+alias with the literal branch, accept unknown codes, rewrite DOM, change native
+projection, or relax exact comparisons of any other cell, order or footer.
+Record only a per-page aggregate literal-branch count.
+
+## Historical checkpoint migration (offline)
+
+Use scripts/migrate_legacy_checkpoint.py only on an inactive private desktop
+job. Dry run is the default; explicit --apply requires verified backup outside
+the jobs tree before same-directory atomic replacement. Limit the legacy
+aggregate to 512 MiB and each record to 64 MiB; the candidate must pass the
+existing 128 MiB streaming verifier. Reconcile the saved selection, ordered
+identities and each return checkpoint with original manifest/body custody.
+Rebuild the full Unifikasi catalogue ledger from held source and use the
+existing reference catalogue receipt before removing duplicate provenance.
+Preserve all other metadata, original return checkpoints, source packets,
+PDFs and selection. Do not create a pruning seal or change deletion rules.
+Historical corporate v1 replay alone can select the exact reviewed December 7
+CIT/MAIN/VENDOR tuple; current live pins are not widened or persisted.
+Retain all current corporate projection and completeness gates. Unknown
+versions, changed evidence or unsupported layouts refuse the migration.
+See docs/historical-checkpoint-migration.md.
+
+For L3-B row mismatches, compare first mismatched row and its unique visible
+TIN/slip-number pair in memory only. The diagnostic evidence event records
+8-bit column masks (bit zero is column one), row positions, mismatch counts,
+fixed name-format categories and order hints excluding only ordinal/tax-label
+presentation. Empty or duplicate identity pairs never authorize alignment.
+These hints cannot change the comparison, sort rows, normalize text, or
+grant acceptance. No raw values, identity digests or character samples leave
+the comparison.
+
+For L3-B direct parity only, project the validated Name field through the
+existing CELL_JS text-node whitespace contract: ECMAScript /\s+/g to one
+ASCII space, then trim. The transformation is deterministic, independent
+of the expected DOM name, and happens before full exact comparison.
+Do not apply Python Unicode whitespace rules, Unicode normalization, case
+folding, or this projection to other columns, native JSON output or DOM
+checkpoints. Log only the count of changed projected names per page.

@@ -14,6 +14,7 @@ from spt_desktop.kkp_plan import KkpRefused, preview_digest
 
 @pytest.mark.parametrize(('mode', 'status', 'exit_code', 'writes'), [
     ('verified', 'COMPLETE', 0, 2),
+    ('unifikasi_all', 'COMPLETE', 0, 16),
     ('uncertain', 'PARTIAL', 2, 1),
     ('rejected', 'PARTIAL', 2, 1),
     ('stopped', 'CANCELLED', 4, 1),
@@ -34,6 +35,23 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     previews = []
     stopped = False
     api = FakeApi(create_mode={'uncertain': 'wrong_row', 'rejected': 'rejected'}.get(mode, 'ok'))
+    expected_codes = ['WP_VAT_TOT01']
+    if mode == 'unifikasi_all':
+        from support_kkp_api import reference, reference_item
+        from spt_desktop.kkp_api import REFERENCE_TYPES, parse_reference
+        from spt_desktop.kkp_catalog import load_catalog
+
+        packet['input']['taxes'] = ['unifikasi']
+        worksheet = 'Kertas Kerja Pemotongan Pajak'
+        objects = load_catalog(tmp_path)['unifikasi'][worksheet]
+        assert len(objects) == 8
+        data = reference()
+        expected_codes = [f'WP_WH_SYNTH{i:02}' for i in range(len(objects))]
+        data[2]['Details'] = [
+            reference_item(code, obj, {'WorkingPaperTypeCode': 'WP_WH', 'TaxReturnTypes': ['ICT_WTR']})
+            for obj, code in zip(objects, expected_codes, strict=True)
+        ]
+        api.read_reference = lambda: parse_reference(data, REFERENCE_TYPES)
 
     def check_cancel():
         if stopped:
@@ -46,7 +64,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request_id = event['request_id']
         if request['step'] == 'confirm':
             previews.append(request)
-            assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
+            assert [row['period'] for row in request['rows']] == [
+                month for month in ('Januari 2025', 'Februari 2025') for _ in expected_codes
+            ]
             assert not api.creates
             with pytest.raises(ValueError, match='Invalid KKP confirmation'):
                 controller.respond('kkp', request_id, {'confirm': True, 'digest': 'stale'})
@@ -54,7 +74,13 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         elif request['step'] == 'tax_objects':
             with pytest.raises(KkpRefused, match='selection'):
                 controller.respond('kkp', request_id, {'options': ['Synthetic object', 'Missing']})
-            reply = {'options': request['options'][:1]}
+            if mode == 'unifikasi_all':
+                assert len(request['options']) == 8
+                with pytest.raises(KkpRefused, match='selection'):
+                    controller.respond('kkp', request_id, {'options': [request['options'][0]] * 2})
+                reply = {'options': request['options']}
+            else:
+                reply = {'options': request['options'][:1]}
         else:
             with pytest.raises(ValueError, match='Invalid KKP option'):
                 controller.respond('kkp', request_id, {'option': 'Missing'})
@@ -158,7 +184,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             assert {('spt_desktop/kkp_api.py', 'execute_api_batch'),
                     ('spt_desktop/kkp_api.py', 'create_and_verify')} <= frames
     assert len(api.creates) == writes
-    assert all(payload['BaseData']['TaxObjectType'] == 'WP_VAT_TOT01' for payload in api.creates)
+    assert [payload['BaseData']['TaxObjectType'] for payload in api.creates] == (
+        expected_codes * 2 if mode == 'unifikasi_all' else expected_codes * writes
+    )
     assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
     assert not folder.exists()
     terminal = events[-1]
@@ -170,7 +198,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
     if mode == 'session_expired':
         assert 'Sesi Coretax berakhir' in terminal['message']
-    assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
+    assert terminal['processed'] == {'verified': 2, 'unifikasi_all': 16, 'stopped': 1}.get(mode, 0)
     assert terminal.get('kkp_create_row') == (writes or None)
     assert terminal.get('kkp_create_rejected', False) is (mode == 'rejected')
     assert parse_event(json.dumps(terminal), controller.job_id, operation='kkp') == terminal
@@ -342,4 +370,44 @@ def test_delete_worker_reports_verified_prefix_of_confirmed_selection(tmp_path, 
     assert terminal['processed'] == (1 if partial else 2)
     assert terminal['total'] == 2
     assert terminal['status'] == ('PARTIAL' if partial else 'COMPLETE')
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize('scenario', ['empty', 'existing', 'bad_receipt', 'wrong_receipt_type'])
+def test_kkp_inventory_worker_delivers_read_only_captions(tmp_path, monkeypatch, scenario):
+    from support_kkp_api import FakeApi, case_payload, server_row
+
+    events, packets, calls = [], [], []
+    folder = tmp_path / 'job'
+    folder.mkdir()
+    rows = [] if scenario == 'empty' else [server_row('01012025')]
+    api = FakeApi(rows=rows, case={**case_payload(), 'Closed': True})
+    browser = SimpleNamespace(close=lambda: calls.append('closed'))
+
+    def request(kind, packet, _percent):
+        assert kind == 'kkp' and packet['step'] == 'inventory'
+        assert calls == ['closed']
+        packets.append(packet)
+        return {'received': 1 if scenario == 'wrong_receipt_type' else True,
+                'digest': 'wrong' if scenario == 'bad_receipt' else preview_digest(packet)}
+
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'run_api_batch', lambda *a, **k: pytest.fail('Inventory started create'))
+    monkeypatch.setattr(worker, 'run_api_deletion', lambda *a, **k: pytest.fail('Inventory started delete'))
+    requests = SimpleNamespace(folder=folder, request=request)
+    job = {'input': {'url': _CASE, 'list_existing': True}, 'account': ''}
+    success = scenario in ('empty', 'existing')
+    assert worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', True, events.append,
+                          lambda: None, requests) == (0 if success else 3)
+    assert len(packets) == 1 and len(packets[0]['rows']) == len(rows)
+    assert api.calls == (['case', 'list', 'reference'] if rows else ['case', 'list'])
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+    terminal = worker.annotate_message(events[-1], 'kkp')
+    assert terminal['status'] == ('COMPLETE' if success else 'BLOCKED')
+    assert terminal['message_code'] == ('kkp.list_complete' if success else 'kkp.list_blocked')
+    assert terminal['processed'] == (len(rows) if success else 0)
     assert not folder.exists()

@@ -19,11 +19,6 @@ TAXES = {
 }
 ANNUAL = frozenset({'rupiah', 'dolar'})
 MULTI_OBJECT_TAXES = frozenset({'pph21', 'unifikasi', 'ppn'})
-UNIFIKASI_MULTI_OBJECTS = frozenset({
-    'Pajak Penghasilan Pasal 23',
-    'Pajak Penghasilan Pasal 4 Ayat (2) Final',
-    'Pajak Penghasilan Pasal 26',
-})
 OWNER = 'Audit'
 BUSINESS_PROCESS = 'Pemeriksaan'
 MAX_GRID_ROWS = 500
@@ -37,6 +32,10 @@ class KkpRefused(ValueError):
         super().__init__(reason)
         self.reason = reason
         self.inventory_stage = inventory_stage
+
+
+class KkpWriteNotSent(KkpRefused):
+    """The pilot's binding check proved that the current write was not dispatched."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +53,11 @@ class KkpRetry:
 
 @dataclass(frozen=True)
 class KkpDeletion:
+    url: str
+
+
+@dataclass(frozen=True)
+class KkpInventory:
     url: str
 
 
@@ -102,8 +106,7 @@ def valid_tax_objects(kind, objects):
     if (not isinstance(objects, list) or not 1 <= len(objects) <= MAX_CATALOG_OPTIONS
             or not all(valid_catalog_label(obj) for obj in objects) or len(set(objects)) != len(objects)):
         return False
-    return (len(objects) == 1 or (kind in MULTI_OBJECT_TAXES
-            and (kind != 'unifikasi' or UNIFIKASI_MULTI_OBJECTS.issuperset(objects))))
+    return len(objects) == 1 or kind in MULTI_OBJECT_TAXES
 
 
 def select_tax_objects(request, reply):
@@ -138,11 +141,16 @@ def parse_input(payload):
     scope = {'url', 'start', 'end', 'taxes'}
     if (not isinstance(payload, dict)
             or set(payload) not in (scope, scope | {'choices'}, scope | {'catalog_refresh'},
-                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'})):
+                                    scope | {'choices', 'retry'}, {'url', 'delete_existing'},
+                                    {'url', 'list_existing'})):
         raise KkpRefused('input')
     url = payload['url']
     if not isinstance(url, str) or not re.fullmatch(re.escape(ORIGIN + CASE_PATH) + GUID, url):
         raise KkpRefused('route')
+    if 'list_existing' in payload:
+        if payload['list_existing'] is not True:
+            raise KkpRefused('input')
+        return KkpInventory(url)
     if 'delete_existing' in payload:
         if payload['delete_existing'] is not True:
             raise KkpRefused('input')
@@ -195,3 +203,15 @@ def select_kkp_deletion(packet, reply):
             or len(set(indices)) != len(indices) or reply['digest'] != preview_digest(packet)):
         raise KkpRefused('consent')
     return tuple(sorted(indices)) if reply['confirm'] else ()
+
+def inventory_display_rows(packet):
+    """Validate caption-only rows before displaying or acknowledging a read result."""
+    fields = {'tax', 'period', 'worksheet', 'tax_object'}
+    if (not isinstance(packet, dict) or set(packet) != {'step', 'rows'}
+            or packet['step'] != 'inventory' or not isinstance(packet['rows'], list)
+            or len(packet['rows']) > MAX_GRID_ROWS
+            or any(not isinstance(row, dict) or set(row) != fields
+                   or not all(valid_catalog_label(value) for value in row.values())
+                   for row in packet['rows'])):
+        raise KkpRefused('api_shape')
+    return packet['rows']

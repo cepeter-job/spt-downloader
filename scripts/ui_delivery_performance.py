@@ -12,7 +12,7 @@ import argparse
 import ast
 from contextlib import contextmanager
 import ctypes as C
-from ctypes import wintypes as W
+import ctypes.wintypes as W
 import hashlib
 import json
 import math
@@ -253,13 +253,13 @@ def payload_for(kind, count):
 @contextmanager
 def session(payload):
     import tkinter as tk
-    from spt_desktop.app import App
+    import spt_desktop.app as app_module
     errors = []
     with tempfile.TemporaryDirectory(prefix='p2-synthetic-') as td:
         root = tk.Tk()
         root.report_callback_exception = lambda *info: errors.append(str(info[1]))
         controller = Controller(payload)
-        app = App(root, Path(td), controller=controller)
+        app = app_module.App(root, Path(td), controller=controller)
         try:
             fit_to_work_area(root, (1000, 740))
             root.deiconify()

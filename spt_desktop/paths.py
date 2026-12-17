@@ -1,6 +1,6 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 from pathlib import Path
 import re
 import stat

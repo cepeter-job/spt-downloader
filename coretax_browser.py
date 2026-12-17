@@ -2387,7 +2387,18 @@ def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded
 
 
 @diagnostics.traced('detail')
-def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None):
+def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
+                   l3b_direct_pilot=False, l3b_comparison=None):
+    pilot = nullcontext(l3b_comparison)
+    if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+        from coretax_l3b_pilot import L3BDirectPilot
+        pilot = L3BDirectPilot(page, record, check_cancel)
+    with pilot as comparison:
+        return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
+                                   l3b_comparison=comparison)
+
+
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2432,9 +2443,10 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                 continue
             try:
                 max_page_size = 100
-                if financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
-                        'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
-                        'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}:
+                is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
+                    'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
+                    'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
+                if is_l3b:
                     # Live 5 Nov: 250 rows/page exhausted the 180s table
                     # budget on a 2250+ row table (~20s/page server-bound).
                     # Use an inspected <=500 option; the selected option
@@ -2454,6 +2466,15 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                     structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
                     if structure:
                         captured['source_structure'] = structure
+                if is_l3b and l3b_comparison is not None:
+                    try:
+                        captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
+                    except Exception:
+                        # Optional comparison failure cannot discard reconciled DOM data.
+                        # Stop and confirmed portal access refusals still propagate.
+                        _check_cancel(check_cancel)
+                        captured['direct_api_pilot'] = {
+                            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
@@ -2490,21 +2511,29 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
         for i in range(count):
             _check_cancel(check_cancel)
             name = prefix + 'Tab ' + str(i + 1)
+            failure_stage = 'tab_eligibility'
             try:
                 tab = tabs.nth(i)
                 if tab.evaluate('(e)=>e.closest(\"li\").classList.contains(\"p-disabled\")||e.getAttribute(\"aria-disabled\")===\"true\"'):
                     continue
+                failure_stage = 'tab_caption'
                 caption = tab.inner_text().strip()
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
+                    failure_stage = 'tab_click'
                     tab.evaluate('(e)=>e.click()')
+                    failure_stage = 'idle_wait'
                     wait_idle(page)
+                    failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
+                failure_stage = 'panel_capture'
                 capture_panel(panel, name)
             except Exception as exc:
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
-                diagnostics.record('capture.partial', level='WARNING', error=exc)
+                diagnostics.record('capture.partial', level='WARNING', error=exc,
+                                   panel_failure_stage=failure_stage, ordinal=i + 1,
+                                   form_ordinal=len(sections) + 1)
                 errors.append({'object': name, 'message': _capture_failure_message(exc)})
 
     view = root.locator('.p-tabview').first
@@ -4338,9 +4367,14 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
-            packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
             if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-                _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+                from coretax_build_pins import historical_corporate_replay
+                # Full custody and current projection checks remain mandatory.
+                with historical_corporate_replay(audit.get('capture')):
+                    packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                    _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+            else:
+                checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],
@@ -4522,7 +4556,7 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
-                    check_cancel=None, *, detail_source='dom', on_view=None):
+                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -4647,18 +4681,31 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 from coretax_json_capture import DetailJsonCapture
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                             ordinal=ordinal, check_cancel=check_cancel)
-                            with session as json_capture:
+                            pilot_session = nullcontext(None)
+                            if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                                from coretax_l3b_pilot import L3BDirectPilot
+                                pilot_session = L3BDirectPilot(page, record, check_cancel, before_view=True)
+                            with session as json_capture, pilot_session as l3b_comparison:
+                                def before_view():
+                                    if on_view is not None:
+                                        on_view()
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.begin_readonly_view()
+
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
                                                                             verify_source=observer._check_state,
-                                                                            on_view=on_view)
+                                                                            on_view=before_view if l3b_comparison is not None else on_view)
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.bind_detail_page(detail)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'
                                     diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
+                                    options = {'l3b_comparison': l3b_comparison} if l3b_comparison is not None else {}
                                     capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                             record=record, folder=folder)
+                                                             record=record, folder=folder, **options)
                                 else:
                                     capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
                                                              check_cancel, detail_source=detail_source)

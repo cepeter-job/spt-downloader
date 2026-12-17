@@ -139,6 +139,31 @@ def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     assert app.stop_button.instate(['!disabled'])
 
 
+def test_settings_refocuses_existing_dialog_without_creating_another(window, monkeypatch):
+    root, app, controller, _ = window
+    dialog = app.settings()
+    assert dialog is app._settings_dialog
+    focused = []
+    monkeypatch.setattr(dialog, 'focus_set', lambda: focused.append(dialog))
+    result = app.settings()
+    assert result is None
+    assert focused == [dialog]
+    assert app._settings_dialog is dialog
+    assert not controller.starts
+
+
+def test_settings_refuses_new_dialog_while_job_is_active(window):
+    root, app, controller, _ = window
+    begin(app)
+    assert controller.active
+    children = tuple(root.winfo_children())
+    result = app.settings()
+    assert result is None
+    assert app._settings_dialog is None
+    assert tuple(root.winfo_children()) == children
+    assert len(controller.starts) == 1
+
+
 def tool_buttons(dialog):
     def descendants(widget):
         for child in widget.winfo_children():
@@ -591,12 +616,15 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert not dialog.url_error.winfo_ismapped()
     assert dialog.settings[0].instate(['!invalid'])
     dialog.taxes['rupiah'].set(True)
-    dialog._choice_tabs.select(dialog.choice_fields['rupiah'])
+    rupiah = dialog.choice_fields['rupiah']
+    rupiah.worksheet.set('Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa')
+    rupiah._load_objects()
+    dialog._choice_tabs.select(rupiah)
     dialog.load.invoke()
     root.update()
     assert not starts and dialog._choice_tabs.select() == str(fields)
     assert fields.worksheet.winfo_viewable()
-    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.ppn'))
+    assert dialog.status.get() == format_text('kkp.catalog.choose_worksheet', tax=copy_text('kkp.tax.ppn'))
     dialog.taxes['rupiah'].set(False)
     worksheet = dialog.choice_fields['ppn'].worksheet
     worksheet.current(1)
@@ -824,6 +852,9 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
     dialog.url.set(case)
     dialog.taxes['ppn'].set(True)
     dialog.taxes['rupiah'].set(include_bundled)
+    # Simulate a genuinely unavailable catalog without relying on shipped omissions.
+    worksheet = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    dialog.set_catalog({'rupiah': {worksheet: ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']}})
     root.update()
     dialog.load.invoke()
     expected = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']}
@@ -837,7 +868,36 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
     assert not messages and not dialog.confirmed
 
 
-def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
+def test_kkp_fresh_profile_has_every_tax_and_preserves_valid_selections(window):
+    from spt_desktop.kkp_catalog import load_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    root, app, controller, messages = window
+    assert not (app.workspace / 'kkp-catalog.json').exists()
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    catalog = load_catalog(app.workspace)
+    assert set(dialog.choice_fields) == set(catalog) == set(TAXES)
+    for kind, fields in dialog.choice_fields.items():
+        dialog.taxes[kind].set(True)
+        root.update()
+        assert tuple(fields.worksheet.cget('values')) == tuple(catalog[kind])
+        for worksheet, objects in catalog[kind].items():
+            fields.worksheet.set(worksheet)
+            fields._load_objects()
+            if fields._multiple:
+                assert list(fields.objects.get(0, 'end')) == objects
+                fields.objects.selection_set(0)
+            else:
+                assert tuple(fields.objects.cget('values')) == tuple(objects)
+            assert fields.selection() == {'worksheet': worksheet, 'tax_objects': objects[:1]}
+        previous = fields.selection()
+        dialog.set_catalog(catalog)
+        assert fields.selection() == previous
+    assert not controller.active and not messages
+
+
+def test_kkp_inline_refresh_reloads_open_form_and_accepts_all_unifikasi_objects(window, monkeypatch):
     from datetime import date
 
     from spt_desktop import kkp_window
@@ -847,9 +907,11 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     root, app, controller, messages = window
     case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
             'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
-    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
-               'Pajak Penghasilan Pasal 26']
+    from spt_desktop.kkp_catalog import load_catalog
+
     worksheet = 'Kertas Kerja Pemotongan Pajak'
+    objects = load_catalog(app.workspace)['unifikasi'][worksheet]
+    assert len(objects) == 8
     starts = []
 
     def start_kkp(config, browser, headless, *, account):
@@ -870,25 +932,21 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     assert dialog.choice_fields['unifikasi'].worksheet.get() == worksheet
     dialog.load.invoke()
     assert not starts
-    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.unifikasi'))
+    assert dialog.status.get() == format_text('kkp.catalog.choose_objects', tax=copy_text('kkp.tax.unifikasi'))
 
     settings = app.settings()
-    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
+    assert copy_text('settings.kkp.catalog.refresh') not in tool_buttons(settings)
+    app._settings_close()
+    dialog.catalog_button.invoke()
     root.update()
-    refresh = app._kkp_catalog_dialog
-    assert refresh is not None and root.grab_current() is refresh
-    assert len(refresh.settings) == 1 and refresh.settings[0].winfo_viewable()
-    assert not refresh.dates and not refresh.taxes
-    refresh.load.invoke()
-    assert not starts and refresh.status.get() == copy_text('kkp.error.route')
-    refresh.url.set(case)
-    refresh.load.invoke()
+    assert app._kkp_catalog_dialog is None
+    assert dialog.catalog_button.instate(['disabled']) and dialog.list_button.instate(['disabled'])
     year = date.today().year
     assert starts == [({
         'url': case, 'start': f'{year}-01', 'end': f'{year}-12', 'taxes': list(TAXES), 'catalog_refresh': True,
     }, 'chrome', False, 'Saved account')]
     scope = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['unifikasi']}
-    assert not refresh.advance.winfo_ismapped() and not refresh.confirmed
+    assert not dialog.advance.winfo_ismapped() and not dialog.confirmed
     monkeypatch.setattr(kkp_window.messagebox, 'showinfo',
                         lambda *_args, **_kwargs: pytest.fail('Catalog refresh must not show the EWS reminder'))
     save_catalog(app.workspace, {'unifikasi': {worksheet: objects}})
@@ -896,10 +954,8 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                   'percent': 100, 'processed': 0, 'total': 0,
                   'message': copy_text('worker.kkp.catalog_complete')})
-    assert refresh.status.get() == copy_text('worker.kkp.catalog_complete')
-    refresh.close_button.invoke()
-    assert app._kkp_catalog_dialog is None and root.grab_current() is settings
-    app._settings_close()
+    assert dialog.status.get() == copy_text('worker.kkp.catalog_complete')
+    assert dialog.catalog_button.instate(['!disabled'])
     root.update()
 
     fields = dialog.choice_fields['unifikasi']
@@ -907,7 +963,7 @@ def test_kkp_settings_refresh_reloads_open_form_and_accepts_three_unifikasi_obje
     assert str(fields.objects.cget('font')) == 'SPTToolsBody'
     assert fields.objects.winfo_viewable()
     assert dialog.url.get() == case
-    fields.objects.selection_set(0, 2)
+    fields.objects.selection_set(0, 'end')
     chosen = [fields.objects.get(index) for index in fields.objects.curselection()]
     assert set(chosen) == set(objects)
     dialog.load.invoke()
@@ -944,6 +1000,35 @@ def test_kkp_masa_pane_submits_multiple_tax_objects(window, monkeypatch, kind):
     assert not messages and not dialog.confirmed
 
 
+@pytest.mark.parametrize(('kind', 'worksheet_index', 'count'), [
+    ('unifikasi', 0, 8), ('pph21', 0, 3), ('ppn', 0, 6), ('ppn', 1, 9),
+])
+def test_kkp_masa_pane_submits_every_bundled_object(window, monkeypatch, kind, worksheet_index, count):
+    from spt_desktop.kkp_catalog import load_catalog
+
+    root, app, controller, messages = window
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                   'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    dialog.taxes[kind].set(True)
+    root.update()
+    fields = dialog.choice_fields[kind]
+    worksheet, objects = list(load_catalog(app.workspace)[kind].items())[worksheet_index]
+    assert len(objects) == count
+    fields.worksheet.set(worksheet)
+    fields._load_objects()
+    fields.objects.selection_set(0, 'end')
+    dialog.load.invoke()
+    assert len(starts) == 1 and starts[0]['choices'] == {
+        kind: {'worksheet': worksheet, 'tax_objects': objects},
+    }
+    assert not messages and not dialog.confirmed
+
+
 def test_kkp_controller_refuses_choices_that_exceed_the_worker_frame(tmp_path, monkeypatch):
     from spt_desktop.controller import JobController
 
@@ -960,20 +1045,18 @@ def test_kkp_controller_refuses_choices_that_exceed_the_worker_frame(tmp_path, m
         })
 
 
-def test_request_close_releases_idle_kkp_catalog_and_settings_dialogs(window):
+def test_request_close_releases_idle_kkp_and_settings_dialogs(window):
     root, app, controller, messages = window
+    app.show_kkp()
     settings = app.settings()
-    tool_buttons(settings)[copy_text('settings.kkp.catalog.refresh')].invoke()
     root.update()
-    assert root.grab_current() is app._kkp_catalog_dialog
-
+    assert root.grab_current() is settings
     app.request_close()
-
-    assert app._disposed and app._kkp_catalog_dialog is None and app._settings_dialog is None
+    assert app._disposed and app._kkp_dialog is None and app._settings_dialog is None
     assert controller.closes == 1 and not messages
 
 
-@pytest.mark.parametrize('button_name', ['load', 'delete_button'])
+@pytest.mark.parametrize('button_name', ['load', 'delete_button', 'catalog_button', 'list_button'])
 @pytest.mark.parametrize('empty', ['', '   '])
 def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypatch, button_name, empty):
     from spt_desktop import kkp_window
@@ -1022,13 +1105,15 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     entry, = tool_scope_entries(dialog)
     hint, = entry.winfo_children()
     assert hint.cget('text') == copy_text('tools.kkp_ews.case_hint')
-    assert hint.cget('foreground') == 'SystemGrayText'
+    assert str(hint.cget('foreground')) == 'SystemGrayText'
     assert hint.winfo_ismapped() and entry.get() == ''
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     assert entry.instate(['invalid']) and not started
+    dialog.focus_set()
+    root.update()
     hint.event_generate('<Button-1>')
     root.update()
-    assert root.focus_get() is entry
+    assert root.focus_get() is entry and not hint.winfo_ismapped()
     entry.insert(0, 'https://ews.intranet.pajak.go.id/')
     root.update()
     assert not hint.winfo_ismapped()
@@ -1036,7 +1121,10 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert entry.instate(['invalid']) and not started
     entry.delete(0, 'end')
     root.update()
-    assert hint.winfo_ismapped() and entry.get() == ''
+    assert not hint.winfo_ismapped() and entry.get() == ''
+    dialog.focus_set()
+    root.update()
+    assert hint.winfo_ismapped()
     entry.insert(0, case)
     root.update()
     assert not hint.winfo_ismapped()
@@ -1050,3 +1138,126 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
                   'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
     assert app._result == tmp_path
     assert app.open_button.instate(['!disabled'])
+
+
+@pytest.mark.parametrize('rows', [[], [
+    {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet', 'tax_object': 'Synthetic object'},
+    {'tax': 'SPT Masa PPh Unifikasi', 'period': 'Februari 2025', 'worksheet': 'Synthetic worksheet',
+     'tax_object': 'Synthetic object'},
+]])
+def test_kkp_inventory_lists_read_only_without_write_confirmation(window, monkeypatch, rows):
+    from spt_desktop import kkp_window
+    from spt_desktop.kkp_plan import preview_digest
+
+    root, app, controller, _messages = window
+    starts, receipts = [], []
+    case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+            'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    def start(config, *_args, **_kwargs):
+        starts.append(config)
+        controller.active = True
+        controller.operation = 'kkp'
+        controller.job_id = 'synthetic-inventory'
+    monkeypatch.setattr(controller, 'start_kkp', start, raising=False)
+    monkeypatch.setattr(controller, 'respond', lambda kind, rid, reply: (receipts.append((kind, rid, reply)), True)[1],
+                        raising=False)
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo', lambda *a, **k: pytest.fail('No success write popup'))
+    monkeypatch.setattr(kkp_window.messagebox, 'askyesno', lambda *a, **k: pytest.fail('No write consent'))
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    root.update()
+    assert not dialog.url.get() and dialog._url_placeholder.winfo_ismapped()
+    assert dialog._url_placeholder.cget('text').endswith('/xxxxxxxxxxxxxxx')
+    dialog.url.set(case)
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    dialog.list_button.invoke()
+    assert starts == [{'url': case, 'list_existing': True}]
+    assert all(button.instate(['disabled']) for button in
+               (dialog.load, dialog.delete_button, dialog.catalog_button, dialog.list_button))
+    packet = {'step': 'inventory', 'rows': rows}
+    monkeypatch.setattr(controller, 'read_request', lambda _event: packet, raising=False)
+    app.on_event({'job_id': controller.job_id, 'type': 'kkp_required', 'request_id': 'inventory', 'percent': 5})
+    assert receipts == [('kkp', 'inventory', {'received': True, 'digest': preview_digest(packet)})]
+    assert dialog.pending is None and not dialog.confirmed
+    assert not dialog.advance.winfo_ismapped() and not dialog.select_all_kkp.winfo_ismapped()
+    assert str(dialog.preview.cget('selectmode')) == 'browse'
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE', 'percent': 100,
+                  'processed': len(rows), 'total': len(rows), 'message': copy_text('worker.kkp.list_complete')})
+    assert len(dialog.preview.get_children()) == len(rows)
+    assert all(dialog.preview.set(row, 'status') == copy_text('kkp.row.existing')
+               for row in dialog.preview.get_children())
+    assert dialog.status.get().endswith(str(len(rows)))
+    assert dialog.list_button.instate(['!disabled'])
+    dialog.url.set('')
+    root.update()
+    assert not dialog.preview.get_children() and dialog._url_placeholder.winfo_ismapped()
+
+
+def test_kkp_selected_tax_highlight_tracks_notebook(window):
+    root, app, _controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.taxes['pph21'].set(True)
+    dialog.taxes['ppn'].set(True)
+    dialog._choice_tabs.select(dialog.choice_fields['ppn'])
+    root.update()
+    assert dialog._selected_tax.winfo_ismapped()
+    assert dialog._selected_tax.cget('text') == copy_text('kkp.tax.ppn')
+    assert str(dialog._selected_tax.cget('background')) == '#dbeafe'
+    dialog._choice_tabs.select(dialog.choice_fields['pph21'])
+    root.update()
+    assert dialog._selected_tax.cget('text') == copy_text('kkp.tax.pph21')
+    dialog.taxes['pph21'].set(False)
+    dialog.taxes['ppn'].set(False)
+    root.update()
+    assert not dialog._selected_tax.winfo_ismapped()
+
+
+def test_kkp_action_buttons_wrap_at_minimum_width(window):
+    root, app, _controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    root.update()
+    dialog.geometry(f'{dialog.minsize()[0]}x{dialog.winfo_height()}')
+    root.update()
+    assert dialog._compact_actions
+    assert int(dialog._secondary_actions.grid_info()['row']) == 1
+    assert all(button.winfo_ismapped() for button in
+               (dialog.load, dialog.delete_button, dialog.catalog_button, dialog.list_button, dialog.close_button))
+    for button in (dialog.catalog_button, dialog.list_button, dialog.close_button):
+        assert button.winfo_rootx() + button.winfo_width() <= dialog.winfo_rootx() + dialog.winfo_width()
+
+
+def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
+    root, app, _controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    entry = dialog.settings[0]
+    dialog.focus_force()
+    root.update()
+    assert dialog._url_placeholder.winfo_ismapped()
+    assert str(dialog._url_placeholder.cget('cursor')) == 'xterm'
+    assert dialog.url.get() == ''
+    dialog._url_placeholder.event_generate('<Button-1>', x=4, y=4)
+    root.update()
+    assert root.focus_get() is entry
+    assert not dialog._url_placeholder.winfo_ismapped()
+    assert entry.index('insert') == 0
+    entry.insert(0, 'synthetic')
+    assert dialog.url.get() == 'synthetic'
+    entry.delete(0, 'end')
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    dialog.close_button.focus_set()
+    root.update()
+    assert dialog._url_placeholder.winfo_ismapped()
+    entry.focus_set()
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    entry.insert(0, 'synthetic')
+    dialog.close_button.focus_set()
+    root.update()
+    assert not dialog._url_placeholder.winfo_ismapped()
+    assert dialog.url.get() == 'synthetic'

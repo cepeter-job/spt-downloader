@@ -11,10 +11,13 @@ import tkinter as tk
 from tkinter import messagebox
 from spt_desktop.app import App
 from spt_desktop.ui_copy import copy_text
+from spt_desktop.kkp_plan import TAXES
 from spt_desktop import diagnostics
 from spt_desktop.paths import workspace_root,downloads_folder
 from spt_desktop.runtime import resource_root, WORKER_FILES, python_version
 from spt_desktop.windows import InstanceLock
+from spt_desktop.runtime_ownership import (CacheDirectoryOwnerError, CacheSharingError,
+                                           normalize_process_owner, normalize_cache_ownership)
 
 
 
@@ -131,9 +134,10 @@ def self_test(report=None):
             require(kkp is not None and kkp.winfo_ismapped()
                     and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
                     and not app.controller.active, "KKP form opens offline")
-            require(bool(kkp.choice_fields['rupiah'].worksheet.get())
+            require(set(kkp.choice_fields) == set(TAXES)
+                    and all(fields.worksheet.cget('values') for fields in kkp.choice_fields.values())
                     and kkp.choice_fields['unifikasi'].objects.size() >= 3,
-                    "bundled KKP catalog available offline")
+                    "bundled KKP catalog available offline for every tax")
             app._close_kkp()
             app.view.tools_button.invoke()
             root.update_idletasks()
@@ -333,6 +337,17 @@ def main(argv=None):
             if sys.stderr is not None:
                 print(str(error), file=sys.stderr)
             return 1
+    # Set the actual token-user owner before diagnostics or workspace creation.
+    try:
+        normalize_process_owner()
+    except OSError:
+        root=tk.Tk();root.withdraw()
+        try:
+            messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),
+                                 copy_text('bootstrap.dialog.body.runtime.ownership'),parent=root)
+        finally:
+            root.destroy()
+        return 1
     with diagnostics.session(diagnostics.default_root(), 'gui'):
         return _run_gui()
 
@@ -342,6 +357,19 @@ def _run_gui():
     try:
         workspace=workspace_root()
         with InstanceLock(workspace):
+            try:
+                repaired=normalize_cache_ownership(workspace,WORKER_FILES)
+            except OSError as error:
+                diagnostics.record('runtime.cache_ownership',level='ERROR',status='ERROR',error=error)
+                if isinstance(error, CacheDirectoryOwnerError):
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership.directory')
+                elif isinstance(error, CacheSharingError):
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership.sharing')
+                else:
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership')
+                messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),message,parent=root)
+                return 1
+            diagnostics.record('runtime.cache_ownership',ownership_repaired_count=repaired)
             app=App(root,workspace);root.deiconify();root.mainloop()
         return 0
     except RuntimeError as error:

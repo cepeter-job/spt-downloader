@@ -49,17 +49,38 @@ di dalam iframe tersebut dengan sesi operator; token tidak pernah keluar dari
 halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
 dihapus.
 
-Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
-tersedia di Tools. Pembaruan di Pengaturan menerima URL Komponen yang
-Disematkan dan membaca data referensi Coretax untuk semua jenis SPT yang
-didukung dengan filter yang sama seperti formulir, tanpa membuka dropdown.
+Katalog bawaan berisi label hasil pembaruan referensi Coretax untuk kelima
+jenis SPT (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, dan PPN) dan
+langsung tersedia di Tools pada profil baru. Jika ada beberapa jenis kertas
+kerja atau objek, operator memilih secara eksplisit; tidak ada pilihan jamak
+Unifikasi otomatis. Data lokal yang sah tetap menggantikan daftar bawaan per
+jenis SPT; pilihan yang masih sah dipertahankan saat memuat ulang. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
+menggunakan URL Komponen yang Disematkan yang sama dan membaca data referensi
+untuk semua jenis SPT yang didukung dengan filter yang sama seperti formulir.
+Katalog berhasil dimuat ulang tanpa meninggalkan jendela KKP; pembaruan gagal
+mempertahankan katalog sebelumnya. **List KKP yang Sudah Ada** membaca
+inventory lengkap kasus yang terikat pada wajib pajak, termasuk baris yang
+tidak memenuhi syarat penghapusan, lalu menampilkan label di panel kanan.
+Mode list tidak menjalankan create, context update atau delete, tidak meminta
+persetujuan tulis, dan tidak menggunakan filter periode/pilihan SPT.
+Daftar kosong adalah hasil sukses yang sah. Hanya caption yang lewat kanal
+privat job dengan receipt terikat digest; tidak ada ID sumber atau payload
+di stdout/log. Preview dibersihkan jika pengambilan gagal atau URL berubah.
 Saat jenis pajak belum tercantum di katalog, pilihannya diambil dari data
 referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
 pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
-bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
-mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
+bulan dan objek terpilih untuk setiap jenis Masa. Rentang maksimal 12 bulan
+inklusif boleh melintasi tahun (contoh Oktober 2024 - September 2025).
+Untuk Badan, rentang tahun buku tetap satu baris; dua kandidat kode tahun
+awal/akhir diperiksa terhadap caption persis dalam referensi PERIOD aktif.
+Jika kode hilang atau ambigu, batch ditolak sebelum konfirmasi dan penulisan.
+Daftar dan pratinjau hapus KKP lintas tahun menggunakan caption referensi
+asli, bukan tebakan tahun dari kode. PPh 21, Unifikasi, dan PPN
+mendukung satu, beberapa, atau seluruh objek yang tersedia dalam satu jenis
+kertas kerja. Tidak ada pembatasan khusus kombinasi Unifikasi; objek harus
+unik dan cocok dengan referensi Coretax terkini. Proses bisnis
 Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
 Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
 Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk

@@ -188,6 +188,73 @@ browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
 `reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
 
+### Pilot API tabel L3-B
+
+Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
+untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
+pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
+privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
+jumlah dari respons footer dengan label DOM TOTAL atau JUMLAH yang terverifikasi. Data dan status kelengkapan tetap berasal
+dari hasil DOM yang sudah ditangkap. Pilot dibatasi 20 halaman,
+60 detik per permintaan, dan 60 detik ? (jumlah halaman + satu footer)
+ditambah 5 detik untuk seluruh perbandingan. Katalog bertanggal memakai
+interval waktu browser yang terikat pada dokumen yang sama.
+Log diagnostik mencatat durasi dan hasil transport tiap halaman API melalui
+corporate.l3b_api_page_timing dan footer melalui corporate.l3b_api_footer_timing,
+tanpa merekam identitas, nilai pajak, payload, atau token.
+
+Arti `reason` pada checkpoint privat:
+
+| Kode | Arti |
+| --- | --- |
+| `exact_match` | Baris dan jumlah cocok |
+| `dom_unverified` | Bentuk atau kelengkapan DOM belum terverifikasi |
+| `request_unverified` | Permintaan asli atau ukuran halaman belum terbukti |
+| `page_budget_or_shape` | Jumlah halaman melampaui batas atau tidak cocok |
+| `catalog_unverified` | Katalog atau versi label belum terbukti |
+| `owner_unverified` | Dokumen, pemilik tabel, atau lingkungan tidak cocok |
+| `request_failed` | Permintaan gagal atau melewati batas waktu |
+| `unverified_response` | Bentuk atau nilai respons tidak didukung |
+| `count_mismatch` | Jumlah baris berbeda |
+| `rows_mismatch` | Urutan atau nilai baris berbeda |
+| `totals_mismatch` | Nominal TOTAL/JUMLAH berbeda |
+| `pilot_error` | Kesalahan pilot; hasil DOM tetap dipertahankan |
+
+Observer dipasang sebelum View untuk menangkap permintaan awal pada halaman detail
+yang terikat. Event `corporate.l3b_observation` mencatat jumlah grid, footer,
+katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
+`page_size_invalid`, `footer_unobserved`, dan `offset_coverage` dengan jumlah
+halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
+bukti tidak lengkap.
+Jika katalog TAX_TYPE_BY_OTHER_PARTIES tidak teramati, gunakan GET referensi
+cache-reload yang juga dipakai observer L3 native, hanya setelah bukti grid dan
+footer lengkap. Satu GET pada dokumen detail yang terikat, maksimal 8 detik
+untuk transport dan 4 MiB respons, tanpa redirect. Katalog harus cocok dengan
+jenis, locale, dan versi pada interval jam browser, lalu semua baris tetap
+dibandingkan dengan DOM. Diagnostic corporate.l3b_catalog_acquisition mencatat
+sumber passive/reacquired dan hasil verified/unverified. Indikator resource
+sebelum View hanya petunjuk, bukan bukti cache atau otorisasi replay.
+
+
+### Diagnosis kegagalan startup CLI
+
+Jika CLI berhenti dengan exit code 1 sebelum inventory, periksa event phase.failed
+pada log diagnostik CLI. Phase cli_driver_startup, cli_browser_startup,
+cli_page_startup, cli_navigation, cli_search_probe, cli_authentication, dan
+cli_search_readiness membedakan tahap yang gagal. Status HTTP, kategori route,
+indikator kontrol pencarian, dan kategori transport_failure hanya dicatat jika
+tersedia; unknown berarti penyebab belum terklasifikasi. Tidak ada URL privat,
+pesan exception mentah, kredensial, token, atau payload yang dicatat. Diagnosis
+ini tidak mengubah keputusan keamanan. Setelah login manual, CLI menunggu
+redirect pencarian secara pasif hingga 15 detik, tanpa navigasi dari origin
+eksternal. Jika browser tetap di route Coretax lain, paling banyak satu
+navigasi pencarian diizinkan. Konflik redirect yang dikenali menunggu route
+akhir tanpa mengulang navigasi. Seluruh tahap setelah Enter berbagi batas
+45 detik, termasuk navigasi, redirect dan verifikasi kontrol pencarian.
+Route locale yang salah dan error transport lain tetap ditolak.
+cli_post_signin_action mencatat already_search, navigate, atau
+redirect_collision tanpa URL atau nilai privat.
+
 ### Live test CLI khusus SPT Badan
 
 Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail
