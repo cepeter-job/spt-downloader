@@ -2664,8 +2664,9 @@ checkpoints. Log only the count of changed projected names per page.
 
 
 KKP runtime pressure diagnostics are observation-only: no new portal RPC,
-automatic retry, dispatch decision, or process termination. Sample native
-Windows host RAM/commit, CPU, paging and bounded owned process aggregates
+automatic retry, dispatch decision, or process termination. Only with the
+exact opt-in SPT_DIAG_KKP_RUNTIME=1 propagated to the worker (not bootstrap),
+sample native Windows host RAM/commit, CPU, paging and bounded owned process aggregates
 on a separate thread; never log PIDs, process names or raw command lines.
 Treat incomplete samples and cleanup identity checks as unavailable. Match
 GUI worker.finished with worker cleanup by job reference; do not infer a

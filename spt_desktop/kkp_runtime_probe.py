@@ -1,5 +1,8 @@
 """Bounded, read-only KKP runtime diagnostics. Never authorize or retry writes."""
 from contextlib import contextmanager
+from ctypes import Structure, POINTER, byref, sizeof, c_uint64, c_double, c_void_p, c_ulong, c_long
+from ctypes import wintypes
+import os
 import sys
 import threading
 import time
@@ -9,6 +12,18 @@ from . import diagnostics, owned_process_cpu
 INTERVAL_SECONDS = 2
 MAX_SAMPLES = 1800
 MAX_IDENTITIES = 256
+CLEANUP_TIMEOUT_SECONDS = 3
+ENABLE_ENV = 'SPT_DIAG_KKP_RUNTIME'
+
+
+class Memory(Structure):
+    _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD)] + [
+        (name, c_uint64) for name in ('total', 'available', 'commit_limit', 'commit_available',
+                                      'virtual_total', 'virtual_available', 'extended')]
+
+
+class Value(Structure):
+    _fields_ = [('status', wintypes.DWORD), ('value', c_double)]
 
 
 class HostCounters:
@@ -18,7 +33,10 @@ class HostCounters:
         self.counters = {}
         if sys.platform != 'win32':
             return
-        from ctypes import WinDLL, POINTER, byref, c_void_p, c_size_t, c_long, c_wchar_p
+        from ctypes import WinDLL, c_size_t, c_wchar_p
+        self.kernel = WinDLL('kernel32')
+        self.kernel.GlobalMemoryStatusEx.argtypes = [POINTER(Memory)]
+        self.kernel.GlobalMemoryStatusEx.restype = wintypes.BOOL
         self.pdh = WinDLL('pdh')
         self.pdh.PdhOpenQueryW.argtypes = [c_wchar_p, c_size_t, POINTER(c_void_p)]
         self.pdh.PdhOpenQueryW.restype = c_long
@@ -28,6 +46,8 @@ class HostCounters:
         self.pdh.PdhCollectQueryData.restype = c_long
         self.pdh.PdhCloseQuery.argtypes = [c_void_p]
         self.pdh.PdhCloseQuery.restype = c_long
+        self.pdh.PdhGetFormattedCounterValue.argtypes = [c_void_p, c_ulong, c_void_p, POINTER(Value)]
+        self.pdh.PdhGetFormattedCounterValue.restype = c_long
         query = c_void_p()
         if self.pdh.PdhOpenQueryW(None, 0, byref(query)) == 0:
             self.query = query
@@ -44,30 +64,14 @@ class HostCounters:
     def sample(self):
         if sys.platform != 'win32':
             return {}
-        from ctypes import Structure, WinDLL, POINTER, byref, sizeof, c_uint64, c_double, c_void_p, c_ulong, c_long
-        from ctypes import wintypes
-
-        class Memory(Structure):
-            _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD)] + [
-                (name, c_uint64) for name in ('total', 'available', 'commit_limit', 'commit_available',
-                                              'virtual_total', 'virtual_available', 'extended')]
-
-        class Value(Structure):
-            _fields_ = [('status', wintypes.DWORD), ('value', c_double)]
-
         result = {}
-        kernel = WinDLL('kernel32')
-        kernel.GlobalMemoryStatusEx.argtypes = [POINTER(Memory)]
-        kernel.GlobalMemoryStatusEx.restype = wintypes.BOOL
         mem = Memory()
         mem.length = sizeof(mem)
-        if kernel.GlobalMemoryStatusEx(byref(mem)):
+        if self.kernel.GlobalMemoryStatusEx(byref(mem)):
             result.update(kkp_ram_total_bytes=int(mem.total), kkp_ram_free_bytes=int(mem.available),
                           kkp_commit_limit_bytes=int(mem.commit_limit),
                           kkp_commit_available_bytes=int(mem.commit_available))
         if self.query and self.pdh.PdhCollectQueryData(self.query) == 0:
-            self.pdh.PdhGetFormattedCounterValue.argtypes = [c_void_p, c_ulong, c_void_p, POINTER(Value)]
-            self.pdh.PdhGetFormattedCounterValue.restype = c_long
             for key, counter in self.counters.items():
                 value = Value()
                 if (self.pdh.PdhGetFormattedCounterValue(counter, 0x200, None, byref(value)) == 0
@@ -95,7 +99,7 @@ def stall_fields(timings):
 
 
 def _tree_fields(tree):
-    if tree is None:
+    if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS:
         return {'kkp_tree_state': 'unavailable'}
     browser = [v for v in tree.values() if v[5]]
     return {'kkp_tree_state': 'observed', 'kkp_owned_processes': len(tree),
@@ -115,7 +119,7 @@ def _run(stop, job_id, action):
                 break
             started = time.monotonic()
             tree = owned_process_cpu.snapshot(memory=True)
-            if tree is None:
+            if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS:
                 incomplete = True
             else:
                 seen.update((pid, value[0]) for pid, value in tree.items())
@@ -135,7 +139,7 @@ def _run(stop, job_id, action):
         # Browser context and Playwright driver have been closed by the caller.
         tree = owned_process_cpu.snapshot(memory=True)
         result = owned_process_cpu.remaining_identities(seen)
-        if tree is None or result is None:
+        if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS or result is None:
             state, fields = 'unavailable', {}
         else:
             alive, unknown = result
@@ -158,7 +162,8 @@ def _run(stop, job_id, action):
 
 @contextmanager
 def monitor(job_id, action):
-    if not diagnostics.active() or not owned_process_cpu.supported():
+    if (os.environ.get(ENABLE_ENV) != '1' or not diagnostics.active()
+            or not owned_process_cpu.supported()):
         yield
         return
     try:
@@ -174,6 +179,6 @@ def monitor(job_id, action):
     finally:
         stop.set()
         # Never hold the worker terminal indefinitely on a slow diagnostic query.
-        thread.join(timeout=0.75)
+        thread.join(timeout=CLEANUP_TIMEOUT_SECONDS)
         if thread.is_alive():
             diagnostics.record('kkp.runtime_probe_unavailable', job_id=job_id, operation='kkp', kkp_action=action)
