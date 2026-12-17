@@ -19,11 +19,6 @@ TAXES = {
 }
 ANNUAL = frozenset({'rupiah', 'dolar'})
 MULTI_OBJECT_TAXES = frozenset({'pph21', 'unifikasi', 'ppn'})
-UNIFIKASI_MULTI_OBJECTS = frozenset({
-    'Pajak Penghasilan Pasal 23',
-    'Pajak Penghasilan Pasal 4 Ayat (2) Final',
-    'Pajak Penghasilan Pasal 26',
-})
 OWNER = 'Audit'
 BUSINESS_PROCESS = 'Pemeriksaan'
 MAX_GRID_ROWS = 500
@@ -111,8 +106,7 @@ def valid_tax_objects(kind, objects):
     if (not isinstance(objects, list) or not 1 <= len(objects) <= MAX_CATALOG_OPTIONS
             or not all(valid_catalog_label(obj) for obj in objects) or len(set(objects)) != len(objects)):
         return False
-    return (len(objects) == 1 or (kind in MULTI_OBJECT_TAXES
-            and (kind != 'unifikasi' or UNIFIKASI_MULTI_OBJECTS.issuperset(objects))))
+    return len(objects) == 1 or kind in MULTI_OBJECT_TAXES
 
 
 def select_tax_objects(request, reply):
