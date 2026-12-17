@@ -2571,7 +2571,19 @@ contract. Verify the observed first-page query, exact DOM seed, row count,
 headers, footer spans and two domestic amounts against the held original
 grid/footer/catalog packets before dispatch. Derive only First from the
 observed query (Rows=10); do not promote the comparison pilot's Rows=500
-to native evidence. Check unique nonempty RecordId, page cardinality, total,
+to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
+acquisition, inspect the owned paginator and observed initial query, choose
+exactly 10 through the UI and click the inspected First control only if
+needed. Reset has a shared 30-second sub-budget, and each action must
+produce one new matching finished grid request, not merely a label change.
+Keep the original noncanonical-size packet in custody with explicit
+pagination_initialization binding and replay receipt. It must precede
+the seed and reconcile exact typed row values and total against the new
+canonical 10-row partition at its original offset. It is never published
+as an extra page. Historical bindings without initialization remain
+strictly Rows=10. Emit fixed gate categories and aggregate page size,
+offset and total only.
+Check unique nonempty RecordId, page cardinality, total,
 date order, label projection, stable document/table/paginator and original
 finished-response custody; verify direct reply bytes against the original
 observer packet. Use bounded 500 pages (also respect max_pages), 180 seconds

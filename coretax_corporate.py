@@ -1413,6 +1413,9 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
+              **({'pagination_initialization': [q for q in requests if q.get('Rows') != 10]}
+                 if getattr(capture, 'l3b_api_first', False)
+                 and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}
 
 

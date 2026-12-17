@@ -71,13 +71,16 @@ def test_page_admission_refuses_corrupt_or_ambiguous_records(defect):
 
 
 class ApiFixture(Fixture):
-    def __init__(self, browser, monkeypatch, mode):
+    def __init__(self, browser, monkeypatch, mode, *, total=12, initial_size=10, initial_offset=0):
         self.api_mode = mode
         self.direct = []
-        super().__init__(browser, monkeypatch)
-        self.source_rows = fixture_rows(12)
-        self.grid_raw = {offset: wire({'Data': self.source_rows[offset:offset+10], 'TotalRecords': 12})
-                         for offset in (0, 10)}
+        self.total, self.initial_size, self.initial_offset = total, initial_size, initial_offset
+        super().__init__(browser, monkeypatch, initial_grid_offset=initial_offset)
+        self.source_rows = fixture_rows(total)
+        self.grid_raw = {offset: wire({'Data': self.source_rows[offset:offset+10], 'TotalRecords': total})
+                         for offset in range(0, total, 10)}
+        self.initial_raw = wire({'Data': self.source_rows[initial_offset:initial_offset+initial_size],
+                                 'TotalRecords': total, 'Index': None})
 
     def route(self, route):
         req = route.request
@@ -92,6 +95,13 @@ class ApiFixture(Fixture):
                 rows = [self.source_rows[0], self.source_rows[11]]
                 return route.fulfill(content_type='application/json',
                                      body=wire({'Data': rows, 'TotalRecords': 12}))
+        if req.url == GRID and self.initial_size != 10:
+            query = req.post_data_json
+            self.requests.append((req.url, req.method))
+            if query == {**request(self.initial_offset), 'Rows': self.initial_size}:
+                return route.fulfill(content_type='application/json', body=self.initial_raw)
+            assert query == request(query['First'])
+            return route.fulfill(content_type='application/json', body=self.grid_raw[query['First']])
         return super().route(route)
 
     def prepare(self, page):
@@ -107,36 +117,60 @@ class ApiFixture(Fixture):
             amount = '51'
         else:
             amount = '50'
-        page.evaluate("""({rows, url, request, amount}) => {
+        page.evaluate("""({rows, url, request, amount, initialSize, mode}) => {
             sessionStorage.setItem('cats-angular-clientuser:synthetic',
               JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}));
             window.l3Turns = [];
+            window.l3Queries = [];
+            let size=initialSize;
             window.moveL3 = async first => {
               window.l3Turns.push(first);
+              window.l3Queries.push([size,first]);
               await (await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
-                body:JSON.stringify({...request,First:first})})).json();
+                body:JSON.stringify({...request,First:first,Rows:size})})).json();
               const grid=document.querySelector('rshshr-citr-l3-grid2');
               const body=grid.querySelector('tbody');body.replaceChildren();
-              for(const values of rows.slice(first,first+10)){
+              for(const values of rows.slice(first,first+size)){
                 const row=body.insertRow();
                 for(const value of values)row.insertCell().textContent=value;
               }
               const marker=grid.querySelector('.p-paginator-current');
-              marker.textContent='Showing '+(first+1)+' of 12 entries';
+              marker.textContent='Showing '+(first+1)+' of '+rows.length+' entries';
               if(!grid.querySelector('.p-paginator-rpp-options')){
                 const div=document.createElement('div');div.className='p-paginator-rpp-options';
                 const label=document.createElement('span');label.className='p-dropdown-label';
-                label.textContent='10';div.append(label);marker.after(div);
+                label.textContent=String(size);div.append(label);marker.after(div);
+                if(initialSize!==10){
+                  const trigger=document.createElement('button');trigger.className='p-dropdown-trigger';
+                  trigger.textContent='Size';div.append(trigger);
+                  trigger.onclick=()=>{
+                    const list=document.createElement('ul');list.className='p-dropdown-items';
+                    const option=document.createElement('li');
+                    option.textContent=mode==='missing_option'?'25':'10';list.append(option);div.append(list);
+                    option.onclick=()=>{
+                      list.remove();size=10;
+                      if(mode==='stale_seed'){label.textContent='10';return;}
+                      if(mode==='wrong_seed'){size=initialSize;window.moveL3(first);return;}
+                      window.moveL3(mode==='retain_offset'?first:0);
+                    };
+                  };
+                  const button=document.createElement('button');button.className='p-paginator-first';
+                  button.textContent='First';button.onclick=()=>window.moveL3(0);marker.before(button);
+                }
               }
+              grid.querySelector('.p-dropdown-label').textContent=String(size);
+              const firstButton=grid.querySelector('.p-paginator-first');
+              if(firstButton)firstButton.disabled=first===0;
               grid.querySelector('.p-paginator-prev').disabled=first===0;
-              grid.querySelector('.p-paginator-next').disabled=first!==0;
+              grid.querySelector('.p-paginator-next').disabled=first+size>=rows.length;
               const foot=grid.querySelector('tfoot').rows;
               const values=[['TOTAL',amount,'40',''],['KREDIT PAJAK LUAR NEGERI','','1',''],
                 ['JUMLAH KREDIT PAJAK','','41','']];
               for(let i=0;i<3;i++)for(let j=0;j<4;j++)foot[i].cells[j].textContent=values[i][j];
               window.l3Done=true;
             };
-        }""", {'rows': display, 'url': GRID, 'request': request(0), 'amount': amount})
+        }""", {'rows': display, 'url': GRID, 'request': request(0), 'amount': amount,
+                   'initialSize': self.initial_size, 'mode': self.api_mode})
 
 
 @pytest.mark.parametrize('mode', ['ok', 'seed_mismatch', 'footer_mismatch', 'http', 'duplicate', 'auth'])
@@ -261,5 +295,84 @@ def test_owned_api_first_cleanup_warning_preserves_result(browser, monkeypatch, 
                     if event['event'] == 'corporate.l3b_native_cleanup_failed']
         assert len(warnings) == 1
         assert secret not in json.dumps(events)
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode,initial_offset,expected,gate', [
+    ('reset', 4500, [[500,4500],[10,0]], 'page_plan'),
+    ('retain_offset', 4500, [[500,4500],[10,4500],[10,0]], 'page_plan'),
+    ('missing_option', 4500, [[500,4500]], 'size_option'),
+    ('stale_seed', 4500, [[500,4500]], 'size_response'),
+    ('wrong_seed', 4500, [[500,4500],[500,4500]], 'size_response'),
+])
+def test_live_pagination_initialization_shape(browser, monkeypatch, tmp_path,
+                                              mode, initial_offset, expected, gate):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, mode, total=4654, initial_size=500,
+                         initial_offset=initial_offset)
+    if mode == 'stale_seed':
+        import time
+        original = DetailJsonCapture._initialize_l3b_paginator
+
+        def short_reset(self, owner, initial, total, deadline, check_cancel, bound):
+            return original(self, owner, initial, total, min(deadline, time.monotonic()+2),
+                            check_cancel, bound)
+
+        monkeypatch.setattr(DetailJsonCapture, '_initialize_l3b_paginator', short_reset)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                                   tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                # Exercise the actual 500/4500 state reset without issuing
+                # 465 synthetic RPCs in every CI variant. The full large
+                # original-packet replay is independently tested below.
+                forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                    approved_digest=fixture.pins[ASSET], max_pages=1)
+                manifest = capture.drain()
+                assert forms is None and manifest['complete']
+                assert page.evaluate('window.l3Queries') == expected
+                assert fixture.direct == []
+                assert fixture.unexpected == []
+            assert log.flush()
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['l3b_native_gate'] == gate
+        states = [e for e in events if e['event'] == 'corporate.l3b_native_pagination']
+        assert states[0]['page_rows'] == 500 and states[0]['l3b_native_offset'] == 4500
+        if gate == 'page_plan':
+            assert states[-1]['page_rows'] == 10 and states[-1]['l3b_native_offset'] == 0
+    finally:
+        fixture.close()
+
+
+def test_reset_then_native_capture_and_replay(browser, monkeypatch, tmp_path):
+    fixture = ApiFixture(browser, monkeypatch, 'reset', initial_size=500)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            assert forms is not None and manifest['complete']
+            assert page.evaluate('window.l3Queries') == [[500,0],[10,0]]
+            assert fixture.direct == [10]
+            assert forms[1]['projection']['pagination_initialization'] == [{**request(0), 'Rows':500}]
+            original = list(capture.iter_bodies())
+            assert len([p for p in original if p['context']['url'] == GRID]) == 3
+            result = adapt_corporate_detail(iter(original), fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            fixture.record['detail_url'] = DETAIL
+            replay = adapt_corporate_detail(checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
+                                            fixture.record, corpus.SCOPE, forms)
+            assert replay['sections'] == result['sections']
+            assert replay['provenance'] == result['provenance']
+            assert fixture.unexpected == []
     finally:
         fixture.close()

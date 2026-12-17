@@ -196,6 +196,18 @@ paginator. Request harus berasal dari dokumen, identitas, dan query yang
 terverifikasi; hanya offset First yang boleh berubah. Respons asli tetap
 disimpan oleh observer untuk proyeksi native dan replay checkpoint.
 
+Jika profil browser menyimpan ukuran atau posisi halaman sebelumnya,
+aplikasi memeriksa query awal dan kontrol paginator pada tabel yang sama.
+Aplikasi memilih ukuran 10 melalui kontrol UI, lalu menekan First bila
+masih diperlukan, dengan batas reset 30 detik dalam anggaran akuisisi.
+Setiap tindakan wajib menghasilkan respons baru yang terikat pada dokumen
+dan identitas SPT. Paket awal berukuran lain tetap disimpan sebagai bukti
+inisialisasi; jumlah dan seluruh nilai baris pada posisinya harus cocok
+dengan paket native. Paket tersebut tidak dihitung sebagai baris tambahan.
+Kegagalan reset atau rekonsiliasi menolak jalur native. Log
+corporate.l3b_native_pagination mencatat ukuran, offset, dan total;
+corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
+
 Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
 maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
 akuisisi 180 detik, transport maksimal 8 detik per request, dan batas

@@ -7300,7 +7300,10 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
                 or not isinstance(dependencies, list) or len(dependencies) != 1):
             return False
         requests = responses[0]['requests']
-        if not isinstance(requests, list) or len(requests) != len(pages):
+        if not isinstance(requests, list):
+            return False
+        requests, initialization = _l3_initialization_partition(requests, binding.get('projection', {}))
+        if len(requests) != len(pages):
             return False
         requests = sorted(requests, key=lambda request: request['First'])
         event_map = {}
@@ -7323,6 +7326,16 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
             seen.add(sequence)
             return True
 
+        receipts = contract.get('pagination_initialization', [])
+        if (not isinstance(receipts, list) or len(receipts) != len(initialization)
+                or 'pagination_initialization' in contract and not receipts):
+            return False
+        for receipt, query in zip(receipts, initialization, strict=True):
+            if (not isinstance(receipt, dict) or set(receipt) != {'sequence', 'query_digest'}
+                    or receipt['query_digest'] != _corporate_contract_digest(query)
+                    or type(receipt['sequence']) is not int or receipt['sequence'] >= pages[0]['sequence']
+                    or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL, receipt['query_digest'])):
+                return False
         cursor = 0
         for page, request in zip(pages, requests, strict=True):
             if not isinstance(page, dict) or not isinstance(request, dict):
@@ -7394,12 +7407,64 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
         return False
 
 
+def _l3_initialization_partition(requests, proof):
+    """Old-size packets are explicit dependencies, never published pages."""
+    initialization = proof.get('pagination_initialization', [])
+    if (not isinstance(initialization, list) or len(initialization) > 1
+            or 'pagination_initialization' in proof and not initialization
+            or any(not isinstance(q, dict) for q in initialization)
+            or any(not isinstance(q, dict) for q in requests)):
+        raise _UnsupportedMetadata('invalid_corporate_l3_pagination_initialization')
+    extra = [q for q in requests if q.get('Rows') != 10]
+    if extra != initialization:
+        raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
+    return [q for q in requests if q.get('Rows') == 10], extra
+
+
+def _l3_initialization_receipts(initialization, requests, pages, page_sources, auxiliary_packets):
+    if not initialization:
+        return []
+    if not requests or requests[0]['First'] != 0:
+        raise _UnsupportedMetadata('missing_corporate_l3_initialization_seed')
+    total = pages[0]['total']
+    seed = requests[0]
+    receipts = []
+    for query in initialization:
+        size, offset = query.get('Rows'), query.get('First')
+        if (set(query) != set(seed) or type(size) is not int or not 1 <= size <= 500
+                or size == 10 or type(offset) is not int or offset < 0 or offset % size
+                or offset >= max(total, 1)
+                or any(query[k] != seed[k] for k in seed if k not in ('Rows', 'First'))):
+            raise _UnsupportedMetadata('unsupported_corporate_l3_initialization_query')
+        packet = auxiliary_packets.get((CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
+        source = packet['payload'] if packet is not None else None
+        if (not _active_grid_payload(source) or _corporate_integer(source['TotalRecords']) != total
+                or packet['event']['sequence'] >= page_sources[0]['sequence']):
+            raise _UnsupportedMetadata('unverified_corporate_l3_initialization_packet')
+        rows = source['Data']
+        if rows is None and total == 0:
+            rows = []
+        if not isinstance(rows, list) or len(rows) != min(size, total - offset):
+            raise _UnsupportedMetadata('incomplete_corporate_l3_initialization_packet')
+        for position, row in enumerate(rows, offset):
+            canonical_page = pages[position // 10]
+            canonical = canonical_page['data'][position % 10]
+            if (not isinstance(row, dict) or not isinstance(canonical, dict)
+                    or set(row) != set(canonical)
+                    or any(type(value) is not type(canonical[k]) or value != canonical[k]
+                           for k, value in row.items())):
+                raise _UnsupportedMetadata('corporate_l3_initialization_row_mismatch')
+        receipts.append({'sequence': packet['event']['sequence'],
+                         'query_digest': _corporate_contract_digest(query)})
+    return receipts
+
+
 def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
               reference_packets, auxiliary_packets, contracts=None):
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
     if (not isinstance(proof, dict)
-            or set(proof) - {'standalone_layout', 'visibility_binding'} != keys
+            or set(proof) - {'standalone_layout', 'visibility_binding', 'pagination_initialization'} != keys
             or 'standalone_layout' in proof and proof['standalone_layout'] != 'overseas-controls-v1'
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['kind'] != 'corporate-l3-v1'
@@ -7449,6 +7514,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     requests = responses[0]['requests']
     if not isinstance(requests, list) or not 1 <= len(requests) <= 1000:
         raise _UnsupportedMetadata('missing_corporate_l3_page_requests')
+    requests, initialization = _l3_initialization_partition(requests, proof)
     period = fields.get('TaxPeriodCode')
     for request in requests:
         if (not isinstance(request, dict) or set(request) != {'ReturnSheetRecordId', 'PeriodYear',
@@ -7479,6 +7545,8 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
         index_present.append('Index' in source)
     footer_key = (CORPORATE_L3_FOOTER_URL, _corporate_request_key(footer_request))
     expected.add(footer_key)
+    expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
+                    for query in initialization)
     if expected != {key for key in auxiliary_packets
                     if key[0] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL)}:
         raise _UnsupportedMetadata('incomplete_corporate_l3_auxiliary_packets')
@@ -7513,10 +7581,13 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     result = project_l3(root.get(_L3_ROOT), pages=pages, footer_payload=footer['payload'],
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'], labels=labels)
+    receipts = _l3_initialization_receipts(initialization, requests, pages, page_sources, auxiliary_packets)
     if contracts is not None:
         contracts['L3'] = _l3_source_contract(root[_L3_ROOT],
             [{**page, 'has_index': present} for page, present in zip(pages, index_present, strict=True)],
             page_sources, footer, event, catalogs, sources, labels)
+        if receipts:
+            contracts['L3']['pagination_initialization'] = receipts
     for index, table in enumerate(result['tables']):
         table['source_structure'] = deepcopy(tables[index]['source_structure'])
     section['tables'], section['fields'] = result['tables'], result['fields']
