@@ -12,6 +12,8 @@ COUNT_PARAMETERS = {
 # Non-count UI templates: named fields have no Python format specifiers.
 DISPLAY_PARAMETERS = {
     'kkp.catalog.choices': frozenset({'tax'}),
+    'kkp.catalog.choose_worksheet': frozenset({'tax'}),
+    'kkp.catalog.choose_objects': frozenset({'tax'}),
     'worker.setup.python': frozenset({'version'}),
     'settings.storage.size_display': frozenset({'prefix', 'size'}),
     'main.status.spt.diproses.0.total.terverifikasi': frozenset({'total'}),

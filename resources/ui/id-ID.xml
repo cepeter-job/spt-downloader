@@ -81,18 +81,19 @@
   <string id="kkp.catalog.loading">Menyiapkan sesi Coretax untuk memperbarui daftar Jenis KKP SPT…</string>
   <string id="kkp.catalog.load">Perbarui dari Coretax</string>
   <string id="kkp.catalog.stopping">Menghentikan pembaruan daftar Jenis KKP SPT…</string>
-  <string id="kkp.catalog.missing">Pilihan untuk SPT ini dimuat dari Coretax saat menyiapkan pratinjau.</string>
-  <string id="kkp.catalog.choices">Lengkapi pilihan jenis kertas kerja dan objek pajak di tab {tax}.</string>
+  <string id="kkp.catalog.missing">Daftar belum tersedia. Klik Update Jenis KKP SPT Coretax atau lanjutkan ke pratinjau untuk memilih dari Coretax.</string>
+  <string id="kkp.catalog.choices">Periksa kembali pilihan jenis kertas kerja dan objek pajak di tab {tax}.</string>
+  <string id="kkp.catalog.choose_worksheet">Pilih jenis kertas kerja di tab {tax}.</string>
+  <string id="kkp.catalog.choose_objects">Pilih minimal satu objek pajak di tab {tax}.</string>
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
-  <string id="kkp.catalog.unifikasi.help">untuk unifikasi, bisa pilih lebih dari satu SPT</string>
-  <string id="kkp.catalog.multi.help">Klik untuk memilih satu atau beberapa objek pajak.</string>
+  <string id="kkp.catalog.multi.help">Klik untuk memilih satu, beberapa, atau semua objek pajak dalam jenis kertas kerja ini.</string>
   <string id="kkp.tab.rupiah">Rupiah</string>
   <string id="kkp.tab.dolar">Dolar</string>
-  <string id="kkp.catalog.multi.invalid">Periksa pilihan objek pajak. Pilihan jamak Unifikasi tersedia untuk Pasal 23, Pasal 4 Ayat (2) Final, dan Pasal 26.</string>
+  <string id="kkp.catalog.multi.invalid">Pilih minimal satu objek pajak yang tersedia pada jenis kertas kerja ini, tanpa duplikasi.</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="kkp.error.route">Masukkan URL Komponen yang Disematkan dari Coretax.</string>
-  <string id="kkp.error.period">Gunakan rentang hingga 12 bulan dan tahun empat digit antara 1900 dan 2100.</string>
+  <string id="kkp.error.period">Gunakan rentang maksimal 12 bulan (boleh lintas tahun) dan tahun empat digit antara 1900 dan 2100.</string>
   <string id="kkp.error.taxes">Pilih minimal satu jenis pajak.</string>
   <string id="kkp.error.start">Batch Kertas Kerja belum dapat dimulai.</string>
   <string id="kkp.error.response">Pilihan belum dapat diteruskan. Hentikan batch dan coba lagi.</string>
@@ -154,6 +155,9 @@ Pilih SPT yang ingin disedot.</string>
   <string id="setup.hint">Setup Python/uv otomatis saat Mulai. Password hanya tersimpan di Windows Credential Manager.</string>
   <!-- bootstrap: application presentation only -->
   <string id="bootstrap.dialog.body.aplikasi.sudah.berjalan.gunakan.jendela">Aplikasi sudah berjalan. Gunakan jendela yang sudah terbuka.</string>
+  <string id="bootstrap.dialog.body.runtime.ownership">Izin cache runtime tidak sesuai. Untuk file cache lama yang memenuhi syarat, executable resmi dapat dijalankan sekali sebagai administrator dengan akun pengguna yang sama. Direktori tidak diperbaiki otomatis; jika masalah ada pada direktori atau akses tetap ditolak, minta administrator memeriksa ownership dan ACL LocalAppData tanpa perubahan rekursif.</string>
+  <string id="bootstrap.dialog.body.runtime.ownership.directory">Ownership direktori cache tidak sesuai. Menjalankan aplikasi sebagai administrator tidak memperbaiki direktori secara otomatis. Minta administrator memeriksa dan memulihkan owner direktori yang bermasalah tanpa mengubah izin file turunannya.</string>
+  <string id="bootstrap.dialog.body.runtime.ownership.sharing">Cache runtime sedang digunakan proses lain. Tutup aplikasi lain yang menggunakan cache, lalu buka kembali SPT Downloader. Jangan ubah ownership atau izin untuk mengatasi file lock.</string>
   <string id="bootstrap.dialog.body.aplikasi.tidak.dapat.dibuka.periksa">Aplikasi tidak dapat dibuka. Periksa izin LocalAppData dan kelengkapan executable.</string>
   <string id="bootstrap.dialog.title.spt.downloader">SPT Downloader</string>
   <!-- main: application presentation only -->

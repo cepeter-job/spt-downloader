@@ -67,6 +67,67 @@ oleh jalur pengambilan ulang L4. Jika event itu muncul, hitungan setelah View
 dapat mencakup GET downloader dan GET Coretax. Bukti keberhasilan tiap respons
 tetap berasal dari manifest privat dan verifikasi adapter.
 
+## Kegagalan akses resource runtime
+
+Pada startup normal GUI Windows, aplikasi menetapkan default owner token
+proses ke SID pengguna sebelum membuat log atau workspace. Setelah mendapat
+instance lock, aplikasi memeriksa owner cache yang tercantum di allowlist
+resource worker, bytecode Python yang sesuai, binary uv, dan marker
+runtime-ready.txt/legacy runtime-ready.tmp. Owner yang sudah sesuai tidak
+diubah; owner BUILTIN Administrators dapat dikembalikan ke SID pengguna
+apabila token memiliki izin WRITE_OWNER dan WRITE_DAC serta DACL diwariskan
+sepenuhnya. Direktori hanya diperiksa, bukan diubah owner atau ACL-nya.
+Event runtime.cache_ownership
+mencatat ownership_repaired_count atau error tersanitasi. Tidak ada SID,
+nama akun, atau path privat di log. Windows menerima kembali DACL warisan
+yang persis sama saat penggantian owner file agar inheritance tidak putus;
+DACL diverifikasi setelah perubahan. Tidak ada ACE tambahan, elevasi otomatis,
+atau pengaktifan privilege. Reparse point, hardlink, owner lain, ACL khusus,
+atau izin yang ditolak menghentikan startup.
+Jika file cache lama dari proses elevated tidak dapat diperiksa/diperbaiki
+dari proses normal, executable resmi dapat dijalankan sekali secara eksplisit
+sebagai administrator dengan akun pengguna yang sama, lalu dibuka tanpa elevasi.
+Pemulihan ini hanya berlaku untuk file yang memenuhi syarat. Jika workspace
+atau direktori cache dimiliki Administrators, startup elevated juga menolak
+direktori tersebut (CacheDirectoryOwnerError). Minta administrator memeriksa
+direktori yang bersangkutan melalui Properties > Security > Advanced dan
+memulihkan owner akun pengguna serta memverifikasi ACL/inheritance; jangan
+memilih penggantian owner/izin pada subcontainer atau objek turunan dan jangan
+mereset ACL secara massal. Penolakan akses sebelum owner bisa dibaca juga
+memerlukan pemeriksaan manual. Jika Known Folder LocalAppData dialihkan melalui
+junction atau alias sehingga path handle berbeda, startup sengaja menolak;
+gunakan lokasi yang sah tanpa alias atau hubungi administrator.
+Sharing/lock violation (winerror 32/33) saat membuka handle diulang maksimal
+lima kali dengan jeda 50/100/200/400 ms. Jika tetap terkunci, pesan khusus
+CacheSharingError meminta pengguna menutup proses yang memakai cache, bukan
+mengubah ownership. Workspace utama, profil, kredensial,
+checkpoint, hasil unduhan, dan direktori dependency tidak diubah owner-nya
+secara rekursif. Verifikasi resource dan dependency tetap wajib saat Mulai.
+
+
+Sebelum worker SPT, Detail Faktur, MPN atau KKP dimulai, event
+`runtime.resource_access` menunjukkan kegagalan akses file bawaan aplikasi.
+Field yang dicatat:
+
+- `runtime_resource`: nama relatif resource yang diizinkan, bukan path lengkap.
+- `runtime_resource_stage`: `source_check`, `source_read`, `destination_mkdir`,
+  `destination_check`, `destination_read`, `destination_write`,
+  `destination_remove`, atau `temporary_cleanup`.
+- `runtime_resource_outcome`: `retry` (WARNING) atau `failed` (ERROR).
+- `runtime_resource_attempt`: percobaan 1?5; tidak dicatat untuk cleanup
+  karena cleanup bukan percobaan penggantian resource.
+- `error`: jenis exception dan kode OS yang disanitasi, tanpa pesan/path mentah.
+
+Hanya `PermissionError` atau Windows sharing/lock violation (winerror 32/33)
+yang diulang. Jeda 50, 100, 200 dan 400 ms (maksimal 750 ms per operasi);
+error lain atau kegagalan pada percobaan terakhir menghentikan persiapan.
+Stop tetap diperiksa. File diperbarui secara atomik; jika cleanup temporary
+file milik percobaan gagal, aplikasi mencoba sekali lagi setelah 50 ms
+untuk konflik akses sementara (kecuali Stop). File milik proses lain tidak
+dihapus. Jika cleanup tetap gagal, file sementara inert dapat tertinggal;
+jangan hapus saat ada persiapan runtime aktif. Cocokkan event dengan
+`phase.failed` dan `worker.finished`; kegagalan runtime bukan kegagalan API.
+
 ## Isi yang dicatat
 
 Schema 1 memuat waktu UTC, level, role, ID session, referensi job, urutan, durasi, fase, status tetap, counter terbatas, dan exit/OS error code jika sah. Versi Python serta status frozen membantu membedakan lingkungan. Lokasi error berupa token file/fungsi aplikasi dan nomor baris, maksimal delapan frame.
@@ -104,6 +165,29 @@ konfirmasi jika semua baris sudah ada.
 `kkp.inventory_difference` hanya memuat
 tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
 token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
+
+### Pembacaan katalog KKP
+
+Event WARNING `kkp.catalog_read_failed` menunjukkan katalog yang tidak dapat
+dibaca atau ditolak. `kkp_catalog_source` bernilai `bundled` (resource bawaan
+EXE) atau `local` (katalog hasil pembaruan Coretax pada profil lokal).
+`kkp_catalog_read_reason` membedakan:
+
+| Nilai | Arti |
+| --- | --- |
+| `missing` | Resource katalog bawaan tidak ditemukan. |
+| `unreadable` | Akses baca gagal, misalnya izin file atau file terkunci. |
+| `oversized` | Ukuran katalog melebihi batas 1 MiB. |
+| `schema` | Struktur dokumen atau versi katalog tidak didukung. |
+| `invalid_json` | JSON/encoding tidak dapat dibaca atau kedalaman struktur tidak dapat diproses. |
+| `invalid_entries` | JSON dapat dibaca, tetapi daftar tidak memenuhi kontrak jenis SPT, worksheet, atau objek pajak. |
+
+Katalog lokal yang belum ada pada profil baru adalah normal dan tidak
+menghasilkan warning. Katalog yang gagal dibaca diabaikan saat memuat pilihan;
+katalog dari sumber lain yang sah tetap digunakan. Jika pilihan masih kosong,
+gunakan pembaruan katalog dari Coretax atau pemilihan langsung saat pratinjau.
+Event hanya mencatat kategori tetap, tanpa path, isi katalog, atau detail
+exception. Ini berbeda dari kegagalan persiapan runtime sebelum worker dimulai.
 
 ### Profiling bersama inventory KKP
 

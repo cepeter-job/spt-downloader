@@ -1651,10 +1651,14 @@ every caption to exact codes from the current reference data; a saved choice
 that no longer exists is a stale catalog choice and blocks. Preview one Badan
 row for the chosen period range and one row per inclusive month and selected
 object for each selected Masa type; period codes are `MMMMYYYY` and must exist
-with the previewed caption (a range across years is refused). Unifikasi
-permits combining the confirmed Pasal 23, Pasal 4 Ayat (2) Final and Pasal 26
-objects under one worksheet; PPh 21 and PPN permit combining their available
-objects; Badan uses one object. Use Pemeriksaan business process, Audit owner
+with the exact previewed caption in the active PERIOD reference. For a fiscal
+range crossing years, query both year-anchor candidates and require exactly
+one matching active code; never split a Badan fiscal range or guess a year
+anchor. Inventory/delete previews resolve reversed-month codes by reference
+caption, not by inferred year. PPh 21,
+Unifikasi and PPN permit any nonempty unique subset, including all objects
+offered by the selected worksheet in the current reference catalog. Badan
+uses one object. Use Pemeriksaan business process, Audit owner
 and blank comment. Require the case business process `AUDIT`, owner `Audit`
 and the main case taxpayer; refuse ambiguous client-context entries and the
 unreviewed client-context `TIN` taxpayer override. The approved range is at most 12 months. Coretax has no
@@ -1919,7 +1923,8 @@ rules do not weaken capture/custody/publication checks or alter desktop outcomes
 
 - The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows reserve enough vertical space for the summary and initial inputs; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
 - The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
-- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update that explicit allowlist when adding worker modules; never recursively package workspace/profile/output directories.
+- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
+- The Windows GUI sets the default process-token owner to the token user before creating diagnostics or workspace files. Under the instance lock, normalize only allowlisted generated cache paths with existing WRITE_OWNER/WRITE_DAC access and fully inherited DACLs. Re-submit and verify the exact inherited DACL during file-only ownership changes; never grant privileges, edit ACEs, mutate directory ACLs, follow aliases/hardlinks, or recursively change private workspace/dependency trees. Resource and ready-marker verification remains mandatory before worker execution.
 - The GUI owns a **minimal subprocess environment policy** in `spt_desktop.runtime.worker_environment` and `bootstrap_environment`. Do not forward `os.environ.copy()` to the worker, Python probes or uv. Retain only approved Windows OS/profile/temp paths, HTTP(S)/SOCKS proxy, and certificate trust variables; force fixed safe Python startup settings; exclude inherited Node/Playwright/Python debug/preload controls and external uv index/config flags. Synthetic tests must verify unsafe injection denial and supported corporate proxy/CA compatibility. Never log proxy/CA environment values. See [worker environment policy](docs/worker-environment.md).
 - Windows Job Objects must contain suspended children **before** resuming them; uv-created virtualenv Python launchers can spawn an interpreter before Python code runs. Preserve start authorization, cooperative cancellation, 15-second forced owned-tree cleanup and main-thread-only UI callbacks. Success requires terminal COMPLETE, matching exit code, verified output and completed owned cleanup—not a zero exit alone.
 - Saved credentials belong only to Windows Credential Manager and exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields; otherwise manual visible login. No MFA/CAPTCHA bypass.
