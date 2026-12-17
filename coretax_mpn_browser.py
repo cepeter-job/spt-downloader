@@ -13,7 +13,7 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          source_integer, _identity, MpnNumber, require_mpn,
                          project_payment, validate_mpn, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
-                         period_code_year)
+                         period_code_year, DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -48,6 +48,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self._identity_deadline = None
         self.request_language = None
         self._action = None
+        self.direct_action = None
         self.handlers = {'framenavigated': self.on_navigation, 'request': self.on_request,
                          'requestfailed': self.on_request_failed, 'response': self.on_response}
         for event, callback in self.handlers.items():
@@ -231,6 +232,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             if self.page.url != self.navigation_source or len(self.pending) >= 128:
                 raise MpnSafetyError('MPN request document/pending custody changed')
             posted = self._posted(request, kind)
+            direct = self.direct_action
+            if direct is not None:
+                if (direct['request'] is not None or request.resource_type != 'fetch'
+                        or kind != direct['kind'] or posted != direct['posted']):
+                    raise MpnSafetyError('MPN direct request differs from its owned dispatch')
+                direct['request'] = request
             if self.request_language is None:
                 self.request_language = posted['LanguageId']
             self.pending[id(request)] = (request, kind, posted)
@@ -314,6 +321,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'first': posted['First'], 'page_size': posted['Rows'],
                                  'rows': rows, 'raw': raw, 'request': deepcopy(posted),
                                  'parent_id': self.parent_id if kind == 'detail' else None}
+            if self.direct_action is not None and self.direct_action['request'] is request:
+                self.latest[kind]['origin'] = DIRECT_POST_ORIGIN
             if (action is not None and action is self._action and action['attempt'] is attempt
                     and action['request'] is request):
                 action['snapshot'] = self.latest[kind]
@@ -427,11 +436,11 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.request_language = None
 
 
-def AccountingUI(page, run, folder, *, check_cancel=None):
+def AccountingUI(page, run, folder, *, check_cancel=None, direct_api=False):
     # Lazy to keep source qualification/observer imports independent of UI code.
     from coretax_mpn_ui import AccountingUI as owned_ui, prepare_accounting_session
     prepare_accounting_session(page, run, check_cancel=check_cancel)
-    return owned_ui(page, run, folder, check_cancel=check_cancel)
+    return owned_ui(page, run, folder, check_cancel=check_cancel, direct_api=direct_api)
 
 
 def _digest(value):
@@ -458,7 +467,7 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
 
 
 def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
-                on_progress=None, check_cancel=None):
+                on_progress=None, check_cancel=None, direct_api=False):
     if check_cancel:
         check_cancel()
     from spt_desktop.output_windows import DirectoryGuard
@@ -466,11 +475,12 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
     with DirectoryGuard() as guard:
         guard.include(_mpn_directories(root))
         return _collect_mpn_owned(page, run, root, detail_source=detail_source,
-            max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard)
+            max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard,
+            direct_api=direct_api)
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard):
+                       on_progress, check_cancel, guard, direct_api=False):
     """Capture all owned non-cancelled parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
@@ -489,6 +499,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
                  headers=0, details=0, rows=[], audit=[], evidence=[], provenance=[],
                  coverage={'excluded': 0, 'unresolved': 0, 'duplicates': 0},
                  attempt=uuid.uuid4().hex, source_pins={}, bindings=[])
+    if direct_api:
+        value['capture_transport'] = DIRECT_API_TRANSPORT
+    else:
+        value.pop('capture_transport', None)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     private = folder / 'mpn' / value['attempt']
@@ -532,6 +546,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
             binding['origin'] = snapshot.get('origin', 'observed-get-v1')
         else:
             binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
+            if snapshot.get('origin') == DIRECT_POST_ORIGIN:
+                binding['origin'] = DIRECT_POST_ORIGIN
             if 'total_mode' in snapshot:
                 binding['total_mode'] = snapshot['total_mode']
         value['bindings'].append(binding)
@@ -557,7 +573,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
             # Stop and safety refusals still propagate.
             pass
     try:
-        with AccountingUI(page, run, folder, check_cancel=check_cancel) as ui:
+        api_options = {'direct_api': True} if direct_api else {}
+        with AccountingUI(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
             capture_stage = 'open'
             ui.open()
             capture_stage = 'parent_inventory'

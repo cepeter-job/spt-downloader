@@ -24,7 +24,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            dropdown_close_delay=0, catalog_response=None, parent_detail_codes=None,
            parent_detail_display=None, dialog_close_delay=0,
            period_clear_in_grid=False, ambiguous_period_clear=False,
-           duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False):
+           duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False,
+           direct_case=None):
     import coretax_mpn_ui as ui
     list_headers = ['Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
         'Detail Jenis Pencatatan', 'Mata Uang', 'Jenis Transaksi', 'Nilai Mata Uang',
@@ -68,7 +69,15 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         assert len(parent_detail_codes)==len(parents)
         for parent,code in zip(parents,parent_detail_codes):
             parent['AccountingTypeDetailCode']=code
-    list_raw = snapshot([] if empty else parents)['raw']
+    if direct_case:
+        for ordinal in range(1, 11):
+            parent = deepcopy(header)
+            parent['RecordId'] = f'00000000-0000-4000-8000-{100 + ordinal:012d}'
+            parent['PeriodCode'] = header['PeriodCode'] if ordinal == 10 else '01012024'
+            parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
+            parents.append(parent)
+    list_raw = (snapshot(parents[:10], total=11)['raw'] if direct_case
+                else snapshot([] if empty else parents)['raw'])
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
     main = r'''
     let searches=0;
@@ -81,6 +90,11 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     async function detail(id){const host=document.getElementById('isShowDetail');host.style.display='block';const response=await fetch('/accounting/api/taxpayeraccounting/listdetail',{method:'POST',body:JSON.stringify(payload('detail',id,[]))});const body=await response.json();const table=host.querySelector('table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){let tr=document.createElement('tr');cells(tr,['01-02-2026','01-02-2026',row.TransactionNumber,row.AccountingTypeCode,row.AccountingTypeDetailCode,number(row.CurrencyAmount),number(row.HeaderExchangeRate),number(row.Amount),row.ReferenceNumber]);table.tBodies[0].append(tr);}}
     document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
     '''
+    if direct_case and direct_case != 'no_session':
+        main += """
+        sessionStorage.setItem('cats-angular-clientuser:synthetic',
+            JSON.stringify({token_type:'Bearer',access_token:'SYNTHETIC_MPN_TOKEN'}));
+        """
     if dialog_close_delay:
         main = main.replace("document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';",
             "document.querySelector('.p-dialog-header-close').onclick=()=>{window.syntheticCloseClicks=(window.syntheticCloseClicks||0)+1;"
@@ -217,7 +231,16 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     vendor = b'/* Synthetic vendor only; no portal source or taxpayer data. */'
     pins = {'/accounting/id-ID/main.synthetic.js': hashlib.sha256(main).hexdigest(),
             '/accounting/id-ID/vendor.synthetic.js': hashlib.sha256(vendor).hexdigest()}
-    monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
+    if direct_case in ('success', 'mixed_providers'):
+        if direct_case == 'mixed_providers':
+            paths = list(pins)
+            monkeypatch.setattr(ui, 'SOURCE_PINS', {paths[0]: pins[paths[0]], 'synthetic-old-vendor': 'a' * 64})
+            monkeypatch.setattr(ui, 'DIRECT_API_SOURCE_PINS',
+                                {'synthetic-new-main': 'b' * 64, paths[1]: pins[paths[1]]})
+        else:
+            monkeypatch.setattr(ui, 'DIRECT_API_SOURCE_PINS', pins)
+    else:
+        monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
     html = '''<!doctype html><html lang="id-ID"><head>
       <script defer src="/accounting/id-ID/main.synthetic.js"></script>
       <script defer src="/accounting/id-ID/vendor.synthetic.js"></script></head><body>
@@ -269,6 +292,9 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             html = html.replace('</body>', calendar + '</body>')
         else:
             html = html.replace('</body>', '<template id="synthetic-date-template">' + calendar + '</template></body>')
+    if direct_case:
+        html = html.replace('</table></p-table>', '</table><button type="button" '
+            'class="p-paginator-next" onclick="window.syntheticNext=true">Next</button></p-table>', 1)
     if delayed_page_size:
         html = html.replace('</table></p-table>', '</table><div class="p-paginator">'
             '<span class="p-dropdown-label">10</span><button type="button" class="p-dropdown-trigger">Size</button>'
@@ -319,10 +345,26 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             request_route.fulfill(body=main if 'main.' in path else vendor, content_type='application/javascript')
         elif path == '/accounting/api/taxpayeraccounting/list':
             metrics['list'].append(request.post_data_json)
-            request_route.fulfill(body=list_raw, content_type='application/json')
+            raw = list_raw
+            if direct_case and request.post_data_json['First'] == 10:
+                assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
+                assert request.post_data_json['Rows'] == 10
+                raw = snapshot([] if direct_case == 'short_page' else parents[10:], total=11)['raw']
+            request_route.fulfill(body=raw, content_type='application/json')
         elif path == '/accounting/api/taxpayeraccounting/listdetail':
             metrics['detail'].append(request.post_data_json)
             raw = detail_raw
+            if direct_case and request.post_data_json['RecordId'] != HEADER:
+                assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
+                parent_id = request.post_data_json['RecordId']
+                assert parent_id == parents[10]['RecordId']
+                if direct_case != 'wrong_parent':
+                    raw = raw.replace(HEADER.encode(), parent_id.encode())
+                raw = raw.replace(
+                    b'00000000-0000-4000-8000-000000000003', b'00000000-0000-4000-8000-000000000013',
+                ).replace(
+                    b'00000000-0000-4000-8000-000000000004', b'00000000-0000-4000-8000-000000000014',
+                )
             if duplicate_parent and request.post_data_json['RecordId'] != HEADER:
                 raw = raw.replace(HEADER.encode(),request.post_data_json['RecordId'].encode()).replace(
                     b'00000000-0000-4000-8000-000000000003',b'00000000-0000-4000-8000-000000000008').replace(
@@ -360,6 +402,48 @@ def test_real_ui_uses_full_dom_or_whole_detail_json_without_losing_source_precis
         assert len(metrics['list']) == 4 and metrics['unknown'] == 0
         assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled']
 
+
+
+@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers'])
+def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case):
+    from coretax_mpn import MpnSafetyError, mpn_custody
+    from coretax_mpn_browser import collect_mpn
+
+    with portal(browser, monkeypatch, direct_case=case) as (page, metrics):
+        run = scope_run()
+        if case == 'wrong_parent':
+            with pytest.raises(MpnSafetyError):
+                collect_mpn(page, run, tmp_path, direct_api=True)
+        else:
+            collect_mpn(page, run, tmp_path, direct_api=True)
+
+        assert not page.evaluate('Boolean(window.syntheticNext)')
+        assert metrics['unknown'] == 0
+        assert len(metrics['detail']) == {
+            'success': 2, 'short_page': 1, 'wrong_parent': 2, 'no_session': 1, 'mixed_providers': 0,
+        }[case]
+        assert [query['First'] for query in metrics['list'] if query['First']] == (
+            [] if case in ('no_session', 'mixed_providers') else [10])
+        if case == 'success':
+            capture = run['mpn']
+            assert run['complete'] and capture['status'] == 'COMPLETE'
+            assert capture['headers'] == 11
+            assert [row['source'] for row in capture['rows']] == ['dom', 'json']
+            assert [row['amount'] for row in capture['rows']] == ['-1250.501', '-1250.501']
+            assert [(entry['kind'], entry['request']['First'])
+                    for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1'] == [
+                        ('list', 10), ('detail', 0)]
+            with mpn_custody(run, tmp_path):
+                pass
+            direct_list = next(entry for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1')
+            direct_list.pop('origin')
+            direct_detail = next(entry for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1')
+            direct_detail.pop('origin')
+            with pytest.raises(MpnSafetyError, match='more than one observed detail parent'):
+                with mpn_custody(run, tmp_path):
+                    pass
+        else:
+            assert not run['complete'] and run['mpn']['status'] == 'PARTIAL'
 
 def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(browser, tmp_path, monkeypatch):
     from types import SimpleNamespace

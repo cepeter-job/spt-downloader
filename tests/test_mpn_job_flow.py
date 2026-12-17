@@ -102,8 +102,9 @@ def test_spt_worker_skips_mpn_for_empty_or_populated_inventory(tmp_path, monkeyp
     assert not any(event['stage'] == 'mpn' for event in events)
 
 
-@pytest.mark.parametrize('inventory_only', [False, True])
-def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(tmp_path, monkeypatch, inventory_only):
+@pytest.mark.parametrize(('inventory_only', 'direct_api'), [(False, False), (False, True), (True, False)])
+def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
+        tmp_path, monkeypatch, inventory_only, direct_api):
     import coretax
     calls = []
     run = scope_run()
@@ -126,11 +127,16 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(t
     monkeypatch.setattr(coretax, 'collect_details', details)
     def mpn(page, data, folder, **kwargs):
         assert 'page-close' not in calls and 'context-close' not in calls
+        assert kwargs.get('direct_api', False) is direct_api
         calls.append('MPN')
         return capture_result(data)
     monkeypatch.setattr(coretax, 'collect_mpn', mpn, raising=False)
     args = ['--npwp', run['npwp'], '--year', '2025', '--output', str(tmp_path / 'output'), '--non-interactive']
-    result = coretax._main(args + (['--inventory-only'] if inventory_only else []))
+    if inventory_only:
+        args.append('--inventory-only')
+    if direct_api:
+        args.append('--mpn-direct-api')
+    result = coretax._main(args)
     if inventory_only:
         assert result == 2 and 'SPT' not in calls and 'MPN' not in calls
         assert not (tmp_path / 'output' / 'MPN_2025.xlsx').exists()

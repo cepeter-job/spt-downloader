@@ -705,6 +705,8 @@ def parser():
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+    cli.add_argument('--mpn-direct-api', action='store_true',
+                     help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
@@ -893,6 +895,10 @@ def _main(argv=None):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if args.mpn_direct_api and (
+            args.inventory_only or args.spt_badan_only or args.from_json
+            or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--mpn-direct-api requires a fresh full live run with an owned browser')
     if args.pilot_l3b_direct_api and (
             args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -1022,8 +1028,9 @@ def _main(argv=None):
                                 on_progress=progress, detail_source=args.detail_source, on_view=on_view,
                                 **detail_options)
                 if not args.spt_badan_only:
+                    mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
                     collect_mpn(work_page, run, folder, max_pages=args.max_pages,
-                                detail_source=args.detail_source)
+                                detail_source=args.detail_source, **mpn_options)
             run['finished_at'] = datetime.now().astimezone().isoformat()
             run['duration_seconds'] = round(time.monotonic() - start, 2)
             output_path = save_output(run, folder)

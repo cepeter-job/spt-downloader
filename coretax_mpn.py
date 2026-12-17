@@ -19,6 +19,8 @@ MAX_BODY = 20 * 1024 * 1024
 MAX_EVIDENCE = 256 * 1024 * 1024
 MAX_RESPONSES = 4096
 REQUEST_LANGUAGES = ('en-US', 'id-ID')
+DIRECT_API_TRANSPORT = 'direct-api-v1'
+DIRECT_POST_ORIGIN = 'direct-post-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
 SENSITIVE_KEYS = frozenset(('authorization', 'cookie', 'setcookie', 'password',
                             'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret'))
@@ -520,12 +522,17 @@ def validate_mpn(run):
         raise ValueError('MPN private evidence byte budget exceeded')
     if 'attempt' in value or 'provenance' in value:
         validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
+    direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
+    if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
+        raise MpnSafetyError('MPN capture transport is unsupported')
     for binding in value.get('bindings', []):
-        if isinstance(binding, dict) and 'origin' in binding and (
-                binding.get('kind') != 'catalog'
-                or type(binding['origin']) is not str
-                or binding['origin'] not in ('observed-get-v1', 'adapter-get-v1')):
-            raise MpnSafetyError('MPN reference evidence origin is unsupported')
+        if not isinstance(binding, dict) or 'origin' not in binding:
+            continue
+        kind, origin = binding.get('kind'), binding['origin']
+        if type(origin) is not str or not (
+                kind == 'catalog' and origin in ('observed-get-v1', 'adapter-get-v1')
+                or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN):
+            raise MpnSafetyError('MPN evidence origin is unsupported')
 
 
 def validate_provenance(rows, provenance, evidence):
@@ -573,6 +580,10 @@ def _reconcile_held(run, readers):
     list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}
     request_language = None
     seen_paths = set()
+    direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
+    direct_started = False
+    observed_detail_parent = None
+    current_list_ids = set()
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get('path') not in by_path:
             raise MpnSafetyError('MPN captured page binding is invalid')
@@ -617,6 +628,26 @@ def _reconcile_held(run, readers):
             raise MpnSafetyError('MPN held original request language changed')
         mode = binding.get('total_mode', 'fixed-v1')
         query = normalized_mpn_query(request)
+        if direct_api:
+            direct = binding.get('origin') == DIRECT_POST_ORIGIN
+            if direct:
+                observed_progress = detail_offsets.get(observed_detail_parent)
+                if (observed_progress is None or observed_progress[0] != observed_progress[1]
+                        or kind == 'list' and request['First'] == 0):
+                    raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
+                if kind == 'detail':
+                    observed_query = detail_queries[observed_detail_parent]
+                    if (request[identity] == observed_detail_parent
+                            or any(query[key] != expected for key, expected in observed_query.items()
+                                   if key != identity)):
+                        raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
+                direct_started = True
+            elif direct_started:
+                raise MpnSafetyError('MPN observed grids cannot resume after direct dispatch')
+            elif kind == 'detail':
+                if observed_detail_parent is not None and observed_detail_parent != request[identity]:
+                    raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
+                observed_detail_parent = request[identity]
         if kind == 'list':
             filters = request['Filters']
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
@@ -632,6 +663,7 @@ def _reconcile_held(run, readers):
             list_first += len(rows)
             list_total = total
             list_mode, list_query = mode, query
+            current_list_ids.clear()
             for header_index, header in enumerate(rows):
                 if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
                         or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
@@ -643,9 +675,14 @@ def _reconcile_held(run, readers):
                 header_hashes[identifier] = fingerprint
                 headers.setdefault(identifier, header)
                 header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
+                current_list_ids.add(identifier)
         else:
             parent = request[identity]
             previous_first, previous_total = detail_offsets.get(parent, (0, None))
+            if (binding.get('origin') == DIRECT_POST_ORIGIN
+                    and (parent not in current_list_ids
+                         or period_code_year(headers[parent].get('PeriodCode')) not in (None, run['year']))):
+                raise MpnSafetyError('MPN direct detail parent is outside its current list page or year')
             if (parent not in headers or request['Filters'] != [] or request['First'] != previous_first
                     or parent in detail_modes and detail_modes[parent] != mode
                     or parent in detail_queries and detail_queries[parent] != query

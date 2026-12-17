@@ -1,4 +1,4 @@
-"""Inspected Accounting UI navigation only; never manufacture/replay a POST."""
+"""Owned Accounting navigation and opt-in read-only grid API transport."""
 import hashlib
 import re
 import time
@@ -8,13 +8,18 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          dom_numbers_match, parent_numeric_binding, taxpayer_id, captured_catalogs,
                          source_display_date as _date, validate_page_total,
-                         normalized_mpn_query)
-from coretax_mpn_browser import AccountingObserver, _digest
+                         normalized_mpn_query, period_code_year, DIRECT_POST_ORIGIN, MAX_BODY)
+from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
 
 SOURCE_PINS = {
     '/accounting/id-ID/main.fedea3c4d025195e.js': '7a76f131ac13b124087c4c968154d0f73c26a92069dc8d6dd59791f908d4bdf1',
     '/accounting/id-ID/vendor.5900c4ddec796b87.js': 'b876e4421e8d8caa81b98928f23e672e5da7069fa7ab30ab14318b5f3726af5c',
+}
+DIRECT_API_SOURCE_PINS = {
+    '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
+    '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
 REFERENCE_PATH = ('/referencedata/api/currentreferencedata/id-ID/'
                   'ACCOUNTING_TYPE,ACCOUNTING_TYPE_DETAIL,REVENUE_CHART_OF_ACCOUNTS_6_DIGITS_SEGMENT,PERIOD')
@@ -151,7 +156,7 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
 
 
 class AccountingUI:
-    def __init__(self, page, run, folder, *, check_cancel=None):
+    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False):
         self.page, self.run, self.folder = page, run, folder
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
@@ -176,6 +181,8 @@ class AccountingUI:
         self.list_snapshot = None
         self.list_owner = None
         self.preparation_deadline = None
+        self.direct_api = direct_api
+        self._direct_detail_query = None
 
     def __enter__(self):
         self.page.on('request', self._source_request)
@@ -252,13 +259,17 @@ class AccountingUI:
                                mpn_source_stage=stage, error=error, status='PARTIAL',
                                mpn_ownership_reason=ownership_reason if stage == 'ownership' else None)
 
+    def _source_pin_pairs(self):
+        return (SOURCE_PINS, DIRECT_API_SOURCE_PINS) if getattr(self, 'direct_api', False) else (SOURCE_PINS,)
+
     def _source_request(self, request):
         if (self.closed or not self.observer.committed
                 or self.observer.safety_failed or self.observer.failed
                 or request.frame is not self.page.main_frame or request.method != 'GET'):
             return
         url = request.url
-        pin = SOURCE_PINS.get(url.removeprefix(ORIGIN)) if url.startswith(ORIGIN + '/') else None
+        path = url.removeprefix(ORIGIN) if url.startswith(ORIGIN + '/') else None
+        pin = next((pair[path] for pair in self._source_pin_pairs() if path in pair), None)
         kind = request.resource_type
         catalog = url == ORIGIN + REFERENCE_PATH and kind in ('xhr', 'fetch')
         if kind in ('xhr', 'fetch'):
@@ -573,10 +584,10 @@ class AccountingUI:
         if environment.get('language') != 'id-ID' or environment.get('timezone') != 'Asia/Jakarta':
             raise MpnUnsupported('MPN display environment is unsupported')
         self.diagnostic_stage = 'source'
-        if (set(self.pins) != set(SOURCE_PINS)
+        if (self.pins not in self._source_pin_pairs()
                 or set(url for url in environment.get('scripts', []) if re.match(
                     re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url))
-                    != {ORIGIN + path for path in SOURCE_PINS}):
+                    != {ORIGIN + path for path in self.pins}):
             raise MpnUnsupported('MPN reviewed loaded script providers are unavailable')
         self.diagnostic_stage = 'dropdowns'
         self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowZeroValue', 'Yes')
@@ -680,7 +691,7 @@ class AccountingUI:
                 raise MpnSafetyError('MPN reference acquisition ownership changed')
             self._stop()
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
-                    or self.pins != SOURCE_PINS or self.source_pending):
+                    or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
             if (not self._unfiltered(snapshot)
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
@@ -701,7 +712,7 @@ class AccountingUI:
             raise MpnSafetyError('MPN reference acquisition Document changed')
         providers = {url for url in state.get('scripts', []) if type(url) is str and re.match(
             re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
-        if providers != {ORIGIN + path for path in SOURCE_PINS}:
+        if providers != {ORIGIN + path for path in self.pins}:
             raise MpnSafetyError('MPN reference acquisition providers changed')
 
     def _acquire_reference(self, snapshot):
@@ -873,6 +884,52 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
+    def _direct_page(self, kind, query):
+        """Read one positively bound Accounting page from the retained document."""
+        self._owned()
+        observer = self.observer
+        if (self.pins not in self._source_pin_pairs() or not self.catalog_frozen
+                or self.source_pending or observer.pending or observer.direct_action is not None
+                or getattr(self.page.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
+            raise MpnUnsupported('MPN direct source readiness is unproved')
+        script = (
+            'async (owned, spec) => {'
+            'const current = () => owned === document && location.href === spec.ledger;'
+            'if (!current()) return null;'
+            'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+            'return current() ? reply : null;'
+            '}'
+        )
+        marker, source_marker = observer.sequence, self.source_sequence
+        document = observer._document
+        observer.direct_action = {'kind': kind, 'posted': query, 'request': None}
+        deadline = time.monotonic() + 15
+        try:
+            try:
+                reply = self._observer_call(document.evaluate, script, {
+                    'origin': ORIGIN, 'ledger': self.url,
+                    'path': LIST_PATH if kind == 'list' else DETAIL_PATH,
+                    'method': 'POST', 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'body': query, 'rawResponse': True, 'maxChars': MAX_BODY, 'timeoutMs': 15000,
+                })
+            except PlaywrightError:
+                self._owned()
+                raise MpnUnsupported('MPN direct grid transport failed') from None
+            self._owned()
+            if (not isinstance(reply, dict) or type(reply.get('raw')) is not str
+                    or time.monotonic() >= deadline):
+                raise MpnUnsupported('MPN direct grid response is unavailable')
+            result = self._wait(marker, kind, timeout=max(.001, deadline - time.monotonic()))
+            if (self.source_pending or self.source_sequence != source_marker or observer.pending
+                    or time.monotonic() >= deadline):
+                raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
+            if (observer.sequence != marker + 1 or result.get('origin') != DIRECT_POST_ORIGIN
+                    or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
+                raise MpnSafetyError('MPN direct grid response differs from its owned dispatch')
+            return result
+        finally:
+            observer.direct_action = None
+
     def _pages(self, kind, owner, initial, max_pages):
         snapshot = initial
         binding = normalized_mpn_query(snapshot['request'])
@@ -918,15 +975,19 @@ class AccountingUI:
             if self.observer.latest.get(kind, {}).get('sequence') != snapshot['sequence']:
                 raise MpnSafetyError('MPN grid refreshed outside its owned paginator action')
             expected_first += len(snapshot['rows'])
-            next_button = owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
+            direct = snapshot.get('origin') == DIRECT_POST_ORIGIN
+            next_button = None if direct else owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
             if expected_first == total:
-                if next_button.count():
+                if next_button is not None and next_button.count():
                     raise MpnSafetyError('MPN paginator exceeds its captured total')
                 return
-            if next_button.count() != 1 or not next_button.is_visible():
+            if next_button is not None and (next_button.count() != 1 or not next_button.is_visible()):
                 raise MpnUnsupported('MPN next page control is unavailable')
             if page_index + 1 == max_pages:
                 raise MpnUnsupported('MPN owned paginator page cap reached')
+            if direct or (kind == 'list' and getattr(self, '_direct_detail_query', None) is not None):
+                snapshot = self._direct_page(kind, {**initial['request'], 'First': expected_first})
+                continue
             marker = self.observer.sequence
             self._owned()
             next_button.click(timeout=1000)
@@ -935,7 +996,8 @@ class AccountingUI:
 
     def list_pages(self, max_pages):
         for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
-            self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
+            if snapshot.get('origin') != DIRECT_POST_ORIGIN:
+                self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
             yield snapshot
 
     @staticmethod
@@ -1104,6 +1166,25 @@ class AccountingUI:
         return rows
 
     def detail_pages(self, header, max_pages):
+        direct_query = getattr(self, '_direct_detail_query', None)
+        if direct_query is not None:
+            self._owned()
+            snapshot = self.list_snapshot
+            parent_id = header['RecordId']
+            if (snapshot is None or self.observer.latest.get('list') is not snapshot
+                    or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
+                    or header.get('TaxpayerTIN') != self.run['npwp'] or header.get('IsCancelled') is not False
+                    or period_code_year(header.get('PeriodCode')) not in (None, self.run['year'])
+                    or not any(row['RecordId'] == parent_id and _digest(row) == _digest(header)
+                               for row in snapshot['rows'])):
+                raise MpnSafetyError('MPN direct detail parent lacks owned list evidence')
+            if self.observer.pending:
+                raise MpnUnsupported('MPN direct detail has unsettled grid traffic')
+            self._observer_call(self.observer.begin_detail, parent_id)
+            initial = self._direct_page('detail', {**direct_query, 'RecordId': parent_id})
+            for page in self._pages('detail', None, initial, max_pages):
+                yield page, None
+            return
         self._prepare_header_catalog(header)
         button = self._bind_header(header)
         host = self._one('p-dialog#isShowDetail')
@@ -1145,6 +1226,8 @@ class AccountingUI:
             self._owned()
             self._observer_call(close.click, timeout=5000, no_wait_after=True)
             self._observer_call(dialog.wait_for, state='hidden', timeout=5000)
+        if getattr(self, 'direct_api', False):
+            self._direct_detail_query = initial['request']
 
     def finish(self):
         pending = bool(self.observer.pending or self.source_pending)
@@ -1171,5 +1254,5 @@ class AccountingUI:
             raise MpnUnsupported('MPN received late owned traffic during final provider validation')
         actual = {url for url in providers if re.match(
             re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
-        if actual != {ORIGIN + path for path in SOURCE_PINS}:
+        if actual != {ORIGIN + path for path in self.pins}:
             raise MpnSafetyError('MPN script providers changed during capture')

@@ -767,6 +767,27 @@ owned pagination, Stop, terminal failures, source/privacy budgets and final drai
 DOM needs complete ordered visible binding and exact decimal validation of all
 three amounts/rate; otherwise replace the whole detail with verified JSON.
 
+Fresh full CLI runs may opt in to `--mpn-direct-api`. Require the existing
+owned Accounting Search and one complete inspected Detail Transaksi result,
+including its normal dialog close, before issuing direct list continuation
+or further detail reads. Retain the reviewed loaded Accounting pins, exact
+taxpayer and document, non-cancelled list query, page size, ordering, locale,
+period scope and final drain. Direct list requests change only the reviewed
+offset. Direct detail requests use the observed empty-filter detail query and
+change only the offset or the parent identifier from the current validated
+list page. Keep credentials in the browser using the existing in-page
+transport. Each exact same-origin grid POST uses one bounded 15-second
+transaction with no redirect or retry. Bind its single observed browser
+request and original response to the dispatch. Unavailable evidence stays
+PARTIAL and identity contradictions remain fatal. Store the private
+`direct-api-v1` transport and `direct-post-v1` evidence origin and re-prove
+the observed bootstrap and every direct query in held replay. Ordinary CLI
+and desktop MPN continue with their existing UI path. The opt-in accepts
+the separately reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
+`vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
+same owned document. Mixed pairs grant no capture. Live UI and static
+provider inspection do not establish direct capture acceptance.
+
 MPN_<year>.xlsx has its own physical scope/ordered-row proof and Audit; it never
 enters SPT workbook_groups, tax-type counts or model grouping. Keep original
 numeric lexemes in proof and unsafe Excel numbers literal with a presentation

@@ -186,6 +186,16 @@ browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
 `reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
 
+### API MPN
+
+Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
+live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
+Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
+lanjutan dan detail berikutnya melalui API Accounting. Lingkup tahun tetap
+berdasarkan Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber
+Accounting belum lolos verifikasi. Mode ini memerlukan provider Accounting yang
+sudah ditinjau dan tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
+
 ### Pilot API tabel L3-B
 
 Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
