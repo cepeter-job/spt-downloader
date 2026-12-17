@@ -45,3 +45,14 @@ preparation-cardinality, and no preparation rows enter production or experimenta
 inventory. Each safely decoded same-taxpayer experimental page has an explicit
 receipt state; a rejected page cannot become evidence. Source pin, taxpayer,
 language, scope, catalog and final-drain checks remain required.
+
+
+Production warm-session recovery also treats a nonzero aligned preparation
+offset as diagnostic-only. After clearing the reviewed date filter, require
+a unique, enabled, owned first-page paginator action when Search still uses
+a nonzero offset. Verify its original response and perform a fresh Search
+with First=0 and the same unfiltered query. Only this Search can seed
+production inventory. The first stale response is saved privately in
+stale-preparation; reset replies are not inventory evidence. If the control
+is unavailable or reset fails, remain PARTIAL. Do not manipulate persisted
+browser state. Live acceptance of the control is still required.

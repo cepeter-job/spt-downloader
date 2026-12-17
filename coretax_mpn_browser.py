@@ -275,7 +275,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             self._reject(reason='request_transport', kind=entry[1])
 
     def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt,
-                                     *, preparation=False):
+                                     *, preparation=False, stale=False):
         # A rejected response is diagnostic only: never make it a snapshot or
         # reference it from evidence, provenance, workbook proof or replay.
         if self.diagnostic_directory is None:
@@ -297,8 +297,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             root = Path(self.diagnostic_directory)
             with DirectoryGuard() as guard:
                 guard.include(_mpn_directories(root))
-                rejected = root / ('preparation-cardinality' if preparation else 'rejected-cardinality')
-                if preparation and rejected.exists():
+                rejected = root / ('stale-preparation' if stale else
+                                   'preparation-cardinality' if preparation else 'rejected-cardinality')
+                if (preparation or stale) and rejected.exists():
                     return 'already_saved'
                 rejected.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(rejected))
@@ -397,10 +398,26 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                       and self.direct_action is None and action is not None and action is self._action
                       and action['attempt'] is attempt and action['request'] is request
                       and self._document is not None and not self._binding_document)
-            if anchor:
-                if (not mpn_experimental_anchor_matches(posted, self.experimental_baseline)
-                        or len(rows) > posted['Rows']):
-                    raise MpnSafetyError('MPN experimental Search scope changed')
+            stale = (kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                     and self.direct_action is None and action is not None and action is self._action
+                     and action['attempt'] is attempt and action['request'] is request
+                     and self._document is not None and not self._binding_document
+                     and posted['First'] > 0)
+            if anchor or stale:
+                if anchor:
+                    valid_scope = mpn_experimental_anchor_matches(posted, self.experimental_baseline)
+                else:
+                    valid_scope = (mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                                   or mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope))
+                if not valid_scope or len(rows) > posted['Rows']:
+                    raise MpnSafetyError('MPN preparation Search scope changed')
+                if not anchor and not (
+                        (posted['First'] <= total
+                         and len(rows) == min(posted['Rows'], total - posted['First']))
+                        or (payload.get('Index', False) is None
+                            and total == posted['First'] + posted['Rows']
+                            and len(rows) < posted['Rows'])):
+                    raise MpnUnsupported('MPN stale preparation cardinality unsupported')
                 ids = set()
                 for row in rows:
                     if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
@@ -413,15 +430,19 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                     ids.add(row['RecordId'])
                 cardinality['mpn_expected_rows'] = min(posted['Rows'], max(0, total - posted['First']))
                 cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
-                    raw, posted, rows, kind, 'experimental_search_anchor', cardinality, attempt,
-                    preparation=True)
-                if cardinality['mpn_rejected_retention'] != 'saved':
-                    raise MpnUnsupported('MPN experimental Search receipt unavailable')
+                        raw, posted, rows, kind,
+                        'experimental_search_anchor' if anchor else 'stale_preparation',
+                        cardinality, attempt, preparation=anchor, stale=not anchor)
+                if cardinality['mpn_rejected_retention'] not in (
+                        ('saved',) if anchor else ('saved', 'already_saved')):
+                    raise MpnUnsupported('MPN preparation Search receipt unavailable')
                 from spt_desktop import diagnostics
-                diagnostics.record('mpn.experimental_search_anchor', mpn_paginator_kind=kind, **cardinality)
+                diagnostics.record('mpn.experimental_search_anchor' if anchor else 'mpn.stale_preparation',
+                                   mpn_paginator_kind=kind, **cardinality)
                 self.sequence += 1
                 receipt = {'sequence': self.sequence, 'kind': 'list', 'request': deepcopy(posted),
-                           'diagnostic_only': True, 'experimental_anchor': True}
+                           'diagnostic_only': True, 'experimental_anchor': anchor,
+                           'stale_preparation': not anchor, 'preparation_only': not anchor}
                 self.latest[kind] = action['snapshot'] = receipt
                 return
             terminal_role = None

@@ -165,7 +165,7 @@ def test_owned_first_rounded_search_returns_candidate_not_complete(tmp_path, mon
         observer.close()
 
 @pytest.mark.parametrize('scoped', [False, True])
-@pytest.mark.parametrize('offset', [0, 10, 50])
+@pytest.mark.parametrize('offset', [0, 10, 25, 50, 900])
 def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeypatch, scoped, offset):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
     from coretax_mpn_ui import AccountingUI
@@ -175,14 +175,18 @@ def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeyp
     parents = source_rows(3)
     expected = {r['RecordId']: _source_digest(r) for r in parents}
     queries = []
-    stale_raw = snapshot([], first=offset, total=offset+10)['raw'].replace(
+    size = 25 if offset == 25 else 10
+    stale_raw = snapshot([], first=offset, total=offset+size)['raw'].replace(
         b'"Payload":{', b'"Payload":{"Index":null,', 1)
     with portal(browser, monkeypatch, direct_case='success',
-                warm_search_first=offset, catalog_response=json.loads(catalog())) as (page, metrics):
+                warm_search_first=offset, warm_reset='first', catalog_response=json.loads(catalog())) as (page, metrics):
         def route(route):
             query = route.request.post_data_json
             names = {f['PropertyName'] for f in query['Filters']}
-            if query['Rows'] == 10 and 'TransactionType' in names:
+            if query['Rows'] == 25 and 'TransactionType' not in names:
+                route.fulfill(body=snapshot([],total=0)['raw'],content_type='application/json')
+                return
+            if query['Rows'] == size and 'TransactionType' in names:
                 queries.append(('anchor',query))
                 route.fulfill(body=stale_raw,content_type='application/json')
                 return
@@ -204,7 +208,7 @@ def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeyp
                           baseline_query=base,baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS)
             assert result['match']
         assert [(k,q['First'],q['Rows']) for k,q in queries] == [
-            ('anchor',offset,10),('probe',0,50),('probe',50,50)]
+            ('anchor',offset,size),('probe',0,50),('probe',50,50)]
         assert not metrics['detail']
         for kind, query in queries[1:]:
             assert 'TransactionDate' not in {f['PropertyName'] for f in query['Filters']}
@@ -305,3 +309,80 @@ def test_warm_anchor_cannot_bypass_identity_or_production(browser,tmp_path,monke
         if case != 'changed_pins':
             assert not (tmp_path/'preparation-cardinality').exists()
         assert not metrics['detail']
+
+@pytest.mark.parametrize('offset', [0,10,25,50,900])
+@pytest.mark.parametrize('direct_api', [False,True])
+def test_production_warm_search_requires_fresh_zero_offset(browser,tmp_path,monkeypatch,offset,direct_api):
+    import hashlib
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import mpn_custody
+    from test_mpn_capture_browser import portal
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    job=tmp_path/'job'
+    job.mkdir()
+    with portal(browser,monkeypatch,transaction_date_clear='valid',
+                warm_search_first=offset,warm_reset='first') as (page,metrics):
+        stale=[]
+        def route(route):
+            q=route.request.post_data_json
+            if q['First']>0:
+                raw=snapshot([],first=q['First'],total=q['First']+q['Rows'])['raw'].replace(
+                    b'"Payload":{',b'"Payload":{"Index":null,',1)
+                stale.append(raw)
+                route.fulfill(body=raw,content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        with diagnostics.session(tmp_path/'log','worker') as log:
+            collect_mpn(page,run,job,direct_api=direct_api)
+            assert log.flush()
+        value=run['mpn']
+        assert run['complete'] and value['headers']==1
+        assert page.evaluate('window.syntheticResetClicks')==(1 if offset else 0)
+        assert page.evaluate('window.syntheticSearchClicks')==(3 if offset else 2)
+        assert all(b['request']['First']==0 for b in value['bindings'] if b['kind']=='list')
+        assert all('TransactionDate' not in {f['PropertyName'] for f in b['request']['Filters']}
+                   for b in value['bindings'] if b['kind']=='list')
+        with mpn_custody(run,job):
+            pass
+        events=records(tmp_path/'log')
+        assert sum(e['event']=='mpn.pagination_reset_verified' for e in events)==(1 if offset else 0)
+        if offset:
+            private=job/'mpn'/value['attempt']/'stale-preparation'
+            receipt=json.loads((private/'receipt.json').read_text(encoding='utf-8'))
+            assert receipt['sha256']==hashlib.sha256(stale[0]).hexdigest()
+            assert (private/'response.json').read_bytes()==stale[0]
+            assert all('stale-preparation' not in e['path'] for e in value['evidence'])
+        assert len(metrics['detail'])==1
+
+
+@pytest.mark.parametrize('case', ['missing','disabled','ambiguous','ineffective','numbered'])
+def test_first_page_reset_control_is_owned_bounded_and_required(browser,tmp_path,monkeypatch,case):
+    from coretax_mpn_browser import collect_mpn
+    from test_mpn_capture_browser import portal
+    job=tmp_path/'job'
+    job.mkdir()
+    with portal(browser,monkeypatch,transaction_date_clear='valid',
+                warm_search_first=10,warm_reset=case) as (page,metrics):
+        def route(route):
+            q=route.request.post_data_json
+            if q['First']>0:
+                raw=snapshot([],first=q['First'],total=q['First']+q['Rows'])['raw'].replace(
+                    b'"Payload":{',b'"Payload":{"Index":null,',1)
+                route.fulfill(body=raw,content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        if case=='ineffective':
+            with pytest.raises(MpnSafetyError):
+                collect_mpn(page,run,job)
+        else:
+            collect_mpn(page,run,job)
+        assert run['complete'] is (case=='numbered')
+        assert page.evaluate('window.syntheticResetClicks')==(1 if case in ('numbered','ineffective') else 0)
+        if case!='numbered':
+            assert not run['mpn']['evidence']
+            assert not metrics['detail']

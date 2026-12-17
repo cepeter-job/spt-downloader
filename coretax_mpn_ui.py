@@ -10,7 +10,7 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          source_display_date as _date, validate_page_total,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
-                         mpn_reviewed_filter_shape,
+                         mpn_reviewed_filter_shape, mpn_parent_filters_match,
                          DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
@@ -672,6 +672,43 @@ class AccountingUI:
         self._owned()
         return True
 
+    def _reset_initial_pagination(self, snapshot):
+        # Never edit browser storage or synthesize DOM rows. Only one positively
+        # owned first-page action; its original response must prove offset zero.
+        request = snapshot['request']
+        if (not snapshot.get('stale_preparation') or request['First'] <= 0
+                or not mpn_parent_filters_match(request, inventory_scope=self._inventory_scope())):
+            raise MpnSafetyError('MPN pagination reset anchor is unproved')
+        self.diagnostic_stage = 'pagination_reset'
+        self._owned()
+        paginator = self.list_owner.locator('.p-paginator')
+        if paginator.count() != 1:
+            raise MpnUnsupported('MPN unique pagination reset owner unavailable')
+        first = paginator.locator('button.p-paginator-first')
+        if first.count() > 1:
+            raise MpnUnsupported('MPN first-page control ambiguous')
+        if first.count() == 0:
+            first = paginator.locator('button.p-paginator-page').filter(has_text=re.compile(r'^\s*1\s*$'))
+        if (first.count() != 1 or not first.is_visible() or not first.is_enabled()
+                or first.get_attribute('aria-disabled') == 'true'
+                or 'p-disabled' in (first.get_attribute('class') or '').split()):
+            raise MpnUnsupported('MPN actionable first-page control unavailable')
+        marker = self.observer.sequence
+        action = self._click_ready(first, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline - time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        self._owned()
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query(request)):
+            raise MpnSafetyError('MPN first-page reset response is unproved')
+        diagnostics.record('mpn.pagination_reset_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=result['request']['Rows'])
+
     def open(self):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -712,7 +749,10 @@ class AccountingUI:
         if search.inner_text(timeout=1000).strip() != 'Cari':
             raise MpnUnsupported('MPN inspected search control changed')
         # The first submit may still add its initial default date interval.
-        for search_index in range(2):
+        date_cleared = reset_done = False
+        stale_binding = None
+        for search_index in range(4):
+            self.diagnostic_stage = 'search'
             self._stop()
             marker = self.observer.sequence
             # A successful actionability probe may precede >1s browser scheduling.
@@ -734,8 +774,27 @@ class AccountingUI:
                 self.list_snapshot = snapshot
                 break
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if (not snapshot.get('preparation_only')
+            request = snapshot['request']
+            if snapshot.get('stale_preparation'):
+                if reset_done:
+                    raise MpnUnsupported('MPN Search retained stale offset after reset')
+                if stale_binding is None:
+                    stale_binding = {**request, 'First': 0,
+                                     'Filters': [rule for rule in request['Filters']
+                                                 if rule['PropertyName'] != 'TransactionDate']}
+                elif (not mpn_experimental_anchor_matches(request, stale_binding)
+                      or request['Rows'] != stale_binding['Rows']):
+                    raise MpnSafetyError('MPN stale Search query changed')
+                if self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
+                    self._reset_initial_pagination(snapshot)
+                    reset_done = True
+                    continue
+            if (not snapshot.get('preparation_only') and not snapshot.get('diagnostic_only')
                     and self._unfiltered(snapshot, inventory_scope=self._inventory_scope())):
+                if request['First'] != 0:
+                    raise MpnSafetyError('MPN initial Search offset is not zero')
+                if stale_binding is not None and normalized_mpn_query(request) != normalized_mpn_query(stale_binding):
+                    raise MpnSafetyError('MPN reset Search query changed')
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
@@ -746,7 +805,8 @@ class AccountingUI:
             grid = self.list_owner.locator('xpath=ancestor::ui-grid[1]')
             if grid.count() != 1 or grid.locator('p-table').count() != 1:
                 raise MpnUnsupported('MPN period clear grid owner is unproved')
-            if search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+            if not date_cleared and search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+                date_cleared = True
                 continue
             if snapshot.get('preparation_only'):
                 raise MpnUnsupported('MPN date-filtered short preparation page cannot certify inventory')
@@ -769,6 +829,8 @@ class AccountingUI:
                 raise MpnUnsupported('MPN period clear owner/control is ambiguous')
             if clear_state == 'present':
                 self._click_ready(clear)
+            if search_index >= 1:
+                break
         if self.list_snapshot is None:
             raise MpnUnsupported('MPN unfiltered non-cancelled inventory is unproved')
         # Retain the already verified initial page size. Its optional picker is

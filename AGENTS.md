@@ -1256,19 +1256,28 @@ experimental scan, verifies the exact original PERIOD catalog inventory,
 and compares a 50-row all-years scan and a 50-row candidate multi-period
 OR-equality scan to baseline parent RecordId and original typed content.
 Warm Accounting Search may retain First=10 (observed 17 December 2026)
-with zero rows and rounded TotalRecords=20. In the explicit experiment only,
-admit one action-bound Search receipt as a diagnostic anchor after validating
-the held baseline identity, language, sort, Debit scope, allowed page size,
-aligned offset, optional reviewed default date filter and returned row ownership.
-Retain its original bytes privately; never admit its rows as evidence.
-Require the same reviewed source pins as the held baseline, fresh Document
-ownership, catalog binding and no pending traffic. Start the actual experimental
-scan from the held baseline query with First=0 and Rows=50, not the retained
-DOM offset or date filter. No request rewriting, sticky-failure reset or
-production fallback. Same-taxpayer decoded experimental pages that contradict
-the pagination contract retain private receipts marked rejected; unsafe or
-foreign-owner bodies remain refused, not saved. Production Search and custody
-are unchanged.
+with zero rows and rounded TotalRecords=20, even during ordinary capture.
+For the reviewed Debit nonzero scope only, a positively owned preparation
+action at a nonzero aligned offset can yield a diagnostic-only stale receipt.
+Validate the exact scope (plus optional reviewed TransactionDate), row count
+envelope, unique identities, taxpayer ownership, status and amount. Retain
+the first stale response privately under stale-preparation. Never use it
+as inventory or as proof of an empty result. Clear the reviewed date filter
+when necessary; if Search still starts at a nonzero offset, require a unique
+visible enabled first-page button (or numbered page 1) in the owned paginator.
+Click at most once, verify the original unfiltered offset-zero response and
+unchanged normalized query, then require a fresh Search at First=0 before
+admitting any inventory. No forced clicks, storage edits, request rewriting,
+or sticky-failure resets. Missing/disabled/ambiguous/ineffective reset controls
+must refuse. Retain the same preparation deadline; at most four Search
+actions, with the original two-action bound for ordinary filter failures.
+For the explicit experiment, use the verified held baseline query with
+First=0 and Rows=50 after the same owned diagnostic Search anchor, matching
+reviewed source pins and catalog, with no preparation rows admitted.
+Safe same-taxpayer rejected experimental pages retain private diagnostic
+receipts; foreign-owner or unsafe bodies remain refused. Live availability
+and behavior of the first-page control remain to be established; synthetic
+tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
 
 The OR serializer is known from submitted SPT, not yet established on
 Accounting. Candidate codes derive from the current header PeriodCode
