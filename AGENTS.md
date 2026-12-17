@@ -2621,3 +2621,21 @@ catalog resolves it to PPh Pasal 23. Do not equate the bare Pasal 23 source
 alias with the literal branch, accept unknown codes, rewrite DOM, change native
 projection, or relax exact comparisons of any other cell, order or footer.
 Record only a per-page aggregate literal-branch count.
+
+## Historical checkpoint migration (offline)
+
+Use scripts/migrate_legacy_checkpoint.py only on an inactive private desktop
+job. Dry run is the default; explicit --apply requires verified backup outside
+the jobs tree before same-directory atomic replacement. Limit the legacy
+aggregate to 512 MiB and each record to 64 MiB; the candidate must pass the
+existing 128 MiB streaming verifier. Reconcile the saved selection, ordered
+identities and each return checkpoint with original manifest/body custody.
+Rebuild the full Unifikasi catalogue ledger from held source and use the
+existing reference catalogue receipt before removing duplicate provenance.
+Preserve all other metadata, original return checkpoints, source packets,
+PDFs and selection. Do not create a pruning seal or change deletion rules.
+Historical corporate v1 replay alone can select the exact reviewed December 7
+CIT/MAIN/VENDOR tuple; current live pins are not widened or persisted.
+Retain all current corporate projection and completeness gates. Unknown
+versions, changed evidence or unsupported layouts refuse the migration.
+See docs/historical-checkpoint-migration.md.
