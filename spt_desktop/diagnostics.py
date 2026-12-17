@@ -29,7 +29,7 @@ EVENTS = frozenset({
     'session.started', 'session.closed', 'operation.started', 'operation.finished', 'detail.source',
     'operation.failed', 'operation.cancelled', 'portal.access_blocked', 'phase.started', 'phase.completed',
     'phase.failed', 'phase.cancelled', 'cli.post_signin_redirect', 'progress', 'runtime.reused', 'runtime.install',
-    'runtime.command', 'worker.spawned', 'worker.authorized', 'worker.protocol_rejected',
+    'runtime.command', 'runtime.resource_access', 'runtime.cache_ownership', 'worker.spawned', 'worker.authorized', 'worker.protocol_rejected',
     'worker.stderr_discarded', 'worker.finished', 'jobs.pruned',
     'jobs.prune_preview', 'jobs.manual_pruned', 'jobs.incomplete_cleanup',
     'jobs.incomplete_rejected', 'jobs.prune_attempt', 'jobs.seal_failed',
@@ -100,7 +100,49 @@ _KKP_DROPDOWN_LABELS = {
 _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
+# Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
+_RUNTIME_RESOURCE_NAMES = frozenset((
+    'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
+    'coretax_resume.py',
+    'coretax_resume_layout.py', 'resources/resume_format.xlsx',
+    'coretax_mpn.py', 'coretax_mpn_browser.py',
+    'coretax_mpn_export.py', 'coretax_mpn_ui.py',
+    'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',
+    'coretax_corporate_projection.py', 'coretax_corporate_l10d.py',
+    'coretax_pph21_json_bindings.py', 'coretax_pph21_observer.py', 'coretax_pph21_projection.py',
+    'coretax_template_cells.py', 'coretax_masa_templates.py',
+    'coretax_badan_template.py', 'resources/corporate_format.xlsx',
+    'coretax_masa_json.py', 'coretax_masa_bindings.py',
+    'coretax_masa_observer.py', 'coretax_masa_projection.py', 'coretax_unifikasi_json.py',
+    'resources/ppn_format.xlsx', 'resources/unifikasi_format.xlsx',
+    'coretax_attachments.py', 'coretax_financial_post.py', 'coretax_pdf.py', 'requirements.txt',
+    'coretax_build_pins.py', 'resources/build-pins.json',
+    'locks/runtime.txt',
+    'spt_desktop/__init__.py', 'spt_desktop/paths.py',
+    'spt_desktop/credentials.py', 'spt_desktop/windows.py',
+    'spt_desktop/events.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
+    'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
+    'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
+    'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
+    'spt_desktop/kkp_api.py',
+    'resources/kkp-catalog-default.json',
+    'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
+    'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
+    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py', 'spt_desktop/job_maintenance.py',
+    'spt_desktop/run_metadata.py',
+    'coretax_detail_source.py',
+    'spt_desktop/owned_process_cpu.py',
+    'coretax_transport.py',
+    'spt_desktop/event_messages.py',
+    'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
+))
 ENUMS = {
+    'runtime_resource': _RUNTIME_RESOURCE_NAMES,
+    'runtime_resource_stage': frozenset({'source_check', 'source_read', 'destination_mkdir',
+        'destination_check', 'destination_read', 'destination_write', 'destination_remove',
+        'temporary_cleanup'}),
+    'runtime_resource_outcome': frozenset({'retry', 'failed'}),
     'l3b_catalog_source': frozenset({'passive', 'reacquired'}),
     'l3b_catalog_outcome': frozenset({'verified', 'unverified'}),
     'l3b_mismatch_category': frozenset({'shape', 'same_date_permutation', 'page_permutation',
@@ -451,6 +493,7 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'ownership_repaired_count',
     'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
     'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
@@ -468,7 +511,7 @@ COUNTERS = frozenset({
     'search_requests', 'search_responses', 'search_failed', 'search_http_1xx', 'search_http_2xx',
     'search_http_3xx', 'search_http_4xx', 'search_http_5xx', 'search_http_401', 'search_http_403', 'search_http_429'})
 ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', 'PermissionError',
-    'FileNotFoundError', 'FileExistsError', 'TimeoutError', 'TaxpayerSearchTimeout', 'CoretaxLanguageMismatch', 'TimeoutExpired', 'CalledProcessError',
+    'FileNotFoundError', 'FileExistsError', 'CacheDirectoryOwnerError', 'CacheSharingError', 'TimeoutError', 'TaxpayerSearchTimeout', 'CoretaxLanguageMismatch', 'TimeoutExpired', 'CalledProcessError',
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
@@ -477,13 +520,16 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
-        'app', 'controller', 'worker', 'auth', 'runtime', 'events', 'interaction',
+        'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
         'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
     'ensure_runtime', '_probe_python', '_resources', '_uv', 'worker_source',
+    '_resource_access', '_resource_is_file', '_sync_resource', '_atomic_resource_write',
+    'normalize_process_owner', 'normalize_default_owner', 'normalize_cache_ownership',
+    'normalize_entry', 'open_cache', 'owner_kind', 'token_info',
     'authenticate_owned', 'try_saved_login', 'check_saved_credentials', '_bind_login_fields',
     'run_kkp', 'parse_input',
     'run_api_batch', 'execute_api_batch', 'create_and_verify', 'run_api_deletion', '_verify_deletion',
@@ -549,6 +595,9 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    attempt = fields.get('runtime_resource_attempt')
+    if type(attempt) is int and 1 <= attempt <= 5:
+        result['runtime_resource_attempt'] = attempt
     # Per-table passive RPC dispatch/timing pair index, not a source row ID.
     rpc_sequence = fields.get('table_rpc_sequence')
     if type(rpc_sequence) is int and 1 <= rpc_sequence <= 48:

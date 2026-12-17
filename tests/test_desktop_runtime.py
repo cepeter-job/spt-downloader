@@ -659,3 +659,402 @@ def test_kkp_combined_write_exact_worker_override(monkeypatch, tmp_path, value):
         monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', value)
     assert worker_environment().get('SPT_KKP_COMBINED_WRITE_RPC') == (value if value in ('0', '1') else None)
     assert 'SPT_KKP_COMBINED_WRITE_RPC' not in bootstrap_environment(tmp_path)
+
+
+def test_runtime_resource_diagnostic_allowlist_matches_packaged_files():
+    runtime = runtime_module()
+    diagnostics = runtime.diagnostics
+    assert diagnostics.ENUMS['runtime_resource'] == frozenset(
+        (*runtime.WORKER_FILES, 'build-info.json', 'tools/uv.exe', 'runtime-ready.txt'))
+    assert diagnostics._safe_fields({
+        'runtime_resource': 'spt_desktop/faktur.py',
+        'runtime_resource_stage': 'destination_read',
+        'runtime_resource_outcome': 'retry',
+        'runtime_resource_attempt': 2,
+    }) == {
+        'runtime_resource': 'spt_desktop/faktur.py',
+        'runtime_resource_stage': 'destination_read',
+        'runtime_resource_outcome': 'retry',
+        'runtime_resource_attempt': 2,
+    }
+    assert diagnostics._safe_fields({
+        'runtime_resource': 'C:/private/1234567890123456.xlsx',
+        'runtime_resource_stage': 'arbitrary private path',
+        'runtime_resource_attempt': 6,
+    }) == {}
+
+
+@pytest.mark.parametrize('stage', ['source_check', 'source_read', 'destination_check', 'destination_read'])
+def test_resource_transient_permission_error_retries_exact_stage(setup, monkeypatch, stage):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    commands.calls.clear()
+    name = 'spt_desktop/faktur.py'
+    target = (source if stage.startswith('source') else root / 'app') / name
+    method = 'stat' if stage.endswith('check') else 'read_bytes'
+    original = getattr(Path, method)
+    calls = []
+    events = []
+    waits = []
+
+    def temporarily_locked(path, *args, **kwargs):
+        if path == target:
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError(13, 'private path must not be logged')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, temporarily_locked)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    monkeypatch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert len(calls) >= 2
+    assert waits == [0.05]
+    failures = [fields for event, fields in events if event == 'runtime.resource_access']
+    assert len(failures) == 1
+    assert failures[0]['runtime_resource'] == name
+    assert failures[0]['runtime_resource_stage'] == stage
+    assert failures[0]['runtime_resource_outcome'] == 'retry'
+    assert failures[0]['runtime_resource_attempt'] == 1
+    assert not any(call[1:3] == ['pip', 'sync'] for call in commands.calls)
+
+
+@pytest.mark.parametrize('permanent', [False, True])
+def test_resource_atomic_replace_handles_transient_or_permanent_lock(setup, monkeypatch, permanent):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    commands.calls.clear()
+    name = 'spt_desktop/faktur.py'
+    destination = root / 'app' / name
+    previous = destination.read_bytes()
+    fingerprint = (root / 'runtime-ready.txt').read_bytes()
+    replacement = b'# changed trusted resource\n'
+    (source / name).write_bytes(replacement)
+    replace = os.replace
+    attempts = []
+    waits = []
+    events = []
+
+    def locked_replace(temporary, target):
+        if target == destination:
+            attempts.append(temporary)
+            assert destination.read_bytes() == previous
+            assert temporary.parent == destination.parent
+            assert temporary.read_bytes() == replacement
+            if permanent or len(attempts) == 1:
+                raise PermissionError(13, 'synthetic resource sharing conflict')
+        return replace(temporary, target)
+
+    monkeypatch.setattr(runtime.os, 'replace', locked_replace)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    monkeypatch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    if permanent:
+        with pytest.raises(PermissionError):
+            runtime.ensure_runtime(root, lambda _: None, lambda: False)
+        assert len(attempts) == 5
+        assert waits == [0.05, 0.10, 0.20, 0.40]
+        assert destination.read_bytes() == previous
+        assert (root / 'runtime-ready.txt').read_bytes() == fingerprint
+        assert commands.calls == []
+    else:
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+        assert len(attempts) == 2
+        assert waits == [0.05]
+        assert destination.read_bytes() == replacement
+        assert (root / 'runtime-ready.txt').read_bytes() != fingerprint
+    assert all(not temporary.exists() for temporary in attempts)
+    failures = [fields for event, fields in events if event == 'runtime.resource_access']
+    assert all(fields['runtime_resource'] == name and
+               fields['runtime_resource_stage'] == 'destination_write' for fields in failures)
+    assert [fields['runtime_resource_attempt'] for fields in failures] == list(range(1, len(failures) + 1))
+    assert failures[-1]['runtime_resource_outcome'] == ('failed' if permanent else 'retry')
+    assert failures[-1]['level'] == ('ERROR' if permanent else 'WARNING')
+
+
+def test_resource_retry_honors_cancellation_and_non_permission_failure(setup, monkeypatch):
+    runtime, root, source, commands = setup
+    name = 'spt_desktop/faktur.py'
+    stopped = []
+    waits = []
+
+    def denied():
+        raise PermissionError(13, 'synthetic')
+
+    def stop(delay):
+        waits.append(delay)
+        stopped.append(True)
+
+    monkeypatch.setattr(runtime.time, 'sleep', stop)
+    with pytest.raises(runtime.SetupCancelled):
+        runtime._resource_access(name, 'source_read', denied, lambda: bool(stopped))
+    assert waits == [0.05]
+    assert commands.calls == []
+
+    def disk_failure():
+        raise OSError(28, 'synthetic disk full')
+
+    with pytest.raises(OSError, match='disk full'):
+        runtime._resource_access(name, 'destination_write', disk_failure, lambda: False)
+    assert waits == [0.05]
+
+
+def test_runtime_build_identity_read_permission_is_retried(setup, monkeypatch):
+    runtime, root, source, commands = setup
+    identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 1}
+    target = source / 'build-info.json'
+    target.write_text(json.dumps(identity), encoding='utf-8')
+    original = Path.open
+    attempts = []
+    waits = []
+
+    def locked(path, *args, **kwargs):
+        if path == target:
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError(13, 'synthetic')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', locked)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert len(attempts) == 2
+    assert waits == [0.05]
+    assert json.loads((root / 'app' / 'build-info.json').read_text()) == identity
+
+
+@pytest.mark.parametrize('strict_io', [False, True])
+def test_build_identity_malformed_json_is_rejected_even_in_strict_mode(tmp_path, strict_io):
+    from spt_desktop.build_info import read_build_info
+
+    (tmp_path / 'build-info.json').write_text('{malformed', encoding='utf-8')
+    assert read_build_info(tmp_path, strict_io=strict_io) is None
+
+
+def test_build_identity_oversize_and_changed_file_are_refused(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from spt_desktop.build_info import read_build_info
+
+    target = tmp_path / 'build-info.json'
+    target.write_bytes(b'x' * 4097)
+    assert read_build_info(tmp_path, strict_io=True) is None
+    target.write_text(json.dumps({
+        'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 1,
+    }), encoding='utf-8')
+
+    def changed_identity(_fd):
+        before = target.lstat()
+        return SimpleNamespace(st_dev=before.st_dev, st_ino=before.st_ino,
+                               st_size=before.st_size + 1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fstat', changed_identity)
+        assert read_build_info(tmp_path, strict_io=True) is None
+
+
+@pytest.mark.parametrize('strict_io', [False, True])
+def test_build_identity_permission_policy(tmp_path, monkeypatch, strict_io):
+    from spt_desktop.build_info import read_build_info
+
+    target = tmp_path / 'build-info.json'
+    original = Path.lstat
+
+    def denied(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError(13, 'synthetic inaccessible identity')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'lstat', denied)
+    if strict_io:
+        with pytest.raises(PermissionError):
+            read_build_info(tmp_path, strict_io=True)
+    else:
+        assert read_build_info(tmp_path) is None
+
+
+def test_runtime_refuses_invalid_build_identity_before_starting_worker(setup):
+    runtime, root, source, commands = setup
+    (source / 'build-info.json').write_text('{malformed', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='Metadata build aplikasi tidak valid'):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
+    assert not (root / 'app' / 'build-info.json').exists()
+
+
+def test_atomic_resource_cleanup_error_preserves_original_failure(tmp_path, monkeypatch):
+    runtime = runtime_module()
+    name = 'spt_desktop/faktur.py'
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    replacement_error = PermissionError(13, 'synthetic replace failure')
+    temporary_files = []
+    events = []
+    original_unlink = Path.unlink
+
+    def denied_replace(temporary, target):
+        assert target == destination
+        temporary_files.append(temporary)
+        raise replacement_error
+
+    def denied_cleanup(path, *args, **kwargs):
+        if path in temporary_files:
+            raise PermissionError(13, 'synthetic cleanup failure')
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.os, 'replace', denied_replace)
+        patch.setattr(Path, 'unlink', denied_cleanup)
+        patch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+        with pytest.raises(PermissionError) as caught:
+            runtime._atomic_resource_write(destination, b'new', name, lambda: False)
+        assert caught.value is replacement_error
+    assert destination.read_bytes() == b'old'
+    assert len(temporary_files) == 1
+    assert temporary_files[0].read_bytes() == b'new'
+    temporary_files[0].unlink()
+    assert len(events) == 1
+    event, fields = events[0]
+    assert event == 'runtime.resource_access'
+    assert fields['runtime_resource'] == name
+    assert fields['runtime_resource_stage'] == 'temporary_cleanup'
+    assert fields['runtime_resource_outcome'] == 'failed'
+    assert 'runtime_resource_attempt' not in fields
+
+
+def test_atomic_resource_cancel_before_replace_keeps_existing_file(tmp_path):
+    runtime = runtime_module()
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    with pytest.raises(runtime.SetupCancelled):
+        runtime._atomic_resource_write(destination, b'new', 'spt_desktop/faktur.py', lambda: True)
+    assert destination.read_bytes() == b'old'
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_runtime_missing_allowlisted_resource_cannot_start_worker(setup):
+    runtime, root, source, commands = setup
+    (source / 'spt_desktop/faktur.py').unlink()
+    with pytest.raises(RuntimeError, match='Resource aplikasi tidak lengkap: spt_desktop/faktur.py'):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
+
+
+@pytest.mark.parametrize('requirements, message', [
+    ('playwright>=1\n', 'Requirements worker harus'),
+    ('# empty\n', 'Requirements worker kosong'),
+    ('playwright==0.0.1\n', 'Lock worker tidak sesuai requirements'),
+])
+def test_runtime_invalid_direct_pins_fail_closed(setup, requirements, message):
+    runtime, root, source, commands = setup
+    (source / 'requirements.txt').write_text(requirements, encoding='utf-8')
+    with pytest.raises(RuntimeError, match=message):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
+
+
+def test_resource_check_non_directory_component_is_absent(tmp_path):
+    runtime = runtime_module()
+    component = tmp_path / 'file'
+    component.touch()
+    assert not runtime._resource_is_file(component / 'child')
+
+
+def test_atomic_resource_cleanup_retries_only_owned_temporary(tmp_path, monkeypatch):
+    runtime = runtime_module()
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    unrelated = tmp_path / '.resource-other.tmp'
+    unrelated.write_bytes(b'other process')
+    original_unlink = Path.unlink
+    temporary_files = []
+    cleanup_calls = []
+    waits = []
+    replacement_error = PermissionError(13, 'synthetic replace failure')
+
+    def denied_replace(temporary, target):
+        assert target == destination
+        temporary_files.append(temporary)
+        raise replacement_error
+
+    def temporarily_locked(path, *args, **kwargs):
+        if path in temporary_files:
+            cleanup_calls.append(path)
+            if len(cleanup_calls) == 1:
+                raise PermissionError(13, 'synthetic cleanup sharing conflict')
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.os, 'replace', denied_replace)
+        patch.setattr(Path, 'unlink', temporarily_locked)
+        patch.setattr(runtime.time, 'sleep', waits.append)
+        with pytest.raises(PermissionError) as caught:
+            runtime._atomic_resource_write(destination, b'new', 'spt_desktop/faktur.py', lambda: False)
+        assert caught.value is replacement_error
+    assert cleanup_calls == temporary_files * 2
+    assert waits == [0.05]
+    assert not temporary_files[0].exists()
+    assert unrelated.read_bytes() == b'other process'
+    assert destination.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('stage', ['destination_check', 'destination_read', 'destination_remove', 'destination_write'])
+def test_runtime_ready_marker_has_bounded_resource_access(setup, monkeypatch, stage):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    ready = root / 'runtime-ready.txt'
+    if stage in ('destination_remove', 'destination_write'):
+        ready.write_text('old-fingerprint', encoding='ascii')
+    real = {'destination_check': Path.stat, 'destination_read': Path.read_text,
+            'destination_remove': Path.unlink, 'destination_write': os.replace}[stage]
+    attempts = []
+    waits = []
+    events = []
+
+    def locked(*args, **kwargs):
+        target = args[1] if stage == 'destination_write' else args[0]
+        if target == ready:
+            attempts.append(target)
+            if len(attempts) == 1:
+                raise PermissionError(13, 'synthetic marker sharing conflict')
+        return real(*args, **kwargs)
+
+    if stage == 'destination_write':
+        monkeypatch.setattr(runtime.os, 'replace', locked)
+    else:
+        monkeypatch.setattr(Path, {'destination_check': 'stat', 'destination_read': 'read_text',
+                                  'destination_remove': 'unlink'}[stage], locked)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    monkeypatch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert len(attempts) >= 2
+    assert waits == [0.05]
+    failures = [fields for event, fields in events if event == 'runtime.resource_access']
+    assert len(failures) == 1
+    assert failures[0]['runtime_resource'] == 'runtime-ready.txt'
+    assert failures[0]['runtime_resource_stage'] == stage
+    assert failures[0]['runtime_resource_attempt'] == 1
+
+
+def test_ready_marker_permanent_access_failure_does_not_authorize_reuse(setup, monkeypatch):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    ready = root / 'runtime-ready.txt'
+    fingerprint = ready.read_bytes()
+    original = Path.read_text
+    waits = []
+
+    def denied(path, *args, **kwargs):
+        if path == ready:
+            raise PermissionError(13, 'synthetic marker denial')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', denied)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    commands.calls.clear()
+    with pytest.raises(PermissionError):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert waits == [0.05, 0.10, 0.20, 0.40]
+    assert ready.read_bytes() == fingerprint
+    assert not any(call[1:3] == ['pip', 'sync'] for call in commands.calls)
