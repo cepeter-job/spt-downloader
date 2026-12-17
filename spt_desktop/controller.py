@@ -14,7 +14,7 @@ from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
-                    kkp_ews_case_parts, kkp_ews_scope, valid_kkp_ews_output)
+                    kkp_ews_case_parts, kkp_ews_taxpayer, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -173,7 +173,7 @@ class JobController:
             raise ValueError('Akun login tidak valid.')
         if type(headless) is not bool:
             raise ValueError('Mode browser tidak valid.')
-        selected = kkp_ews_scope(downloads_folder(), scope)
+        selected = kkp_ews_taxpayer(downloads_folder(), scope)
         job_id = self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
                                     start_payload={'url': url, 'account': account, 'scope': str(selected)})
         self._kkp_ews_scope = selected

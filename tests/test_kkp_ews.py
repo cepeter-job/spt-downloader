@@ -137,7 +137,7 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     )
     assert isinstance(folder, Path)
     assert (saved, total) == (1, 2)
-    assert valid_kkp_ews_output(folder, tmp_path, 'a' * 32, _scope(tmp_path))
+    assert valid_kkp_ews_output(folder, tmp_path, 'a' * 32, _scope(tmp_path).parent)
     assert (folder / 'SPT Badan' / BADAN).read_bytes() == original
     assert list((folder / 'SPT PPh 21').iterdir()) == []
     monitor = xlrd.open_workbook(str(folder / 'monitor.xls'))
@@ -164,7 +164,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     def serve(route):
         request = route.request
         if request.url == URL:
-            route.fulfill(body='<section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
+            route.fulfill(body='<div>Periode:102024-092025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
                           content_type='text/html')
             return
         parts = urlsplit(request.url)
@@ -190,14 +190,15 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'scope': str(_scope(tmp_path))}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        {'url': URL, 'account': '', 'scope': str(_scope(tmp_path).parent)}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=headless, playwright_factory=lambda: nullcontext(engine),
     ) == (2 if second_forbidden else 0)
     terminal = events[-1]
     assert terminal['status'] == ('PARTIAL' if second_forbidden else 'COMPLETE')
     location = Path(terminal['output'])
     assert launches == [headless]
-    assert valid_kkp_ews_output(location, tmp_path, 'b' * 32, _scope(tmp_path))
+    assert valid_kkp_ews_output(location, tmp_path, 'b' * 32, _scope(tmp_path).parent)
+    assert location.parent.parent == _scope(tmp_path).parent / '2024'
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
     expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
     pph21 = location / 'SPT PPh 21' / PPH21
@@ -284,13 +285,13 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
 
     monkeypatch.setattr(controller, '_start_worker', start)
     with pytest.raises(ValueError):
-        controller.start_kkp_ews(URL.replace('https:', 'http:'), scope=scope)
+        controller.start_kkp_ews(URL.replace('https:', 'http:'), scope=scope.parent)
     assert not starts
-    assert controller.start_kkp_ews(URL, account='synthetic-account', scope=scope) == 'synthetic-job'
+    assert controller.start_kkp_ews(URL, account='synthetic-account', scope=scope.parent) == 'synthetic-job'
     assert starts == [(['--kkp-ews'], 'msedge', True, 'kkp_ews',
-                      {'url': URL, 'account': 'synthetic-account', 'scope': str(scope)})]
-    assert controller._kkp_ews_scope == scope
-    assert controller.start_kkp_ews(URL, headless=False, scope=scope) == 'synthetic-job'
+                      {'url': URL, 'account': 'synthetic-account', 'scope': str(scope.parent)})]
+    assert controller._kkp_ews_scope == scope.parent
+    assert controller.start_kkp_ews(URL, headless=False, scope=scope.parent) == 'synthetic-job'
     assert starts[-1][2] is False
 
 
@@ -352,7 +353,7 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
     for name in KKP_EWS_FOLDERS:
         (output / name).mkdir(parents=True)
     (output / 'monitor.xls').touch()
-    assert valid_kkp_ews_output(output, tmp_path, job, scope)
+    assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
     actual_lstat = Path.lstat
 
@@ -364,7 +365,7 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
         return attributes
 
     monkeypatch.setattr(Path, 'lstat', redirected)
-    assert not valid_kkp_ews_output(output, tmp_path, job, scope)
+    assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
 
 
@@ -378,8 +379,8 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     controller.job_id = '2' * 32
     controller.process = SimpleNamespace(poll=lambda: 0, returncode=0, stdin=None, stdout=None, stderr=None)
     monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
-    controller._kkp_ews_scope = _scope(tmp_path)
-    output = kkp_ews_output(controller._kkp_ews_scope, controller.job_id)
+    controller._kkp_ews_scope = _scope(tmp_path).parent
+    output = kkp_ews_output(_scope(tmp_path), controller.job_id)
     for name in KKP_EWS_FOLDERS:
         (output / name).mkdir(parents=True)
     (output / 'monitor.xls').touch()
@@ -476,7 +477,7 @@ def test_all_five_types_publish_originals_and_monitor(tmp_path):
         tmp_path, '4' * 32, lambda: None, lambda *args: None, scope=scope,
     )
     assert (saved, total) == (5, 5)
-    assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope)
+    assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope.parent)
     assert SPT_EXPORT_FOLDER.fullmatch(output.parent.name) is None
     populated = {'SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN'}
     assert {name: len(list((output / name).glob('*.xlsm'))) for name in KKP_EWS_FOLDERS} == {
@@ -514,10 +515,11 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
 
     monkeypatch.setattr(kkp_ews, 'open_ews_case', open_case)
     monkeypatch.setattr(EwsReader, 'inventory', inventory)
+    monkeypatch.setattr(EwsReader, 'period_year', lambda reader: 2025)
     monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'scope': str(scope)}, tmp_path / 'workspace',
+        {'url': URL, 'account': '', 'scope': str(scope.parent)}, tmp_path / 'workspace',
         '5' * 32, 'msedge', events.append, lambda: None, headless=True,
         playwright_factory=lambda: nullcontext(engine),
     ) == 0
@@ -564,3 +566,46 @@ def test_ews_uses_refreshed_generator_catalog_not_independent_tax_allowlist():
 def test_ews_refuses_empty_catalog_instead_of_claiming_complete():
     with pytest.raises(EwsRefused, match='catalog'):
         plan_ews_downloads(EwsCase.parse(URL), _case([]), catalog={})
+
+
+@pytest.mark.parametrize('period, year', [
+    ('01122025', 2025), ('102024-092025', 2024), ('012025-122025', 2025),
+    ('01012025', 2025), ('122024-012025', 2024),
+])
+def test_period_start_year(period, year):
+    assert kkp_ews.parse_ews_period(period)[0][0] == year
+
+
+@pytest.mark.parametrize('period', [
+    '', '2025', '00122025', '13122025', '12012025', '102025-092024',
+    '012024-122025', '102024-132025', '01122025abc', '01121899',
+])
+def test_invalid_period_refused(period):
+    with pytest.raises(EwsRefused, match='period'):
+        kkp_ews.parse_ews_period(period)
+
+
+@pytest.mark.parametrize('values', [
+    ['01122025', '102024-092025'], ['01122025', 'invalid'], ['13202025'],
+])
+def test_ambiguous_or_invalid_rendered_period_refused(values):
+    page = SimpleNamespace(url=URL, evaluate=lambda *_: {'periods': values})
+    with pytest.raises(EwsRefused, match='period'):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).period_year()
+
+
+def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
+    taxpayer = _scope(tmp_path).parent
+    year = taxpayer / '2024'
+    assert not year.exists()
+    output, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+        lambda name, path: path.write_bytes(_book()), tmp_path, '6' * 32,
+        lambda: None, lambda *args: None, scope=year,
+    )
+    assert (saved, total) == (1, 1)
+    assert output.parent.parent == year
+    assert valid_kkp_ews_output(output, tmp_path, '6' * 32, taxpayer)
+    other = tmp_path / '0000000000000002 - Other WP'
+    other.mkdir()
+    assert not valid_kkp_ews_output(output, tmp_path, '6' * 32, other)

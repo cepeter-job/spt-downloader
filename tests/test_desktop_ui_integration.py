@@ -1092,7 +1092,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
             '?caseId=0123456789abcdef01234567')
     started = []
 
-    scope = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    scope = tmp_path / '0000000000000001 - Synthetic WP'
     scope.mkdir(parents=True)
     from spt_desktop import app as gui
     monkeypatch.setattr(gui, 'downloads_folder', lambda: tmp_path)

@@ -23,7 +23,7 @@ from .credentials import LOGIN_ORIGIN
 from .kkp_catalog import load_catalog, load_bundled_catalog
 from .kkp_plan import TAXES
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
-                    downloads_folder, kkp_ews_output, kkp_ews_scope, KKP_EWS_FOLDERS,
+                    downloads_folder, kkp_ews_output, kkp_ews_scope, kkp_ews_taxpayer, KKP_EWS_FOLDERS,
                     reject_windows_device_component)
 
 
@@ -327,6 +327,46 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
 }"""
 
 
+def parse_ews_period(value):
+    """Interpret MMMMYYYY or MMYYYY-MMYYYY as a bounded tax period."""
+    if not isinstance(value, str):
+        raise EwsRefused('period')
+    text = value.strip()
+    compact = re.fullmatch(r'([0-9]{2})([0-9]{2})([0-9]{4})', text)
+    split = re.fullmatch(r'([0-9]{2})([0-9]{4})[ \t]*-[ \t]*([0-9]{2})([0-9]{4})', text)
+    if compact:
+        first_month, last_month, first_year = map(int, compact.groups())
+        last_year = first_year
+    elif split:
+        first_month, first_year, last_month, last_year = map(int, split.groups())
+    else:
+        raise EwsRefused('period')
+    if not (1 <= first_month <= 12 and 1 <= last_month <= 12
+            and 1900 <= first_year <= last_year <= 2100):
+        raise EwsRefused('period')
+    distance = (last_year - first_year) * 12 + last_month - first_month
+    if not 0 <= distance < 12:
+        raise EwsRefused('period')
+    return (first_year, first_month), (last_year, last_month)
+
+
+# Read only explicitly labelled rendered periods on the exact case page.
+# Do not return raw page text or assume an undocumented JSON field.
+_EWS_PERIOD = r"""({caseUrl}) => {
+    if (location.href !== caseUrl) return {error: 'case_binding'};
+    const text = document.body?.innerText || '';
+    if (text.length > 262144) return {error: 'period'};
+    const periods = [];
+    const label = /^[ \t]*Periode[ \t]*:[ \t]*(?:\r?\n[ \t]*)?([^\r\n]*)/gmi;
+    for (const match of text.matchAll(label)) {
+        const value = match[1].trim();
+        if (periods.length >= 64 || value.length > 40) return {error: 'period'};
+        periods.push(value);
+    }
+    return {periods};
+}"""
+
+
 class EwsReader:
     """Use only the case inventory GET and original file GET in the EWS tab."""
 
@@ -349,6 +389,28 @@ class EwsReader:
         if 'error' in reply:
             raise EwsRefused('response')
         return reply
+
+    def period_year(self):
+        deadline = time.monotonic() + 10
+        while True:
+            self.check_cancel()
+            reply = self.page.evaluate(_EWS_PERIOD, {'caseUrl': self.case.url})
+            self.check_cancel()
+            if self.page.url != self.case.url or not isinstance(reply, dict):
+                raise EwsRefused('case_binding')
+            if reply.get('error') == 'case_binding':
+                raise EwsRefused('case_binding')
+            values = reply.get('periods')
+            if 'error' in reply or not isinstance(values, list) or len(values) > 64:
+                raise EwsRefused('period')
+            if values and all(values):
+                periods = {parse_ews_period(value) for value in values}
+                if len(periods) != 1:
+                    raise EwsRefused('period')
+                return next(iter(periods))[0][0]
+            if time.monotonic() >= deadline:
+                raise EwsRefused('period')
+            self.page.wait_for_timeout(250)
 
     def inventory(self):
         return self._get(self.case.detail_path, None, 8 * 1024 * 1024)
@@ -428,7 +490,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 scope, before_publish=None, catalog=None):
     """Publish the original files and matching monitor as one fresh run directory."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
-                         _remove_owned, _safe_path)
+                         _remove_owned, _safe_path, _prepare_directory)
     from .output_windows import DirectoryGuard, move_no_replace
 
     check_cancel()
@@ -438,12 +500,14 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
                        eligible=total, rejected=inventory_count-total)
     downloads = _safe_path(downloads)
-    scope = kkp_ews_scope(downloads, scope)
+    scope = kkp_ews_scope(downloads, scope, allow_missing=True)
     final = kkp_ews_output(scope, job_id)
     saved = []
-    directories = _directories(scope)
+    directories = _directories(scope.parent)
     with DirectoryGuard() as guard:
         guard.include(directories)
+        check_cancel()
+        _prepare_directory(scope, guard, directories)
         staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=scope))
         ident = _identity(staging.lstat())
         try:
@@ -506,7 +570,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise EwsRefused('account')
-        scope = kkp_ews_scope(downloads_folder(), payload['scope'])
+        taxpayer = kkp_ews_taxpayer(downloads_folder(), payload['scope'])
         if type(headless) is not bool:
             raise EwsRefused('input')
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=headless)
@@ -548,8 +612,10 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 open_ews_case(page, case, '', login_required, check_cancel,
                               wait_seconds=20, allow_manual=False)
             reader = EwsReader(page, case, check_cancel)
+            inventory = reader.inventory()
+            scope = taxpayer / str(reader.period_year())
             output, saved, total = collect_ews(
-                case, reader.inventory(), reader.save, downloads_folder(), job_id,
+                case, inventory, reader.save, downloads_folder(), job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close, catalog=load_catalog(root))
         if saved == total:
             message = ('Unduhan KKP EWS selesai.' if total
@@ -566,8 +632,10 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         return 3
     except EwsRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
-        message = ('Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.'
-                   if str(error) == 'filename_collision' else 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.')
+        message = ({
+            'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
+            'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',
+        }.get(str(error), 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.'))
         progress.finished(False, None, status='BLOCKED', message=message)
         return 3
     except Exception as error:

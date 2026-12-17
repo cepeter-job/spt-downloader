@@ -48,6 +48,9 @@ MESSAGES = {
     "kkp_ews.invalid": MessageSpec(
         "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.period": MessageSpec(
+        "worker.kkp_ews.period", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.', (), False),
     "kkp_ews.collision": MessageSpec(
         "worker.kkp_ews.collision", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.', (), False),

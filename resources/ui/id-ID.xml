@@ -22,8 +22,8 @@
   <string id="tools.kkp_ews.help">Unduh KKP asli sesuai daftar jenis SPT dan objek pajak KKP Generator dari kasus EWS.</string>
   <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Cases di EWS.</string>
   <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mycase/xxxxxxx?caseId=xxxxxxx</string>
-  <string id="tools.kkp_ews.select_scope">Pilih folder tahun pajak dalam folder NPWP - Nama WP di Downloads.</string>
-  <string id="tools.kkp_ews.invalid_scope">Pilih folder tahun pajak yang sesuai di Downloads/NPWP - Nama WP.</string>
+  <string id="tools.kkp_ews.select_scope">Pilih folder NPWP - Nama WP di Downloads. Tahun pajak ditentukan otomatis dari Periode EWS.</string>
+  <string id="tools.kkp_ews.invalid_scope">Pilih folder NPWP - Nama WP yang sesuai langsung di Downloads.</string>
   <string id="tools.kkp_ews.invalid_case">Tautan kasus My Cases EWS tidak valid.</string>
   <string id="tools.kkp_ews.start_failed">Unduhan KKP EWS belum dapat dimulai.</string>
   <string id="tools.kkp_ews.preparing">Menyiapkan unduhan KKP EWS…</string>
@@ -37,6 +37,7 @@
   <string id="worker.kkp_ews.controller_cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews.invalid">Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.</string>
   <string id="worker.kkp_ews.controller_error">Worker berakhir tanpa hasil KKP EWS terverifikasi.</string>

@@ -23,7 +23,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder, kkp_ews_case_parts, kkp_ews_scope
+from .paths import downloads_folder, kkp_ews_case_parts, kkp_ews_taxpayer
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
@@ -986,7 +986,7 @@ class App:
                     title=copy_text('tools.kkp_ews.select_scope'), mustexist=True)
                 if not selected:
                     return
-                scope = kkp_ews_scope(downloads, selected)
+                scope = kkp_ews_taxpayer(downloads, selected)
             except (OSError, ValueError):
                 error.set(copy_text('tools.kkp_ews.invalid_scope'))
                 return
