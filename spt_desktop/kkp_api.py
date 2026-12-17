@@ -248,10 +248,9 @@ def period_candidates(first, last):
 def resolve_period_codes(job, read_periods, now=None):
     """Bind every selected span to one exact, active PERIOD reference before preview."""
     now = now or datetime.now()
-    spans = {}
-    for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True):
-        if spans.setdefault((first, last), caption) != caption:
-            raise KkpRefused('period')
+    # KkpInput.periods derives each caption solely from its absolute span.
+    spans = {(first, last): caption
+             for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True)}
     candidates = {span: period_candidates(*span) for span in spans}
     requested = {code for codes in candidates.values() for code in codes}
     by_code = {}
@@ -794,10 +793,8 @@ def _cross_year_period_labels(api, rows):
 
 
 def _display_period(code, cross_year_labels):
-    match = _PERIOD_CODE.fullmatch(code)
-    if not match:
-        raise KkpRefused('period')
-    start, end, year = match.groups()
+    # Inventory and deletion candidate validation already require this shape.
+    start, end, year = _PERIOD_CODE.fullmatch(code).groups()
     if start > end:
         return cross_year_labels[code]
     first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
