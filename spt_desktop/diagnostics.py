@@ -41,7 +41,7 @@ EVENTS = frozenset({
     'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
-    'corporate.l9_detail_gate', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
+    'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
     'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
     'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
     'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
@@ -245,6 +245,9 @@ ENUMS = {
         'rate_option_binding', 'amendment_amount_count', 'amendment_amount_owner',
         'amendment_amount_disabled', 'amendment_replacement_absent',
         'amendment_replacement_visible', 'amendment_replacement_unknown'}),
+    'l9_pagination_gate': frozenset({'session', 'owner', 'initial_query', 'initial_packet',
+        'initial_verified', 'page_plan', 'reset_packet', 'page_packet', 'final_owner',
+        'request_inventory', 'cleanup_failed', 'verified'}),
     'corporate_l9_detail_gate': frozenset({'reference_kinds_not_admitted', 'build_pins',
         'duplicate_reference_kind', 'reference_kinds_incomplete', 'component_lifetime',
         'providers', 'provider_digests', 'environment', 'tables'}),
@@ -455,7 +458,7 @@ ENUMS = {
 }
 COUNTERS = frozenset({
     'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
-    'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed', 'l3b_native_offset',
+    'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed', 'l3b_native_offset', 'l9_pagination_offset',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
     'faktur_header_rows', 'faktur_header_count', 'faktur_header_index', 'faktur_header_colspan',

@@ -220,6 +220,19 @@ privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
 Periksa detail_source.used dan corporate.l3b_native_acquisition pada
 checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
 tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
+diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
+atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
+query asli kelompok itu digunakan; semua parameter lain dipertahankan.
+Halaman lama yang valid diambil ulang setelah reset dan harus identik
+hingga byte asli. Respons kosong di luar total tetap disimpan sebagai
+dependency inisialisasi (bukan halaman cakupan), harus mendahului halaman
+nol yang baru, dan jumlahnya harus sama dengan total kelompok. Tidak ada
+penambahan endpoint atau pengurangan validasi identitas, otorisasi,
+katalog, coverage, proyeksi, dan replay. Anggaran L9 120 detik untuk
+semua kelompok, maksimal 8 detik per request dan batas respons 4 MiB.
+L9 mode default tidak berubah.
+
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
 ### Pilot API tabel L3-B

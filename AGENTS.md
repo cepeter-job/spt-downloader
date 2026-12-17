@@ -2598,6 +2598,29 @@ identity/privacy/auth errors and Stop remain fatal. No defaults or GUI
 behavior changes. Require live acceptance before removing opt-in or
 widening page size.
 
+## L9 group-aware read initialization (experimental)
+
+Only in the owned L3-B API-first CLI experiment, after reviewed L9
+details capability and exact table ownership are established, reset
+each group's observed read query independently (First=0, then full
+contiguous offsets). Allow only observed Rows=10 or Rows=50 and keep
+all other fields including GroupType unchanged. Do not edit browser
+storage or infer a missing group query. A shared stale offset may yield
+an empty response with First >= TotalRecords and First > 0. Admit that
+original packet only as an explicit initialization dependency of the
+same group and query; require an original successful offset-zero seed
+with the same total. Nonempty overflow and changed counts are fatal.
+For an original in-range nonzero page, reacquire it and require byte
+equality. All original packets remain in custody; initialization cannot
+contribute to canonical coverage. Preserve historical Rows=10 proofs;
+the new group_pagination capability is explicit and required for Rows=50
+and initialization dependencies. Final projection checks exact partition,
+query size, group, dependency receipt/sequence/hash and original
+catalogs. The original-packet adapter revalidates this on replay.
+Use 120s shared L9 acquisition budget, 8s request timeout, 4 MiB body,
+existing max_pages/response budgets, Stop and identity/privacy/auth
+hard stops. Log only fixed gates and aggregate ordinal/offset/count.
+
 ## Corporate L3-B direct API comparison
 
 The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of

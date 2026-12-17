@@ -1865,6 +1865,155 @@ class DetailJsonCapture:
             self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
         return None
 
+    def acquire_l9_group(self, table, record, endpoint, group, selector, index, max_pages,
+                         check_cancel, deadline):
+        """Reset the read query, not global paginator storage; use original custody."""
+        from coretax_corporate_projection import L9_GRIDS
+        from coretax_json import _UnsupportedMetadata
+        from coretax_l3b_pilot import _payload, _reviewed_url
+        from coretax_l9_pagination import valid_query, page_shape, plan
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+        label = f"L9/{endpoint.rsplit('/', 1)[-1]}/{group}"
+        ordinal = next((i+1 for i, pair in enumerate(L9_GRIDS) if pair == (label, endpoint)), None)
+        gate, pages, total, owner = 'session', 0, None, None
+        complete = False
+        started = time.monotonic()
+        self._cancel(check_cancel)
+        try:
+            self._verify_binding()
+            scope = _reviewed_url(record)
+            if (not self.l3b_api_first or self._result is not None or self._reasons
+                    or scope is None or scope[0] != self._bound_url or record['record_id'] != self.record_id
+                    or table.page is not self._bound
+                    or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
+                    or ordinal is None
+                    or self.observe_component_lifetime(check_cancel=check_cancel) is None):
+                return None
+            gate = 'owner'
+            owner = table.element_handle(timeout=1000)
+            if owner is None:
+                return None
+            guard = """(doc, spec) => {
+                const t=spec.table, grid=t?.closest(spec.selector), form=grid?.closest('rshshr-citr-l9-form');
+                const all=form?.querySelectorAll(spec.selector);
+                return !!(doc===document && location.href===spec.route && t?.isConnected && form &&
+                    all?.[spec.index]===grid && grid.querySelectorAll('p-table').length===1 &&
+                    grid.querySelector('p-table')===t && t.querySelectorAll('table').length===1 &&
+                    t.getClientRects().length && navigator.language==='id-ID' &&
+                    Intl.DateTimeFormat().resolvedOptions().timeZone==='Asia/Jakarta');
+            }"""
+            spec = {'table': owner, 'selector': selector, 'index': index, 'route': self._bound_url}
+
+            def bound():
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if self._reasons or time.monotonic() >= deadline:
+                    return False
+                ok = self._component_document.evaluate(guard, spec)
+                self._cancel(check_cancel)
+                self._verify_binding()
+                return ok is True and not self._reasons and time.monotonic() < deadline
+
+            if not bound():
+                return None
+            gate = 'initial_query'
+            observations = [item for item in self.request_observations()
+                            if item['url'] == endpoint and isinstance(item['request_json'], dict)
+                            and item['request_json'].get('GroupType') == group]
+            if len(observations) != 1:
+                return None
+            initial = observations[0]
+            query = initial['request_json']
+            if query.get('ReturnSheetRecordId') != self.record_id:
+                raise JsonSafetyError('Observed L9 group belongs to a different selected return')
+            if (not valid_query(query, self.record_id, group) or initial['method'] != 'POST'
+                    or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
+                return None
+
+            def take(q, after):
+                return self._l3b_take_packet(endpoint, q, 'POST',
+                    min(deadline, time.monotonic() + 8), check_cancel, after=after)
+
+            gate = 'initial_packet'
+            raw = take(query, initial['sequence'] - 1)
+            if raw is None or not bound():
+                return None
+            total, stale = page_shape(query, _payload(raw))
+            diagnostics.record('corporate.l9_group_pagination', l9_pagination_gate='initial_verified',
+                               table_ordinal=ordinal, page_rows=query['Rows'],
+                               l9_pagination_offset=query['First'], total=total)
+            gate = 'page_plan'
+            queries = plan(query, total, max_pages)
+            if queries is None or self._seen + len(queries) - (query['First'] == 0) > self._limits['responses']:
+                return None
+            js = ('async (doc, spec) => {const same = ' + guard + ';'
+                  'if (!same(doc,spec)) return null;'
+                  'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+                  'return same(doc,spec) ? reply : null;}')
+            for q in queries:
+                if query['First'] == 0 and q == query:
+                    pages += 1
+                    continue
+                gate = 'reset_packet' if q['First'] == 0 else 'page_packet'
+                if not bound():
+                    return None
+                before = self._seen
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    return None
+                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
+                    'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
+                    'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+                self._cancel(check_cancel)
+                if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                    self._reason('authorization-rejected')
+                    return None
+                if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
+                        or not isinstance(reply.get('raw'), str)):
+                    return None
+                new = take(q, before)
+                if new is None:
+                    return None
+                if new != reply['raw'].encode('utf-8'):
+                    raise JsonSafetyError('Direct L9 group response contradicts original bytes')
+                if q == query and new != raw:
+                    raise JsonSafetyError('Corporate L9 original page changed after group reset')
+                _, is_stale = page_shape(q, _payload(new), expected_total=total)
+                if is_stale:
+                    return None
+                pages += 1
+            gate = 'final_owner'
+            if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
+                return None
+            # No unexplained extra request may enter this group binding.
+            actual = [item['request_json'] for item in self.request_observations()
+                      if item['url'] == endpoint and isinstance(item['request_json'], dict)
+                      and item['request_json'].get('GroupType') == group]
+            expected = queries + ([query] if query['First'] != 0 else [])
+            gate = 'request_inventory'
+            if (sorted(json.dumps(q, sort_keys=True) for q in actual)
+                    != sorted(json.dumps(q, sort_keys=True) for q in expected)):
+                return None
+            complete = True
+            return {'pages': [{'request_json': q, 'offset': q['First']} for q in queries],
+                    'initialization': [{'endpoint': endpoint, 'request_json': query}] if stale else []}
+        except _UnsupportedMetadata:
+            self._cancel(check_cancel)
+            return None
+        finally:
+            if owner is not None:
+                try:
+                    owner.dispose()
+                except Exception:
+                    diagnostics.record('corporate.l9_group_pagination', l9_pagination_gate='cleanup_failed',
+                                       level='WARNING')
+            diagnostics.record('corporate.l9_group_pagination',
+                               l9_pagination_gate='verified' if complete else gate,
+                               table_ordinal=ordinal, pages=pages, total=total,
+                               duration_ms=(time.monotonic() - started) * 1000)
+
     def _initialize_l3b_paginator(self, owner, initial, total, deadline, check_cancel, bound):
         """At most one size selection and one First click; observe fresh packets."""
         from coretax_browser import _overlay_wait, _DeadlineExpired

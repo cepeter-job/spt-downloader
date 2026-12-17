@@ -2594,12 +2594,30 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if projection is not None:
                     binding['projection'] = projection
             _advance('grid')
+            l9_group_reset = (name == 'L9' and getattr(capture, 'l3b_api_first', False)
+                              and binding.get('projection', {}).get('kind') == 'corporate-l9-details-v1')
+            if l9_group_reset:
+                from coretax_l9_pagination import MODE
+                binding['projection']['group_pagination'] = MODE
+                l9_deadline = time.monotonic() + 120
             for grid_selector, suffix, groups in GRID_ROLES.get(name, ()):
                 grids = form.locator(grid_selector)
                 if grids.count() != len(groups):
                     return unavailable()
                 for index, group in enumerate(groups):
                     table = grids.nth(index).locator('p-table')
+                    if l9_group_reset:
+                        endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
+                        if table.count() != 1:
+                            return unavailable()
+                        acquired = capture.acquire_l9_group(table, record, endpoint, group,
+                            grid_selector, index, max_pages, check_cancel, l9_deadline)
+                        if acquired is None:
+                            return unavailable()
+                        binding['grids'].append({'name': name+'/'+suffix+'/'+group,
+                            'endpoint': endpoint, 'pages': acquired['pages']})
+                        binding.setdefault('dependencies', []).extend(acquired['initialization'])
+                        continue
                     # L9 groups share the portal's saved page by grid family.
                     # Leave that state at the first page after an owned traversal.
                     if table.count() != 1 or not _turn_grid(
