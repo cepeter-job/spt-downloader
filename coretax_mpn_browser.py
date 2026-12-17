@@ -685,7 +685,9 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
 
 
 def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
-                on_progress=None, check_cancel=None, direct_api=False):
+                on_progress=None, check_cancel=None, direct_api=False, year_scoped=False):
+    if year_scoped and not direct_api:
+        raise ValueError('MPN year-scoped mode requires direct API')
     if check_cancel:
         check_cancel()
     from spt_desktop.output_windows import DirectoryGuard
@@ -694,11 +696,11 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
         guard.include(_mpn_directories(root))
         return _collect_mpn_owned(page, run, root, detail_source=detail_source,
             max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard,
-            direct_api=direct_api)
+            direct_api=direct_api, year_scoped=year_scoped)
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard, direct_api=False):
+                       on_progress, check_cancel, guard, direct_api=False, year_scoped=False):
     """Capture owned non-cancelled Debit parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
@@ -717,6 +719,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
                  headers=0, details=0, rows=[], audit=[], evidence=[], provenance=[],
                  coverage={'excluded': 0, 'unresolved': 0, 'duplicates': 0},
                  attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_NONZERO_INVENTORY)
+    value.pop('year_scope_mode', None)
+    value.pop('year_scope_proof', None)
+    if year_scoped:
+        value['year_scope_mode'] = 'guarded-in-v1'
     if direct_api:
         value['capture_transport'] = DIRECT_API_TRANSPORT
     else:
@@ -970,8 +976,29 @@ No partial DOM page is combined with another source. Raw pages stay private.
             retain_catalog()
             capture_stage = 'final_drain'
             ui.finish()
-            value['status'] = 'PARTIAL' if value['audit'] else 'COMPLETE'
+            if value['audit']:
+                value['status'] = 'PARTIAL'
+            elif not year_scoped:
+                value['status'] = 'COMPLETE'
+        if year_scoped and not value['audit']:
+            # Keep the actual checkpoint incomplete until native IN coverage
+            # has been independently established. The observed bootstrap and
+            # all-years original details are not discarded or rewritten.
+            capture_stage = 'year_scope'
+            from coretax_mpn_period_probe import guarded_year_scope
+            proof = guarded_year_scope(page, run, folder, max_pages=max_pages, check_cancel=check_cancel)
+            from coretax_mpn import mpn_custody
+            candidate = {**run, 'complete': True, 'mpn': {**value, 'status': 'COMPLETE',
+                                                        'year_scope_proof': proof}}
+            with mpn_custody(candidate, folder, check_cancel=check_cancel):
+                pass
+            value['year_scope_proof'] = proof
+            value['status'] = 'COMPLETE'
+            diagnostics.record('mpn.guarded_year_scope_verified', pages=len(proof['pages']),
+                               mpn_actual_rows=proof['parents'])
     except MpnSafetyError as error:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -982,6 +1009,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
         checkpoint()
         raise
     except (MpnUnsupported, PlaywrightError) as error:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -990,9 +1019,13 @@ No partial DOM page is combined with another source. Raw pages stay private.
         value['status'] = 'PARTIAL'
         value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
     except KeyboardInterrupt:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         value['status'] = 'PARTIAL'
         raise
     stop()
+    if year_scoped and 'year_scope_proof' not in value:
+        value['inventory_complete'] = False
     run['complete'] = spt_complete and value['status'] == 'COMPLETE'
     checkpoint()
     return run

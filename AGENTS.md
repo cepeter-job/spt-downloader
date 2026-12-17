@@ -1290,6 +1290,35 @@ receipts; foreign-owner or unsafe bodies remain refused. Live availability
 and behavior of the first-page control remain to be established; synthetic
 tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
 
+17 December live operator acceptance (same taxpayer/year): all-years
+50 matched 903/903; single equality matched 73/73 (13 nonempty codes
+plus one empty test); OR and reversed OR returned only the first candidate
+(5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in
+three original list responses (50, 23, empty probe); endsWith was unsupported.
+Production 50-row capture COMPLETE with 145 details, 73 qualified rows and
+identical workbook cells to the 10-row baseline. No other taxpayer tested.
+
+Explicit --mpn-year-scoped (requires --mpn-only --mpn-direct-api) adds
+guarded-in-v1 production publication mode. Do not enable unguarded scoped
+acquisition: original PERIOD catalog cannot establish absence of malformed,
+null or uncatalogued parent codes. Retain ordinary complete all-years
+original inventory and observed detail bootstrap as independent witness,
+derive all year candidates from its held catalog, and require a fresh owned
+native IN inventory with matching source pins, original catalog digest,
+exact offset-zero query, identities, content fingerprints, contiguous pages
+and terminal proof. The original all-years detail provenance remains
+unchanged. If any in-scope/malformed parent lacks a catalog candidate, any
+native query fails, or original evidence contradicts, never certify COMPLETE.
+Keep PARTIAL and private diagnostics; --mpn-all-years is explicit rollback.
+During export/replay, hold original native pages in the private attempt
+year-scope directory and re-prove the query, catalog, owner, fingerprints,
+coverage, hashes and terminal status against held all-years originals;
+scope proof fields cannot substitute for the bytes. Keep both sets locked
+through publication; no scoped raw archive in public JSON output. This is
+a guarded production gate, not a request-count optimization yet. A reduced
+guard must separately prove unknown-code coverage before dropping all-years
+inventory. Do not assert cross-taxpayer generality.
+
 The 78-code OR experiment returned only the first candidate's five parents
 against the 73-parent held year (13 observed codes). Do not enable it.
 Investigate on the same authorized taxpayer: single equality for every

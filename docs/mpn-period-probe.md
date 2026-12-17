@@ -84,3 +84,32 @@ separately, and safety refusals stop the experiment. Production year
 filtering remains disabled. The user is testing one authorized taxpayer
 for consistency; results do not establish other taxpayers or all catalog
 codes. CLI exit code remains the production capture status.
+
+
+## Guarded native year-scope production acceptance
+
+Live testing on one taxpayer: IN returned 73/73 parent identities in three
+requests (50 + 23 + empty terminal proof). Single equality matched all 73;
+OR variants returned only the first code and endsWith was refused.
+Production page size 50 matched the previous 10-row workbook.
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-year-scoped
+
+This mode requires both the ordinary all-years original custody and an
+independent native IN inventory. Until unknown/null/unlisted code coverage
+can be proved without all-years, a catalog-only filter cannot replace that
+witness. The guard is a required production completion gate, not the
+experimental summary and not yet a request-count reduction. The ordinary
+detail/bootstrap/row provenance remains unchanged. Failed guard means
+PARTIAL, not all-years COMPLETE. Explicit rollback:
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-all-years
+
+Both modes use the same default page size 50; use the same authorized
+taxpayer, year and browser profile for the consistency benchmark. Compare
+the MPN workbook cell values, qualified record identities and evidence
+custody against the preceding all-years run. Keep original files private.
+A guarded COMPLETE includes year_scope_proof in run.json. Native query
+receipts/bytes live under the current private attempt's year-scope directory;
+replay must retain that directory and the existing all-years originals.
+Do not copy raw records to public result folders or PR comments.

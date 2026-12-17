@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import re
 import time
 
 from playwright.sync_api import Error as PlaywrightError
@@ -13,7 +14,7 @@ from coretax_mpn import (DEBIT_NONZERO_INVENTORY, MAX_BODY, MpnSafetyError, MpnU
                          mpn_custody, mpn_parent_filters_match, mpn_parent_matches_scope,
                          period_code_year, rounded_terminal_total, source_integer,
                          validate_page_total, validate_terminal_probe)
-from spt_desktop.output_windows import DirectoryGuard
+from spt_desktop.output_windows import DirectoryGuard, locked_file
 
 PROBE_ORIGIN = 'period-probe-diagnostic-v1'
 PROBE_BUDGET = 32 * 1024 * 1024
@@ -47,28 +48,25 @@ def period_rule(codes):
             'Value': codes[0] if len(codes) == 1 else list(codes)}
 
 
-def baseline(run, folder):
-    """Read only held, COMPLETE all-year originals; never use a rejected response."""
-    value = run.get('mpn', {})
-    if not run.get('complete') or value.get('status') != 'COMPLETE':
-        raise MpnUnsupported('MPN period probe requires a complete baseline')
+def held_scope_inventory(run, readers):
+    """Derive the candidate query and conservative coverage from held originals."""
+    value = run['mpn']
     bindings = {b['path']: b for b in value['bindings']}
     parents, catalog, first_query = {}, None, None
-    with mpn_custody(run, folder) as readers:
-        for item, stream in readers:
-            stream.seek(0)
-            raw = stream.read(MAX_BODY + 1)
-            binding = bindings[item['path']]
-            if binding['kind'] == 'catalog':
-                catalog = raw
-            elif binding['kind'] == 'list':
-                if first_query is None:
-                    first_query = deepcopy(binding['request'])
-                for row in decode_mpn(raw)['Payload']['Data']:
-                    identifier = row['RecordId']
-                    if identifier in parents:
-                        raise MpnUnsupported('MPN period probe baseline contains duplicate parents')
-                    parents[identifier] = (row.get('PeriodCode'), _source_digest(row))
+    for item, stream in readers:
+        stream.seek(0)
+        raw = stream.read(MAX_BODY + 1)
+        binding = bindings[item['path']]
+        if binding['kind'] == 'catalog':
+            catalog = raw
+        elif binding['kind'] == 'list':
+            if first_query is None:
+                first_query = deepcopy(binding['request'])
+            for row in decode_mpn(raw)['Payload']['Data']:
+                identifier = row['RecordId']
+                if identifier in parents:
+                    raise MpnUnsupported('MPN period probe baseline contains duplicate parents')
+                parents[identifier] = (row.get('PeriodCode'), _source_digest(row))
     if (catalog is None or first_query is None or first_query['First'] != 0
             or not mpn_parent_filters_match(first_query, inventory_scope=DEBIT_NONZERO_INVENTORY)
             or len(parents) != value['headers']):
@@ -76,9 +74,20 @@ def baseline(run, folder):
     plan = period_plan(catalog, run['year'])
     wanted = {identifier: digest for identifier, (code, digest) in parents.items()
               if period_code_year(code) in (None, run['year'])}
-    missing = sum(code not in plan['codes'] for code, _ in parents.values()
+    codes = set(plan['codes'])
+    missing = sum(code not in codes for code, _ in parents.values()
                   if period_code_year(code) in (None, run['year']))
-    return plan, {identifier: digest for identifier, (_, digest) in parents.items()}, wanted, missing, first_query
+    return (plan, {identifier: digest for identifier, (_, digest) in parents.items()},
+            wanted, missing, first_query, hashlib.sha256(catalog).hexdigest())
+
+
+def baseline(run, folder, check_cancel=None):
+    """Read only held, COMPLETE all-year originals; never use a rejected response."""
+    value = run.get('mpn', {})
+    if not run.get('complete') or value.get('status') != 'COMPLETE':
+        raise MpnUnsupported('MPN period probe requires a complete baseline')
+    with mpn_custody(run, folder, check_cancel=check_cancel) as readers:
+        return held_scope_inventory(run, readers)[:5]
 
 
 def page_contract(payload, first, size, previous, mode):
@@ -107,7 +116,8 @@ def compare(expected, actual):
 
 
 def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=None, baseline_pins=None,
-         candidate_rule=None, prepared=False, expected_code=None, byte_limit=PROBE_BUDGET):
+         candidate_rule=None, prepared=False, expected_code=None, byte_limit=PROBE_BUDGET,
+         catalog_sha256=None):
     """Fresh owned Accounting UI, one bounded sequential diagnostic scan."""
     started = time.monotonic()
     if not prepared:
@@ -122,7 +132,8 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
         if ui.reference_raw is None:
             ui._acquire_reference(ui.list_snapshot)
         current = period_plan(ui.reference_raw, ui.run['year'])
-        if current != plan:
+        if current != plan or (catalog_sha256 is not None
+                               and hashlib.sha256(ui.reference_raw).hexdigest() != catalog_sha256):
             raise MpnSafetyError('MPN period probe catalog plan changed')
     elif (baseline_query is None or ui.observer.experimental_baseline != baseline_query
           or ui.pins != baseline_pins or not ui.period_probe_enabled
@@ -355,3 +366,140 @@ def run_period_probe(page, run, folder, *, max_pages):
         _atomic_checkpoint(root / 'summary.json', report)
     print('MPN period/page-size experiment:', json.dumps(report, ensure_ascii=False))
     return report
+
+def validate_year_scope_proof(proof):
+    if (not isinstance(proof, dict) or set(proof) != {'format', 'catalog_sha256', 'parents', 'pages', 'source_pins'}
+            or proof['format'] != 'guarded-in-v1'
+            or type(proof['catalog_sha256']) is not str
+            or not re.fullmatch(r'[0-9a-f]{64}', proof['catalog_sha256'])
+            or not isinstance(proof['source_pins'], dict) or not proof['source_pins']
+            or type(proof['parents']) is not int or proof['parents'] < 0
+            or not isinstance(proof['pages'], list) or not 1 <= len(proof['pages']) <= 1000):
+        raise MpnSafetyError('MPN scoped proof declaration is invalid')
+    total_bytes = 0
+    for index, item in enumerate(proof['pages'], 1):
+        if (not isinstance(item, dict) or set(item) != {
+                'path', 'sha256', 'bytes', 'request', 'state', 'actual_rows', 'literal_total'}
+                or item['path'] != f'{index:06d}.json'
+                or type(item['sha256']) is not str or not re.fullmatch(r'[0-9a-f]{64}', item['sha256'])
+                or type(item['bytes']) is not int or not 0 < item['bytes'] <= MAX_BODY
+                or type(item['actual_rows']) is not int or not 0 <= item['actual_rows'] <= 50
+                or type(item['literal_total']) is not int or item['literal_total'] < 0
+                or not isinstance(item['request'], dict)
+                or item['state'] not in ('continue', 'rounded', 'terminal', 'empty-probe')):
+            raise MpnSafetyError('MPN scoped page declaration is invalid')
+        total_bytes += item['bytes']
+    if total_bytes > PROBE_BUDGET:
+        raise MpnSafetyError('MPN scoped original byte budget exceeded')
+
+
+def hold_year_scope_proof(run, root, readers, stack, guard, check_cancel=None):
+    """Re-prove native scoped inventory from original bytes, not a summary.
+
+    Keep all-year originals and the scoped originals locked until publication.
+    The all-years guard protects even null, malformed or unlisted period codes.
+    """
+    proof = run['mpn']['year_scope_proof']
+    validate_year_scope_proof(proof)
+    plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(run, readers)
+    if (missing or proof['catalog_sha256'] != catalog_sha
+            or proof['source_pins'] != run['mpn']['source_pins']):
+        raise MpnSafetyError('MPN scoped catalog/unknown-period coverage is unproved')
+    initial = deepcopy(query)
+    initial['Rows'] = 50
+    initial['Filters'].append(alternative_rule('in', plan['codes'], run['year']))
+    directory = root / 'mpn' / run['mpn']['attempt'] / 'year-scope'
+    guard.include(_mpn_directories(directory))
+    for parent, component in ((root/'mpn'/run['mpn']['attempt'], 'year-scope'),):
+        if any(child.name.casefold() == component.casefold() and child.name != component
+               for child in parent.iterdir()):
+            raise MpnSafetyError('MPN scoped directory contains a case alias')
+    held, actual = [], {}
+    first, previous, mode, rounded, closed = 0, None, None, False, False
+    for item in proof['pages']:
+        if check_cancel:
+            check_cancel()
+        if closed or json.dumps(item['request'], sort_keys=True) != json.dumps(
+                {**initial, 'First': first}, sort_keys=True):
+            raise MpnSafetyError('MPN scoped original query or offset changed')
+        name = item['path']
+        if any(child.name.casefold() == name.casefold() and child.name != name for child in directory.iterdir()):
+            raise MpnSafetyError('MPN scoped original contains a case alias')
+        stream = stack.enter_context(locked_file(directory/name))
+        raw = stream.read(MAX_BODY+1)
+        if len(raw) != item['bytes'] or hashlib.sha256(raw).hexdigest() != item['sha256']:
+            raise MpnSafetyError('MPN scoped original bytes changed')
+        body = decode_mpn(raw)
+        if body.get('IsSuccessful') is not True or not isinstance(body.get('Payload'), dict):
+            raise MpnSafetyError('MPN scoped original envelope is unsupported')
+        payload = body['Payload']
+        rows = payload.get('Data')
+        if (not isinstance(rows, list) or len(rows) != item['actual_rows']
+                or source_integer(payload.get('TotalRecords')) != item['literal_total']):
+            raise MpnSafetyError('MPN scoped original literal metadata changed')
+        if rounded:
+            validate_terminal_probe(payload, first, 50, len(actual))
+            state = 'empty-probe'
+        else:
+            mode, previous, state = page_contract(payload, first, 50, previous, mode)
+        if state != item['state']:
+            raise MpnSafetyError('MPN scoped original terminal state changed')
+        for row in rows:
+            if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
+                    or row['RecordId'] in actual
+                    or row.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+                    or row.get('TaxpayerTIN') != run['npwp'] or row.get('IsCancelled') is not False
+                    or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)
+                    or period_code_year(row.get('PeriodCode')) != run['year']
+                    or row.get('PeriodCode') not in plan['codes']):
+                raise MpnSafetyError('MPN scoped original parent identity or period changed')
+            actual[row['RecordId']] = _source_digest(row)
+        held.append((item,stream))
+        if state in ('terminal', 'empty-probe'):
+            closed = True
+        elif state == 'rounded':
+            rounded = True
+            first += 50
+        else:
+            first += len(rows)
+    if not closed or actual != wanted or proof['parents'] != len(actual):
+        raise MpnSafetyError('MPN scoped original coverage differs from held all-years inventory')
+    return held
+
+
+def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
+    """Production gate: native IN acquisition plus a current all-years witness.
+
+    The all-years capture remains the independent detail/bootstrap/provenance
+    source. A failed native query never silently becomes all-years COMPLETE.
+    """
+    from coretax_mpn_ui import AccountingUI
+    value = run['mpn']
+    if (not value['inventory_complete'] or not value['details_complete'] or value['audit']
+            or value.get('year_scope_mode') != 'guarded-in-v1'):
+        raise MpnUnsupported('MPN guarded scope requires complete original all-years coverage')
+    baseline_value = {k:v for k,v in value.items() if k not in ('year_scope_mode','year_scope_proof')}
+    baseline_run = {**run, 'complete': True, 'mpn': {**baseline_value, 'status': 'COMPLETE'}}
+    with mpn_custody(baseline_run, folder, check_cancel=check_cancel) as readers:
+        plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(baseline_run, readers)
+    if missing:
+        raise MpnUnsupported('MPN guarded scope has unknown or uncatalogued in-scope parents')
+    directory = Path(folder)/'mpn'/value['attempt']/'year-scope'
+    with DirectoryGuard() as guard:
+        guard.include(_mpn_directories(directory.parent))
+        directory.mkdir(exist_ok=False)
+        guard.include(_mpn_directories(directory))
+        probe_run = {**run, 'mpn': {'inventory_scope': DEBIT_NONZERO_INVENTORY}}
+        with AccountingUI(page, probe_run, directory, check_cancel=check_cancel) as ui:
+            result = scan(ui, wanted, plan, directory, scoped=True, max_pages=max_pages,
+                          baseline_query=query, baseline_pins=value['source_pins'],
+                          candidate_rule=alternative_rule('in',plan['codes'],run['year']),
+                          catalog_sha256=catalog_sha)
+        if not result['match']:
+            raise MpnUnsupported('MPN guarded IN inventory does not match the all-years witness')
+        receipt = json.loads((directory/'diagnostic-receipt.json').read_text(encoding='utf-8'))
+        proof = {'format': 'guarded-in-v1', 'catalog_sha256': catalog_sha,
+                 'source_pins': deepcopy(value['source_pins']),
+                 'parents': len(wanted), 'pages': receipt['pages']}
+        validate_year_scope_proof(proof)
+    return proof

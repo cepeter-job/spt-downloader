@@ -654,6 +654,19 @@ def validate_mpn(run):
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
         raise MpnSafetyError('MPN capture transport is unsupported')
+    scope_mode = value.get('year_scope_mode')
+    scope_proof = value.get('year_scope_proof')
+    if scope_mode is not None or scope_proof is not None:
+        if scope_mode != 'guarded-in-v1' or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+            raise MpnSafetyError('MPN year scope declaration is unsupported')
+        if scope_proof is None:
+            if value['status'] == 'COMPLETE':
+                raise MpnSafetyError('MPN guarded year scope lacks original proof')
+        else:
+            if not value['evidence'] or 'attempt' not in value:
+                raise MpnSafetyError('MPN scoped proof lacks all-years witness')
+            from coretax_mpn_period_probe import validate_year_scope_proof
+            validate_year_scope_proof(scope_proof)
     for binding in value.get('bindings', []):
         if not isinstance(binding, dict) or 'origin' not in binding:
             continue
@@ -975,8 +988,13 @@ def mpn_custody(run, folder, check_cancel=None):
             stream.seek(0)
             readers.append((item, stream))
         _reconcile_held(run, readers)
+        scoped_readers = []
+        proof = run.get('mpn', {}).get('year_scope_proof')
+        if proof is not None:
+            from coretax_mpn_period_probe import hold_year_scope_proof
+            scoped_readers = hold_year_scope_proof(run, root, readers, stack, guard, check_cancel)
         yield readers
-        for item, stream in readers:
+        for item, stream in readers + scoped_readers:
             if check_cancel:
                 check_cancel()
             stream.seek(0)
