@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -63,21 +64,28 @@ def test_unrecognized_local_catalog_falls_back_to_bundled_choices(tmp_path, inva
     assert load_catalog(tmp_path) == bundled
 
 
-def test_catalog_read_failure_reports_safe_source_and_preserves_defaults(tmp_path, monkeypatch):
+@pytest.mark.parametrize(('content', 'reason'), [
+    (b'{', 'invalid_json'),
+    (b'{"version":2,"entries":{"unifikasi":{"Worksheet":["Object"]}}}', 'schema'),
+    (b'{"version":1,"entries":{"unifikasi":{"Worksheet":[]}}}', 'invalid_entries'),
+])
+def test_catalog_read_failure_reports_safe_source_and_preserves_defaults(tmp_path, monkeypatch, content, reason):
     from spt_desktop import kkp_catalog
 
     events = []
     monkeypatch.setattr(kkp_catalog.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
     bundled = load_catalog(tmp_path)
     assert not events
-    (tmp_path / 'kkp-catalog.json').write_text('{', encoding='utf-8')
+    path = tmp_path / 'kkp-catalog.json'
+    path.write_bytes(content)
     assert load_catalog(tmp_path) == bundled
+    assert path.read_bytes() == content
     assert events == [('kkp.catalog_read_failed', {
-        'level': 'WARNING', 'kkp_catalog_source': 'local', 'kkp_catalog_read_reason': 'invalid',
+        'level': 'WARNING', 'kkp_catalog_source': 'local', 'kkp_catalog_read_reason': reason,
     })]
 
 
-def test_unreadable_bundled_catalog_reports_failure(tmp_path, monkeypatch):
+def test_missing_bundled_catalog_reports_failure(tmp_path, monkeypatch):
     from spt_desktop import kkp_catalog
 
     events = []
@@ -86,4 +94,45 @@ def test_unreadable_bundled_catalog_reports_failure(tmp_path, monkeypatch):
     assert load_catalog(tmp_path) == {}
     assert events == [('kkp.catalog_read_failed', {
         'level': 'WARNING', 'kkp_catalog_source': 'bundled', 'kkp_catalog_read_reason': 'missing',
+    })]
+
+
+def test_oversized_local_catalog_reports_failure_and_preserves_defaults(tmp_path, monkeypatch):
+    from spt_desktop import kkp_catalog
+
+    events = []
+    monkeypatch.setattr(kkp_catalog.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    bundled = load_catalog(tmp_path)
+    path = tmp_path / 'kkp-catalog.json'
+    path.write_bytes(b' ' * (kkp_catalog._MAX_BYTES + 1))
+    assert load_catalog(tmp_path) == bundled
+    assert path.stat().st_size == kkp_catalog._MAX_BYTES + 1
+    assert events == [('kkp.catalog_read_failed', {
+        'level': 'WARNING', 'kkp_catalog_source': 'local', 'kkp_catalog_read_reason': 'oversized',
+    })]
+
+
+@pytest.mark.parametrize('source', ['local', 'bundled'])
+def test_unreadable_catalog_reports_failure_without_exposing_path(tmp_path, monkeypatch, source):
+    from spt_desktop import kkp_catalog
+
+    events = []
+    monkeypatch.setattr(kkp_catalog.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    bundled = load_catalog(tmp_path)
+    save_catalog(tmp_path, {'unifikasi': {'Worksheet': ['Object']}})
+    local = tmp_path / 'kkp-catalog.json'
+    bundled_path = kkp_catalog.resource_root() / kkp_catalog._BUNDLED_FILE
+    blocked = local if source == 'local' else bundled_path
+    original_open = Path.open
+
+    def deny(self, *args, **kwargs):
+        if self == blocked:
+            raise PermissionError(13, 'synthetic private path', str(self))
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', deny)
+    expected = bundled if source == 'local' else {'unifikasi': {'Worksheet': ['Object']}}
+    assert load_catalog(tmp_path) == expected
+    assert events == [('kkp.catalog_read_failed', {
+        'level': 'WARNING', 'kkp_catalog_source': source, 'kkp_catalog_read_reason': 'unreadable',
     })]

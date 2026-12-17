@@ -373,7 +373,9 @@ ENUMS = {
     'kkp_visibility_end': frozenset({'visible', 'hidden'}),
     'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
     'kkp_catalog_source': frozenset({'bundled', 'local'}),
-    'kkp_catalog_read_reason': frozenset({'oversized', 'schema', 'missing', 'unreadable', 'invalid'}),
+    'kkp_catalog_read_reason': frozenset({
+        'oversized', 'schema', 'missing', 'unreadable', 'invalid_json', 'invalid_entries',
+    }),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',

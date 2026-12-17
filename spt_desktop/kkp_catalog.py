@@ -50,8 +50,10 @@ def _read_catalog(path, *, source='local'):
         reason = 'missing'
     except OSError:
         reason = 'unreadable'
+    except KkpRefused:
+        reason = 'invalid_entries'
     except (ValueError, RecursionError):
-        reason = 'invalid'
+        reason = 'invalid_json'
     diagnostics.record('kkp.catalog_read_failed', level='WARNING',
                        kkp_catalog_source=source, kkp_catalog_read_reason=reason)
     return {}

@@ -105,6 +105,29 @@ konfirmasi jika semua baris sudah ada.
 tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
 token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
 
+### Pembacaan katalog KKP
+
+Event WARNING `kkp.catalog_read_failed` menunjukkan katalog yang tidak dapat
+dibaca atau ditolak. `kkp_catalog_source` bernilai `bundled` (resource bawaan
+EXE) atau `local` (katalog hasil pembaruan Coretax pada profil lokal).
+`kkp_catalog_read_reason` membedakan:
+
+| Nilai | Arti |
+| --- | --- |
+| `missing` | Resource katalog bawaan tidak ditemukan. |
+| `unreadable` | Akses baca gagal, misalnya izin file atau file terkunci. |
+| `oversized` | Ukuran katalog melebihi batas 1 MiB. |
+| `schema` | Struktur dokumen atau versi katalog tidak didukung. |
+| `invalid_json` | JSON/encoding tidak dapat dibaca atau kedalaman struktur tidak dapat diproses. |
+| `invalid_entries` | JSON dapat dibaca, tetapi daftar tidak memenuhi kontrak jenis SPT, worksheet, atau objek pajak. |
+
+Katalog lokal yang belum ada pada profil baru adalah normal dan tidak
+menghasilkan warning. Katalog yang gagal dibaca diabaikan saat memuat pilihan;
+katalog dari sumber lain yang sah tetap digunakan. Jika pilihan masih kosong,
+gunakan pembaruan katalog dari Coretax atau pemilihan langsung saat pratinjau.
+Event hanya mencatat kategori tetap, tanpa path, isi katalog, atau detail
+exception. Ini berbeda dari kegagalan persiapan runtime sebelum worker dimulai.
+
 ### Profiling bersama inventory KKP
 
 Event `kkp.profile` mengukur langkah tetap `guard_before`,
