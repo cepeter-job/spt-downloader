@@ -274,6 +274,8 @@ class KkpWindow(tk.Toplevel):
             detail.grid(row=1, sticky='ew', pady=(px(4), 0))
             detail.bind('<Configure>', lambda event: detail.configure(wraplength=event.width))
         self.preview.bind('<<TreeviewSelect>>', self._show_row)
+        self.preview.bind('<Button-1>', self._toggle_delete_row)
+        self.preview.bind('<Double-Button-1>', self._toggle_delete_row)
 
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
         actions.grid(row=2, sticky='ew')
@@ -559,6 +561,20 @@ class KkpWindow(tk.Toplevel):
         self.advance.grid_remove()
         self.select_all_kkp.grid_remove()
         self.all_kkp_selected.set(False)
+
+    def _toggle_delete_row(self, event):
+        if self.pending is None or self.pending[1] != 'delete':
+            return None
+        if self.preview.identify_region(event.x, event.y) not in ('tree', 'cell'):
+            return None
+        row = self.preview.identify_row(event.y)
+        if not row:
+            return None
+        self.preview.focus_set()
+        self.preview.focus(row)
+        self.preview.selection_toggle(row)
+        self._show_row(None)
+        return 'break'
 
     def _select_all_delete(self):
         if self.pending is not None and self.pending[1] == 'delete':
