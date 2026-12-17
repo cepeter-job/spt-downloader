@@ -93,7 +93,7 @@
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>
   <string id="kkp.error.route">Masukkan URL Komponen yang Disematkan dari Coretax.</string>
-  <string id="kkp.error.period">Gunakan rentang hingga 12 bulan dan tahun empat digit antara 1900 dan 2100.</string>
+  <string id="kkp.error.period">Gunakan rentang maksimal 12 bulan (boleh lintas tahun) dan tahun empat digit antara 1900 dan 2100.</string>
   <string id="kkp.error.taxes">Pilih minimal satu jenis pajak.</string>
   <string id="kkp.error.start">Batch Kertas Kerja belum dapat dimulai.</string>
   <string id="kkp.error.response">Pilihan belum dapat diteruskan. Hentikan batch dan coba lagi.</string>

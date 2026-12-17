@@ -462,7 +462,9 @@ def test_declined_consent_never_creates():
                                             'tax_objects': ['PPN untuk Penyerahan Dalam Negeri']}}), 'catalog_stale'),
     (FakeApi, lambda: _job(choices={'ppn': {'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai',
                                             'tax_objects': ['Object disappeared']}}), 'catalog_stale'),
-    (FakeApi, lambda: _job(taxes=['rupiah'], choices=None, start='2025-11', end='2026-01'), 'period'),
+    (FakeApi, lambda: _job(taxes=['rupiah'], start='2025-11', end='2026-01', choices={
+        'rupiah': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+                   'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']}}), 'period'),
 ])
 def test_unreviewed_case_or_inventory_is_refused_before_consent(api, job, reason):
     fake = api()
@@ -470,6 +472,86 @@ def test_unreviewed_case_or_inventory_is_refused_before_consent(api, job, reason
         run_api_batch(fake, job(), lambda packet: pytest.fail('reached consent'), lambda: None,
                       lambda *_: pytest.fail('verified a row'))
     assert not fake.creates
+
+
+_FISCAL_CAPTION = 'Oktober 2024 - September 2025'
+_FISCAL_CHOICES = {
+    'rupiah': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+               'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']},
+    'dolar': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+              'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']},
+    'pph21': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': ['Pajak Penghasilan Pasal 21']},
+    'unifikasi': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': ['Pajak Penghasilan Pasal 23']},
+    'ppn': {'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai',
+            'tax_objects': ['PPN untuk Penyerahan Dalam Negeri']},
+}
+
+
+def _fiscal_job(taxes=None):
+    taxes = list(_FISCAL_CHOICES) if taxes is None else taxes
+    return _job(start='2024-10', end='2025-09', taxes=taxes,
+                choices={kind: _FISCAL_CHOICES[kind] for kind in taxes})
+
+
+def _fiscal_months():
+    return [(f'{month:02}{month:02}{year}', f'{kkp_api.MONTHS[month - 1]} {year}')
+            for year, months in ((2024, range(10, 13)), (2025, range(1, 10))) for month in months]
+
+
+@pytest.mark.parametrize('anchor', [2024, 2025])
+def test_twelve_month_fiscal_batch_preserves_one_badan_span_and_all_months(anchor):
+    code = f'1009{anchor}'
+    months = _fiscal_months()
+    # Source reference decides the fiscal code; the other candidate describes
+    # a different fiscal year and must never be substituted.
+    other = 2025 if anchor == 2024 else 2024
+    wrong_caption = 'Oktober 2025 - September 2026' if anchor == 2024 else 'Oktober 2023 - September 2024'
+    api = FakeApi(periods=[reference_item(code, _FISCAL_CAPTION),
+                           reference_item(f'1009{other}', wrong_caption),
+                           *(reference_item(c, caption) for c, caption in months)])
+    job = _fiscal_job()
+    packets, progress = _run(api, job)
+    confirm, = packets
+    assert [row['period'] for row in confirm['rows']] == [_FISCAL_CAPTION] * 2 + [caption for _, caption in months] * 3
+    assert len(api.creates) == 38 and progress[-1] == (38, 38)
+    assert [payload['BaseData']['TaxPeriod'] for payload in api.creates] == [code] * 2 + [c for c, _ in months] * 3
+    assert [payload['BaseData']['Currency'] for payload in api.creates[:2]] == ['IDR', 'USD']
+    packets, _ = _run(api, job)
+    assert all(row['exists'] for row in packets[0]['rows']) and len(api.creates) == 38
+    listed = kkp_api.read_api_inventory(api)
+    assert sum(row['period'] == _FISCAL_CAPTION for row in listed) == 2
+
+
+@pytest.mark.parametrize('scenario', ['missing', 'wrong_caption', 'ambiguous', 'duplicate', 'expired'])
+def test_fiscal_reference_refusal_precedes_confirmation_and_writes(scenario):
+    entry = reference_item('10092024', _FISCAL_CAPTION)
+    entries = {
+        'missing': [],
+        'wrong_caption': [reference_item('10092024', 'Oktober 2023 - September 2024')],
+        'ambiguous': [entry, reference_item('10092025', _FISCAL_CAPTION)],
+        'duplicate': [entry, entry],
+        'expired': [reference_item('10092024', _FISCAL_CAPTION, valid_to='2001-01-01T00:00:00')],
+    }[scenario]
+    api = FakeApi(periods=entries)
+    with pytest.raises(KkpRefused, match='^period$'):
+        run_api_batch(api, _fiscal_job(['rupiah']), lambda _: pytest.fail('reached confirmation'),
+                      lambda: None, lambda *_: pytest.fail('verified a row'))
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+
+
+def test_fiscal_deletion_preview_uses_reference_caption_before_consent():
+    api = FakeApi(rows=[server_row('10092025', tax='ICT_RCITR', worksheet='WP_CIT', tax_object='WP_CIT_TOT01')],
+                  periods=[reference_item('10092025', _FISCAL_CAPTION)],
+                  case={**case_payload(), 'Closed': False})
+    # FakeApi's normal read list does not include deletion-state fields.
+    api.list_rows = lambda **kw: kkp_api.parse_rows(api.server, CASE_ID, for_delete=kw.get('for_delete', False))
+
+    def decline(packet):
+        assert packet['rows'][0]['period'] == _FISCAL_CAPTION
+        return {'delete_indices': [0], 'digest': preview_digest(packet), 'confirm': False}
+
+    assert kkp_api.run_api_deletion(api, decline, lambda: None) == 0
+    assert len(api.server) == 1 and not api.dispatch_attempted
 
 
 def test_case_parser_rejects_malformed_taxpayer_and_context():
@@ -548,7 +630,7 @@ def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, re
     initial_case = case_payload() if context_already_present else case_payload(client={})
     job = _job(end='2025-01')
     catalog = build_catalog(parse_reference(reference(), REFERENCE_TYPES), job.taxes)
-    planned = kkp_api.plan_rows(job, catalog, lambda _: pytest.fail('unexpected prompt'))
+    planned = kkp_api.plan_rows(job, catalog, lambda _: pytest.fail('unexpected prompt'), FakeApi().read_periods)
     created = server_row('01012025')
 
     requests = [('case', initial_case)]

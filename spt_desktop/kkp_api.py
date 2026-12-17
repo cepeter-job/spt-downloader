@@ -235,12 +235,39 @@ def catalog_entries(catalog):
             for kind, tax in catalog.items()}
 
 
-def period_code(first, last):
+def period_candidates(first, last):
+    # A fiscal range has two possible year anchors in the eight-digit
+    # reference format. Never choose one without the exact live caption.
+    if not 0 <= last - first < 12:
+        raise KkpRefused('period')
     first_year, first_month = divmod(first, 12)
     last_year, last_month = divmod(last, 12)
-    if first_year != last_year or first_month > last_month:
+    return tuple(f'{first_month + 1:02d}{last_month + 1:02d}{year}'
+                 for year in sorted({first_year, last_year}))
+
+
+def resolve_period_codes(job, read_periods, now=None):
+    """Bind every selected span to one exact, active PERIOD reference before preview."""
+    now = now or datetime.now()
+    spans = {(first, last): caption
+             for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True)}
+    candidates = {span: period_candidates(*span) for span in spans}
+    requested = {code for codes in candidates.values() for code in codes}
+    by_code = {}
+    for entry in read_periods(requested):
+        if entry.code not in requested or entry.code in by_code:
+            raise KkpRefused('period')
+        by_code[entry.code] = entry
+    resolved = {}
+    for span, codes in candidates.items():
+        matches = [code for code in codes if code in by_code
+                   and _live(by_code[code], now) and by_code[code].caption == spans[span]]
+        if len(matches) != 1:
+            raise KkpRefused('period')
+        resolved[span] = matches[0]
+    if len(set(resolved.values())) != len(resolved):
         raise KkpRefused('period')
-    return f'{first_month + 1:02d}{last_month + 1:02d}{first_year}'
+    return resolved
 
 
 def _case_deletion_refusal(closed, approved, working_paper):
@@ -557,7 +584,7 @@ def _choose(request, field, tax, values):
     return reply['option']
 
 
-def plan_rows(job, catalog, request):
+def plan_rows(job, catalog, request, read_periods):
     """Resolve the requested captions to exact source codes, asking for missing choices."""
     choices = {choice.tax_kind: choice for choice in job.choices}
     selected = {}
@@ -579,30 +606,17 @@ def plan_rows(job, catalog, request):
         if not valid_tax_objects(kind, list(objects)):
             raise KkpRefused('selection')
         selected[kind] = worksheet, objects
+    period_codes = resolve_period_codes(job, read_periods)
     planned = []
     for (kind, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True):
         tax = catalog[kind]
         worksheet, objects = selected[kind]
         worksheet_code, object_codes = tax.worksheets[worksheet]
-        code = period_code(first, last)
+        code = period_codes[first, last]
         for tax_object in objects:
             planned.append(PlannedRow(KkpRow(TAXES[kind], caption, worksheet, tax_object), tax.code, code,
                                       worksheet_code, object_codes[tax_object], tax.currency))
     return planned
-
-
-def check_periods(planned, periods, now=None):
-    now = now or datetime.now()
-    by_code = {}
-    for entry in periods:
-        if entry.code in by_code:
-            raise KkpRefused('period')
-        by_code[entry.code] = entry
-    for item in planned:
-        entry = by_code.get(item.period)
-        if (entry is None or not _live(entry, now) or not _PERIOD_CODE.fullmatch(item.period)
-                or entry.caption != item.row.period):
-            raise KkpRefused('period')
 
 
 def preview_rows(planned, existing, case):
@@ -720,8 +734,7 @@ def run_api_batch(api, job, request, check_cancel, on_verified, *, on_create=Non
         raise KkpRefused('input')
     case = api.read_case()
     catalog = build_catalog(api.read_reference(), job.taxes)
-    planned = plan_rows(job, catalog, request)
-    check_periods(planned, api.read_periods({item.period for item in planned}))
+    planned = plan_rows(job, catalog, request, api.read_periods)
     baseline = api.list_rows()
     preview = preview_rows(planned, baseline, case)
     check_cancel()
@@ -761,27 +774,52 @@ def _reference_labels(references):
     return labels
 
 
-def _display_period(code):
+def _cross_year_period_labels(api, rows):
+    # Reversed month ranges require the original caption, not an inferred year.
+    # Historical (expired) references remain usable for display, not creation.
+    codes = {row.period for row in rows if _PERIOD_CODE.fullmatch(row.period)
+             and row.period[:2] > row.period[2:4]}
+    if not codes:
+        return {}
+    labels = {}
+    for entry in api.read_periods(codes):
+        if entry.code not in codes or entry.code in labels:
+            raise KkpRefused('period')
+        start, end, year = _PERIOD_CODE.fullmatch(entry.code).groups()
+        first, last, anchor = MONTHS[int(start) - 1], MONTHS[int(end) - 1], int(year)
+        possible = {f'{first} {anchor} - {last} {anchor + 1}',
+                    f'{first} {anchor - 1} - {last} {anchor}'}
+        if entry.caption not in possible:
+            raise KkpRefused('period')
+        labels[entry.code] = entry.caption
+    if set(labels) != codes:
+        raise KkpRefused('period')
+    return labels
+
+
+def _display_period(code, cross_year_labels):
     match = _PERIOD_CODE.fullmatch(code)
     if not match:
         return code
     start, end, year = match.groups()
+    if start > end:
+        return cross_year_labels[code]
     first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]
     return f'{first} {year}' if start == end else f'{first} - {last} {year}'
 
 
-def _display_row(row, labels):
+def _display_row(row, labels, cross_year_labels):
     return dict(tax=labels['RETURN_SHEET_TYPE'].get(row.tax, row.tax),
-                period=_display_period(row.period),
+                period=_display_period(row.period, cross_year_labels),
                 worksheet=labels['WORKING_PAPER_TYPE'].get(row.worksheet, row.worksheet),
                 tax_object=labels['WORKING_PAPER_TYPE_TAX_OBJECT_TYPE'].get(row.tax_object, row.tax_object))
 
 
-def _delete_preview(rows, references):
+def _delete_preview(rows, references, cross_year_labels):
     labels = _reference_labels(references)
     preview = []
     for row in rows:
-        preview.append(dict(_display_row(row, labels), owner_suffix=row.owner_record_id[-8:]))
+        preview.append(dict(_display_row(row, labels, cross_year_labels), owner_suffix=row.owner_record_id[-8:]))
     return preview
 
 
@@ -823,7 +861,7 @@ def run_api_deletion(api, request, check_cancel, on_verified=None):
     if not candidates:
         raise KkpRefused('delete_empty')
     packet = {'step': 'delete', 'tin_suffix': case.taxpayer_tin[-4:],
-              'rows': _delete_preview(candidates, api.read_reference())}
+              'rows': _delete_preview(candidates, api.read_reference(), _cross_year_period_labels(api, candidates))}
     check_cancel()
     with diagnostics.measure('kkp_confirmation', operation='kkp'):
         indices = select_kkp_deletion(packet, request(packet))
@@ -853,8 +891,9 @@ def read_api_inventory(api):
            or not _PERIOD_CODE.fullmatch(row.period) for row in baseline):
         raise KkpRefused('api_shape')
     labels = _reference_labels(api.read_reference()) if baseline else {}
-    rows = [_display_row(row, labels) for row in sorted(baseline.elements(), key=lambda row: (row.tax, row.period,
-                                                                                           row.key))]
+    cross_year_labels = _cross_year_period_labels(api, baseline)
+    rows = [_display_row(row, labels, cross_year_labels)
+            for row in sorted(baseline.elements(), key=lambda row: (row.tax, row.period, row.key))]
     return inventory_display_rows({'step': 'inventory', 'rows': rows})
 
 

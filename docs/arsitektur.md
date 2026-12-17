@@ -71,7 +71,13 @@ referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
 pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
-bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
+bulan dan objek terpilih untuk setiap jenis Masa. Rentang maksimal 12 bulan
+inklusif boleh melintasi tahun (contoh Oktober 2024 ? September 2025).
+Untuk Badan, rentang tahun buku tetap satu baris; dua kandidat kode tahun
+awal/akhir diperiksa terhadap caption persis dalam referensi PERIOD aktif.
+Jika kode hilang atau ambigu, batch ditolak sebelum konfirmasi dan penulisan.
+Daftar dan pratinjau hapus KKP lintas tahun menggunakan caption referensi
+asli, bukan tebakan tahun dari kode. PPh 21, Unifikasi, dan PPN
 mendukung satu, beberapa, atau seluruh objek yang tersedia dalam satu jenis
 kertas kerja. Tidak ada pembatasan khusus kombinasi Unifikasi; objek harus
 unik dan cocok dengan referensi Coretax terkini. Proses bisnis

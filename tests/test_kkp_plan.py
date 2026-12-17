@@ -137,3 +137,17 @@ def test_live_multi_selection_requires_unique_offered_objects(kind):
     for invalid in ([], ['A', 'A'], ['A', 'Foreign worksheet object']):
         with pytest.raises(KkpRefused, match='^selection$'):
             select_tax_objects(packet, {'options': invalid})
+
+
+def test_full_cross_year_fiscal_range_keeps_badan_intact_and_masa_monthly():
+    job = parse_input(config(start='2024-10', end='2025-09'))
+    periods = job.periods()
+    assert len(periods) == 38
+    assert periods[:2] == [('rupiah', 'Oktober 2024 - September 2025'),
+                           ('dolar', 'Oktober 2024 - September 2025')]
+    for kind in ('pph21', 'unifikasi', 'ppn'):
+        months = [caption for tax, caption in periods if tax == kind]
+        assert len(months) == 12
+        assert months[0] == 'Oktober 2024' and months[-1] == 'September 2025'
+    with pytest.raises(KkpRefused, match='^period$'):
+        parse_input(config(start='2024-10', end='2025-10'))

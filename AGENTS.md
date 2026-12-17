@@ -1651,7 +1651,11 @@ every caption to exact codes from the current reference data; a saved choice
 that no longer exists is a stale catalog choice and blocks. Preview one Badan
 row for the chosen period range and one row per inclusive month and selected
 object for each selected Masa type; period codes are `MMMMYYYY` and must exist
-with the previewed caption (a range across years is refused). PPh 21,
+with the exact previewed caption in the active PERIOD reference. For a fiscal
+range crossing years, query both year-anchor candidates and require exactly
+one matching active code; never split a Badan fiscal range or guess a year
+anchor. Inventory/delete previews resolve reversed-month codes by reference
+caption, not by inferred year. PPh 21,
 Unifikasi and PPN permit any nonempty unique subset, including all objects
 offered by the selected worksheet in the current reference catalog. Badan
 uses one object. Use Pemeriksaan business process, Audit owner
