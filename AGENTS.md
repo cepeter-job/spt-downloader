@@ -1224,6 +1224,28 @@ reconcile eligibility, mode consistency, every transition and terminal counts;
 unknown/mixed descriptors are fatal. These rules admit no extra route or request
 and do not relax selected taxpayer, source pins, privacy or publication gates.
 
+Rounded list frontier extension (17 December 2026 observation): only the
+reviewed debit-nonzero-v1 list with Rows=10, First>0 aligned, previous literal
+frontier=First+1, null Index, 1..9 rows and literal TotalRecords=First+10 may
+declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
+identities across the entire list, including the tail. Do not reinterpret
+detail grids or fixed totals. A tail never proves COMPLETE by itself.
+After its detail work, dispatch one same-owned-document read-only POST with
+the original list query and First=tail's literal total, under the existing
+provider/observer/response-byte and Stop fences. No retries or forced disabled
+UI controls. Both API and legacy use this isolated terminal proof, marked
+empty-probe-v1 and terminal-probe-v1 (not direct inventory acquisition).
+The original response must be successful, null Index and empty Data, with
+literal total zero, derived exact count, aligned probe offset, or probe
+offset+Rows (rounded, without continuation marker). Other totals, any rows,
+scope drift, gaps, duplicates, caps and missing proof refuse. The probe does
+not add rows or change any original response metadata. Held replay must check
+literal query, unique coverage, ordering, role, original bytes and probe
+before accepting the derived count. Do not permit additional evidence after
+the probe. Legacy fixed/frontier exact terminal contracts remain unchanged.
+The empty probe variants are bounded proposed contracts pending live
+observation, not established behavior of the portal.
+
 MPN source ownership refusals additionally report only the first failed fixed
 `mpn_ownership_reason`: navigation, frame, method, page_route, request_url or
 resource_kind, in the existing short-circuit order. Keep the original first

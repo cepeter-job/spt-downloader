@@ -327,3 +327,85 @@ def test_held_frontier_reordered_reviewed_filters_preserve_original_request(monk
     with pytest.raises(MpnSafetyError):
         with mpn_custody(run, tmp_path):
             pass
+
+@pytest.mark.parametrize('case', ['complete', 'missing_probe', 'duplicate', 'gap',
+                                  'nonempty_probe', 'bad_total', 'wrong_query', 'bad_index'])
+def test_rounded_903_terminal_capture_and_held_replay(monkeypatch, tmp_path, case):
+    import coretax_mpn_browser as module
+    from coretax_mpn import TERMINAL_PROBE_ORIGIN
+    headers = source_rows(903)
+    for header in headers:
+        header['PeriodCode'] = '01012024'
+    class UI(SyntheticUI):
+        def list_pages(self, max_pages):
+            for first in range(0, 900, 10):
+                yield frontier_snapshot(headers[first:first+10], first, first+11)
+            tail = deepcopy(headers[900:])
+            if case == 'duplicate':
+                tail[0] = deepcopy(headers[0])
+            page = frontier_snapshot(tail, 890 if case == 'gap' else 900, 910)
+            page['terminal_role'] = 'rounded-tail-v1'
+            yield page
+            if case == 'missing_probe':
+                return
+            probe = frontier_snapshot([headers[0]] if case == 'nonempty_probe' else [],
+                                      910, 921 if case == 'bad_total' else 910)
+            probe.update(origin=TERMINAL_PROBE_ORIGIN, terminal_role='empty-probe-v1')
+            if case == 'wrong_query':
+                probe['request']['Filters'].reverse()
+            if case == 'bad_index':
+                probe['raw'] = probe['raw'].replace(b'"Index":null,', b'')
+            yield probe
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    if case not in ('complete', 'missing_probe'):
+        with pytest.raises(MpnSafetyError):
+            module.collect_mpn(object(), run, tmp_path)
+        assert run['mpn']['status'] == 'PARTIAL'
+        return
+    module.collect_mpn(object(), run, tmp_path)
+    value = run['mpn']
+    assert value['headers'] == 903
+    assert (value['status'] == 'COMPLETE') is (case == 'complete')
+    with mpn_custody(run, tmp_path):
+        pass
+    bindings = value['bindings']
+    tail = next(b for b in bindings if b.get('terminal_role') == 'rounded-tail-v1')
+    assert decode_mpn((tmp_path / tail['path']).read_bytes())['Payload']['TotalRecords'] == '910'
+    if case == 'complete':
+        probe = bindings[-1]
+        assert probe['origin'] == TERMINAL_PROBE_ORIGIN and probe['request']['First'] == 910
+        assert len(value['evidence']) == 92
+        # Missing probe cannot certify completeness even with matching data counters.
+        original = deepcopy(value)
+        value['bindings'].pop()
+        value['evidence'].pop()
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+        run['mpn'] = original
+        run['mpn']['bindings'][-1]['request']['Filters'][1]['Value'] = False
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+        run['mpn']['bindings'][-1]['request']['Filters'][1]['Value'] = 0
+        run['mpn']['bindings'][-1]['request']['First'] = 920
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+
+
+@pytest.mark.parametrize('total', [0, 903, 910, 920])
+def test_empty_probe_keeps_bounded_literal_total(total):
+    from coretax_mpn import rounded_terminal_total, validate_terminal_probe
+    assert rounded_terminal_total(payload(3, 910), 900, 10, 901) == 910
+    validate_terminal_probe(payload(0, total), 910, 10, 903)
+
+
+@pytest.mark.parametrize('count,total,first,previous', [
+    (3, 910, 900, 900), (3, 910, 890, 891), (3, 911, 900, 901),
+    (0, 910, 900, 901), (10, 910, 900, 901)])
+def test_rounded_terminal_requires_exact_preceding_frontier(count, total, first, previous):
+    from coretax_mpn import rounded_terminal_total
+    with pytest.raises(MpnSafetyError):
+        rounded_terminal_total(payload(count, total), first, 10, previous)

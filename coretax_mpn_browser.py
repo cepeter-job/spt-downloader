@@ -15,7 +15,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
-                         DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
+                         DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT, TERMINAL_PROBE_ORIGIN,
+                         rounded_terminal_total, validate_terminal_probe, normalized_mpn_query)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -385,13 +386,46 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             reason = 'response_total_invalid'
             total = source_integer(payload.get('TotalRecords'))
             cardinality['mpn_response_total'] = total
+            previous = self.latest.get('list')
+            terminal_role = None
+            probe = (self.direct_action is not None and self.direct_action.get('terminal_probe') is True
+                     and self.direct_action['request'] is request)
+            if probe:
+                if (kind != 'list' or previous is None or previous.get('terminal_role') != 'rounded-tail-v1'
+                        or posted['First'] != previous['total']
+                        or not mpn_parent_filters_match(posted, inventory_scope=DEBIT_NONZERO_INVENTORY)
+                        or normalized_mpn_query(posted) != normalized_mpn_query(previous['request'])):
+                    raise MpnSafetyError('MPN terminal probe ownership changed')
+                try:
+                    validate_terminal_probe(payload, posted['First'], posted['Rows'],
+                                            previous['first'] + len(previous['rows']))
+                except (MpnSafetyError, MpnUnsupported):
+                    from spt_desktop import diagnostics
+                    cardinality['mpn_expected_rows'] = 0
+                    cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                        raw, posted, rows, kind, 'terminal_probe_contradiction', cardinality, attempt)
+                    diagnostics.record('mpn.terminal_probe_refused', level='WARNING',
+                                       mpn_paginator_kind=kind, **cardinality)
+                    raise
+                terminal_role = 'empty-probe-v1'
+            elif (kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                    and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
+                    and previous['first'] + previous['page_size'] == posted['First']
+                    and len(previous['rows']) == previous['page_size'] == posted['Rows'] == 10
+                    and previous['total'] == posted['First'] + 1
+                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                    and normalized_mpn_query(posted) == normalized_mpn_query(previous['request'])
+                    and 0 < len(rows) < posted['Rows'] and total == posted['First'] + posted['Rows']
+                    and 'Index' in payload and payload['Index'] is None):
+                rounded_terminal_total(payload, posted['First'], posted['Rows'], previous['total'])
+                terminal_role = 'rounded-tail-v1'
             reason = 'response_offset_exceeds_total'
-            if posted['First'] > total:
+            if terminal_role is None and posted['First'] > total:
                 raise MpnUnsupported('MPN page count does not reconcile')
             expected = min(posted['Rows'], total - posted['First'])
             cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
-            if len(rows) != expected:
+            if terminal_role is None and len(rows) != expected:
                 if self._preparation_short_page(posted, payload, rows, total, kind, action, attempt, request):
                     from spt_desktop import diagnostics
                     cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
@@ -422,7 +456,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'rows': rows, 'raw': raw, 'request': deepcopy(posted),
                                  'parent_id': self.parent_id if kind == 'detail' else None}
             if self.direct_action is not None and self.direct_action['request'] is request:
-                self.latest[kind]['origin'] = DIRECT_POST_ORIGIN
+                self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
+            if terminal_role is not None:
+                self.latest[kind]['terminal_role'] = terminal_role
             if (action is not None and action is self._action and action['attempt'] is attempt
                     and action['request'] is request):
                 action['snapshot'] = self.latest[kind]
@@ -559,11 +595,17 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
     if decoded.get('IsSuccessful') is not True or not isinstance(payload, dict):
         raise MpnUnsupported('MPN original page envelope is unsuccessful')
     size = snapshot.get('page_size')
-    actual_total = validate_page_total(payload, first, size, total, mode=total_mode)
+    rounded = snapshot.get('terminal_role') == 'rounded-tail-v1'
+    if rounded and (kind != 'list' or total_mode != 'frontier-v1'):
+        raise MpnSafetyError('MPN rounded tail requires list frontier')
+    if not rounded and snapshot.get('terminal_role') is not None:
+        raise MpnSafetyError('MPN terminal probe is not a data page')
+    actual_total = (rounded_terminal_total(payload, first, size, total) if rounded else
+                    validate_page_total(payload, first, size, total, mode=total_mode))
     rows = payload.get('Data')
     if (type(size) is not int or size not in (10, 25, 50) or snapshot.get('first') != first
             or actual_total != snapshot.get('total') or snapshot.get('total_mode', 'fixed-v1') != total_mode
-            or not isinstance(rows, list) or len(rows) != min(size, max(0, actual_total - first))
+            or not isinstance(rows, list) or not rounded and len(rows) != min(size, max(0, actual_total - first))
             or not all(isinstance(row, dict) for row in rows)
             or _digest(rows) != _digest(snapshot.get('rows'))):
         raise MpnSafetyError('MPN page snapshot/count changed during capture')
@@ -650,8 +692,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
             binding['origin'] = snapshot.get('origin', 'observed-get-v1')
         else:
             binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
-            if snapshot.get('origin') == DIRECT_POST_ORIGIN:
-                binding['origin'] = DIRECT_POST_ORIGIN
+            if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+                binding['origin'] = snapshot['origin']
+            if 'terminal_role' in snapshot:
+                binding['terminal_role'] = snapshot['terminal_role']
             if 'total_mode' in snapshot:
                 binding['total_mode'] = snapshot['total_mode']
         value['bindings'].append(binding)
@@ -685,19 +729,53 @@ No partial DOM page is combined with another source. Raw pages stay private.
             value['source_pins'] = deepcopy(ui.pins)
             retain_catalog()
             first, total, pages, total_mode = 0, None, 0, None
+            tail_pending = terminal_proved = False
+            initial_query = None
             for snapshot in ui.list_pages(max_pages):
                 stop()
                 retain_catalog()
                 pages += 1
                 if pages > max_pages:
                     raise MpnUnsupported('MPN parent page cap reached')
+                role = snapshot.get('terminal_role')
+                if role == 'empty-probe-v1':
+                    if (not tail_pending or terminal_proved or snapshot.get('origin') != TERMINAL_PROBE_ORIGIN
+                            or snapshot.get('kind') != 'list' or snapshot.get('total_mode') != 'frontier-v1'
+                            or not mpn_parent_filters_match(snapshot['request'], inventory_scope=value['inventory_scope'])
+                            or snapshot['request'] != {**initial_query, 'First': total}
+                            or snapshot['first'] != total or snapshot['page_size'] != initial_query['Rows']
+                            or snapshot['rows'] != [] or snapshot.get('parent_id') is not None):
+                        raise MpnSafetyError('MPN terminal probe capture binding changed')
+                    decoded = decode_mpn(snapshot['raw'])
+                    if decoded.get('IsSuccessful') is not True:
+                        raise MpnSafetyError('MPN terminal probe response failed')
+                    validate_terminal_probe(decoded['Payload'], total, snapshot['page_size'], first)
+                    if snapshot.get('total') != source_integer(decoded['Payload']['TotalRecords']):
+                        raise MpnSafetyError('MPN terminal probe literal total changed')
+                    evidence(snapshot, 'list')
+                    terminal_proved = True
+                    total = first
+                    continue
+                if tail_pending or terminal_proved:
+                    raise MpnSafetyError('MPN extra inventory after rounded tail')
                 if total_mode is None:
                     total_mode = snapshot.get('total_mode', 'fixed-v1')
+                    initial_query = deepcopy(snapshot['request'])
                 headers, total = _accept_snapshot(snapshot, 'list', first, total, total_mode=total_mode)
                 scope = value['inventory_scope']
                 if (not mpn_parent_filters_match(snapshot['request'], inventory_scope=scope)
                         or not all(mpn_parent_matches_scope(header, scope) for header in headers)):
                     raise MpnSafetyError('MPN parent snapshot does not prove nonzero Debit scope')
+                if role == 'rounded-tail-v1':
+                    ids = [header.get('RecordId') for header in headers]
+                    if (len(seen_headers) != first
+                            or any(not _identity(i) or i in seen_headers for i in ids)
+                            or len(set(ids)) != len(ids)
+                            or any(h.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+                                   or h.get('TaxpayerTIN') != run['npwp']
+                                   or h.get('IsCancelled') is not False for h in headers)):
+                        raise MpnSafetyError('MPN rounded terminal parent identity/uniqueness changed')
+                    tail_pending = True
                 list_item = evidence(snapshot, 'list')
                 for header_index, header in enumerate(headers):
                     stop()
@@ -811,7 +889,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
                 first += len(headers)
             # An owned zero-row response yields total=0. No yielded page is
             # absent evidence, never proof that the taxpayer has no MPN data.
-            if total is None or first != total:
+            if total is None or first != total or tail_pending and not terminal_proved:
                 raise MpnUnsupported('MPN complete parent inventory is unavailable')
             value['inventory_complete'] = True
             value['details_complete'] = True

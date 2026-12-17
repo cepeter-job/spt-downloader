@@ -25,7 +25,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            parent_detail_display=None, dialog_close_delay=0,
            period_clear_in_grid=False, ambiguous_period_clear=False,
            duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False,
-           direct_case=None):
+           direct_case=None, rounded_terminal=False):
     import coretax_mpn_ui as ui
     list_headers = ['Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
         'Detail Jenis Pencatatan', 'Mata Uang', 'Jenis Transaksi', 'Nilai Mata Uang',
@@ -69,19 +69,21 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         assert len(parent_detail_codes)==len(parents)
         for parent,code in zip(parents,parent_detail_codes):
             parent['AccountingTypeDetailCode']=code
-    if direct_case:
-        for ordinal in range(1, 11):
+    if direct_case or rounded_terminal:
+        for ordinal in range(1, 13 if rounded_terminal else 11):
             parent = deepcopy(header)
             parent['RecordId'] = f'00000000-0000-4000-8000-{100 + ordinal:012d}'
-            parent['PeriodCode'] = header['PeriodCode'] if ordinal == 10 else '01012024'
+            parent['PeriodCode'] = header['PeriodCode'] if ordinal == 10 and not rounded_terminal else '01012024'
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
     if direct_case == 'credit_row':
         parents[10]['TransactionType'] = 'Credit'
     if direct_case == 'zero_row':
         parents[10]['Amount'] = 0
-    list_raw = (snapshot(parents[:10], total=11)['raw'] if direct_case
+    list_raw = (snapshot(parents[:10], total=11)['raw'] if direct_case or rounded_terminal
                 else snapshot([] if empty else parents)['raw'])
+    if rounded_terminal:
+        list_raw = list_raw.replace(b'"Payload":{', b'"Payload":{"Index":null,', 1)
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
     main = r'''
     let searches=0;
@@ -94,7 +96,11 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     async function detail(id){const host=document.getElementById('isShowDetail');host.style.display='block';const response=await fetch('/accounting/api/taxpayeraccounting/listdetail',{method:'POST',body:JSON.stringify(payload('detail',id,[]))});const body=await response.json();const table=host.querySelector('table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){let tr=document.createElement('tr');cells(tr,['01-02-2026','01-02-2026',row.TransactionNumber,row.AccountingTypeCode,row.AccountingTypeDetailCode,number(row.CurrencyAmount),number(row.HeaderExchangeRate),number(row.Amount),row.ReferenceNumber]);table.tBodies[0].append(tr);}}
     document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction','IsDebitIsCredit'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
     '''
-    if direct_case and direct_case != 'no_session':
+    if rounded_terminal:
+        main = main.replace('async function loadList(){', 'async function loadList(first=0){')
+        main = main.replace("JSON.stringify(payload('list',TAXPAYER,filters))",
+                            "JSON.stringify({...payload('list',TAXPAYER,filters),First:first})")
+    if rounded_terminal or direct_case and direct_case != 'no_session':
         main += """
         sessionStorage.setItem('cats-angular-clientuser:synthetic',
             JSON.stringify({token_type:'Bearer',access_token:'SYNTHETIC_MPN_TOKEN'}));
@@ -298,7 +304,10 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             html = html.replace('</body>', calendar + '</body>')
         else:
             html = html.replace('</body>', '<template id="synthetic-date-template">' + calendar + '</template></body>')
-    if direct_case:
+    if rounded_terminal:
+        html = html.replace('</table></p-table>', '</table><button type="button" '
+            'class="p-paginator-next" onclick="this.disabled=true;loadList(10)">Next</button></p-table>', 1)
+    elif direct_case:
         html = html.replace('</table></p-table>', '</table><button type="button" '
             'class="p-paginator-next" onclick="window.syntheticNext=true">Next</button></p-table>', 1)
     if delayed_page_size:
@@ -352,7 +361,14 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         elif path == '/accounting/api/taxpayeraccounting/list':
             metrics['list'].append(request.post_data_json)
             raw = list_raw
-            if direct_case and request.post_data_json['First'] == 10:
+            if rounded_terminal and request.post_data_json['First'] in (10, 20):
+                first = request.post_data_json['First']
+                if first == 20:
+                    assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
+                selected = parents[10:] if first == 10 else parents[:1] if rounded_terminal == 'nonempty' else []
+                raw = snapshot(selected, total=20)['raw'].replace(
+                    b'"Payload":{', b'"Payload":{"Index":null,', 1)
+            elif direct_case and request.post_data_json['First'] == 10:
                 assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                 assert request.post_data_json['Rows'] == 10
                 assert [(item['PropertyName'], item['Value']) for item in request.post_data_json['Filters']] == [
@@ -1176,3 +1192,55 @@ def test_observed_dated_search_short_page_is_preparation_only(browser, tmp_path,
                 rejected = job / 'mpn' / value['attempt'] / 'rejected-cardinality'
                 assert (rejected / 'response.json').read_bytes() == raw
                 assert any('TransactionDate' not in names for names in queries)
+
+@pytest.mark.parametrize('direct_api', [False, True])
+def test_rounded_short_terminal_uses_one_owned_empty_probe(browser, tmp_path, monkeypatch, direct_api):
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import mpn_custody, TERMINAL_PROBE_ORIGIN
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    job = tmp_path / 'job'
+    job.mkdir()
+    with portal(browser, monkeypatch, rounded_terminal=True) as (page, metrics):
+        run = scope_run()
+        with diagnostics.session(tmp_path / 'log', 'worker') as log:
+            collect_mpn(page, run, job, direct_api=direct_api)
+            assert log.flush()
+        assert run['complete'] and run['mpn']['status'] == 'COMPLETE'
+        assert run['mpn']['headers'] == 13 and len(run['mpn']['rows']) == 1
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10, 20]
+        assert metrics['unknown'] == 0 and len(metrics['detail']) == 1
+        bindings = run['mpn']['bindings']
+        tail = next(b for b in bindings if b.get('terminal_role') == 'rounded-tail-v1')
+        assert tail.get('origin') == ('direct-post-v1' if direct_api else None)
+        probe = bindings[-1]
+        assert probe['terminal_role'] == 'empty-probe-v1' and probe['origin'] == TERMINAL_PROBE_ORIGIN
+        assert sum(b.get('origin') == TERMINAL_PROBE_ORIGIN for b in bindings) == 1
+        with mpn_custody(run, job):
+            pass
+        events = [e for e in records(tmp_path / 'log') if e['event'] == 'mpn.terminal_probe_verified']
+        assert len(events) == 1 and events[0]['mpn_request_first'] == 20
+
+@pytest.mark.parametrize('direct_api', [False, True])
+def test_nonempty_terminal_probe_refuses_without_certifying_inventory(browser, tmp_path, monkeypatch, direct_api):
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import MpnSafetyError, mpn_custody
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    job = tmp_path / 'job'
+    job.mkdir()
+    with portal(browser, monkeypatch, rounded_terminal='nonempty') as (page, metrics):
+        run = scope_run()
+        with diagnostics.session(tmp_path / 'log', 'worker') as log:
+            with pytest.raises(MpnSafetyError):
+                collect_mpn(page, run, job, direct_api=direct_api)
+            assert log.flush()
+        assert not run['complete'] and run['mpn']['status'] == 'PARTIAL'
+        assert not run['mpn']['inventory_complete']
+        assert run['mpn']['headers'] == 13
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10, 20]
+        assert not any(b.get('terminal_role') == 'empty-probe-v1' for b in run['mpn']['bindings'])
+        with mpn_custody(run, job):
+            pass
+        event, = [e for e in records(tmp_path / 'log') if e['event'] == 'mpn.terminal_probe_refused']
+        assert event['mpn_actual_rows'] == 1 and event['mpn_expected_rows'] == 0

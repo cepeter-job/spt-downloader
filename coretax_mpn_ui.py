@@ -11,7 +11,8 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          mpn_reviewed_filter_shape,
-                         DIRECT_POST_ORIGIN, MAX_BODY)
+                         DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
+                         rounded_terminal_total, validate_terminal_probe)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -1004,7 +1005,7 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query, previous):
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
@@ -1025,7 +1026,8 @@ class AccountingUI:
         )
         marker, source_marker = observer.sequence, self.source_sequence
         document = observer._document
-        observer.direct_action = {'kind': kind, 'posted': query, 'request': None}
+        observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
+                                  'terminal_probe': terminal_probe}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1046,7 +1048,8 @@ class AccountingUI:
             if (self.source_pending or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
-            if (observer.sequence != marker + 1 or result.get('origin') != DIRECT_POST_ORIGIN
+            expected_origin = TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN
+            if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
                 raise MpnSafetyError('MPN direct grid response differs from its owned dispatch')
             return result
@@ -1089,7 +1092,11 @@ class AccountingUI:
                                    pages=page_index + 1, **fields)
                 raise MpnSafetyError('MPN paginator query/total/offset changed')
             payload = decode_mpn(snapshot['raw'])['Payload']
-            total = validate_page_total(payload, expected_first, snapshot['page_size'], total, mode=mode)
+            rounded = snapshot.get('terminal_role') == 'rounded-tail-v1'
+            if rounded and (kind != 'list' or mode != 'frontier-v1'):
+                raise MpnSafetyError('MPN rounded terminal mode changed')
+            total = (rounded_terminal_total(payload, expected_first, snapshot['page_size'], total)
+                     if rounded else validate_page_total(payload, expected_first, snapshot['page_size'], total, mode=mode))
             if kind == 'list':
                 diagnostics.record('mpn.inventory_page_cardinality', mpn_paginator_kind=kind,
                     mpn_request_first=expected_first, mpn_request_rows=snapshot['page_size'],
@@ -1109,6 +1116,25 @@ class AccountingUI:
             if self.observer.latest.get(kind, {}).get('sequence') != snapshot['sequence']:
                 raise MpnSafetyError('MPN grid refreshed outside its owned paginator action')
             expected_first += len(snapshot['rows'])
+            if rounded:
+                if page_index + 1 == max_pages:
+                    raise MpnUnsupported('MPN terminal probe page cap reached')
+                # Legacy also uses exactly one read-only probe, not direct
+                # inventory acquisition; no disabled DOM control is forced.
+                self._freeze_catalog()
+                query = {**initial['request'], 'First': total}
+                probe = self._direct_page('list', query, snapshot, terminal_probe=True)
+                if probe.get('terminal_role') != 'empty-probe-v1':
+                    raise MpnSafetyError('MPN terminal probe role changed')
+                validate_terminal_probe(decode_mpn(probe['raw'])['Payload'], total,
+                                        snapshot['page_size'], expected_first)
+                probe['total_mode'] = mode
+                diagnostics.record('mpn.terminal_probe_verified', mpn_paginator_kind='list',
+                                   mpn_request_first=total, mpn_request_rows=snapshot['page_size'],
+                                   mpn_response_total=probe['total'], mpn_actual_rows=0,
+                                   mpn_expected_rows=0, pages=page_index + 2)
+                yield probe
+                return
             direct = snapshot.get('origin') == DIRECT_POST_ORIGIN
             next_button = None if direct else owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
             if expected_first == total:
@@ -1131,7 +1157,7 @@ class AccountingUI:
 
     def list_pages(self, max_pages):
         for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
-            if snapshot.get('origin') != DIRECT_POST_ORIGIN:
+            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
                 self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
             yield snapshot
 

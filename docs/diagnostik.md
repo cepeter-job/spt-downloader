@@ -1695,6 +1695,16 @@ kontrak jumlah asli; `mpn.inventory_page_cardinality` mencatat halaman yang
 lulus beserta mode total fixed/frontier. Respons persiapan bukan bukti bahwa
 TotalRecords selalu merupakan batas halaman atau jumlah pasti.
 
+Terminal frontier bulat: pada list Debit nonzero dengan ukuran 10, halaman
+pendek yang didahului frontier First+1 dapat memiliki TotalRecords=First+10
+dan Index=null. Simpan nilai asli dengan peran rounded-tail-v1. Setelah detail,
+lakukan tepat satu request baca dengan query awal dan offset halaman berikutnya
+sebagai empty-probe-v1 (origin terminal-probe-v1), juga pada mode legacy.
+Data harus kosong dan metadata harus sesuai batas kontrak; `mpn.terminal_probe_verified`
+atau `mpn.terminal_probe_refused` mencatat hasil. Tanpa bukti kosong, hasil
+tetap PARTIAL. Capture, custody dan replay memeriksa identitas, duplikasi,
+kontiguitas dan bukti terminal; tidak menulis ulang TotalRecords.
+
 Penolakan cardinality MPN mencatat First, Rows, TotalRecords yang valid,
 jumlah baris yang diharapkan/aktual, bentuk Index, dan status penyimpanan
 diagnostik. Respons yang tidak lolos tetap PARTIAL. Maksimal satu respons

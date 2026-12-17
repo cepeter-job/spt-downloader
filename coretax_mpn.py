@@ -24,6 +24,7 @@ DEBIT_NONZERO_INVENTORY = 'debit-nonzero-v1'
 DEBIT_SCOPES = (DEBIT_INVENTORY, DEBIT_NONZERO_INVENTORY)
 DIRECT_API_TRANSPORT = 'direct-api-v1'
 DIRECT_POST_ORIGIN = 'direct-post-v1'
+TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
 SENSITIVE_KEYS = frozenset(('authorization', 'cookie', 'setcookie', 'password',
                             'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret'))
@@ -157,6 +158,29 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
         if not valid:
             raise MpnSafetyError('MPN original continuation frontier changed')
     return total
+
+
+def rounded_terminal_total(payload, first, size, previous):
+    # Observed only for list pages of size ten. Keep the literal total.
+    if (type(first) is not int or first <= 0 or type(size) is not int or size != 10 or first % size
+            or type(previous) is not int or previous != first + 1 or not isinstance(payload, dict)
+            or 'Index' not in payload or payload['Index'] is not None
+            or not isinstance(payload.get('Data'), list)
+            or not 0 < len(payload['Data']) < size
+            or source_integer(payload.get('TotalRecords')) != first + size):
+        raise MpnSafetyError('MPN rounded terminal page is unproved')
+    return first + size
+
+
+def validate_terminal_probe(payload, first, size, actual):
+    # A single aligned next-page read, never a row-bearing continuation.
+    # Metadata may be zero, exact, or rounded without a continuation bit.
+    if (type(first) is not int or type(size) is not int or size != 10 or first % size
+            or type(actual) is not int or not first - size < actual < first
+            or not isinstance(payload, dict) or 'Index' not in payload
+            or payload['Index'] is not None or payload.get('Data') != []
+            or source_integer(payload.get('TotalRecords')) not in (0, actual, first, first + size)):
+        raise MpnSafetyError('MPN terminal probe contradicts the rounded frontier')
 
 
 def mpn_filter_matches(rule, name, value, mode):
@@ -609,7 +633,9 @@ def validate_mpn(run):
         kind, origin = binding.get('kind'), binding['origin']
         if type(origin) is not str or not (
                 kind == 'catalog' and origin in ('observed-get-v1', 'adapter-get-v1')
-                or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN):
+                or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN
+                or kind == 'list' and origin == TERMINAL_PROBE_ORIGIN
+                and binding.get('terminal_role') == 'empty-probe-v1'):
             raise MpnSafetyError('MPN evidence origin is unsupported')
 
 
@@ -665,6 +691,8 @@ def _reconcile_held(run, readers):
     direct_started = False
     observed_detail_parent = None
     current_list_ids = set()
+    rounded_tail = None
+    terminal_proved = False
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get('path') not in by_path:
             raise MpnSafetyError('MPN captured page binding is invalid')
@@ -681,7 +709,11 @@ def _reconcile_held(run, readers):
         kind = binding.get('kind')
         if kind not in ('catalog', 'list', 'detail') or not path.endswith('-' + kind + '.json'):
             raise MpnSafetyError('MPN page kind differs from its evidence namespace')
+        if terminal_proved:
+            raise MpnSafetyError('MPN evidence follows terminal probe')
         if kind == 'catalog':
+            if 'terminal_role' in binding:
+                raise MpnSafetyError('MPN catalog cannot carry a terminal role')
             if catalogs:
                 raise MpnSafetyError('MPN selected reference source is duplicated')
             catalogs = captured_catalogs(body)
@@ -694,14 +726,20 @@ def _reconcile_held(run, readers):
         total = source_integer(payload.get('TotalRecords'))
         rows = payload.get('Data')
         identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+        role = binding.get('terminal_role')
+        if (role not in (None, 'rounded-tail-v1', 'empty-probe-v1')
+                or role is not None and (kind != 'list' or inventory_scope != DEBIT_NONZERO_INVENTORY
+                                         or binding.get('total_mode') != 'frontier-v1')):
+            raise MpnSafetyError('MPN terminal role is unsupported')
         if (set(request) != {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
                 or type(request['First']) is not int or request['First'] < 0
                 or type(request['Rows']) is not int or request['Rows'] not in (10, 25, 50)
-                or request['First'] % request['Rows'] or request['First'] > total
+                or request['First'] % request['Rows'] or role is None and request['First'] > total
                 or type(request['LanguageId']) is not str or request['LanguageId'] not in REQUEST_LANGUAGES
                 or type(request['SortOrder']) is not int or request['SortOrder'] != -1
                 or request['SortField'] != ('PostingDate' if kind == 'list' else 'TransactionDate')
-                or not isinstance(rows, list) or len(rows) != min(request['Rows'], max(0, total - request['First']))):
+                or not isinstance(rows, list) or role is None
+                and len(rows) != min(request['Rows'], max(0, total - request['First']))):
             raise MpnSafetyError('MPN held original query/count is invalid')
         if request_language is None:
             request_language = request['LanguageId']
@@ -709,6 +747,22 @@ def _reconcile_held(run, readers):
             raise MpnSafetyError('MPN held original request language changed')
         mode = binding.get('total_mode', 'fixed-v1')
         query = normalized_mpn_query(request)
+        if role == 'empty-probe-v1':
+            if (rounded_tail is None or binding.get('origin') != TERMINAL_PROBE_ORIGIN
+                    or request != {**original_list_query, 'First': rounded_tail}
+                    or not mpn_parent_filters_match(request, inventory_scope=inventory_scope)
+                    or query != list_query or list_first != len(headers)
+                    or binding.get('parent_id') is not None
+                    or list_total != rounded_tail):
+                raise MpnSafetyError('MPN held terminal probe binding changed')
+            validate_terminal_probe(payload, request['First'], request['Rows'], list_first)
+            terminal_proved = True
+            list_total = list_first
+            continue
+        if binding.get('origin') == TERMINAL_PROBE_ORIGIN:
+            raise MpnSafetyError('MPN terminal probe origin has no proof role')
+        if rounded_tail is not None and kind == 'list':
+            raise MpnSafetyError('MPN list page follows rounded tail without probe')
         if direct_api:
             direct = binding.get('origin') == DIRECT_POST_ORIGIN
             if direct:
@@ -742,7 +796,13 @@ def _reconcile_held(run, readers):
                 raise MpnSafetyError('MPN held parent inventory query changed')
             if original_list_query is None:
                 original_list_query = request
-            validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
+            if role == 'rounded-tail-v1':
+                rounded_terminal_total(payload, request['First'], request['Rows'], list_total)
+                if list_mode != 'frontier-v1' or len(headers) != list_first:
+                    raise MpnSafetyError('MPN rounded terminal prior inventory is not unique')
+                rounded_tail = total
+            else:
+                validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
             list_first += len(rows)
             list_total = total
             list_mode, list_query = mode, query
@@ -754,6 +814,8 @@ def _reconcile_held(run, readers):
                         or not mpn_parent_matches_scope(header, inventory_scope)):
                     raise MpnSafetyError('MPN held parent identity/scope changed')
                 identifier, fingerprint = header['RecordId'], _source_digest(header)
+                if role == 'rounded-tail-v1' and identifier in header_hashes:
+                    raise MpnSafetyError('MPN rounded terminal parent is duplicated')
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:
                     raise MpnSafetyError('MPN held duplicate parent changed')
                 header_hashes[identifier] = fingerprint
@@ -802,6 +864,8 @@ def _reconcile_held(run, readers):
             if year_of_code is not None and year_of_code != run['year']:
                 detail_offsets[parent] = (0, 0)
     complete = value['status'] == 'COMPLETE'
+    if rounded_tail is not None and not terminal_proved and (complete or value['inventory_complete']):
+        raise MpnSafetyError('MPN rounded terminal inventory has no original empty probe')
     if complete and (list_total is None or list_first != list_total or any(
             parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1] for parent in headers)):
         raise MpnSafetyError('MPN original inventories do not prove COMPLETE')
