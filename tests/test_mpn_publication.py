@@ -217,6 +217,7 @@ def test_published_mpn_proof_preserves_qualified_original_row_provenance(tmp_pat
     wb = load_workbook(private / 'MPN_2025.xlsx')
     try:
         proof = exporter().read_mpn_proof(wb)
+        assert proof['inventory_scope'] == 'debit-v1'
         assert proof['provenance'] == run['mpn']['provenance']
         assert len(proof['provenance']) == len(proof['rows']) == 1
         occurrence = proof['provenance'][0]['occurrences'][0]
@@ -224,6 +225,7 @@ def test_published_mpn_proof_preserves_qualified_original_row_provenance(tmp_pat
             item['sha256'] for item in proof['evidence']}
         assert 'path' not in str(proof['evidence'])
         audit = {row[0].value: row[1].value for row in wb['Audit'] if len(row) >= 2}
+        assert audit['Filter transaksi induk'] == 'Debit'
         assert audit['Pembayaran dipilih'] == 1
         assert audit['Detail dikecualikan'] == 1
         assert audit['Detail unresolved'] == 0

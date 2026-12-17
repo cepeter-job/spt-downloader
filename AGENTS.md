@@ -735,9 +735,11 @@ desktop starts MPN only from Tools and reuses the inspected exact taxpayer
 selection and unique submitted link to bind Accounting. It does not enumerate
 SPT pages or open details for an MPN job. Desktop SPT, inventory-only CLI, and
 offline legacy exports do not acquire new MPN scope.
-The inspected same-taxpayer list/listdetail UI reads remain separate from SPT
-native admission. Enumerate the unfiltered non-cancelled parents, including zero
-amounts and other parent years, then capture details only for parents whose
+The inspected same-taxpayer list/listdetail reads remain separate from SPT
+native admission. Select Debit in Menampilkan Debit/Kredit and require both
+exact source predicates, IsCancelled equals "0" and TransactionType equals
+"Debit", on every list page. Every original parent row must be Debit. Include
+zero amounts and other parent years in the inventory, then capture details only for parents whose
 header PeriodCode year equals the SPT scope year. The header PeriodCode is the
 canonical scope: an out-of-year parent keeps its list evidence but its detail
 dialog is never opened, and held custody must re-prove that same header year
@@ -771,7 +773,7 @@ Fresh full CLI runs may opt in to `--mpn-direct-api`. Require the existing
 owned Accounting Search and one complete inspected Detail Transaksi result,
 including its normal dialog close, before issuing direct list continuation
 or further detail reads. Retain the reviewed loaded Accounting pins, exact
-taxpayer and document, non-cancelled list query, page size, ordering, locale,
+taxpayer and document, non-cancelled Debit list query, page size, ordering, locale,
 period scope and final drain. Direct list requests change only the reviewed
 offset. Direct detail requests use the observed empty-filter detail query and
 change only the offset or the parent identifier from the current validated
@@ -782,11 +784,17 @@ request and original response to the dispatch. Unavailable evidence stays
 PARTIAL and identity contradictions remain fatal. Store the private
 `direct-api-v1` transport and `direct-post-v1` evidence origin and re-prove
 the observed bootstrap and every direct query in held replay. Ordinary CLI
-and desktop MPN continue with their existing UI path. The opt-in accepts
-the separately reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
+and desktop MPN continue with their existing UI transport and use the same
+Debit filter. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
 `vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
 same owned document. Mixed pairs grant no capture. Live UI and static
 provider inspection do not establish direct capture acceptance.
+
+New MPN captures record the Debit inventory scope in private evidence and
+in the workbook's physical proof and Audit. Held reconciliation requires the
+same two list predicates and checks every captured parent's TransactionType.
+Historical captures and workbooks without this scope marker retain their
+original non-cancelled inventory contract.
 
 MPN_<year>.xlsx has its own physical scope/ordered-row proof and Audit; it never
 enters SPT workbook_groups, tax-type counts or model grouping. Keep original
@@ -1027,7 +1035,7 @@ zero matching controls to become unique/visible, reject duplicates, and retry
 only value-free actionability probes; each actual inspected click occurs once.
 The real list grid is created by the first Cari, so bind it only after that
 owned original response. Retain at most the existing second Cari to remove
-default dates/period filters and require the exact unfiltered non-cancelled
+default dates/period filters and require the exact non-cancelled Debit
 query. Source pins, genuine-empty inventory, Stop, budgets and final drain
 remain independent completion gates.
 
@@ -1039,7 +1047,7 @@ unsupported; a stuck panel stays PARTIAL. Never repeat an option click, add a
 fixed settling sleep, read a selected value or extend preparation's deadline.
 
 For the pinned Accounting initial TransactionDate/between rule alongside only
-the supported IsCancelled rule, preparation may clear its inspected calendar
+the supported IsCancelled and Debit rules, preparation may clear its inspected calendar
 once between the first and second Search. Require one owned ui-grid/p-table,
 one p-calendar#filterTransactionDate in its table header with input#TransactionDate,
 the direct ui-input-date/div.input-date-container.p-inputgroup ancestry and one
@@ -1050,7 +1058,7 @@ Drain the original clear response before taking the second Search marker: that
 reply can still contain the initial date filter and grants no inventory proof.
 Never repeat the clear action or clear after the final Search. Keep the shared
 45-second preparation deadline, maximum two Searches, retained Document/Stop/
-sticky failures and the unchanged final unfiltered non-cancelled predicate.
+sticky failures and the exact final non-cancelled Debit predicates.
 Preparation Search/date-Clear waits bind one private token armed immediately
 before the actual click to the first newly admitted original list request.
 Pre-action pending responses cannot satisfy it; keep its validated snapshot
@@ -1306,7 +1314,7 @@ when row-count reconciliation also disagrees. This is not a hard interrupt
 for an in-flight browser action or a reason to increase other timeouts.
 
 Issue #143 follow-up logging preserves the original MPN unfiltered
-non-cancelled source-query predicate. On failed preparation, record only
+non-cancelled Debit source-query predicates. On failed preparation, record only
 finite source-request filter categories and the inspected period-clear
 control's presence class. Do not log filter names/values, claim that the
 clear action succeeded, invent a control, accept a filtered list or
@@ -1962,7 +1970,7 @@ Issue #143 round 5: the MPN period-clear lookup is scoped to exactly one
 ui-grid that owns the single proven list p-table; its clear control may be
 a table sibling but never a document-wide query. A clear click is never
 proof of unfiltered source: observe the next same-owner POST and require
-the original exact non-cancelled-only query before any detail. Reject
+the original exact non-cancelled Debit query before any detail. Reject
 missing/ambiguous controls. Corporate table cell text uses a read-only
 TreeWalker instead of deep-cloning each cell; the old extraction semantics
 must be tested on synthetic browser fixtures, including controls and hidden

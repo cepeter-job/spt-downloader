@@ -19,6 +19,7 @@ MAX_BODY = 20 * 1024 * 1024
 MAX_EVIDENCE = 256 * 1024 * 1024
 MAX_RESPONSES = 4096
 REQUEST_LANGUAGES = ('en-US', 'id-ID')
+DEBIT_INVENTORY = 'debit-v1'
 DIRECT_API_TRANSPORT = 'direct-api-v1'
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
@@ -154,6 +155,23 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
         if not valid:
             raise MpnSafetyError('MPN original continuation frontier changed')
     return total
+
+
+def mpn_equals_filter(rule, name, value):
+    return (isinstance(rule, dict)
+            and set(rule) <= {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
+            and rule.get('PropertyName') == name and rule.get('Value') == value
+            and rule.get('MatchMode') == 'equals'
+            and rule.get('CaseSensitive', True) is True and rule.get('AsString', False) is False)
+
+
+def mpn_parent_filters_match(request, *, debit_only):
+    filters = request.get('Filters') if isinstance(request, dict) else None
+    if not isinstance(filters, list) or len(filters) != (2 if debit_only else 1):
+        return False
+    cancelled = any(mpn_equals_filter(rule, 'IsCancelled', '0') for rule in filters)
+    return cancelled and (not debit_only or any(
+        mpn_equals_filter(rule, 'TransactionType', 'Debit') for rule in filters))
 
 
 def normalized_mpn_query(request):
@@ -522,6 +540,8 @@ def validate_mpn(run):
         raise ValueError('MPN private evidence byte budget exceeded')
     if 'attempt' in value or 'provenance' in value:
         validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
+    if 'inventory_scope' in value and value['inventory_scope'] != DEBIT_INVENTORY:
+        raise MpnSafetyError('MPN inventory scope is unsupported')
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
         raise MpnSafetyError('MPN capture transport is unsupported')
@@ -581,6 +601,7 @@ def _reconcile_held(run, readers):
     request_language = None
     seen_paths = set()
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
+    debit_only = value.get('inventory_scope') == DEBIT_INVENTORY
     direct_started = False
     observed_detail_parent = None
     current_list_ids = set()
@@ -649,15 +670,10 @@ def _reconcile_held(run, readers):
                     raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
                 observed_detail_parent = request[identity]
         if kind == 'list':
-            filters = request['Filters']
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
                     or list_query is not None and list_query != query
-                    or not isinstance(filters, list) or len(filters) != 1
-                    or not isinstance(filters[0], dict) or filters[0].get('PropertyName') != 'IsCancelled'
-                    or filters[0].get('Value') != '0' or filters[0].get('MatchMode') != 'equals'
-                    or set(filters[0]) - {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
-                    or filters[0].get('CaseSensitive', True) is not True or filters[0].get('AsString', False) is not False):
+                    or not mpn_parent_filters_match(request, debit_only=debit_only)):
                 raise MpnSafetyError('MPN held parent inventory query changed')
             validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
             list_first += len(rows)
@@ -667,7 +683,8 @@ def _reconcile_held(run, readers):
             for header_index, header in enumerate(rows):
                 if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
                         or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
-                        or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False):
+                        or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
+                        or debit_only and header.get('TransactionType') != 'Debit'):
                     raise MpnSafetyError('MPN held parent identity/scope changed')
                 identifier, fingerprint = header['RecordId'], _source_digest(header)
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:

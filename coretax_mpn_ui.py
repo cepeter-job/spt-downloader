@@ -8,7 +8,8 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          dom_numbers_match, parent_numeric_binding, taxpayer_id, captured_catalogs,
                          source_display_date as _date, validate_page_total,
-                         normalized_mpn_query, period_code_year, DIRECT_POST_ORIGIN, MAX_BODY)
+                         normalized_mpn_query, period_code_year, DEBIT_INVENTORY, mpn_equals_filter,
+                         DIRECT_POST_ORIGIN, MAX_BODY)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -17,7 +18,7 @@ SOURCE_PINS = {
     '/accounting/id-ID/main.fedea3c4d025195e.js': '7a76f131ac13b124087c4c968154d0f73c26a92069dc8d6dd59791f908d4bdf1',
     '/accounting/id-ID/vendor.5900c4ddec796b87.js': 'b876e4421e8d8caa81b98928f23e672e5da7069fa7ab30ab14318b5f3726af5c',
 }
-DIRECT_API_SOURCE_PINS = {
+CURRENT_SOURCE_PINS = {
     '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
     '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
@@ -260,7 +261,7 @@ class AccountingUI:
                                mpn_ownership_reason=ownership_reason if stage == 'ownership' else None)
 
     def _source_pin_pairs(self):
-        return (SOURCE_PINS, DIRECT_API_SOURCE_PINS) if getattr(self, 'direct_api', False) else (SOURCE_PINS,)
+        return SOURCE_PINS, CURRENT_SOURCE_PINS
 
     def _source_request(self, request):
         if (self.closed or not self.observer.committed
@@ -510,7 +511,8 @@ class AccountingUI:
                 or date.get('AsString', False) is not False
                 or not isinstance(value, list) or len(value) != 2
                 or any(type(part) is not str for part in value)
-                or self._unfiltered_reason({'request': {'Filters': remaining}}) is not None):
+                or self._unfiltered_reason({'request': {'Filters': remaining}},
+                                           debit_only=self._debit_only()) is not None):
             return False
         self._owned()
         calendar = grid.locator('p-calendar#filterTransactionDate')
@@ -592,6 +594,11 @@ class AccountingUI:
         self.diagnostic_stage = 'dropdowns'
         self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowZeroValue', 'Yes')
         self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction', 'No')
+        if self._debit_only():
+            label = self._ready_one('acc-balance-sheet-light form label[for="IsDebitIsCredit"]')
+            if self._observer_call(label.inner_text, timeout=1000).strip() != 'Menampilkan Debit/Kredit':
+                raise MpnUnsupported('MPN inspected Debit filter changed')
+            self._dropdown('acc-balance-sheet-light form ui-dropdown#IsDebitIsCredit', 'Debit')
         self.diagnostic_stage = 'search'
         search = self._ready_one('acc-balance-sheet-light form button#submit')
         if search.inner_text(timeout=1000).strip() != 'Cari':
@@ -610,11 +617,11 @@ class AccountingUI:
                 self.observer.end_action(action)
             self._stop()
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if self._unfiltered(snapshot):
+            if self._unfiltered(snapshot, debit_only=self._debit_only()):
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
-            refusal = self._unfiltered_reason(snapshot)
+            refusal = self._unfiltered_reason(snapshot, debit_only=self._debit_only())
             # The reviewed list owner is p-table inside its single ui-grid.
             # A PrimeNG header filter can be a sibling of p-table; searching
             # only the table silently misses an eligible owned clear control.
@@ -693,7 +700,7 @@ class AccountingUI:
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                     or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            if (not self._unfiltered(snapshot)
+            if (not self._unfiltered(snapshot, debit_only=self._debit_only())
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
@@ -793,14 +800,22 @@ class AccountingUI:
                         and self.catalog_codes.get(references[i][0]) is None for i in differing)):
             self._acquire_reference(snapshot)
 
+    def _debit_only(self):
+        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope') == DEBIT_INVENTORY
+
     @staticmethod
-    def _unfiltered_reason(snapshot):
+    def _unfiltered_reason(snapshot, *, debit_only=False):
         # Categorize only the original owned request's structure, not its
         # contents. A diagnostic category must never authorize inventory.
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
         filters = request.get('Filters') if isinstance(request, dict) else None
         if not isinstance(filters, list) or any(not isinstance(f, dict) for f in filters):
             return 'request_shape'
+        if debit_only:
+            scope = [rule for rule in filters if rule.get('PropertyName') == 'TransactionType']
+            if len(scope) != 1 or not mpn_equals_filter(scope[0], 'TransactionType', 'Debit'):
+                return 'additional_filter'
+            filters = [rule for rule in filters if rule is not scope[0]]
         if len(filters) != 1:
             if any(f.get('PropertyName') in ('TransactionDate', 'PeriodCode')
                    for f in filters):
@@ -809,18 +824,13 @@ class AccountingUI:
         rule = filters[0]
         if rule.get('PropertyName') != 'IsCancelled':
             return 'cancelled_filter_missing'
-        if (set(rule).issubset({'PropertyName', 'Value', 'MatchMode',
-                                'CaseSensitive', 'AsString'})
-                and rule.get('Value') == '0'
-                and rule.get('MatchMode') == 'equals'
-                and rule.get('CaseSensitive', True) is True
-                and rule.get('AsString', False) is False):
+        if mpn_equals_filter(rule, 'IsCancelled', '0'):
             return None
         return 'cancelled_filter_modified'
 
     @staticmethod
-    def _unfiltered(snapshot):
-        return AccountingUI._unfiltered_reason(snapshot) is None
+    def _unfiltered(snapshot, *, debit_only=False):
+        return AccountingUI._unfiltered_reason(snapshot, debit_only=debit_only) is None
 
     _PAGINATOR_FIELDS = (('TaxpayerAggregateIdentifier', 'taxpayer'),
                          ('RecordId', 'record_id'), ('Rows', 'rows'),
@@ -943,7 +953,7 @@ class AccountingUI:
             self._state()
             if snapshot['first'] != expected_first:
                 reason = 'first_mismatch'
-            elif kind == 'list' and not self._unfiltered(snapshot):
+            elif kind == 'list' and not self._unfiltered(snapshot, debit_only=self._debit_only()):
                 reason = 'filter_changed'
             elif normalized_mpn_query(snapshot['request']) != binding:
                 reason = 'binding_changed'
@@ -1174,6 +1184,7 @@ class AccountingUI:
             if (snapshot is None or self.observer.latest.get('list') is not snapshot
                     or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
                     or header.get('TaxpayerTIN') != self.run['npwp'] or header.get('IsCancelled') is not False
+                    or header.get('TransactionType') != 'Debit'
                     or period_code_year(header.get('PeriodCode')) not in (None, self.run['year'])
                     or not any(row['RecordId'] == parent_id and _digest(row) == _digest(header)
                                for row in snapshot['rows'])):

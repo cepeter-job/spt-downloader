@@ -187,15 +187,15 @@ def test_held_list_query_equates_explicit_filter_defaults(monkeypatch,tmp_path,e
             yield second
     monkeypatch.setattr(module,'AccountingUI',UI)
     run=scope_run()
-    module.collect_mpn(object(),run,tmp_path)
-    assert run['mpn']['status']=='COMPLETE'
     if held:
+        module.collect_mpn(object(),run,tmp_path)
+        assert run['mpn']['status']=='COMPLETE'
         with mpn_custody(run,tmp_path):
             pass
     else:
         with pytest.raises(MpnSafetyError):
-            with mpn_custody(run,tmp_path):
-                pass
+            module.collect_mpn(object(),run,tmp_path)
+        assert run['mpn']['status']=='PARTIAL'
 
 
 def test_out_of_year_headers_skip_detail_capture_with_custody_proof(monkeypatch,tmp_path):

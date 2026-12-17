@@ -76,19 +76,21 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             parent['PeriodCode'] = header['PeriodCode'] if ordinal == 10 else '01012024'
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
+    if direct_case == 'credit_row':
+        parents[10]['TransactionType'] = 'Credit'
     list_raw = (snapshot(parents[:10], total=11)['raw'] if direct_case
                 else snapshot([] if empty else parents)['raw'])
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
     main = r'''
     let searches=0;
     const head=(table,labels)=>{let tr=document.createElement('tr');for(let label of labels){let th=document.createElement('th');th.textContent=label;tr.append(th);}table.tHead.append(tr);};
-    function dropdown(id){const parent=document.getElementById(id);const panel=document.createElement('div');panel.className='p-dropdown-panel';for(const text of ['Yes','No']){let o=document.createElement('div');o.setAttribute('role','option');o.textContent=text;o.onclick=()=>{parent.querySelector('.p-dropdown-label').textContent=text;panel.remove();};panel.append(o);}document.body.append(panel);}
+    function dropdown(id){const parent=document.getElementById(id);const panel=document.createElement('div');panel.className='p-dropdown-panel';for(const text of id==='IsDebitIsCredit'?['Debit','Credit']:['Yes','No']){let o=document.createElement('div');o.setAttribute('role','option');o.textContent=text;o.onclick=()=>{parent.querySelector('.p-dropdown-label').textContent=text;panel.remove();};panel.append(o);}document.body.append(panel);}
     const number=n=>Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:ROUNDED?2:3});
     const cells=(tr,values)=>{for(const value of values){let td=document.createElement('td');td.textContent=value;tr.append(td);}};
     const payload=(kind,id,filters)=>({[kind==='list'?'TaxpayerAggregateIdentifier':'RecordId']:id,First:0,Rows:10,SortField:kind==='list'?'PostingDate':'TransactionDate',SortOrder:-1,LanguageId:LANGUAGE,Filters:filters});
-    async function loadList(){searches++;const filters=[{PropertyName:'IsCancelled',Value:'0',MatchMode:'equals',CaseSensitive:true,AsString:false}];if(searches<=2||STUCK)filters.push({PropertyName:'TransactionDate',Value:['2026/09/01','2026/10/26'],MatchMode:'between'});const response=await fetch('/accounting/api/taxpayeraccounting/list',{method:'POST',body:JSON.stringify(payload('list',TAXPAYER,filters))});const body=await response.json();const table=document.querySelector('acc-balance-sheet-light-grid table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){const tr=document.createElement('tr');const td=document.createElement('td');const button=document.createElement('button');button.title='Detail Transaksi';button.innerHTML='<span class="pi pi-list"></span>';button.onclick=()=>detail(row.RecordId);td.append(button);tr.append(td);cells(tr,['01-02-2026','01-02-2026','OtherTaxReturn','DBP',row.CurrencyCode,'Kredit','0','0','1','0','0','SYNTHETIC REF',row.RevenueCode,'SYNTHETIC KAP',row.PaymentCode,row.PeriodCode,row.TransactionNumber,'','','','','','']);table.tBodies[0].append(tr);}}
+    async function loadList(){searches++;const filters=[{PropertyName:'IsCancelled',Value:'0',MatchMode:'equals',CaseSensitive:true,AsString:false}];const type=document.querySelector('#IsDebitIsCredit .p-dropdown-label').textContent;if(type==='Debit'||type==='Credit')filters.push({PropertyName:'TransactionType',Value:type,MatchMode:'equals'});if(searches<=2||STUCK)filters.push({PropertyName:'TransactionDate',Value:['2026/09/01','2026/10/26'],MatchMode:'between'});const response=await fetch('/accounting/api/taxpayeraccounting/list',{method:'POST',body:JSON.stringify(payload('list',TAXPAYER,filters))});const body=await response.json();const table=document.querySelector('acc-balance-sheet-light-grid table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){const tr=document.createElement('tr');const td=document.createElement('td');const button=document.createElement('button');button.title='Detail Transaksi';button.innerHTML='<span class="pi pi-list"></span>';button.onclick=()=>detail(row.RecordId);td.append(button);tr.append(td);cells(tr,['01-02-2026','01-02-2026','OtherTaxReturn','DBP',row.CurrencyCode,row.TransactionType,'0','0','1','0','0','SYNTHETIC REF',row.RevenueCode,'SYNTHETIC KAP',row.PaymentCode,row.PeriodCode,row.TransactionNumber,'','','','','','']);table.tBodies[0].append(tr);}}
     async function detail(id){const host=document.getElementById('isShowDetail');host.style.display='block';const response=await fetch('/accounting/api/taxpayeraccounting/listdetail',{method:'POST',body:JSON.stringify(payload('detail',id,[]))});const body=await response.json();const table=host.querySelector('table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){let tr=document.createElement('tr');cells(tr,['01-02-2026','01-02-2026',row.TransactionNumber,row.AccountingTypeCode,row.AccountingTypeDetailCode,number(row.CurrencyAmount),number(row.HeaderExchangeRate),number(row.Amount),row.ReferenceNumber]);table.tBodies[0].append(tr);}}
-    document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
+    document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction','IsDebitIsCredit'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
     '''
     if direct_case and direct_case != 'no_session':
         main += """
@@ -116,8 +118,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         "o.onclick=()=>{parent.querySelector", "o.onclick=()=>{window.syntheticDropdownClicks++;parent.querySelector").replace(
         "onclick=()=>dropdown(id);", "onclick=()=>{window.syntheticDropdownClicks++;dropdown(id);};")
     if parent_amounts is not None:
-        main = main.replace("'Kredit','0','0','1','0','0',",
-            "'Kredit',number(row.CurrencyAmount),number(row.CurrencyAmountLeft),"
+        main = main.replace("row.TransactionType,'0','0','1','0','0',",
+            "row.TransactionType,number(row.CurrencyAmount),number(row.CurrencyAmountLeft),"
             "number(row.ExchangeRate),number(row.Amount),number(row.AmountLeft),")
     if tooltip_action:
         main = main.replace("button.title='Detail Transaksi';", "button.type='button';button.id='ViewButton';")
@@ -235,10 +237,10 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         if direct_case == 'mixed_providers':
             paths = list(pins)
             monkeypatch.setattr(ui, 'SOURCE_PINS', {paths[0]: pins[paths[0]], 'synthetic-old-vendor': 'a' * 64})
-            monkeypatch.setattr(ui, 'DIRECT_API_SOURCE_PINS',
+            monkeypatch.setattr(ui, 'CURRENT_SOURCE_PINS',
                                 {'synthetic-new-main': 'b' * 64, paths[1]: pins[paths[1]]})
         else:
-            monkeypatch.setattr(ui, 'DIRECT_API_SOURCE_PINS', pins)
+            monkeypatch.setattr(ui, 'CURRENT_SOURCE_PINS', pins)
     else:
         monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
     html = '''<!doctype html><html lang="id-ID"><head>
@@ -247,6 +249,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
       <acc-balance-sheet-light><form>
       <ui-dropdown id="ShowZeroValue"><span class="p-dropdown-label">No</span><button type="button" class="p-dropdown-trigger">Open</button></ui-dropdown>
       <ui-dropdown id="ShowCancelledTransaction"><span class="p-dropdown-label">No</span><button type="button" class="p-dropdown-trigger">Open</button></ui-dropdown>
+      <label for="IsDebitIsCredit">Menampilkan Debit/Kredit</label>
+      <ui-dropdown id="IsDebitIsCredit"><span class="p-dropdown-label">Please select</span><button type="button" class="p-dropdown-trigger">Open</button></ui-dropdown>
       <button id="submit" type="submit">Cari</button></form>
       <acc-balance-sheet-light-grid><ui-grid><p-table><table><thead></thead><tbody></tbody></table></p-table></ui-grid></acc-balance-sheet-light-grid>
       <p-dialog id="isShowDetail" style="display:none"><div role="dialog"><span class="p-dialog-title">Detail Transaksi</span><button class="p-dialog-header-close">Close</button><ui-grid><p-table><table><thead></thead><tbody></tbody></table></p-table></ui-grid></div></p-dialog>
@@ -349,6 +353,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             if direct_case and request.post_data_json['First'] == 10:
                 assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                 assert request.post_data_json['Rows'] == 10
+                assert [(item['PropertyName'], item['Value']) for item in request.post_data_json['Filters']] == [
+                    ('IsCancelled', '0'), ('TransactionType', 'Debit')]
                 raw = snapshot([] if direct_case == 'short_page' else parents[10:], total=11)['raw']
             request_route.fulfill(body=raw, content_type='application/json')
         elif path == '/accounting/api/taxpayeraccounting/listdetail':
@@ -400,18 +406,18 @@ def test_real_ui_uses_full_dom_or_whole_detail_json_without_losing_source_precis
         assert run['mpn']['rows'][0]['amount'] == '-1250.501'
         assert len(metrics['detail']) == 1
         assert len(metrics['list']) == 4 and metrics['unknown'] == 0
-        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled']
+        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled', 'TransactionType']
 
 
 
-@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers'])
+@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers', 'credit_row'])
 def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case):
     from coretax_mpn import MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
 
     with portal(browser, monkeypatch, direct_case=case) as (page, metrics):
         run = scope_run()
-        if case == 'wrong_parent':
+        if case in ('wrong_parent', 'credit_row'):
             with pytest.raises(MpnSafetyError):
                 collect_mpn(page, run, tmp_path, direct_api=True)
         else:
@@ -420,7 +426,7 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
         assert not page.evaluate('Boolean(window.syntheticNext)')
         assert metrics['unknown'] == 0
         assert len(metrics['detail']) == {
-            'success': 2, 'short_page': 1, 'wrong_parent': 2, 'no_session': 1, 'mixed_providers': 0,
+            'success': 2, 'short_page': 1, 'wrong_parent': 2, 'no_session': 1, 'mixed_providers': 0, 'credit_row': 1,
         }[case]
         assert [query['First'] for query in metrics['list'] if query['First']] == (
             [] if case in ('no_session', 'mixed_providers') else [10])
@@ -428,6 +434,7 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
             capture = run['mpn']
             assert run['complete'] and capture['status'] == 'COMPLETE'
             assert capture['headers'] == 11
+            assert capture['inventory_scope'] == 'debit-v1'
             assert [row['source'] for row in capture['rows']] == ['dom', 'json']
             assert [row['amount'] for row in capture['rows']] == ['-1250.501', '-1250.501']
             assert [(entry['kind'], entry['request']['First'])
@@ -709,7 +716,7 @@ def test_inspected_dropdown_close_readiness_precedes_the_next_action(
         collect_mpn(page,run,tmp_path)
         assert run['complete'] is complete
         assert run['mpn']['status']==('COMPLETE' if complete else 'PARTIAL')
-        assert page.evaluate('window.syntheticDropdownClicks')==(4 if complete else 2)
+        assert page.evaluate('window.syntheticDropdownClicks')==(6 if complete else 2)
         assert len(metrics['detail'])==(1 if complete else 0)
         assert metrics['unknown']==0
 

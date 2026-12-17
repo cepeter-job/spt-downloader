@@ -10,7 +10,7 @@ from coretax_mpn import decode_mpn, MpnUnsupported, MpnSafetyError, require_mpn
 from test_mpn import scope_run, payment_source, HEADER, DETAIL
 
 
-def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='en-US'):
+def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='en-US', debit_only=True):
     # Encode numeric markers as original numeric literals, including their scale.
     from coretax_mpn import MpnNumber
     def wire(value):
@@ -27,6 +27,8 @@ def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='e
     request = {'First': first, 'Rows': 10, 'SortField': 'PostingDate' if kind == 'list' else 'TransactionDate',
                'SortOrder': -1, 'LanguageId': language, 'Filters': [] if kind == 'detail' else
                [{'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals'}]}
+    if kind == 'list' and debit_only:
+        request['Filters'].append({'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'})
     from test_mpn import TAXPAYER
     request['TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'] = TAXPAYER if kind == 'list' else parent
     return {'kind': kind, 'rows': data, 'raw': raw, 'total': total,

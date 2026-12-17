@@ -13,7 +13,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          source_integer, _identity, MpnNumber, require_mpn,
                          project_payment, validate_mpn, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
-                         period_code_year, DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
+                         period_code_year, DEBIT_INVENTORY, mpn_parent_filters_match,
+                         DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -481,7 +482,7 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
                        on_progress, check_cancel, guard, direct_api=False):
-    """Capture all owned non-cancelled parents, then qualify complete details.
+    """Capture owned non-cancelled Debit parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
 No partial DOM page is combined with another source. Raw pages stay private.
@@ -498,7 +499,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     value.update(status='PENDING', inventory_complete=False, details_complete=False,
                  headers=0, details=0, rows=[], audit=[], evidence=[], provenance=[],
                  coverage={'excluded': 0, 'unresolved': 0, 'duplicates': 0},
-                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[])
+                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_INVENTORY)
     if direct_api:
         value['capture_transport'] = DIRECT_API_TRANSPORT
     else:
@@ -590,6 +591,9 @@ No partial DOM page is combined with another source. Raw pages stay private.
                 if total_mode is None:
                     total_mode = snapshot.get('total_mode', 'fixed-v1')
                 headers, total = _accept_snapshot(snapshot, 'list', first, total, total_mode=total_mode)
+                if (not mpn_parent_filters_match(snapshot['request'], debit_only=True)
+                        or any(header.get('TransactionType') != 'Debit' for header in headers)):
+                    raise MpnSafetyError('MPN parent snapshot does not prove Debit scope')
                 list_item = evidence(snapshot, 'list')
                 for header_index, header in enumerate(headers):
                     stop()
