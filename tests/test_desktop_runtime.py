@@ -918,6 +918,7 @@ def test_atomic_resource_cleanup_error_preserves_original_failure(tmp_path, monk
     assert fields['runtime_resource'] == name
     assert fields['runtime_resource_stage'] == 'temporary_cleanup'
     assert fields['runtime_resource_outcome'] == 'failed'
+    assert 'runtime_resource_attempt' not in fields
 
 
 def test_atomic_resource_cancel_before_replace_keeps_existing_file(tmp_path):
@@ -951,3 +952,48 @@ def test_runtime_invalid_direct_pins_fail_closed(setup, requirements, message):
         runtime.ensure_runtime(root, lambda _: None, lambda: False)
     assert commands.calls == []
     assert not (root / 'runtime-ready.txt').exists()
+
+
+def test_resource_check_non_directory_component_is_absent(tmp_path):
+    runtime = runtime_module()
+    component = tmp_path / 'file'
+    component.touch()
+    assert not runtime._resource_is_file(component / 'child')
+
+
+def test_atomic_resource_cleanup_retries_only_owned_temporary(tmp_path, monkeypatch):
+    runtime = runtime_module()
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    unrelated = tmp_path / '.resource-other.tmp'
+    unrelated.write_bytes(b'other process')
+    original_unlink = Path.unlink
+    temporary_files = []
+    cleanup_calls = []
+    waits = []
+    replacement_error = PermissionError(13, 'synthetic replace failure')
+
+    def denied_replace(temporary, target):
+        assert target == destination
+        temporary_files.append(temporary)
+        raise replacement_error
+
+    def temporarily_locked(path, *args, **kwargs):
+        if path in temporary_files:
+            cleanup_calls.append(path)
+            if len(cleanup_calls) == 1:
+                raise PermissionError(13, 'synthetic cleanup sharing conflict')
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.os, 'replace', denied_replace)
+        patch.setattr(Path, 'unlink', temporarily_locked)
+        patch.setattr(runtime.time, 'sleep', waits.append)
+        with pytest.raises(PermissionError) as caught:
+            runtime._atomic_resource_write(destination, b'new', 'spt_desktop/faktur.py', lambda: False)
+        assert caught.value is replacement_error
+    assert cleanup_calls == temporary_files * 2
+    assert waits == [0.05]
+    assert not temporary_files[0].exists()
+    assert unrelated.read_bytes() == b'other process'
+    assert destination.read_bytes() == b'old'

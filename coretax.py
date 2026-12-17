@@ -21,14 +21,14 @@ import time
 from urllib.parse import urlparse
 
 from openpyxl import load_workbook
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 from coretax_transport import system_ca_manager
 from coretax_exporter import (validate_scope, validate_export_run, export_split_workbooks,
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
                              workbook_proof, read_workbook_proof, workbook_sheet_titles,
                              export_workbook)
 from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
-                             collect_details, require_indonesian_search_route, _atomic_checkpoint)
+                             collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
 from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
@@ -524,23 +524,156 @@ def validate_cdp_browser(browser, profile):
     return contexts[0]
 
 
+def _cli_transport_failure(error):
+    # Classify only the driver's first-line error signature. Never emit the
+    # message, call log, URL, exception arguments or an arbitrary error code.
+    if isinstance(error, PlaywrightTimeout):
+        return 'timeout'
+    if not isinstance(error, PlaywrightError):
+        return 'unknown'
+    first, _, _ = str(error).partition('\n')
+    match = re.match(r'^(?:[A-Za-z_]+\.[A-Za-z_]+: )?net::(ERR_[A-Z0-9_]+)(?:\s|$)', first)
+    code = match[1] if match else ''
+    if code.startswith(('ERR_CERT_', 'ERR_SSL_', 'ERR_TLS_')):
+        return 'tls'
+    if code in ('ERR_NAME_NOT_RESOLVED', 'ERR_NAME_RESOLUTION_FAILED', 'ERR_DNS_TIMED_OUT'):
+        return 'dns'
+    if code in ('ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED',
+                'ERR_NO_SUPPORTED_PROXIES', 'ERR_MANDATORY_PROXY_CONFIGURATION_FAILED'):
+        return 'proxy'
+    if code in ('ERR_CONNECTION_RESET', 'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_CLOSED',
+                'ERR_CONNECTION_ABORTED', 'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED'):
+        return 'connection'
+    if code in ('ERR_TIMED_OUT', 'ERR_CONNECTION_TIMED_OUT'):
+        return 'timeout'
+    if code == 'ERR_ABORTED':
+        return 'navigation_aborted'
+    if re.match(r'^(?:Page\.goto: )?Navigation to "[^"\r\n]+" is interrupted by another navigation to "', first):
+        return 'navigation_interrupted'
+    if first.startswith('TargetClosedError:') or type(error).__name__ == 'TargetClosedError' or re.match(
+            r'^(?:[A-Za-z_]+\.[A-Za-z_]+: )?Target page, context or browser has been closed', first):
+        return 'context_closed'
+    return 'unknown'
+
+
+@contextmanager
+def _cli_startup_phase(phase, **fields):
+    with diagnostics.measure(phase, **fields) as timing:
+        try:
+            yield timing
+        except Exception as error:
+            timing['transport_failure'] = _cli_transport_failure(error)
+            raise
+
+
+def _cli_route(url):
+    # Only fixed route classes; never record a URL or authentication query.
+    if not trusted_origin(url):
+        return 'other_origin'
+    path = urlparse(url).path
+    if path == urlparse(SEARCH_URL).path:
+        return 'expected_search'
+    if re.fullmatch(r'/returnsheets/[a-z]{2}(?:-[A-Z]{2})?/taxpayer-search/?', path):
+        return 'other_search_locale'
+    return 'other_coretax_route'
+
+
+def _cli_search_route(page):
+    return _cli_route(page.url)
+
+
+def _cli_search_navigation(page, attempt, *, timeout=60000):
+    with _cli_startup_phase('cli_navigation', cli_navigation_attempt=attempt) as timing:
+        response = page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=timeout)
+        if response is not None:
+            timing['cli_http_status'] = response.status
+        timing['cli_search_route'] = _cli_search_route(page)
+
+
+def _cli_verify_search(page, timeout=None):
+    with _cli_startup_phase('cli_search_readiness') as timing:
+        timing['cli_search_route'] = _cli_search_route(page)
+        if timeout is not None:
+            timing['cli_search_control_visible'] = False
+            page.locator('#ObjectPermitNumber').wait_for(state='visible', timeout=timeout)
+        timing['cli_search_control_visible'] = True
+        timing['cli_search_route'] = _cli_search_route(page)
+        require_indonesian_search_route(page)
+
+
+_CLI_POST_SIGNIN_MS = 45000
+_CLI_REDIRECT_GRACE_MS = 15000
+
+
+def _cli_remaining_ms(deadline):
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        raise PlaywrightTimeout('Post-sign-in readiness deadline expired')
+    return remaining
+
+
+def _cli_wait_search_route(page, timeout):
+    # Commit is sufficient to observe the route; the separate readiness
+    # gate still requires the real search control and exact final route.
+    page.wait_for_url(lambda url: _cli_route(url) in ('expected_search', 'other_search_locale'),
+                      wait_until='commit', timeout=timeout)
+
+
+def _cli_after_signin(page):
+    deadline = time.monotonic() + _CLI_POST_SIGNIN_MS / 1000
+    with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
+        route = _cli_search_route(page)
+        if route not in ('expected_search', 'other_search_locale'):
+            # Pump browser events instead of sleeping or racing the login
+            # callback. Never actively navigate from an external origin.
+            try:
+                _cli_wait_search_route(page, min(_CLI_REDIRECT_GRACE_MS, _cli_remaining_ms(deadline)))
+            except PlaywrightTimeout:
+                pass  # A settled Coretax home may require one explicit navigation.
+            route = _cli_search_route(page)
+        timing['cli_search_route'] = route
+        if route == 'other_search_locale':
+            require_indonesian_search_route(page)
+        if route == 'other_origin':
+            raise PlaywrightTimeout('Sign-in redirect did not return to the authorized origin')
+        timing['cli_post_signin_action'] = ('already_search' if route == 'expected_search' else 'navigate')
+    if route != 'expected_search':
+        try:
+            _cli_search_navigation(page, 'after_signin', timeout=_cli_remaining_ms(deadline))
+        except PlaywrightError as error:
+            if _cli_transport_failure(error) != 'navigation_interrupted':
+                raise
+            # The competing navigation may still be committing. Wait once
+            # within the same deadline, never issue a second goto.
+            with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
+                _cli_wait_search_route(page, _cli_remaining_ms(deadline))
+                timing['cli_search_route'] = _cli_search_route(page)
+                require_indonesian_search_route(page)
+                timing['cli_post_signin_action'] = 'redirect_collision'
+            diagnostics.record('cli.post_signin_redirect', cli_navigation_attempt='after_signin',
+                               cli_search_route='expected_search', cli_post_signin_action='redirect_collision')
+    _cli_verify_search(page, timeout=_cli_remaining_ms(deadline))
+
+
 def authenticate(page, noninteractive):
-    page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
-    if page.locator('#ObjectPermitNumber').is_visible():
-        require_indonesian_search_route(page)
+    _cli_search_navigation(page, 'initial')
+    with _cli_startup_phase('cli_search_probe') as timing:
+        visible = page.locator('#ObjectPermitNumber').is_visible()
+        timing['cli_search_control_visible'] = visible
+        timing['cli_search_route'] = _cli_search_route(page)
+    if visible:
+        _cli_verify_search(page)
         return
-    page.bring_to_front()
-    if noninteractive:
-        # Tunggu render kontrol pencarian SPA; halaman login tidak pernah dilewati.
-        page.locator('#ObjectPermitNumber').wait_for(state='visible', timeout=20000)
-        require_indonesian_search_route(page)
-        return
-    print('\nSign in directly in the browser window. Complete password, CAPTCHA and MFA there.')
-    print('Do not enter any password or verification code into this script.')
-    input('After sign-in, press Enter here to continue: ')
-    page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
-    page.locator('#ObjectPermitNumber').wait_for(state='visible', timeout=45000)
-    require_indonesian_search_route(page)
+    with _cli_startup_phase('cli_authentication', cli_auth_mode='existing_session' if noninteractive else 'manual'):
+        page.bring_to_front()
+        if not noninteractive:
+            print('\nSign in directly in the browser window. Complete password, CAPTCHA and MFA there.')
+            print('Do not enter any password or verification code into this script.')
+            input('After sign-in, press Enter here to continue: ')
+    if not noninteractive:
+        _cli_after_signin(page)
+    else:
+        _cli_verify_search(page, timeout=20000)
 
 
 class _DetailSource(argparse.Action):
@@ -572,6 +705,8 @@ def parser():
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+    cli.add_argument('--pilot-l3b-direct-api', action='store_true',
+                     help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',
@@ -758,6 +893,10 @@ def _main(argv=None):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if args.pilot_l3b_direct_api and (
+            args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
+            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--pilot-l3b-direct-api requires fresh --spt-badan-only --detail-source dom with an owned browser')
     catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
     if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
@@ -827,30 +966,35 @@ def _main(argv=None):
     output_path = None
     try:
         with _cli_cleanup() as register, ExitStack() as diagnostic_observers:
-            manager = system_ca_manager(sync_playwright())
-            # Initialization may acquire the transport before raising or Stop.
-            # The contained callback also tolerates an uninitialized manager.
-            register(manager.__exit__, None, None, None)
-            playwright = manager.__enter__()
-            if args.reuse_browser:
-                browser = playwright.chromium.connect_over_cdp(args.reuse_browser, timeout=20000)
-                context = validate_cdp_browser(browser, reused_profile)
-            else:
-                owned_context = playwright.chromium.launch_persistent_context(str(args.profile.resolve()), channel=args.browser,
-                    headless=False, no_viewport=True, service_workers='block',
-                    chromium_sandbox=True,
-                    locale='id-ID', timezone_id='Asia/Jakarta',
-                    args=['--no-first-run', '--no-default-browser-check',
-                          '--disable-blink-features=AutomationControlled'])
-                register(owned_context.close)
-                owned_context._spt_financial_route_policy = 'service_workers_blocked'
-                context = owned_context
+            with _cli_startup_phase('cli_driver_startup'):
+                manager = system_ca_manager(sync_playwright())
+                # Initialization may acquire the transport before raising or Stop.
+                # The contained callback also tolerates an uninitialized manager.
+                register(manager.__exit__, None, None, None)
+                playwright = manager.__enter__()
+            with _cli_startup_phase('cli_browser_startup', browser=args.browser,
+                                    cli_browser_mode='reused' if args.reuse_browser else 'owned'):
+                if args.reuse_browser:
+                    browser = playwright.chromium.connect_over_cdp(args.reuse_browser, timeout=20000)
+                    context = validate_cdp_browser(browser, reused_profile)
+                else:
+                    owned_context = playwright.chromium.launch_persistent_context(str(args.profile.resolve()), channel=args.browser,
+                        headless=False, no_viewport=True, service_workers='block',
+                        chromium_sandbox=True,
+                        locale='id-ID', timezone_id='Asia/Jakarta',
+                        args=['--no-first-run', '--no-default-browser-check',
+                              '--disable-blink-features=AutomationControlled'])
+                    register(owned_context.close)
+                    owned_context._spt_financial_route_policy = 'service_workers_blocked'
+                    context = owned_context
             on_view = (diagnostic_observers.enter_context(_catalog_timing(context, **catalog_timing))
                        if any(catalog_timing.values()) and diagnostics.active() else None)
-            work_page = context.new_page()
-            register(_close_cli_page, work_page)
-            work_page.set_viewport_size({'width': 1600, 'height': 1000})
-            authenticate(work_page, args.non_interactive)
+            with _cli_startup_phase('cli_page_startup'):
+                work_page = context.new_page()
+                register(_close_cli_page, work_page)
+                work_page.set_viewport_size({'width': 1600, 'height': 1000})
+            with _cli_startup_phase('authentication'):
+                authenticate(work_page, args.non_interactive)
             if run is None:
                 pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
                 if args.direct_pagination_baseline:
@@ -873,8 +1017,10 @@ def _main(argv=None):
                     if ordinal % 5 == 0:
                         current_run['complete'] = False
                         save_output(current_run, folder)
+                detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
                 collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
-                                on_progress=progress, detail_source=args.detail_source, on_view=on_view)
+                                on_progress=progress, detail_source=args.detail_source, on_view=on_view,
+                                **detail_options)
                 if not args.spt_badan_only:
                     collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                 detail_source=args.detail_source)

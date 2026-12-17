@@ -22,7 +22,7 @@ RUNTIME_LOCK = 'locks/runtime.txt'
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
@@ -297,7 +297,7 @@ def _resource_is_file(path):
     # absence is a cache miss; permission failures must be retried or refused.
     try:
         return stat.S_ISREG(path.stat().st_mode)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
 
 
@@ -317,15 +317,22 @@ def _atomic_resource_write(destination, data, name, cancelled, *, mode_source=No
         temporary = None
     finally:
         if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError as error:
-                # A cleanup failure must not mask the original write/cancel
-                # outcome. The uniquely named temporary is never a worker file.
-                diagnostics.record('runtime.resource_access', level='ERROR',
-                                   runtime_resource=name, runtime_resource_stage='temporary_cleanup',
-                                   runtime_resource_outcome='failed',
-                                   runtime_resource_attempt=1, error=error)
+            # Retry only our own uniquely named file, never scan or remove
+            # another process's staged resource. Cleanup cannot mask the outcome.
+            for cleanup_attempt in range(2):
+                try:
+                    temporary.unlink(missing_ok=True)
+                    break
+                except OSError as error:
+                    if (cleanup_attempt == 0 and not cancelled()
+                            and (isinstance(error, PermissionError)
+                                 or getattr(error, 'winerror', None) in (32, 33))):
+                        time.sleep(0.05)
+                        continue
+                    diagnostics.record('runtime.resource_access', level='ERROR',
+                                       runtime_resource=name, runtime_resource_stage='temporary_cleanup',
+                                       runtime_resource_outcome='failed', error=error)
+                    break
 
 
 def _sync_resource(name, destination, data, cancelled, *, mode_source=None):

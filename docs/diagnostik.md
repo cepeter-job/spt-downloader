@@ -67,6 +67,31 @@ oleh jalur pengambilan ulang L4. Jika event itu muncul, hitungan setelah View
 dapat mencakup GET downloader dan GET Coretax. Bukti keberhasilan tiap respons
 tetap berasal dari manifest privat dan verifikasi adapter.
 
+## Kegagalan akses resource runtime
+
+Sebelum worker SPT, Detail Faktur, MPN atau KKP dimulai, event
+`runtime.resource_access` menunjukkan kegagalan akses file bawaan aplikasi.
+Field yang dicatat:
+
+- `runtime_resource`: nama relatif resource yang diizinkan, bukan path lengkap.
+- `runtime_resource_stage`: `source_check`, `source_read`, `destination_mkdir`,
+  `destination_check`, `destination_read`, `destination_write`,
+  `destination_remove`, atau `temporary_cleanup`.
+- `runtime_resource_outcome`: `retry` (WARNING) atau `failed` (ERROR).
+- `runtime_resource_attempt`: percobaan 1?5; tidak dicatat untuk cleanup
+  karena cleanup bukan percobaan penggantian resource.
+- `error`: jenis exception dan kode OS yang disanitasi, tanpa pesan/path mentah.
+
+Hanya `PermissionError` atau Windows sharing/lock violation (winerror 32/33)
+yang diulang. Jeda 50, 100, 200 dan 400 ms (maksimal 750 ms per operasi);
+error lain atau kegagalan pada percobaan terakhir menghentikan persiapan.
+Stop tetap diperiksa. File diperbarui secara atomik; jika cleanup temporary
+file milik percobaan gagal, aplikasi mencoba sekali lagi setelah 50 ms
+untuk konflik akses sementara (kecuali Stop). File milik proses lain tidak
+dihapus. Jika cleanup tetap gagal, file sementara inert dapat tertinggal;
+jangan hapus saat ada persiapan runtime aktif. Cocokkan event dengan
+`phase.failed` dan `worker.finished`; kegagalan runtime bukan kegagalan API.
+
 ## Isi yang dicatat
 
 Schema 1 memuat waktu UTC, level, role, ID session, referensi job, urutan, durasi, fase, status tetap, counter terbatas, dan exit/OS error code jika sah. Versi Python serta status frozen membantu membedakan lingkungan. Lokasi error berupa token file/fungsi aplikasi dan nomor baris, maksimal delapan frame.
