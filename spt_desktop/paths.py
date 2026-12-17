@@ -15,6 +15,7 @@ FAKTUR_AUDIT_NAME = 'Audit_Faktur.csv'
 FAKTUR_WORKBOOK_NAME = 'Faktur Gabungan.xlsx'
 FAKTUR_CSV_FILENAME = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])-(Penjual|Pembeli)-(Faktur|Detail)\.csv')
 EWS_ORIGIN = 'https://ews.intranet.pajak.go.id'
+KKP_EWS_OUTPUT_FOLDER = 'KKP EWS'
 KKP_EWS_MONITOR = 'monitor.xls'
 KKP_EWS_FOLDERS = ('SPT Badan', 'SPT PPh 21', 'SPT PPh 15', 'SPT PPh 19', 'SPT PPh 22',
                    'SPT PPh 23', 'SPT PPh 26', 'SPT PPh 4 ayat 2', 'SPT PPh Unifikasi', 'SPT PPN')
@@ -81,27 +82,37 @@ def kkp_ews_scope(downloads: Path, scope: str | Path, *, allow_missing=False) ->
     return path
 
 
-def kkp_ews_output(scope: Path, job_id: str) -> Path:
+def kkp_ews_output(scope: Path, job_id: str, *, home: Path | None = None) -> Path:
     if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid EWS download job ID')
-    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    return scope / f'{stamp}-{job_id[:12]}-kkp-ews' / 'KKP EWS'
+    if home is None:
+        stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        home = scope / f'{stamp}-{job_id[:12]}-kkp-ews'
+    return home / KKP_EWS_OUTPUT_FOLDER / job_id
 
 
 def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Path | None = None) -> bool:
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         return False
-    scope = kkp_ews_scope(downloads, path.parent.parent)
+    if path.name != job_id or path.parent.name != KKP_EWS_OUTPUT_FOLDER:
+        return False
+    home = path.parent.parent
+    scope = kkp_ews_scope(downloads, home.parent)
     if taxpayer is not None and scope.parent != kkp_ews_taxpayer(downloads, taxpayer):
         return False
-    run = KKP_EWS_EXPORT_FOLDER.fullmatch(path.parent.name)
-    if (path.name != 'KKP EWS' or path.parent.parent != scope
-            or run is None or run[1] != job_id[:12]):
+    run = KKP_EWS_EXPORT_FOLDER.fullmatch(home.name)
+    resume = home / 'resume.xlsx'
+    if run is not None:
+        if run[1] != job_id[:12]:
+            return False
+        files = (path / KKP_EWS_MONITOR,)
+    elif SPT_EXPORT_FOLDER.fullmatch(home.name):
+        files = (path / KKP_EWS_MONITOR, resume)
+    else:
         return False
-    monitor = path / KKP_EWS_MONITOR
-    for entry in (path.parent, path, *(path / name for name in KKP_EWS_FOLDERS), monitor):
+    for entry in (home, path.parent, path, *(path / name for name in KKP_EWS_FOLDERS), *files):
         info = entry.lstat()
-        matches_type = stat.S_ISREG(info.st_mode) if entry == monitor else stat.S_ISDIR(info.st_mode)
+        matches_type = stat.S_ISREG(info.st_mode) if entry in files else stat.S_ISDIR(info.st_mode)
         if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             return False
     return True

@@ -2,6 +2,7 @@
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 import re
 import tempfile
@@ -524,10 +525,12 @@ def _write_monitor(path, rows):
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
                 scope, before_publish=None, catalog=None):
-    """Publish the original files and matching monitor as one fresh run directory."""
+    """Publish originals into a unique job under the verified SPT or standalone folder."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
-                         _remove_owned, _safe_path, _prepare_directory, _case_component)
-    from .output_windows import DirectoryGuard, move_no_replace
+                         _remove_owned, _safe_path, _prepare_directory, _case_component,
+                         _attachment_scope_folder)
+    from .output_windows import DirectoryGuard, locked_file, move_no_replace
+    from coretax import load_workbook, summary_scope
 
     check_cancel()
     rows, pending = plan_ews_downloads(case, inventory, catalog=catalog)
@@ -537,11 +540,27 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                        eligible=total, rejected=inventory_count-total)
     downloads = _safe_path(downloads)
     scope = kkp_ews_scope(downloads, scope, allow_missing=True)
-    final = kkp_ews_output(scope, job_id)
+    npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
+    expected = {'npwp': npwp, 'year': int(scope.name), 'year_basis': 'period',
+                'taxpayer_name': taxpayer_name}
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    home, resume, _ = _attachment_scope_folder(expected, downloads, stamp, job_id,
+                                                check_cancel, suffix='kkp-ews')
+    scope = kkp_ews_scope(downloads, home.parent, allow_missing=True)
+    final = kkp_ews_output(scope, job_id, home=home)
     saved = []
     directories = _directories(downloads)
-    with DirectoryGuard() as guard:
+    _include_directories(directories, home)
+    with DirectoryGuard() as guard, contextlib.ExitStack() as opened:
         guard.include(directories)
+        if resume is not None:
+            workbook = load_workbook(opened.enter_context(locked_file(resume)), read_only=True)
+            try:
+                previous = summary_scope(workbook)
+                if any(previous[key] != expected[key] for key in ('npwp', 'year', 'year_basis')):
+                    raise ValueError('Existing SPT workbook scope differs from EWS scope')
+            finally:
+                workbook.close()
         check_cancel()
         _case_component(downloads, scope.parent.name)
         _prepare_directory(scope.parent, guard, directories)
@@ -550,17 +569,15 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
         staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=scope))
         ident = _identity(staging.lstat())
         try:
-            bundle = staging / 'KKP EWS'
-            bundle.mkdir()
             for folder in KKP_EWS_FOLDERS:
-                tax_folder = bundle / folder
+                tax_folder = staging / folder
                 tax_folder.mkdir()
                 _include_directories(directories, tax_folder)
             guard.include(directories)
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
-                destination = bundle / row.folder / row.filename
+                destination = staging / row.folder / row.filename
                 temporary = staging / 'workbook.tmp'
                 try:
                     save_download(row.filename, temporary)
@@ -582,12 +599,18 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     saved.append(row)
                 progress(index, total, len(saved))
             check_cancel()
-            _write_monitor(bundle / KKP_EWS_MONITOR, saved)
+            _write_monitor(staging / KKP_EWS_MONITOR, saved)
             if before_publish is not None:
                 before_publish()
+            check_cancel()
+            _case_component(scope, final.parent.parent.name)
+            _prepare_directory(final.parent.parent, guard, directories)
+            _case_component(final.parent.parent, final.parent.name)
+            _prepare_directory(final.parent, guard, directories)
+            _case_component(final.parent, job_id)
             _release_tree(staging, guard, directories)
             check_cancel()
-            move_no_replace(staging, final.parent)
+            move_no_replace(staging, final)
         finally:
             if staging.exists():
                 _remove_owned(staging, ident, guard, directories)
