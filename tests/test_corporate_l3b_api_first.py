@@ -376,3 +376,28 @@ def test_reset_then_native_capture_and_replay(browser, monkeypatch, tmp_path):
             assert fixture.unexpected == []
     finally:
         fixture.close()
+
+
+
+def test_l3b_api_progress_reports_verified_pages_only(browser, monkeypatch, tmp_path, capsys):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    fixture = ApiFixture(browser, monkeypatch, 'ok')
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                                   tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                    approved_digest=fixture.pins[ASSET])
+                assert forms is not None and capture.drain()['complete']
+            assert log.flush()
+        progress = [e for e in records(tmp_path / 'log') if e['event'] == 'corporate.l3b_api_progress']
+        assert [(e['pages'], e['total'], e['percent']) for e in progress] == [(1,2,50.0),(2,2,100.0)]
+        output = capsys.readouterr().out
+        assert 'L3-B API: 1/2 pages (50.0%)' in output
+        assert 'L3-B API: 2/2 pages (100.0%)' in output
+        assert 'SYNTHETIC' not in output
+    finally:
+        fixture.close()

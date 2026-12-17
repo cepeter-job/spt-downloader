@@ -239,6 +239,18 @@ total yang tepat. Semua query dan respons asli tetap terikat pada
 dokumen, katalog, dan registry; validasi akhir dan replay menggunakan
 kontrak yang sama. Tidak ada perubahan parameter request aktif L10-A.
 
+L11-A juga menggunakan ukuran halaman asli 10 atau 50, konsisten per
+endpoint, dan memverifikasi cakupan mulai offset nol serta duplikat asli.
+Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
+yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
+Jika berbeda, program mencoba satu reset paginator yang terinspeksi
+(First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
+Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
+dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
+ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
+pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
+menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
+
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
 ### Pilot API tabel L3-B

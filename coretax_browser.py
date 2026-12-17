@@ -2388,18 +2388,142 @@ def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded
 
 
 @diagnostics.traced('detail')
+def _l9_dom_role(structure):
+    """Map the reviewed DOM owner and captions to an original request role."""
+    from coretax_corporate_projection import L9_GRIDS, l9_grid_structure
+    for index, (name, _) in enumerate(L9_GRIDS):
+        expected = l9_grid_structure(index)
+        if structure == expected or (index in (4, 11) and structure == {
+                **expected, 'groups': [expected['groups'][0], 'LAINNYA']}):
+            return name
+    return None
+
+
+def _l9_dom_count_matches(table, total):
+    rows, footer = table.get('rows'), table.get('footer', [])
+    return (table.get('complete') is True
+            and type(table.get('body_row_count')) is int and table['body_row_count'] == total
+            and type(table.get('source_total')) is int and table['source_total'] == total
+            and isinstance(rows, list) and isinstance(footer, list)
+            and len(rows) == total + len(footer) and rows[total:] == footer)
+
+
+def _track_l9_original_totals(packets, record, scope, detail_url, totals):
+    """Pass through originals, retaining only negative completeness evidence.
+
+    The capture/held-file custody checks must run before this iterator.
+    Unsupported metadata earns no authority. A contradictory admitted total
+    is fatal, not an excuse to replace the original with a DOM count.
+    """
+    from coretax_corporate_projection import L9_GRIDS
+    from coretax_l9_pagination import valid_query, page_shape
+    from coretax_l3b_pilot import _payload
+    from coretax_json import _UnsupportedMetadata
+    roles = {(url, name.rsplit('/', 1)[1]): name for name, url in L9_GRIDS}
+    for packet in packets:
+        ctx = packet['context']
+        query = ctx.get('request_json')
+        if (isinstance(detail_url, str) and detail_url
+                and isinstance(query, dict) and isinstance(query.get('GroupType'), str)
+                and ctx.get('method') == 'POST' and ctx.get('status') == 200
+                and ctx.get('frame_url') == detail_url and ctx.get('record_id') == record['record_id']
+                and ctx.get('scope') == list(scope)):
+            role = roles.get((ctx.get('url'), query['GroupType']))
+            if role is not None and valid_query(query, record['record_id'], query['GroupType']):
+                try:
+                    total, _ = page_shape(query, _payload(packet['body']), expected_total=totals.get(role))
+                except _UnsupportedMetadata:
+                    pass  # An unreviewed response cannot establish a source total.
+                else:
+                    totals[role] = total
+        yield packet
+
+
+def _reconcile_l9_dom(result, totals):
+    """Never certify a DOM fallback that contradicts a verified original total.
+
+    Keep DOM cells and originals separate. Missing/ambiguous owners cannot
+    discharge a source count; a footer is not a body record.
+    """
+    if not totals:
+        return
+    matches = {name: [] for name in totals}
+    for section in result.get('sections', []):
+        if section.get('name') != 'L9':
+            continue
+        for table in section.get('tables', []):
+            role = _l9_dom_role(table.get('source_structure'))
+            if role in matches:
+                matches[role].append(table)
+    for role, tables in matches.items():
+        total = totals[role]
+        if len(tables) == 1 and _l9_dom_count_matches(tables[0], total):
+            continue
+        result['capture_complete'] = False
+        for table in tables:
+            table['complete'] = False
+            table['warning'] = 'L9 DOM count contradicts verified original response'
+        result.setdefault('errors', []).append({'object': role,
+            'message': 'L9 DOM count or owner contradicts verified original response; capture incomplete'})
+        diagnostics.record('corporate.l9_dom_reconcile', level='WARNING', status='PARTIAL',
+                           total=total, count=len(tables))
+
+
+def _recover_l9_dom_table(page, table, structure, check_cancel):
+    """One bounded, owned UI reset. Never enable disabled controls or edit storage.
+
+    A stale empty paginator can disable First/Previous; a genuinely different
+    inspected page-size option may trigger a fresh portal read. Refuse if the
+    owner or option cannot be established. The subsequent DOM capture must
+    still reconcile with the original API total.
+    """
+    deadline = time.monotonic() + 30
+    _require_deadline(deadline, check_cancel)
+    if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') != structure:
+        return False
+    owner = table.locator('xpath=ancestor::p-table[1]')
+    if owner.count() != 1:
+        return False
+    first = owner.locator('.p-paginator-first:not([disabled]):not(.p-disabled):visible')
+    if first.count() == 1 and first.is_enabled():
+        _require_deadline(deadline, check_cancel)
+        first.click(timeout=min(5000, max(1, int((deadline-time.monotonic())*1000))))
+    else:
+        label = owner.locator('.p-paginator-rpp-options .p-dropdown-label:visible')
+        trigger = owner.locator('.p-paginator-rpp-options .p-dropdown-trigger:visible')
+        lists = page.locator('.p-dropdown-items:visible')
+        if label.count() != 1 or trigger.count() != 1 or lists.count():
+            return False
+        current = label.inner_text(timeout=1000).strip()
+        if current not in ('10', '50'):
+            return False
+        _require_deadline(deadline, check_cancel)
+        trigger.click(timeout=3000)
+        lists.first.wait_for(state='visible', timeout=3000)
+        alternative = '10' if current == '50' else '50'
+        options = lists.locator('li').filter(has_text=re.compile(r'^\s*'+alternative+r'\s*$'))
+        if lists.count() != 1 or options.count() != 1 or not options.is_visible():
+            page.keyboard.press('Escape')
+            return False
+        _require_deadline(deadline, check_cancel)
+        options.click(timeout=3000)
+    _overlay_wait(page, deadline, check_cancel)
+    _require_deadline(deadline, check_cancel)
+    return table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure
+
+
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                   l3b_direct_pilot=False, l3b_comparison=None):
+                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None):
     pilot = nullcontext(l3b_comparison)
     if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
         from coretax_l3b_pilot import L3BDirectPilot
         pilot = L3BDirectPilot(page, record, check_cancel)
     with pilot as comparison:
         return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
-                                   l3b_comparison=comparison)
+                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals)
 
 
-def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison):
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison, l9_expected_totals=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2467,6 +2591,21 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
                     if structure:
                         captured['source_structure'] = structure
+                    if name == 'L9' and l9_expected_totals:
+                        role = _l9_dom_role(structure)
+                        expected = l9_expected_totals.get(role)
+                        if expected is not None and not _l9_dom_count_matches(captured, expected):
+                            try:
+                                recovered = _recover_l9_dom_table(page, table, structure, check_cancel)
+                            except (PlaywrightTimeoutError, _DeadlineExpired):
+                                recovered = False
+                            if recovered:
+                                retry = capture_table(page, table, i + 1, max_pages,
+                                                      check_cancel=check_cancel, max_page_size=max_page_size)
+                                if table.evaluate(CORPORATE_STRUCTURE_JS, name) == structure:
+                                    retry['source_structure'] = structure
+                                    if _l9_dom_count_matches(retry, expected):
+                                        captured = retry
                 if is_l3b and l3b_comparison is not None:
                     try:
                         captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
@@ -4163,8 +4302,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             'request-context-unavailable', 'authorization-rejected')):
         raise JsonSafetyError('Detail JSON privacy or source verification failed')
     bodies = capture.iter_bodies(check_cancel=check_cancel)
+    totals = dict(getattr(capture, 'l9_verified_totals', {})) if corporate else {}
     if corporate:
         bodies = _identity_checked_packets(bodies, record, scope)
+        bodies = _track_l9_original_totals(bodies, record, scope, manifest.get('detail_url'), totals)
     with diagnostics.measure('json_project'):
         decoded = adapt_corporate_detail(bodies, record=record, scope=scope,
                                          observed_forms=forms or []) if corporate else None
@@ -4247,8 +4388,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
+            options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
-                                    record=record, folder=folder)
+                                    record=record, folder=folder, **options)
+            _reconcile_l9_dom(result, totals)
     result['detail_source'] = audit
     return result
 
@@ -4375,7 +4518,16 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
                     packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
                     _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
             else:
-                checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                if (saved.get('capture_complete') is True and audit['used'] == 'dom'
+                        and record['meta'].get('Jenis Pajak') == 'PPh Badan'):
+                    totals = {}
+                    _check_corporate_request_identities([p['context'] for p in packets], record, scope)
+                    for _ in _track_l9_original_totals(packets, record, scope, saved.get('detail_url'), totals):
+                        pass
+                    _reconcile_l9_dom(saved, totals)
+                    if saved.get('capture_complete') is not True:
+                        raise JsonSafetyError('Corporate DOM checkpoint contradicts verified L9 totals; use a new output folder')
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],

@@ -2619,6 +2619,33 @@ sequence, not a reconstructed ten-row assumption. Held replay reruns the
 same adapter and final contract; historical ten-row proof shape is unchanged.
 This change grants no new acquisition or publication authority.
 
+## L9 DOM fallback completeness and L11-A observed page-size contract
+
+Verified original L9 response totals are negative completeness evidence
+even if whole-return native projection later refuses. Reconcile every
+admitted total by exact reviewed component/group structure (not display
+ordinal or group sum), and require both DOM total and actual body count.
+For a mismatch attempt at most one bounded owned paginator First or
+different inspected size option (10/50); never modify browser storage,
+enable disabled controls, or synthesize DOM values from API. Re-read and
+accept only matching complete DOM. If still contradictory, keep partial
+evidence and refuse COMPLETE; missing or duplicate owners also refuse.
+Recheck old completed corporate DOM checkpoints against held original
+L9 totals before resume, without changing historical original bytes.
+Unsupported original shapes do not establish a total. Conflicting verified
+totals retain safety-error authority.
+
+L11-A consumes the same exact observed unfiltered query contract as L10-A:
+only integer Rows=10 or 50, stable per endpoint; every canonical offset
+aligned and contiguous from zero, exact last-page cardinality, and all
+original duplicate/custody checks and compact final contract remain.
+Use original request size in the final gate and replay, not a hardcoded
+ten-row assumption. Do not expand endpoints or active request authority.
+L3-B experimental CLI progress reports verified original pages at the
+first page, each 25-page boundary and the final page. The UI paginator
+is not moved to report progress. Counts and integer percent in diagnostics
+are informational only; 100% acquisition does not authorize publication.
+
 ## L9 group-aware read initialization (experimental)
 
 Only in the owned L3-B API-first CLI experiment, after reviewed L9

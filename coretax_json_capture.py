@@ -700,6 +700,7 @@ class DetailJsonCapture:
         self._corporate = corporate
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
+        self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None
         self._component_listener = None
@@ -1940,6 +1941,11 @@ class DetailJsonCapture:
             if raw is None or not bound():
                 return None
             total, stale = page_shape(query, _payload(raw))
+            # A verified original total is a lower-level custody fact, even
+            # if later group acquisition or whole-return projection refuses.
+            previous_total = self.l9_verified_totals.setdefault(label, total)
+            if previous_total != total:
+                raise JsonSafetyError('Corporate L9 group total changed during initialization')
             diagnostics.record('corporate.l9_group_pagination', l9_pagination_gate='initial_verified',
                                table_ordinal=ordinal, page_rows=query['Rows'],
                                l9_pagination_offset=query['First'], total=total)
@@ -2130,6 +2136,17 @@ class DetailJsonCapture:
             self._cancel(check_cancel)
             return None, 'reset_timeout'
 
+    @staticmethod
+    def _report_l3b_progress(pages, total):
+        # Counts only; never expose query parameters, identity or source rows.
+        # Best-effort console output cannot authorize or interrupt capture.
+        diagnostics.record('corporate.l3b_api_progress', pages=pages, total=total,
+                           percent=100 * pages // total)
+        try:
+            print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
+        except (OSError, ValueError):
+            return
+
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
         """Opt-in native acquisition; original packets still pass all v1 gates."""
         from coretax_browser import TABLE_JS
@@ -2315,6 +2332,7 @@ class DetailJsonCapture:
                     or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals):
                 return False
             pages = 1
+            self._report_l3b_progress(pages, len(plan))
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -2348,6 +2366,8 @@ class DetailJsonCapture:
                 _, keys, last_date = native_l3b_rows(raw, query, total, labels, seen, last_date)
                 seen.update(keys)
                 pages += 1
+                if pages % 25 == 0 or pages == len(plan):
+                    self._report_l3b_progress(pages, len(plan))
             gate = 'final_snapshot'
             if not check() or owner.evaluate(TABLE_JS) != snapshot or not check():
                 return False

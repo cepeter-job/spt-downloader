@@ -4355,21 +4355,26 @@ def project_l10a_populated(rows, *, headers, tax_type, locale, labels, constant_
     return {'rows': rendered, 'provenance': evidence}
 
 
-_L10A_PAGE_SIZES = (10, 50)
+_REVIEWED_UNFILTERED_GRID_SIZES = (10, 50)
 
 
-def _l10a_reviewed_query(query, record_id, offset, *, size=None):
-    """Admit only the observed exact L10-A query and one stable page size."""
+def _reviewed_unfiltered_grid_query(query, record_id, offset, *, size=None, reason):
+    """Admit the exact observed unfiltered read and one stable page size."""
     if (not isinstance(query, dict) or type(offset) is not int or offset < 0
-            or type(query.get('Rows')) is not int or query['Rows'] not in _L10A_PAGE_SIZES
+            or type(query.get('Rows')) is not int or query['Rows'] not in _REVIEWED_UNFILTERED_GRID_SIZES
             or size is not None and query['Rows'] != size
             or offset % query['Rows']):
-        raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
+        raise _UnsupportedMetadata(reason)
     expected = {'ReturnSheetRecordId': record_id, 'First': offset, 'Rows': query['Rows'],
                 'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
     if _corporate_request_key(query) != _corporate_request_key(expected):
-        raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
+        raise _UnsupportedMetadata(reason)
     return expected
+
+
+def _l10a_reviewed_query(query, record_id, offset, *, size=None):
+    return _reviewed_unfiltered_grid_query(query, record_id, offset, size=size,
+                                          reason='unverified_corporate_l10a_grid_page')
 
 
 def _l10a_grid_binding(binding, record_id):
@@ -7997,16 +8002,19 @@ def l11a_projection_complete(section, report, contract, coverage, events, bindin
                     or url.rsplit('/', 1)[-1] != endpoint or not isinstance(pages, list)
                     or not 1 <= len(pages) <= 1000 or not isinstance(requests, list) or len(requests) != len(pages)):
                 return False
-            cursor = 0
+            cursor, size = 0, None
             for page, query in zip(pages, sorted(requests, key=lambda req: req['First']), strict=True):
+                query = _reviewed_unfiltered_grid_query(query, event_map[primary_sequence]['record_id'], cursor,
+                    size=size, reason='unsupported_corporate_l11a_page_request')
+                size = query['Rows']
                 seq, n, offset, total = (page[k] for k in ('sequence', 'rows', 'offset', 'total'))
                 source = event_map.get(seq, {})
                 if (any(type(v) is not int for v in (seq, n, offset, total))
                         or seq <= 0 or seq in seen or offset != cursor or total != count
-                        or type(page.get('has_index')) is not bool or not 0 <= n == min(10, count - cursor)
+                        or type(page.get('has_index')) is not bool or not 0 <= n == min(size, count - cursor)
                         or n == 0 and (count != 0 or len(pages) != 1)
                         or type(query.get('First')) is not int or query['First'] != cursor
-                        or type(query.get('Rows')) is not int or query['Rows'] != 10
+                        or type(query.get('Rows')) is not int or query['Rows'] != size
                         or source.get('url') != url or source.get('method') != 'POST'
                         or type(source.get('status')) is not int or not 200 <= source['status'] < 300
                         or _corporate_contract_digest(query) != page['query_digest']
@@ -8067,7 +8075,7 @@ def l11a_projection_complete(section, report, contract, coverage, events, bindin
                 return False
             consumed += count
         return consumed == len(values)
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError, _UnsupportedMetadata):
         return False
 
 
@@ -8134,15 +8142,13 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
         requests = response['requests']
         if not isinstance(requests, list) or not 1 <= len(requests) <= 1000:
             raise _UnsupportedMetadata('missing_corporate_l11a_page_requests')
+        size = None
         for request in requests:
-            if (not isinstance(request, dict) or set(request) != {'ReturnSheetRecordId',
-                    'First', 'Rows', 'SortField', 'SortOrder', 'Filters', 'LanguageId'}
-                    or request['ReturnSheetRecordId'] != record['record_id']
-                    or request['LanguageId'] != 'id-ID' or type(request['First']) is not int
-                    or request['First'] < 0 or type(request['Rows']) is not int or request['Rows'] != 10
-                    or request['SortField'] != '' or type(request['SortOrder']) is not int
-                    or request['SortOrder'] != 1 or request['Filters'] != []):
+            if not isinstance(request, dict):
                 raise _UnsupportedMetadata('unsupported_corporate_l11a_page_request')
+            reviewed = _reviewed_unfiltered_grid_query(request, record['record_id'], request.get('First'),
+                size=size, reason='unsupported_corporate_l11a_page_request')
+            size = reviewed['Rows']
         pages[endpoint], page_sources[endpoint], index_present[endpoint] = [], [], []
         for request in sorted(requests, key=lambda value: value['First']):
             key = (response['endpoint'], _corporate_request_key(request))

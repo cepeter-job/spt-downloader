@@ -302,3 +302,101 @@ def test_l9_group_initialization_keeps_identity_and_page_budgets_closed():
     assert plan(q, 183, True) is None
     assert plan(q, 183, 0) is None
     assert [page['First'] for page in plan(q, 183, 4)] == [0, 50, 100, 150]
+
+
+
+def _fallback_result(totals, *, missing_group2=False):
+    tables = []
+    for i, total in enumerate(totals):
+        n = 0 if i == 1 and missing_group2 else total
+        tables.append({'name': f'Tabel {i+1}', 'source_structure': projection.l9_grid_structure(i),
+                       'complete': True, 'source_total': n, 'body_row_count': n,
+                       'rows': [['SYNTHETIC']] * n + [['TOTAL']], 'footer': [['TOTAL']]})
+    return {'capture_complete': True, 'sections': [{'name': 'L9', 'tables': tables}],
+            'errors': [], 'attachments': []}
+
+
+@pytest.mark.parametrize('defect', ['valid', 'stale', 'missing', 'duplicate', 'foreign', 'footer'])
+def test_l9_fallback_reconciles_owned_group_not_dom_zero_or_total_sum(defect):
+    counts = SharedOffsetFixture.totals
+    expected = {name: count for (name, _), count in zip(projection.L9_GRIDS, counts, strict=True)}
+    result = _fallback_result(counts, missing_group2=defect == 'stale')
+    tables = result['sections'][0]['tables']
+    if defect == 'missing':
+        tables.pop(1)
+    elif defect == 'duplicate':
+        tables.append(deepcopy(tables[1]))
+    elif defect == 'foreign':
+        tables[1]['source_structure'] = projection.l9_grid_structure(2)
+    elif defect == 'footer':
+        tables[1]['rows'] = tables[1]['footer']
+    # A different presentation order is not a different grid identity.
+    tables.reverse()
+    driver._reconcile_l9_dom(result, expected)
+    assert result['capture_complete'] is (defect == 'valid')
+    assert bool(result['errors']) is (defect != 'valid')
+
+
+def test_actual_l9_stale_group_cannot_publish_complete_dom_fallback(
+        browser, tmp_path, monkeypatch, shared_catalog_contract):
+    fixture = SharedOffsetFixture(browser, monkeypatch, shared_catalog_contract)
+    original_adapt = adapter.adapt_corporate_detail
+    def refuse_later(*args, **kwargs):
+        result = original_adapt(*args, **kwargs)
+        assert result['eligible']
+        return {**result, 'eligible': False, 'reason': 'synthetic_later_form_refusal'}
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', refuse_later)
+    calls = []
+    def fallback(page, **kwargs):
+        calls.append(kwargs)
+        return _fallback_result(fixture.totals, missing_group2=True)
+    monkeypatch.setattr(driver, 'capture_detail', fallback)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+            result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE, tmp_path, capture, 100, None)
+            assert len(calls) == 1
+            totals = calls[0]['l9_expected_totals']
+            assert list(totals.values()) == fixture.totals
+            assert result['detail_source']['used'] == 'dom'
+            assert result['detail_source']['capture']['complete']
+            assert not result['capture_complete']
+            assert result['sections'][0]['tables'][1]['complete'] is False
+            assert [e['object'] for e in result['errors']] == [projection.L9_GRIDS[1][0]]
+            # Same originals also prove the contradiction on held replay.
+            held_record = {**fixture.record, 'detail_url': ROUTE}
+            held = checkpoint_bodies(tmp_path, result['detail_source']['capture'], held_record, corpus.SCOPE)
+            checked = {}
+            assert list(driver._track_l9_original_totals(held, held_record, corpus.SCOPE, ROUTE, checked)) == held
+            assert checked == totals
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode', ['first', 'size', 'unavailable', 'foreign'])
+def test_owned_l9_dom_recovery_uses_only_inspected_read_controls(browser, mode):
+    page = browser.new_page()
+    try:
+        first = ('<button class="p-paginator-first" onclick="resetGroup()">First</button>'
+                 if mode == 'first' else '<button class="p-paginator-first" disabled>First</button>')
+        dropdown = ('<div class="p-paginator-rpp-options"><span class="p-dropdown-label">50</span>'
+                    '<button class="p-dropdown-trigger" onclick="showSizes()">Size</button></div>'
+                    if mode == 'size' else '')
+        page.set_content('<div class="p-tabview-panel"><rshshr-citr-l9-form><p-accordiontab>'
+            '<span class="p-accordion-header-text">HARTA BERWUJUD</span><p-panel>'
+            '<span class="p-panel-title">KELOMPOK 2</span><rshshr-citr-l9-form-grid1>'
+            '<p-table><table><tbody></tbody></table><div class="p-paginator">'
+            + first + dropdown + '</div></p-table></rshshr-citr-l9-form-grid1></p-panel>'
+            '</p-accordiontab></rshshr-citr-l9-form></div><script>'
+            'window.resetCount=0;function resetGroup(){resetCount++;document.querySelector("tbody").insertRow().insertCell().textContent="SYNTHETIC";}'
+            'function showSizes(){const ul=document.createElement("ul");ul.className="p-dropdown-items";'
+            'const li=document.createElement("li");li.textContent="10";ul.append(li);document.body.append(ul);'
+            'li.onclick=()=>{ul.remove();resetGroup();};}</script>')
+        structure = projection.l9_grid_structure(0 if mode == 'foreign' else 1)
+        assert driver._recover_l9_dom_table(page, page.locator('table'), structure, None) is (mode in ('first','size'))
+        assert page.evaluate('window.resetCount') == (1 if mode in ('first','size') else 0)
+    finally:
+        page.close()
