@@ -28,7 +28,7 @@ from . import diagnostics
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
-    select_tax_objects, valid_catalog_label, valid_tax_objects,
+    select_tax_objects, valid_catalog_label,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -238,8 +238,6 @@ def catalog_entries(catalog):
 def period_candidates(first, last):
     # A fiscal range has two possible year anchors in the eight-digit
     # reference format. Never choose one without the exact live caption.
-    if not 0 <= last - first < 12:
-        raise KkpRefused('period')
     first_year, first_month = divmod(first, 12)
     last_year, last_month = divmod(last, 12)
     return tuple(f'{first_month + 1:02d}{last_month + 1:02d}{year}'
@@ -249,8 +247,10 @@ def period_candidates(first, last):
 def resolve_period_codes(job, read_periods, now=None):
     """Bind every selected span to one exact, active PERIOD reference before preview."""
     now = now or datetime.now()
-    spans = {(first, last): caption
-             for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True)}
+    spans = {}
+    for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True):
+        if spans.setdefault((first, last), caption) != caption:
+            raise KkpRefused('period')
     candidates = {span: period_candidates(*span) for span in spans}
     requested = {code for codes in candidates.values() for code in codes}
     by_code = {}
@@ -265,8 +265,6 @@ def resolve_period_codes(job, read_periods, now=None):
         if len(matches) != 1:
             raise KkpRefused('period')
         resolved[span] = matches[0]
-    if len(set(resolved.values())) != len(resolved):
-        raise KkpRefused('period')
     return resolved
 
 
@@ -601,10 +599,6 @@ def plan_rows(job, catalog, request, read_periods):
                 objects = tuple(_choose(request, 'tax_objects', TAXES[kind], options))
             else:
                 objects = (_choose(request, 'tax_object', TAXES[kind], options),)
-        # Both saved and live selections use the same cardinality and uniqueness
-        # contract; resolve only objects offered by this current worksheet.
-        if not valid_tax_objects(kind, list(objects)):
-            raise KkpRefused('selection')
         selected[kind] = worksheet, objects
     period_codes = resolve_period_codes(job, read_periods)
     planned = []
@@ -800,7 +794,7 @@ def _cross_year_period_labels(api, rows):
 def _display_period(code, cross_year_labels):
     match = _PERIOD_CODE.fullmatch(code)
     if not match:
-        return code
+        raise KkpRefused('period')
     start, end, year = match.groups()
     if start > end:
         return cross_year_labels[code]

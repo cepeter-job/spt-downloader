@@ -56,35 +56,35 @@
     },
     "unifikasi": {
       "Kertas Kerja Pemotongan Pajak": [
-        "Pajak Pasal 19 Final",
         "Pajak Penghasilan Pasal 15",
         "Pajak Penghasilan Pasal 15 Final",
+        "Pajak Pasal 19 Final",
         "Pajak Penghasilan Pasal 22",
         "Pajak Penghasilan Pasal 22 Final",
-        "Pajak Penghasilan Pasal 23",
         "Pajak Penghasilan Pasal 26",
-        "Pajak Penghasilan Pasal 4 Ayat (2) Final"
+        "Pajak Penghasilan Pasal 4 Ayat (2) Final",
+        "Pajak Penghasilan Pasal 23"
       ]
     },
     "ppn": {
       "Kertas Kerja Pajak Penjualan atas Barang Mewah": [
+        "Pajak Penjualan atas Barang Mewah dari Impor Barang Kena Pajak",
         "Pajak Penjualan Atas Barang Mewah Penyerahan Dalam Negeri",
-        "Pajak Penjualan Atas Barang Mewah Tanggung Jawab Secara Renteng",
-        "Pajak Penjualan Atas Barang Mewah atas Pembayaran PPnBM Yang Semula Mendapatkan Fasilitas",
         "Pajak Penjualan Atas Barang Mewah yang Dipungut oleh Pemungut PPN",
-        "Pajak Penjualan Atas Barang Mewah yang Seharusnya Tidak Dibebaskan/Tidak Dipungut",
-        "Pajak Penjualan atas Barang Mewah dari Impor Barang Kena Pajak"
+        "Pajak Penjualan Atas Barang Mewah atas Pembayaran PPnBM Yang Semula Mendapatkan Fasilitas",
+        "Pajak Penjualan Atas Barang Mewah Tanggung Jawab Secara Renteng",
+        "Pajak Penjualan Atas Barang Mewah yang Seharusnya Tidak Dibebaskan/Tidak Dipungut"
       ],
       "Kertas Kerja Pajak Pertambahan Nilai": [
-        "PPN Atas Pemanfaatan Barang Kena Pajak Tidak Berwujud dan/atau Jasa Kena Pajak dari Luar Daerah Pabean di Dalam Daerah Pabean",
-        "PPN Impor Barang Kena Pajak",
-        "PPN Pembayaran kembali Pajak Masukan yang Wajib Dibayar Kembali bagi PKP yang Belum Melakukan Penyerahan BKP dan/atau JKP dan/atau Ekspor BKP dan/atau JKP",
-        "PPN Tanggung Jawab Secara Renteng",
+        "PPN yang Dipungut oleh Pemungut PPN",
         "PPN atas Kegiatan Membangun Sendiri",
-        "PPN atas Pembayaran PPN yang Semula Mendapatkan Fasilitas",
-        "PPN atas Perolehan yang PPN-nya Tidak Seharusnya Dibebaskan/Tidak Dipungut",
         "PPN untuk Penyerahan Dalam Negeri",
-        "PPN yang Dipungut oleh Pemungut PPN"
+        "PPN Impor Barang Kena Pajak",
+        "PPN Atas Pemanfaatan Barang Kena Pajak Tidak Berwujud dan/atau Jasa Kena Pajak dari Luar Daerah Pabean di Dalam Daerah Pabean",
+        "PPN Pembayaran kembali Pajak Masukan yang Wajib Dibayar Kembali bagi PKP yang Belum Melakukan Penyerahan BKP dan/atau JKP dan/atau Ekspor BKP dan/atau JKP",
+        "PPN atas Perolehan yang PPN-nya Tidak Seharusnya Dibebaskan/Tidak Dipungut",
+        "PPN Tanggung Jawab Secara Renteng",
+        "PPN atas Pembayaran PPN yang Semula Mendapatkan Fasilitas"
       ]
     }
   }

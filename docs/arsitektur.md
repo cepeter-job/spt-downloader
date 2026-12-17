@@ -72,7 +72,7 @@ pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan dan objek terpilih untuk setiap jenis Masa. Rentang maksimal 12 bulan
-inklusif boleh melintasi tahun (contoh Oktober 2024 ? September 2025).
+inklusif boleh melintasi tahun (contoh Oktober 2024 - September 2025).
 Untuk Badan, rentang tahun buku tetap satu baris; dua kandidat kode tahun
 awal/akhir diperiksa terhadap caption persis dalam referensi PERIOD aktif.
 Jika kode hilang atau ambigu, batch ditolak sebelum konfirmasi dan penulisan.
