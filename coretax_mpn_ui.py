@@ -9,7 +9,7 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          dom_numbers_match, parent_numeric_binding, taxpayer_id, captured_catalogs,
                          source_display_date as _date, validate_page_total,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
-                         mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope,
+                         mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          DIRECT_POST_ORIGIN, MAX_BODY)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
@@ -189,6 +189,8 @@ class AccountingUI:
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
+        self.observer.preparation_scope = self._inventory_scope()
+        self.observer.preparation_npwp = run.get('npwp')
         attempt = run.get('mpn', {}).get('attempt')
         if isinstance(attempt, str) and re.fullmatch(r'[0-9a-f]{32}', attempt):
             from pathlib import Path
@@ -615,23 +617,7 @@ class AccountingUI:
 
     def _clear_initial_transaction_date(self, snapshot, grid):
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
-        filters = request.get('Filters') if isinstance(request, dict) else None
-        if not isinstance(filters, list) or any(not isinstance(rule, dict) for rule in filters):
-            return False
-        dates = [rule for rule in filters if rule.get('PropertyName') == 'TransactionDate']
-        if len(dates) != 1:
-            return False
-        date = dates[0]
-        value = date.get('Value')
-        remaining = [rule for rule in filters if rule is not date]
-        if (not set(date).issubset({'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'})
-                or date.get('MatchMode') != 'between'
-                or date.get('CaseSensitive', True) is not True
-                or date.get('AsString', False) is not False
-                or not isinstance(value, list) or len(value) != 2
-                or any(type(part) is not str for part in value)
-                or self._unfiltered_reason({'request': {'Filters': remaining}},
-                                           inventory_scope=self._inventory_scope()) is not None):
+        if not mpn_preparation_date_query(request, inventory_scope=self._inventory_scope()):
             return False
         self._owned()
         calendar = grid.locator('p-calendar#filterTransactionDate')
@@ -737,7 +723,8 @@ class AccountingUI:
                 self.observer.end_action(action)
             self._stop()
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
+            if (not snapshot.get('preparation_only')
+                    and self._unfiltered(snapshot, inventory_scope=self._inventory_scope())):
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
@@ -750,6 +737,8 @@ class AccountingUI:
                 raise MpnUnsupported('MPN period clear grid owner is unproved')
             if search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
                 continue
+            if snapshot.get('preparation_only'):
+                raise MpnUnsupported('MPN date-filtered short preparation page cannot certify inventory')
             # A unique clear icon inside two identical widget IDs does not
             # prove which period filter owns that action. Do not click either.
             widget_count = grid.locator('#filterPeriodCode').count()
@@ -1064,6 +1053,8 @@ class AccountingUI:
             observer.direct_action = None
 
     def _pages(self, kind, owner, initial, max_pages):
+        if not isinstance(initial, dict) or initial.get('preparation_only'):
+            raise MpnUnsupported('MPN preparation receipt cannot enter pagination')
         snapshot = initial
         binding = normalized_mpn_query(snapshot['request'])
         payload = decode_mpn(initial['raw'])['Payload']
@@ -1096,8 +1087,16 @@ class AccountingUI:
                                    mpn_paginator_reason=reason,
                                    pages=page_index + 1, **fields)
                 raise MpnSafetyError('MPN paginator query/total/offset changed')
-            total = validate_page_total(decode_mpn(snapshot['raw'])['Payload'], expected_first,
-                                        snapshot['page_size'], total, mode=mode)
+            payload = decode_mpn(snapshot['raw'])['Payload']
+            total = validate_page_total(payload, expected_first, snapshot['page_size'], total, mode=mode)
+            if kind == 'list':
+                diagnostics.record('mpn.inventory_page_cardinality', mpn_paginator_kind=kind,
+                    mpn_request_first=expected_first, mpn_request_rows=snapshot['page_size'],
+                    mpn_response_total=total, mpn_actual_rows=len(snapshot['rows']),
+                    mpn_expected_rows=min(snapshot['page_size'], total - expected_first),
+                    mpn_response_index_shape=('missing' if 'Index' not in payload else
+                                              'null' if payload['Index'] is None else 'present'),
+                    mpn_inventory_total_mode=mode, pages=page_index + 1)
             if snapshot['total'] != total:
                 raise MpnSafetyError('MPN paginator total differs from its original response')
             snapshot['total_mode'] = mode

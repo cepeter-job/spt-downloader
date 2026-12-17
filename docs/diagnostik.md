@@ -1680,6 +1680,16 @@ hingga sumber/owner asli terbukti dan ada acceptance build-matched.
 
 ### Kesiapan dialog detail MPN (3 November 2026)
 
+`mpn.preparation_short_page` mencatat respons persiapan bertanggal dengan
+kontrak observasi 17 Desember 2026 (First=0, Rows=10, TotalRecords=10,
+Index=null, Data lebih pendek). Respons harus terikat pada aksi dan identitas
+wajib pajak; hanya mengizinkan aksi clear tanggal yang sudah diverifikasi.
+Bukti privat `preparation-cardinality` tidak masuk inventory maupun replay.
+Search kedua tanpa filter tanggal dan seluruh halaman inventory wajib memenuhi
+kontrak jumlah asli; `mpn.inventory_page_cardinality` mencatat halaman yang
+lulus beserta mode total fixed/frontier. Respons persiapan bukan bukti bahwa
+TotalRecords selalu merupakan batas halaman atau jumlah pasti.
+
 Penolakan cardinality MPN mencatat First, Rows, TotalRecords yang valid,
 jumlah baris yang diharapkan/aktual, bentuk Index, dan status penyimpanan
 diagnostik. Respons yang tidak lolos tetap PARTIAL. Maksimal satu respons

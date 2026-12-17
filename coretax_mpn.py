@@ -184,6 +184,24 @@ def mpn_parent_filters_match(request, *, inventory_scope):
             and all(any(mpn_filter_matches(rule, *spec) for rule in filters) for spec in expected))
 
 
+def mpn_preparation_date_query(request, *, inventory_scope):
+    filters = request.get('Filters') if isinstance(request, dict) else None
+    if not isinstance(filters, list) or any(not isinstance(rule, dict) for rule in filters):
+        return False
+    dates = [rule for rule in filters if rule.get('PropertyName') == 'TransactionDate']
+    if len(dates) != 1:
+        return False
+    date = dates[0]
+    value = date.get('Value')
+    return (set(date) <= {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
+            and date.get('MatchMode') == 'between'
+            and date.get('CaseSensitive', True) is True and date.get('AsString', False) is False
+            and isinstance(value, list) and len(value) == 2
+            and all(type(part) is str for part in value)
+            and mpn_parent_filters_match({'Filters': [rule for rule in filters if rule is not date]},
+                                         inventory_scope=inventory_scope))
+
+
 def mpn_parent_matches_scope(header, inventory_scope):
     if inventory_scope in DEBIT_SCOPES and header.get('TransactionType') != 'Debit':
         return False

@@ -1106,3 +1106,73 @@ def test_search_cardinality_refusal_retains_private_body_not_evidence(browser, t
         # Diagnostic body must be irrelevant to held validated evidence.
         with mpn_custody(run, job):
             pass
+
+
+@pytest.mark.parametrize('case', ['api_multi', 'legacy', 'final_short', 'foreign', 'extra_filter', 'ineffective'])
+def test_observed_dated_search_short_page_is_preparation_only(browser, tmp_path, monkeypatch, case):
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import MpnSafetyError, mpn_custody
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    direct = case == 'api_multi'
+    header, _ = payment_source()
+    parents = [dict(header, RecordId=f'00000000-0000-4000-8000-{i + 200:012d}') for i in range(7)]
+    if case == 'foreign':
+        parents[0]['TaxpayerAggregateIdentifier'] = '00000000-0000-4000-8000-000000000999'
+    raw = snapshot(parents, total=10)['raw']
+    # Explicit null Index; retain exactly the observed response cardinality.
+    payload = json.loads(raw)
+    payload['Payload']['Index'] = None
+    raw = json.dumps(payload).encode()
+    variant = case if case in ('extra_filter', 'ineffective') else 'valid'
+    job = tmp_path / 'job'
+    job.mkdir()
+    with portal(browser, monkeypatch, default_stuck=True, transaction_date_clear=variant,
+                direct_case='success' if direct else None) as (page, metrics):
+        queries = []
+        def mismatch(route):
+            posted = route.request.post_data_json
+            names = {rule['PropertyName'] for rule in posted['Filters']}
+            if 'TransactionType' in names and ('TransactionDate' in names or case == 'final_short'):
+                queries.append(names)
+                route.fulfill(body=raw, content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list', mismatch)
+        run = scope_run()
+        with diagnostics.session(tmp_path / 'log', 'worker') as log:
+            if case == 'foreign':
+                with pytest.raises(MpnSafetyError):
+                    collect_mpn(page, run, job, direct_api=direct)
+            else:
+                collect_mpn(page, run, job, direct_api=direct)
+            assert log.flush()
+        value = run['mpn']
+        events = records(tmp_path / 'log')
+        prep = [e for e in events if e['event'] == 'mpn.preparation_short_page']
+        if case in ('foreign', 'extra_filter'):
+            assert not prep
+            assert page.evaluate('window.syntheticDateClicks') == 0
+        else:
+            assert prep and all(e['mpn_actual_rows'] == 7 and e['mpn_response_total'] == 10 for e in prep)
+            assert page.evaluate('window.syntheticDateClicks') == 1
+            private = job / 'mpn' / value['attempt'] / 'preparation-cardinality'
+            assert (private / 'response.json').read_bytes() == raw
+            assert page.evaluate('window.syntheticSearchClicks') == 2
+        if case in ('api_multi', 'legacy'):
+            assert run['complete'] and value['status'] == 'COMPLETE'
+            assert value['headers'] == (11 if direct else 1)
+            assert all('TransactionDate' not in {f['PropertyName'] for f in item['request']['Filters']}
+                       for item in value['bindings'] if item['kind'] == 'list')
+            assert all('preparation-cardinality' not in item['path'] for item in value['evidence'])
+            with mpn_custody(run, job):
+                pass
+            pages = [e for e in events if e['event'] == 'mpn.inventory_page_cardinality']
+            assert [e['mpn_request_first'] for e in pages] == ([0, 10] if direct else [0])
+        else:
+            assert not run['complete'] and value['status'] == 'PARTIAL'
+            assert not value['evidence'] and not value['rows'] and not metrics['detail']
+            if case == 'final_short':
+                rejected = job / 'mpn' / value['attempt'] / 'rejected-cardinality'
+                assert (rejected / 'response.json').read_bytes() == raw
+                assert any('TransactionDate' not in names for names in queries)

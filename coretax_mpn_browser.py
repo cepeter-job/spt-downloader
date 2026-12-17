@@ -14,7 +14,7 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          project_payment, validate_mpn, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
-                         mpn_parent_matches_scope,
+                         mpn_parent_matches_scope, mpn_preparation_date_query,
                          DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
@@ -43,6 +43,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.failed = False
         self.failure_reason = None
         self.diagnostic_directory = None
+        self.preparation_scope = None
+        self.preparation_npwp = None
         self.parent_id = None
         self.closed = False
         self._document = None
@@ -269,7 +271,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if entry is not None and entry[0] is request:
             self._reject(reason='request_transport', kind=entry[1])
 
-    def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt):
+    def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt,
+                                     *, preparation=False):
         # A rejected response is diagnostic only: never make it a snapshot or
         # reference it from evidence, provenance, workbook proof or replay.
         if self.diagnostic_directory is None:
@@ -291,7 +294,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             root = Path(self.diagnostic_directory)
             with DirectoryGuard() as guard:
                 guard.include(_mpn_directories(root))
-                rejected = root / 'rejected-cardinality'
+                rejected = root / ('preparation-cardinality' if preparation else 'rejected-cardinality')
+                if preparation and rejected.exists():
+                    return 'already_saved'
                 rejected.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(rejected))
                 with (rejected / 'response.json').open('xb') as stream:
@@ -305,6 +310,31 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             return 'saved'
         except (OSError, ValueError, RuntimeError, MpnSafetyError):
             return 'storage_failed'
+
+    def _preparation_short_page(self, posted, payload, rows, total, kind, action, attempt, request):
+        # Observed 2026-12-17: an owned date-filtered Search returns 7/10,
+        # TotalRecords=10, Index=null. This is NOT an inventory total mode.
+        # Admit only a control-flow receipt, never original page evidence.
+        if not (self.preparation_scope == DEBIT_NONZERO_INVENTORY and kind == 'list'
+                and self.direct_action is None and not self._binding_document
+                and self._document is not None and action is not None and action is self._action
+                and action['attempt'] is attempt and action['request'] is request
+                and posted['First'] == 0 and posted['Rows'] == total == 10
+                and 0 < len(rows) < total and 'Index' in payload and payload['Index'] is None
+                and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
+            return False
+        ids = set()
+        for row in rows:
+            if not isinstance(row, dict) or not _identity(row.get('RecordId')):
+                return False
+            if (row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+                    or row.get('TaxpayerTIN') != self.preparation_npwp):
+                raise MpnSafetyError('MPN preparation taxpayer identity changed')
+            if (row['RecordId'] in ids or row.get('IsCancelled') is not False
+                    or not mpn_parent_matches_scope(row, self.preparation_scope)):
+                return False
+            ids.add(row['RecordId'])
+        return True
 
     def on_response(self, response):
         request = response.request
@@ -362,6 +392,17 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
             if len(rows) != expected:
+                if self._preparation_short_page(posted, payload, rows, total, kind, action, attempt, request):
+                    from spt_desktop import diagnostics
+                    cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                        raw, posted, rows, kind, reason, cardinality, attempt, preparation=True)
+                    diagnostics.record('mpn.preparation_short_page', level='INFO',
+                                       mpn_paginator_kind=kind, **cardinality)
+                    self.sequence += 1
+                    self.latest.pop('list', None)
+                    action['snapshot'] = {'sequence': self.sequence, 'kind': 'list',
+                                          'preparation_only': True, 'request': deepcopy(posted)}
+                    return
                 raise MpnUnsupported('MPN page count does not reconcile')
             reason = 'response_row_shape_invalid'
             if not all(isinstance(row, dict) for row in rows):
@@ -511,7 +552,7 @@ def _digest(value):
 
 
 def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'):
-    if not isinstance(snapshot, dict) or snapshot.get('kind') != kind:
+    if not isinstance(snapshot, dict) or snapshot.get('kind') != kind or snapshot.get('preparation_only'):
         raise MpnUnsupported('MPN owned page snapshot is unavailable')
     decoded = decode_mpn(snapshot.get('raw'))
     payload = decoded.get('Payload')

@@ -828,7 +828,19 @@ body, 256MiB raw evidence and 10000/10MiB canonical rows; a reached capture cap
 stays PARTIAL. New MPN/resume modules and the sanitized resource belong only to
 the explicit worker allowlist; GUI dependencies and native SPT gates are intact.
 
-Cardinality refusals remain terminal. Log only bounded numeric First, Rows,
+A narrowly scoped preparation-only short page may authorize the already reviewed
+TransactionDate clear action, never inventory: owned list Search/clear action,
+First=0, Rows=TotalRecords=10, null Index, 1..9 unique matching taxpayer Debit
+nonzero non-cancelled rows, exact ordinary predicates plus one reviewed
+TransactionDate between filter. Keep only a control-flow receipt on the action,
+not latest or evidence; retain the first diagnostic body separately under
+preparation-cardinality. Require one fresh unfiltered Search; never use a stale
+clear response as final inventory. The unfiltered Search and every subsequent
+page retain strict fixed/frontier count, identity, query and terminal gates.
+No new total interpretation is authorized by the dated 7/10 observation.
+Emit bounded cardinality for each successfully validated inventory page.
+
+Final inventory cardinality refusals remain terminal. Log only bounded numeric First, Rows,
 TotalRecords (valid original integer only), expected and actual row counts and
 Index shape. One rejected original body (max MAX_BODY) may be retained under the
 current private MPN attempt's rejected-cardinality directory with a digest and
