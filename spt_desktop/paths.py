@@ -16,7 +16,8 @@ FAKTUR_WORKBOOK_NAME = 'Faktur Gabungan.xlsx'
 FAKTUR_CSV_FILENAME = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])-(Penjual|Pembeli)-(Faktur|Detail)\.csv')
 EWS_ORIGIN = 'https://ews.intranet.pajak.go.id'
 KKP_EWS_MONITOR = 'monitor.xls'
-KKP_EWS_FOLDERS = ('SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN')
+KKP_EWS_FOLDERS = ('SPT Badan', 'SPT PPh 21', 'SPT PPh 15', 'SPT PPh 19', 'SPT PPh 22',
+                   'SPT PPh 23', 'SPT PPh 26', 'SPT PPh 4 ayat 2', 'SPT PPh Unifikasi', 'SPT PPN')
 _EWS_CASE = re.compile(
     re.escape(EWS_ORIGIN) + r'/mycase/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})'
     r'\?caseId=([0-9a-fA-F]{24})'

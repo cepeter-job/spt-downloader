@@ -19,7 +19,7 @@
   <string id="action.open_result">Buka folder hasil</string>
   <string id="tools.title">Tools</string>
   <string id="tools.kkp_ews">Download KKP EWS</string>
-  <string id="tools.kkp_ews.help">Unduh KKP asli PPh Badan, PPh 21, PPh 23, PPh 4 ayat 2, dan PPN dari kasus EWS.</string>
+  <string id="tools.kkp_ews.help">Unduh KKP asli sesuai daftar jenis SPT dan objek pajak KKP Generator dari kasus EWS.</string>
   <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Cases di EWS.</string>
   <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mycase/xxxxxxx?caseId=xxxxxxx</string>
   <string id="tools.kkp_ews.select_scope">Pilih folder tahun pajak dalam folder NPWP - Nama WP di Downloads.</string>

@@ -1,6 +1,6 @@
 # Download KKP EWS implementation plan
 
-**Goal** — Download the original Badan, PPh 21, PPh 23, PPh 4 ayat 2 and PPN workbooks for the selected EWS case and create a matching Excel monitor.
+**Goal** — Download the original workbooks for all KKP Generator SPT types and tax objects for the selected EWS case and create a matching Excel monitor.
 
 **Architecture** — Tk supplies the case link to a separate read-only worker. The owned browser uses the EWS session for the case inventory and original-file GETs. The worker publishes the verified workbooks and BIFF8 monitor together in a fresh Downloads run folder.
 
@@ -11,4 +11,4 @@
 - [x] Connect the Tools prompt, private worker start payload, progress, Stop and validated output. Extend existing Tk and frozen self-test coverage.
 - [x] Update the output contract and verify the reviewed head `70ce8cf` on GitHub runners.
 - [x] Verify the previous synchronized head on GitHub runners and perform the initial authorized packaged live acceptance: workflow 50006212256 (PR head 0d551c7, packaged merge commit a9a6b7c), Windows and CodeQL green. The operator completed the live test; sanitized logs show COMPLETE and headless=false, output inventory contains 1 Badan and 12 PPh 21 original workbooks and monitor.xls. The original allowlist excluded PPh 23, PPh 4 ayat 2 and PPN; this was not five-type acceptance.
-- [ ] Verify the follow-up five-type, scoped-output and headless changes in full CI and a new authorized packaged live test. Confirm actual EWS captions and counts for all requested tax types, headless relaunch after manual login, the selected taxpayer/year destination and monitor reconciliation.
+- [ ] Verify the follow-up shared-catalog, scoped-output and headless changes in full CI and a new authorized packaged live test. Confirm actual EWS captions and counts for all requested tax types, headless relaunch after manual login, the selected taxpayer/year destination and monitor reconciliation.

@@ -20,6 +20,8 @@ from .events import Progress
 from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
+from .kkp_catalog import load_catalog, load_bundled_catalog
+from .kkp_plan import TAXES
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, KKP_EWS_FOLDERS,
                     reject_windows_device_component)
@@ -33,32 +35,109 @@ _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-typ
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
 _OFFICE_DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
 _WORKBOOK_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
-_TYPE_FIELDS = {
-    'pph badan': ('SPT Badan', 'PPh Badan'),
-    'spt pph badan': ('SPT Badan', 'PPh Badan'),
-    'spt badan': ('SPT Badan', 'PPh Badan'),
-    'pph pasal 21': ('SPT PPh 21', 'PPh Pasal 21'),
-    'pph pasal 21/26': ('SPT PPh 21', 'PPh Pasal 21'),
-    'pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
-    'spt pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
-    'pph pasal 23': ('SPT PPh 23', 'PPh Pasal 23'),
-    'pph pasal 23 income tax article 23': ('SPT PPh 23', 'PPh Pasal 23'),
-    'pph 23': ('SPT PPh 23', 'PPh Pasal 23'),
-    'spt pph 23': ('SPT PPh 23', 'PPh Pasal 23'),
-    'pph pasal 4 ayat 2': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph pasal 4 ayat (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph pasal 4 ayat (2) final income tax': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph 4 ayat 2': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph 4 ayat (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph pasal 4(2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph pasal 4 (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
-    'pph 4(2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+# The generator catalog owns the eligible SPT types and object labels.
+# These aliases translate the EWS vocabulary, not a second independent list
+# of eligible taxes. Shared PPh 26 and Badan currencies must not be guessed.
+_GROUP_ROUTES = {
+    'rupiah': ('SPT Badan', 'PPh Badan'),
+    'dolar': ('SPT Badan', 'PPh Badan'),
+    'pph21': ('SPT PPh 21', 'PPh Pasal 21'),
+    'unifikasi': ('SPT PPh Unifikasi', 'PPh Unifikasi'),
     'ppn': ('SPT PPN', 'PPN'),
-    'spt ppn': ('SPT PPN', 'PPN'),
-    'spt masa ppn': ('SPT PPN', 'PPN'),
-    'pajak pertambahan nilai': ('SPT PPN', 'PPN'),
-    'ppn value added tax': ('SPT PPN', 'PPN'),
 }
+_ARTICLE_ROUTES = {
+    '15': ('SPT PPh 15', 'PPh Pasal 15'),
+    '15 final': ('SPT PPh 15', 'PPh Pasal 15 Final'),
+    '19 final': ('SPT PPh 19', 'PPh Pasal 19 Final'),
+    '21': ('SPT PPh 21', 'PPh Pasal 21'),
+    '21 final': ('SPT PPh 21', 'PPh Pasal 21 Final'),
+    '22': ('SPT PPh 22', 'PPh Pasal 22'),
+    '22 final': ('SPT PPh 22', 'PPh Pasal 22 Final'),
+    '23': ('SPT PPh 23', 'PPh Pasal 23'),
+    '26': ('SPT PPh 26', 'PPh Pasal 26'),
+    '4 ayat (2) final': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2 Final'),
+}
+
+
+def _caption(value):
+    return ' '.join(value.casefold().split())
+
+
+def _object_route(kind, label):
+    normalized = _caption(label)
+    article = re.fullmatch(r'pajak (?:penghasilan )?pasal (.+)', normalized)
+    if article and article[1] in _ARTICLE_ROUTES:
+        return _ARTICLE_ROUTES[article[1]]
+    if kind == 'ppn' and normalized.startswith('pajak penjualan atas barang mewah'):
+        return 'SPT PPN', 'PPnBM'
+    return _GROUP_ROUTES[kind]
+
+
+def _catalog_routes(catalog):
+    if not catalog or set(_GROUP_ROUTES) != set(TAXES):
+        raise EwsRefused('catalog')
+    routes = {}
+    def add(label, route):
+        key = _caption(label)
+        # A future ambiguous catalog label is never routed by iteration order.
+        if key in routes and routes[key] != route:
+            routes[key] = None
+        else:
+            routes[key] = route
+
+    for kind, worksheets in catalog.items():
+        if kind not in TAXES:
+            raise EwsRefused('catalog')
+        add(TAXES[kind], _GROUP_ROUTES[kind])
+        for worksheet, objects in worksheets.items():
+            if kind in ('rupiah', 'dolar', 'ppn'):
+                add(worksheet, _object_route(kind, worksheet))
+            if kind in ('rupiah', 'dolar'):
+                label = _caption(worksheet)
+                if label.startswith('kertas kerja '):
+                    add(label.removeprefix('kertas kerja '), _GROUP_ROUTES[kind])
+                if label == 'kertas kerja pph badan sektor umum, perdagangan, dan jasa':
+                    add('pph badan sektor general, trading, and service corporate income tax',
+                        _GROUP_ROUTES[kind])
+            for label in objects:
+                route = _object_route(kind, label)
+                add(label, route)
+                article = re.fullmatch(r'pajak (?:penghasilan )?pasal (.+)', _caption(label))
+                if article and article[1] in _ARTICLE_ROUTES:
+                    suffix = article[1]
+                    for prefix in ('pph ', 'pph pasal ', 'spt pph '):
+                        add(prefix + suffix, route)
+                    # A final-only catalog object may be captioned without
+                    # the redundant word Final by EWS.
+                    if suffix == '19 final':
+                        add('pph pasal 19', route)
+                        add('pph 19', route)
+                    if suffix == '4 ayat (2) final':
+                        for alias in ('4 ayat 2', '4 ayat (2)', '4(2)', '4 (2)'):
+                            for prefix in ('pph ', 'pph pasal ', 'spt pph '):
+                                add(prefix + alias, route)
+                                add(prefix + alias + ' final', route)
+                        add('pph pasal 4 ayat (2) final income tax', route)
+                    if suffix == '23':
+                        add('pph pasal 23 income tax article 23', route)
+    if {'rupiah', 'dolar'} & catalog.keys():
+        for alias in ('pph badan', 'spt pph badan', 'spt badan'):
+            add(alias, _GROUP_ROUTES['rupiah'])
+    if 'pph21' in catalog:
+        add('pph pasal 21/26', _GROUP_ROUTES['pph21'])
+        add('spt pph 21/26', _GROUP_ROUTES['pph21'])
+    if 'unifikasi' in catalog:
+        add('pph unifikasi', _GROUP_ROUTES['unifikasi'])
+        add('spt pph unifikasi', _GROUP_ROUTES['unifikasi'])
+    if 'ppn' in catalog:
+        for alias in ('ppn', 'spt ppn', 'pajak pertambahan nilai', 'ppn value added tax'):
+            add(alias, _GROUP_ROUTES['ppn'])
+        if any(_caption(obj).startswith('pajak penjualan atas barang mewah')
+               for objects in catalog['ppn'].values() for obj in objects):
+            for alias in ('ppnbm', 'pajak penjualan atas barang mewah', 'ppn bm'):
+                add(alias, ('SPT PPN', 'PPnBM'))
+    return routes
+
 
 
 class EwsRefused(RuntimeError):
@@ -103,7 +182,7 @@ def _filename(value):
     return value
 
 
-def plan_ews_downloads(case, packet):
+def plan_ews_downloads(case, packet, *, catalog=None):
     result = packet.get('result') if isinstance(packet, dict) else None
     case_uuid = result.get('caseID') if isinstance(result, dict) else None
     if not isinstance(case_uuid, str) or case_uuid.casefold() != case.case_uuid.casefold():
@@ -116,15 +195,16 @@ def plan_ews_downloads(case, packet):
     # outside the requested tax groups also count towards ambiguity.
     originals = Counter(row['originFile'].casefold() for row in rows
                         if isinstance(row, dict) and isinstance(row.get('originFile'), str))
+    catalog = load_bundled_catalog() if catalog is None else catalog
+    routes = _catalog_routes(catalog)
     planned, destinations = [], set()
     pending = 0
     for row in rows:
         caption = row.get('ewsTypeName') if isinstance(row, dict) else None
         if not isinstance(caption, str) or not caption.strip():
             raise EwsRefused('case_inventory')
-        caption = ' '.join(caption.casefold().split())
-        tax = (('SPT Badan', 'PPh Badan') if caption.startswith('pph badan sektor ')
-               else _TYPE_FIELDS.get(caption))
+        caption = _caption(caption)
+        tax = routes.get(caption)
         if tax is None:
             continue
         original = row.get('originFile')
@@ -345,14 +425,14 @@ def _write_monitor(path, rows):
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                scope, before_publish=None):
+                scope, before_publish=None, catalog=None):
     """Publish the original files and matching monitor as one fresh run directory."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path)
     from .output_windows import DirectoryGuard, move_no_replace
 
     check_cancel()
-    rows, pending = plan_ews_downloads(case, inventory)
+    rows, pending = plan_ews_downloads(case, inventory, catalog=catalog)
     total = len(rows) + pending
     inventory_count = len(inventory['result']['excelfiles']['ewsfiles'])
     diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
@@ -470,7 +550,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             reader = EwsReader(page, case, check_cancel)
             output, saved, total = collect_ews(
                 case, reader.inventory(), reader.save, downloads_folder(), job_id,
-                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close)
+                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close, catalog=load_catalog(root))
         if saved == total:
             message = ('Unduhan KKP EWS selesai.' if total
                        else 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.')

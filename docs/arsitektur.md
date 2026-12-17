@@ -136,7 +136,7 @@ daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
 `typeField=ORIGINAL`. Sesi tetap di browser. Worker memeriksa nama yang aman
 sebelum unduhan dan mengikat file yang diterima pada respons GET tersebut.
 
-Operator memilih folder NPWP/tahun yang sesuai; identitas WP/tahun tidak ditebak dari nama file. Hasil setiap job diterbitkan bersama di `Downloads/NPWP - Nama WP/Tahun/<run>-kkp-ews/KKP EWS/`. Lima jenis yang didukung adalah Badan, PPh 21, PPh 23, PPh 4 ayat 2, dan PPN.
+Operator memilih folder NPWP/tahun yang sesuai; identitas WP/tahun tidak ditebak dari nama file. Hasil setiap job diterbitkan bersama di `Downloads/NPWP - Nama WP/Tahun/<run>-kkp-ews/KKP EWS/`. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui; PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
 Folder pajak dan monitor BIFF8 `monitor.xls` hanya mencatat file asli `.xlsm`
 yang berhasil diverifikasi. Perubahan dan unggahan KKP tetap dilakukan oleh
 operator di portal.

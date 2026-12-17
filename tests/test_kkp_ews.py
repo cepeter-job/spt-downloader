@@ -80,7 +80,7 @@ def test_inventory_preserves_literal_names_and_expected_tax_folders():
     assert [(row.filename, row.folder, row.tax) for row in rows] == [
         (BADAN, 'SPT Badan', 'PPh Badan'), (PPH21, 'SPT PPh 21', 'PPh Pasal 21'),
         ('PPN.xlsm', 'SPT PPN', 'PPN'), ('PPh23.xlsm', 'SPT PPh 23', 'PPh Pasal 23'),
-        ('Final.xlsm', 'SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+        ('Final.xlsm', 'SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2 Final'),
     ]
     assert missing == 1
 
@@ -478,11 +478,12 @@ def test_all_five_types_publish_originals_and_monitor(tmp_path):
     assert (saved, total) == (5, 5)
     assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope)
     assert SPT_EXPORT_FOLDER.fullmatch(output.parent.name) is None
+    populated = {'SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN'}
     assert {name: len(list((output / name).glob('*.xlsm'))) for name in KKP_EWS_FOLDERS} == {
-        name: 1 for name in KKP_EWS_FOLDERS}
+        name: int(name in populated) for name in KKP_EWS_FOLDERS}
     with xlrd.open_workbook(str(output / 'monitor.xls')) as monitor:
         assert monitor.sheet_by_index(0).col_values(2)[1:] == [
-            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2', 'PPN']
+            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2 Final', 'PPN']
 
 
 def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp_path, monkeypatch):
@@ -525,3 +526,41 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
     assert collected == [scope]
     assert len([event for event in events if event['type'] == 'login_required']) == 1
     assert closed and events[-1]['status'] == 'COMPLETE'
+
+
+def test_ews_covers_every_generator_catalog_object_without_duplicate_shared_tax():
+    from spt_desktop.kkp_catalog import load_bundled_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    catalog = load_bundled_catalog()
+    assert set(catalog) == set(TAXES)
+    labels = sorted({obj for worksheets in catalog.values()
+                     for objects in worksheets.values() for obj in objects})
+    rows = [_row(label, f'object-{i}.xlsm') for i, label in enumerate(labels)]
+    plans, missing = plan_ews_downloads(EwsCase.parse(URL), _case(rows), catalog=catalog)
+    assert len(plans) == len(labels)
+    assert missing == 0
+    assert all(row.folder in KKP_EWS_FOLDERS for row in plans)
+    assert [row.tax for row in plans].count('PPh Pasal 26') == 1
+    assert any(row.tax == 'PPnBM' for row in plans)
+    assert {row.tax for row in plans} >= {
+        'PPh Pasal 15', 'PPh Pasal 15 Final', 'PPh Pasal 19 Final',
+        'PPh Pasal 21', 'PPh Pasal 21 Final', 'PPh Pasal 22',
+        'PPh Pasal 22 Final', 'PPh Pasal 23', 'PPh Pasal 26',
+        'PPh Pasal 4 ayat 2 Final', 'PPN', 'PPnBM', 'PPh Badan'}
+
+
+def test_ews_uses_refreshed_generator_catalog_not_independent_tax_allowlist():
+    catalog = {'unifikasi': {'Synthetic worksheet': ['Pajak Penghasilan Pasal 23']}}
+    plans, missing = plan_ews_downloads(EwsCase.parse(URL), _case([
+        _row('PPh Pasal 23', 'included.xlsm'),
+        _row('PPh Pasal 22', 'not-in-catalog.xlsm'),
+        _row('PPN', 'not-in-spt-list.xlsm'),
+    ]), catalog=catalog)
+    assert [(row.filename, row.tax) for row in plans] == [('included.xlsm', 'PPh Pasal 23')]
+    assert missing == 0
+
+
+def test_ews_refuses_empty_catalog_instead_of_claiming_complete():
+    with pytest.raises(EwsRefused, match='catalog'):
+        plan_ews_downloads(EwsCase.parse(URL), _case([]), catalog={})
