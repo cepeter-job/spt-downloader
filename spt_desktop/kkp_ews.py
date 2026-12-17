@@ -358,11 +358,22 @@ _EWS_SCOPE = r"""({caseUrl}) => {
     const text = document.body?.innerText || '';
     if (text.length > 262144) return {error: 'metadata'};
     const fields = {periods: [], npwps: [], names: []};
-    const label = /^[ \t]*(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))[ \t]*(?::[ \t]*|(?=\r?$))(?:\r?\n[ \t]*)?([^\r\n]*)/gmi;
-    for (const match of text.matchAll(label)) {
+    // Match whole labelled lines, including table cells separated by tabs,
+    // explicit colons and label/value blocks separated by blank lines.
+    // A new known label cannot be consumed as the previous field's value.
+    const labels = /^(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))(?:(?:[ \t]*:[ \t]*|[ \t]+)(.*))?$/i;
+    const lines = text.split(/\r?\n/).map(line => line.trim());
+    for (let i = 0; i < lines.length; i++) {
+        const match = labels.exec(lines[i]);
+        if (!match) continue;
         const key = match[1].toLowerCase();
         const values = key === 'periode' ? fields.periods : key.startsWith('npwp') ? fields.npwps : fields.names;
-        const value = match[2].trim();
+        let value = (match[2] || '').trim();
+        if (!value) {
+            let j = i + 1;
+            while (j < lines.length && j <= i + 4 && !lines[j]) j++;
+            if (j < lines.length && j <= i + 4 && !labels.test(lines[j])) value = lines[j];
+        }
         if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
         values.push(value);
     }
@@ -422,10 +433,13 @@ class EwsReader:
         self.check_cancel()
         if not isinstance(reply, dict):
             raise EwsRefused('response')
-        if reply.get('error') in ('session', 'case_binding'):
+        reason = reply.get('error')
+        if reason == 'session':
             raise AuthBlocked('EWS session')
+        if reason == 'case_binding':
+            raise AuthBlocked('case_binding')
         if 'error' in reply:
-            raise EwsRefused('response')
+            raise EwsRefused(reason if reason in ('response', 'transport', 'size') else 'response')
         return reply
 
     def case_scope(self, downloads):
@@ -439,7 +453,7 @@ class EwsReader:
             if reply.get('error') == 'case_binding':
                 raise EwsRefused('case_binding')
             if 'error' in reply:
-                raise EwsRefused('taxpayer')
+                raise EwsRefused('metadata')
             if all(isinstance(reply.get(key), list) and reply[key] and all(reply[key])
                    for key in ('periods', 'npwps', 'names')):
                 return case_output_scope(downloads, reply)
@@ -450,7 +464,15 @@ class EwsReader:
             self.page.wait_for_timeout(250)
 
     def inventory(self):
-        return self._get(self.case.detail_path, None, 8 * 1024 * 1024)
+        packet = self._get(self.case.detail_path, None, 8 * 1024 * 1024)
+        result = packet.get('result')
+        if not isinstance(result, dict) or not isinstance(result.get('caseID'), str) or result['caseID'].casefold() != self.case.case_uuid.casefold():
+            raise EwsRefused('case_binding')
+        excel = result.get('excelfiles')
+        rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
+        if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
+            raise EwsRefused('case_inventory')
+        return packet
 
     def save(self, filename, destination):
         from playwright.sync_api import Error as PlaywrightError
@@ -586,7 +608,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     temporary.unlink(missing_ok=True)
                     reason = str(error)
                     diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
-                                       kkp_ews_failure=reason if reason in ('response', 'download', 'workbook')
+                                       kkp_ews_failure=reason if reason in ('response', 'download', 'workbook', 'transport', 'size')
                                        else 'unknown')
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
@@ -619,6 +641,15 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
 
 def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory):
     progress = Progress(job_id, emit)
+    boundary = 'input'
+
+    def boundary_event(outcome, reason=None):
+        fields = {'job_id': job_id, 'operation': 'kkp_ews',
+                  'kkp_ews_boundary': boundary, 'kkp_ews_outcome': outcome}
+        if reason is not None:
+            allowed = diagnostics.ENUMS['kkp_ews_failure']
+            fields['kkp_ews_failure'] = reason if reason in allowed else 'unknown'
+        diagnostics.record('kkp_ews.boundary', **fields)
 
     def login_required():
         emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication', 'percent': 0,
@@ -635,6 +666,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         if type(headless) is not bool:
             raise EwsRefused('input')
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=headless)
+        boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
             profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
             playwright = browser_scope.enter_context(system_ca_manager(playwright_factory()))
@@ -651,6 +683,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 return owned, owned.pages[0] if owned.pages else owned.new_page()
 
             context, page = launch(headless)
+            boundary = 'case_open'
             try:
                 open_ews_case(page, case, account, login_required, check_cancel,
                               wait_seconds=20 if headless else 300, allow_manual=not headless)
@@ -672,12 +705,19 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                         time.sleep(0.5 * (attempt + 1))
                 open_ews_case(page, case, '', login_required, check_cancel,
                               wait_seconds=20, allow_manual=False)
+            boundary_event('verified')
             reader = EwsReader(page, case, check_cancel)
+            boundary = 'inventory'
             inventory = reader.inventory()
+            boundary_event('verified')
+            boundary = 'metadata'
             scope = reader.case_scope(downloads_folder())
+            boundary_event('verified')
+            boundary = 'publication'
             output, saved, total = collect_ews(
                 case, inventory, reader.save, downloads_folder(), job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close, catalog=load_catalog(root))
+            boundary_event('verified')
         if saved == total:
             message = ('Unduhan KKP EWS selesai.' if total
                        else 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.')
@@ -688,10 +728,12 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
     except CaptureCancelled:
         progress.finished(False, None, status='CANCELLED', message='Unduhan KKP EWS dihentikan.')
         return 4
-    except AuthBlocked:
+    except AuthBlocked as error:
+        boundary_event('blocked', 'case_binding' if str(error) == 'case_binding' else 'session')
         progress.finished(False, None, status='BLOCKED', message='Login atau akses kasus EWS belum terverifikasi.')
         return 3
     except EwsRefused as error:
+        boundary_event('blocked', str(error))
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
         message = ({
             'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
@@ -701,6 +743,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         progress.finished(False, None, status='BLOCKED', message=message)
         return 3
     except Exception as error:
+        boundary_event('error', 'unknown')
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.')
         return 1
