@@ -820,3 +820,134 @@ def test_runtime_build_identity_read_permission_is_retried(setup, monkeypatch):
     assert len(attempts) == 2
     assert waits == [0.05]
     assert json.loads((root / 'app' / 'build-info.json').read_text()) == identity
+
+
+@pytest.mark.parametrize('strict_io', [False, True])
+def test_build_identity_malformed_json_is_rejected_even_in_strict_mode(tmp_path, strict_io):
+    from spt_desktop.build_info import read_build_info
+
+    (tmp_path / 'build-info.json').write_text('{malformed', encoding='utf-8')
+    assert read_build_info(tmp_path, strict_io=strict_io) is None
+
+
+def test_build_identity_oversize_and_changed_file_are_refused(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from spt_desktop.build_info import read_build_info
+
+    target = tmp_path / 'build-info.json'
+    target.write_bytes(b'x' * 4097)
+    assert read_build_info(tmp_path, strict_io=True) is None
+    target.write_text(json.dumps({
+        'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 1,
+    }), encoding='utf-8')
+
+    def changed_identity(_fd):
+        before = target.lstat()
+        return SimpleNamespace(st_dev=before.st_dev, st_ino=before.st_ino,
+                               st_size=before.st_size + 1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fstat', changed_identity)
+        assert read_build_info(tmp_path, strict_io=True) is None
+
+
+@pytest.mark.parametrize('strict_io', [False, True])
+def test_build_identity_permission_policy(tmp_path, monkeypatch, strict_io):
+    from spt_desktop.build_info import read_build_info
+
+    target = tmp_path / 'build-info.json'
+    original = Path.lstat
+
+    def denied(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError(13, 'synthetic inaccessible identity')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'lstat', denied)
+    if strict_io:
+        with pytest.raises(PermissionError):
+            read_build_info(tmp_path, strict_io=True)
+    else:
+        assert read_build_info(tmp_path) is None
+
+
+def test_runtime_refuses_invalid_build_identity_before_starting_worker(setup):
+    runtime, root, source, commands = setup
+    (source / 'build-info.json').write_text('{malformed', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='Metadata build aplikasi tidak valid'):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
+    assert not (root / 'app' / 'build-info.json').exists()
+
+
+def test_atomic_resource_cleanup_error_preserves_original_failure(tmp_path, monkeypatch):
+    runtime = runtime_module()
+    name = 'spt_desktop/faktur.py'
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    replacement_error = PermissionError(13, 'synthetic replace failure')
+    temporary_files = []
+    events = []
+    original_unlink = Path.unlink
+
+    def denied_replace(temporary, target):
+        assert target == destination
+        temporary_files.append(temporary)
+        raise replacement_error
+
+    def denied_cleanup(path, *args, **kwargs):
+        if path in temporary_files:
+            raise PermissionError(13, 'synthetic cleanup failure')
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.os, 'replace', denied_replace)
+        patch.setattr(Path, 'unlink', denied_cleanup)
+        patch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+        with pytest.raises(PermissionError) as caught:
+            runtime._atomic_resource_write(destination, b'new', name, lambda: False)
+        assert caught.value is replacement_error
+    assert destination.read_bytes() == b'old'
+    assert len(temporary_files) == 1
+    assert temporary_files[0].read_bytes() == b'new'
+    temporary_files[0].unlink()
+    assert len(events) == 1
+    event, fields = events[0]
+    assert event == 'runtime.resource_access'
+    assert fields['runtime_resource'] == name
+    assert fields['runtime_resource_stage'] == 'temporary_cleanup'
+    assert fields['runtime_resource_outcome'] == 'failed'
+
+
+def test_atomic_resource_cancel_before_replace_keeps_existing_file(tmp_path):
+    runtime = runtime_module()
+    destination = tmp_path / 'faktur.py'
+    destination.write_bytes(b'old')
+    with pytest.raises(runtime.SetupCancelled):
+        runtime._atomic_resource_write(destination, b'new', 'spt_desktop/faktur.py', lambda: True)
+    assert destination.read_bytes() == b'old'
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_runtime_missing_allowlisted_resource_cannot_start_worker(setup):
+    runtime, root, source, commands = setup
+    (source / 'spt_desktop/faktur.py').unlink()
+    with pytest.raises(RuntimeError, match='Resource aplikasi tidak lengkap: spt_desktop/faktur.py'):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
+
+
+@pytest.mark.parametrize('requirements, message', [
+    ('playwright>=1\n', 'Requirements worker harus'),
+    ('# empty\n', 'Requirements worker kosong'),
+    ('playwright==0.0.1\n', 'Lock worker tidak sesuai requirements'),
+])
+def test_runtime_invalid_direct_pins_fail_closed(setup, requirements, message):
+    runtime, root, source, commands = setup
+    (source / 'requirements.txt').write_text(requirements, encoding='utf-8')
+    with pytest.raises(RuntimeError, match=message):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert commands.calls == []
+    assert not (root / 'runtime-ready.txt').exists()
