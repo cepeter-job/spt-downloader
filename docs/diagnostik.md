@@ -288,9 +288,12 @@ bukan dua event guard terpisah. Guard sebelum/sesudah dan Stop
 tetap wajib; hasil ditolak jika route, original iframe, atau
 dokumen berubah. Tidak ada fallback otomatis ke legacy.
 Retry list pre-dispatch yang sudah diizinkan maksimal satu kali untuk timeout
-atau transport error (satu budget bersama); dua event kkp.api_call menunjukkan
-percobaan asli dan retry. Tidak berlaku untuk initial list, verifikasi setelah
-dispatch, token/refusal, HTTP error, atau request tulis.
+atau transport error (satu budget bersama per read yang memenuhi syarat, bukan
+per job). Batas waktu nominal request adalah 30 detik per percobaan, sehingga
+dua percobaan dapat mencapai 60 detik, di luar waktu guard dan overhead lain.
+Dua event `kkp.api_call` menunjukkan percobaan asli dan retry. Response
+`malformed` sengaja tidak di-retry. Retry juga tidak berlaku untuk initial list,
+verifikasi setelah dispatch, token/refusal, HTTP error, atau request tulis.
 Untuk membandingkan read-only, tutup aplikasi lalu jalankan EXE dari
 PowerShell dengan `$env:SPT_KKP_COMBINED_READ_RPC = "0"` untuk legacy,
 atau `"1"` untuk combined. Buka katalog atau preview penghapusan
