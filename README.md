@@ -190,6 +190,22 @@ browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 
 ### API MPN
 
+Untuk mengambil **MPN saja** tanpa mengunduh daftar dan detail SPT, gunakan
+`--mpn-only`. Tambahkan `--mpn-direct-api` untuk menguji transport API:
+
+```powershell
+.\.venv\Scripts\python.exe coretax.py --mpn-only --mpn-direct-api --profile "$env:LOCALAPPDATA\SPTDownloader-CLI\profile-mpn"
+```
+
+Masukkan NPWP dan tahun pajak saat diminta. Gunakan folder output baru dan
+profil browser khusus. Tanpa `--mpn-direct-api`, mode ini memakai jalur browser
+MPN biasa. Hasil berisi `MPN_<tahun>.xlsx`, `resume.xlsx` dan checkpoint privat,
+tanpa workbook SPT. Mode ini hanya memakai Masa Pajak induk; pengambilan
+ulang harus dimulai sebagai job baru, bukan `--resume`.
+`--from-json` tetap tersedia untuk membangun ulang workbook secara offline
+dengan bukti asli yang tersimpan.
+
+
 Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
 live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
 Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman

@@ -102,9 +102,12 @@ def test_spt_worker_skips_mpn_for_empty_or_populated_inventory(tmp_path, monkeyp
     assert not any(event['stage'] == 'mpn' for event in events)
 
 
-@pytest.mark.parametrize(('inventory_only', 'direct_api'), [(False, False), (False, True), (True, False)])
+@pytest.mark.parametrize(('inventory_only', 'direct_api', 'mpn_only', 'mpn_complete'), [
+    (False, False, False, True), (False, True, False, True), (True, False, False, True),
+    (False, False, True, True), (False, True, True, True), (False, True, True, False),
+])
 def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
-        tmp_path, monkeypatch, inventory_only, direct_api):
+        tmp_path, monkeypatch, inventory_only, direct_api, mpn_only, mpn_complete):
     import coretax
     calls = []
     run = scope_run()
@@ -119,8 +122,17 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
             pass
     monkeypatch.setattr(coretax, 'sync_playwright', Engine)
     monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
-    monkeypatch.setattr(coretax, 'collect_inventory', lambda *a, **k: deepcopy(run))
+    def inventory(*args, **kwargs):
+        assert not mpn_only
+        return deepcopy(run)
+    monkeypatch.setattr(coretax, 'collect_inventory', inventory)
+    def bind(page, npwp, year):
+        assert mpn_only and (npwp, year) == (run['npwp'], run['year'])
+        calls.append('bind')
+        return {key: run[key] for key in ('npwp', 'year', 'year_basis', 'taxpayer_name', 'sources')}
+    monkeypatch.setattr(coretax, 'bind_mpn_taxpayer', bind)
     def details(page, data, folder, **kwargs):
+        assert not mpn_only
         calls.append('SPT')
         data['complete'] = True
         return data
@@ -129,17 +141,33 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
         assert 'page-close' not in calls and 'context-close' not in calls
         assert kwargs.get('direct_api', False) is direct_api
         calls.append('MPN')
-        return capture_result(data)
+        if mpn_only:
+            assert data['records'] == [] and data['cli_detail_scope'] == 'mpn-only'
+        return capture_result(data, complete=mpn_complete)
     monkeypatch.setattr(coretax, 'collect_mpn', mpn, raising=False)
     args = ['--npwp', run['npwp'], '--year', '2025', '--output', str(tmp_path / 'output'), '--non-interactive']
     if inventory_only:
         args.append('--inventory-only')
     if direct_api:
         args.append('--mpn-direct-api')
+    if mpn_only:
+        args.append('--mpn-only')
     result = coretax._main(args)
     if inventory_only:
         assert result == 2 and 'SPT' not in calls and 'MPN' not in calls
         assert not (tmp_path / 'output' / 'MPN_2025.xlsx').exists()
+    elif mpn_only:
+        assert result == (0 if mpn_complete else 2)
+        assert calls.index('bind') < calls.index('MPN') < calls.index('page-close')
+        assert 'SPT' not in calls
+        output = tmp_path / 'output'
+        assert {f.name for f in output.glob('*.xlsx')} == {'MPN_2025.xlsx', 'resume.xlsx'}
+        saved = json.loads((output / 'run.json').read_text(encoding='utf-8'))
+        assert saved['cli_detail_scope'] == 'mpn-only' and saved['complete'] is mpn_complete
+        assert not (output / 'inventory.json').exists()
+        with pytest.raises(SystemExit) as exc:
+            coretax._main(['--resume', str(output)])
+        assert exc.value.code == 2
     else:
         assert result == 0 and calls.index('SPT') < calls.index('MPN') < calls.index('page-close')
         assert (tmp_path / 'output' / 'MPN_2025.xlsx').is_file()
@@ -156,3 +184,35 @@ def test_offline_legacy_export_never_fetches_or_fabricates_mpn(tmp_path, monkeyp
     monkeypatch.setattr(coretax, 'collect_mpn', never, raising=False)
     assert coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'offline')]) == 0
     assert not (tmp_path / 'offline' / 'MPN_2025.xlsx').exists()
+
+
+@pytest.mark.parametrize('flags', [
+    ['--year-basis', 'submission'], ['--spt-badan-only'], ['--inventory-only'],
+    ['--detail-limit', '1'], ['--detail-source', 'json-only'], ['--resume', 'unused'],
+    ['--from-json', 'unused'], ['--reuse-browser', 'http://localhost:1234'],
+    ['--pilot-direct-pagination'], ['--direct-pagination-baseline', 'unused'],
+    ['--pilot-l3b-direct-api'], ['--diag-l11a-catalog-timing'],
+    ['--diag-l4-catalog-timing'], ['--reset-build-pins'],
+])
+def test_cli_mpn_only_rejects_incompatible_flags_before_browser(monkeypatch, flags):
+    import coretax
+    def never(*args, **kwargs):
+        pytest.fail('Invalid scope opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-only', *flags])
+    assert exc.value.code == 2
+
+
+def test_cli_mpn_only_refuses_existing_output(tmp_path, monkeypatch):
+    import coretax
+    sentinel = tmp_path / 'keep.txt'
+    sentinel.write_text('unchanged')
+    def never(*args, **kwargs):
+        pytest.fail('Existing output opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-only', '--npwp', scope_run()['npwp'], '--year', '2025',
+                       '--output', str(tmp_path)])
+    assert exc.value.code == 2
+    assert sentinel.read_text() == 'unchanged'

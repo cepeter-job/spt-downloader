@@ -772,7 +772,14 @@ owned pagination, Stop, terminal failures, source/privacy budgets and final drai
 DOM needs complete ordered visible binding and exact decimal validation of all
 three amounts/rate; otherwise replace the whole detail with verified JSON.
 
-Fresh full CLI runs may opt in to `--mpn-direct-api`. Require the existing
+Fresh CLI runs may use `--mpn-only` to bind the exact taxpayer through the
+existing desktop MPN scope helper without collecting SPT inventory or details.
+The run records `cli_detail_scope=mpn-only`, zero SPT records, parent tax
+period basis and a distinct scope description; COMPLETE depends on MPN capture
+and verified publication. Require a new output directory and owned browser;
+refuse resume, submission basis, SPT-only options and inventory-only mode.
+Offline workbook rebuilding retains the original evidence contract.
+Fresh full or MPN-only CLI runs may opt in to `--mpn-direct-api`. Require the existing
 owned Accounting Search and one complete inspected Detail Transaksi result,
 including its normal dialog close, before issuing direct list continuation
 or further detail reads. Retain the reviewed loaded Accounting pins, exact
