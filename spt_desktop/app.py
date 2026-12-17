@@ -935,8 +935,30 @@ class App:
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text=copy_text('tools.kkp_ews.case'), style='SPT.Caption.TLabel',
                   wraplength=px(520)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        entry = ttk.Entry(body)
+        url_value = tk.StringVar(dialog)
+        entry = ttk.Entry(body, textvariable=url_value)
         entry.grid(row=1, column=0, sticky='ew')
+        # Display the example independently of the actual entry value, even
+        # when the initially empty entry has keyboard focus.
+        hint = ttk.Label(entry, text=copy_text('tools.kkp_ews.case_hint'),
+                         foreground='SystemGrayText', background='SystemWindow',
+                         font=entry.cget('font'), anchor='w', cursor='xterm')
+
+        def refresh_hint(*_args):
+            if url_value.get():
+                hint.place_forget()
+            else:
+                hint.place(x=px(7), rely=0.5, anchor='w', relwidth=1, width=-px(14))
+
+        def focus_entry(_event):
+            entry.focus_set()
+            entry.icursor(0)
+            return 'break'
+
+        hint.bind('<Button-1>', focus_entry)
+        trace = url_value.trace_add('write', refresh_hint)
+        entry.bind('<Destroy>', lambda _event: url_value.trace_remove('write', trace), add='+')
+        refresh_hint()
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
                   wraplength=px(520)).grid(row=2, column=0, sticky='w')

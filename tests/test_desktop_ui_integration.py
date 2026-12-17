@@ -1020,11 +1020,26 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
+    hint, = entry.winfo_children()
+    assert hint.cget('text') == copy_text('tools.kkp_ews.case_hint')
+    assert hint.cget('foreground') == 'SystemGrayText'
+    assert hint.winfo_ismapped() and entry.get() == ''
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    assert entry.instate(['invalid']) and not started
+    hint.event_generate('<Button-1>')
+    root.update()
+    assert root.focus_get() is entry
     entry.insert(0, 'https://ews.intranet.pajak.go.id/')
+    root.update()
+    assert not hint.winfo_ismapped()
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     assert entry.instate(['invalid']) and not started
     entry.delete(0, 'end')
+    root.update()
+    assert hint.winfo_ismapped() and entry.get() == ''
     entry.insert(0, case)
+    root.update()
+    assert not hint.winfo_ismapped()
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     root.update()
     assert app._tool_scope_dialog is None
