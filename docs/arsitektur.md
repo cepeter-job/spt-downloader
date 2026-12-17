@@ -136,7 +136,7 @@ daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
 `typeField=ORIGINAL`. Sesi tetap di browser. Worker memeriksa nama yang aman
 sebelum unduhan dan mengikat file yang diterima pada respons GET tersebut.
 
-NPWP 16 digit, nama WP dan tahun diambil otomatis dari label halaman kasus EWS; folder WP dan tahun dibuat bila belum tersedia. Format 01122025 berarti 2025 dan 102024-092025 berarti 2024. Periode hilang, tidak valid, atau bertentangan diblokir; tidak menebak dari nama file. Seperti Detail Faktur, gunakan folder hasil SPT terbaru setelah validasi NPWP, tahun dan dasar tahun dari resume.xlsx; jika belum ada, buat run mandiri berakhiran -kkp-ews. Hasil setiap job diterbitkan di `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>/` tanpa menimpa hasil terdahulu. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui; PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
+NPWP 16 digit, nama WP dan tahun diambil otomatis dari label halaman kasus EWS; folder WP dan tahun dibuat bila belum tersedia. Format 01122025 berarti 2025 dan 102024-092025 berarti 2024. Periode hilang, tidak valid, atau bertentangan diblokir; tidak menebak dari nama file. Seperti Detail Faktur, gunakan resolver NPWP/tahun bersama setelah validasi scope resume.xlsx jika tersedia. Hasil diterbitkan di `Downloads/NPWP - Nama WP/Tahun/KKP EWS/`; tujuan yang sudah ada ditolak tanpa menimpa hasil terdahulu. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui; PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
 Folder pajak dan monitor BIFF8 `monitor.xls` hanya mencatat file asli `.xlsm`
 yang berhasil diverifikasi. Perubahan dan unggahan KKP tetap dilakukan oleh
 operator di portal.
@@ -187,10 +187,13 @@ memerlukan pengujian EXE dari revisi yang sama.
 
 Jika mode background memerlukan login manual, worker memverifikasi sesi yang
 baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
-memakai folder SPT terverifikasi dengan NPWP dan tahun yang sama jika tersedia.
-Run faktur tersendiri memakai folder bertanggal dengan akhiran `-faktur`, di
-luar pemilihan target penggantian workbook SPT. Jika nama belum terverifikasi
-dan belum ada hasil SPT, hanya audit PARTIAL yang dipublikasikan.
+memakai folder tahun berdasarkan NPWP yang sama, di subfolder Detail Faktur.
+Nama portal bukan kunci identitas. Resolver memakai kembali satu root NPWP yang
+ada; untuk duplikasi, hanya satu root dengan label terbukti oleh resume.xlsx
+SPT yang sah dapat dipilih. Bukti scope historis dibaca tanpa dipindahkan.
+Jika nama belum terverifikasi dan tidak ada bukti SPT yang sesuai, hanya audit
+PARTIAL yang dipublikasikan. Penggabungan serta perubahan label folder lama
+memerlukan migrasi terverifikasi tersendiri.
 
 ## Bukti JSON SPT
 

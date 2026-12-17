@@ -33,8 +33,7 @@ INVOICE_BYTES = b'NO_FAKTUR;NAMA_BARANG_JASA\r\n0000123;=1+1\r\n'
 
 
 def standalone_folder(downloads, source, taxpayer=TAXPAYER_FOLDER):
-    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
-    return downloads / taxpayer / '2025' / f'{stamp}-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB
+    return downloads / taxpayer / '2025' / 'Detail Faktur'
 
 
 @pytest.fixture
@@ -523,10 +522,11 @@ def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
     destination, audit_only = publish_faktur(source, downloads, JOB, digests, lambda: None,
                                              scope=dict(SCOPE, taxpayer_name=''))
     assert not audit_only
-    assert destination == latest / 'Detail Faktur' / JOB
+    assert destination == year_folder / 'Detail Faktur'
     assert (destination / AUDIT).read_bytes() == report
     assert (latest / 'resume.xlsx').read_bytes() == receipt
     assert not (older / 'Detail Faktur').exists()
+    assert not (latest / 'Detail Faktur').exists()
 
 
 def test_invoice_publication_refuses_wrong_spt_scope(tmp_path):

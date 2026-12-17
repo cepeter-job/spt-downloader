@@ -109,37 +109,108 @@ def _case_component(parent, name):
             raise ValueError('Downloads/output filename collision')
 
 
+def taxpayer_directories(downloads, npwp):
+    """Enumerate matching literal NPWP roots, independently of their display names."""
+    npwp, _ = validate_scope(npwp, 2025)
+    downloads = _safe_path(downloads)
+    if not downloads.exists():
+        return []
+    if not downloads.is_dir():
+        raise ValueError('Invalid Downloads directory')
+    roots = []
+    for child in downloads.iterdir():
+        if child.name.startswith(f'{npwp} - '):
+            child = _safe_path(child)
+            if not child.is_dir() or not child.name.split(' - ', 1)[1].strip():
+                raise ValueError('Invalid Downloads taxpayer directory')
+            roots.append(child)
+    return sorted(roots, key=lambda path: path.name.casefold())
+
+
+def _scope_receipt(path, npwp, year):
+    with locked_file(_safe_path(path)) as stream:
+        workbook = coretax.load_workbook(stream, read_only=True)
+        try:
+            scope = coretax.summary_scope(workbook)
+            if scope['npwp'] != npwp or scope['year'] != year:
+                raise ValueError('Existing SPT workbook scope differs from requested scope')
+            cell = workbook['Ringkasan']['B4' if scope['layout'] == 'operator-v1' else 'B6']
+            if cell.data_type != 's':
+                raise ValueError('Existing SPT workbook name is not literal text')
+            return scope, safe_taxpayer_name(cell.value)
+        finally:
+            workbook.close()
+
+
+def _year_receipts(folder, npwp, year):
+    """Read all recognizable receipts without modifying any historical run."""
+    folder = _safe_path(folder)
+    if not folder.exists():
+        return []
+    if not folder.is_dir():
+        raise ValueError('Invalid Downloads taxpayer year directory')
+    receipts = [folder / 'resume.xlsx']
+    receipts.extend(child / 'resume.xlsx' for child in sorted(folder.iterdir(), reverse=True)
+                    if SPT_EXPORT_FOLDER.fullmatch(child.name))
+    result = []
+    for receipt in receipts:
+        receipt = _safe_path(receipt)
+        if receipt.exists():
+            scope, name = _scope_receipt(receipt, npwp, year)
+            result.append((receipt, scope, name))
+    return result
+
+
+def _matching_scope_receipt(folder, run):
+    receipts = _year_receipts(folder, run['npwp'], run['year'])
+    if not receipts:
+        return None
+    canonical = folder / 'resume.xlsx'
+    if receipts[0][0] == canonical:
+        if receipts[0][1]['year_basis'] != run['year_basis']:
+            raise ValueError('Existing SPT workbook scope differs from requested scope')
+        return canonical
+    for receipt, scope, _ in receipts:
+        if scope['year_basis'] == run['year_basis']:
+            return receipt
+    raise ValueError('Existing SPT workbook scope differs from requested scope')
+
+
+def _authoritative_root(root, npwp):
+    """A matching SPT receipt can establish the official display label."""
+    authoritative = False
+    for folder in root.iterdir():
+        if not re.fullmatch(r'[0-9]{4}', folder.name) or not 1900 <= int(folder.name) <= 2100:
+            continue
+        for _, _, name in _year_receipts(folder, npwp, int(folder.name)):
+            authoritative |= root.name == f'{npwp} - {name}'
+    return authoritative
+
+
 def _parent(run, downloads):
     npwp, year = validate_scope(run['npwp'], run['year'])
     name = safe_taxpayer_name(run.get('taxpayer_name', ''))
     downloads = _safe_path(downloads)
-    parent = downloads
-    # Reuse one existing canonical scope only when its resume proves identity.
-    candidates = []
-    if downloads.is_dir():
-        for taxpayer in downloads.iterdir():
-            if not taxpayer.name.startswith(f'{npwp} - '):
-                continue
-            candidate = _safe_path(taxpayer / str(year))
-            if (candidate / 'resume.xlsx').is_file():
-                candidates.append(candidate)
-    if len(candidates) > 1:
-        raise ValueError('Ambiguous taxpayer-year output directory')
-    if candidates:
-        candidate = candidates[0]
-        with locked_file(_safe_path(candidate / 'resume.xlsx')) as stream:
-            workbook = coretax.load_workbook(stream, read_only=True)
-            try:
-                previous = coretax.summary_scope(workbook)
-                if any(previous[key] != run[key] for key in ('npwp', 'year', 'year_basis')):
-                    raise ValueError('Existing SPT workbook scope differs from requested scope')
-            finally:
-                workbook.close()
-        return candidate
-    for component in (f'{npwp} - {name}', str(year)):
+    roots = taxpayer_directories(downloads, npwp)
+    if len(roots) > 1:
+        authoritative = [root for root in roots if _authoritative_root(root, npwp)]
+        if len(authoritative) != 1:
+            raise ValueError('Ambiguous taxpayer-year output directory; verified migration required')
+        root = authoritative[0]
+    elif roots:
+        # Reuse even a Faktur-first provisional label. Renaming populated
+        # roots would change historical publication paths; migration is separate.
+        root = roots[0]
+    else:
+        component = f'{npwp} - {name}'
         reject_windows_device_component(component)
-        _case_component(parent, component)
-        parent = _safe_path(parent / component)
+        _case_component(downloads, component)
+        root = _safe_path(downloads / component)
+    _case_component(root, str(year))
+    parent = _safe_path(root / str(year))
+    if parent.exists() and not parent.is_dir():
+        raise ValueError('Invalid Downloads taxpayer year directory')
+    _matching_scope_receipt(parent, run)
     return parent
 
 
@@ -585,8 +656,8 @@ def _attachment_scope_folder(run, downloads, stamp, job_id, check_cancel, *, suf
     audit_only = not run.get('taxpayer_name')
     scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
     year_folder = _parent(scope, downloads)
-    resume = _safe_path(year_folder / 'resume.xlsx')
-    return year_folder, resume if resume.is_file() else None, audit_only and not resume.is_file()
+    resume = _matching_scope_receipt(year_folder, scope)
+    return year_folder, resume, audit_only and resume is None
 
 
 def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False):

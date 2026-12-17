@@ -198,7 +198,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     location = Path(terminal['output'])
     assert launches == [headless]
     assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
-    assert location.parents[2] == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
+    assert location.parent == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
     expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
     pph21 = location / 'SPT PPh 21' / PPH21
@@ -230,7 +230,7 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
         collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
                     tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope)
     assert monitor.read_bytes() == b'previous run'
-    assert list(scope.iterdir()) == [existing.parents[1]]
+    assert list(scope.iterdir()) == [existing]
 
 
 
@@ -474,8 +474,8 @@ def test_all_five_types_publish_originals_and_monitor(tmp_path):
     )
     assert (saved, total) == (5, 5)
     assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope.parent)
-    assert SPT_EXPORT_FOLDER.fullmatch(output.parents[1].name) is None
-    assert output.name == '4' * 32
+    assert SPT_EXPORT_FOLDER.fullmatch(output.parent.name) is None
+    assert output == scope / 'KKP EWS'
     populated = {'SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN'}
     assert {name: len(list((output / name).glob('*.xlsm'))) for name in KKP_EWS_FOLDERS} == {
         name: int(name in populated) for name in KKP_EWS_FOLDERS}
@@ -601,7 +601,7 @@ def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
         lambda: None, lambda *args: None, scope=year,
     )
     assert (saved, total) == (1, 1)
-    assert output.parents[2] == year
+    assert output.parent == year
     assert valid_kkp_ews_output(output, tmp_path, '6' * 32, taxpayer)
     other = tmp_path / '0000000000000002 - Other WP'
     other.mkdir()
@@ -629,12 +629,12 @@ def test_automatic_scope_uses_same_taxpayer_sanitization_as_spt(tmp_path):
     }) == tmp_path / '0000000000000001 - Synthetic _ WP' / '2024'
 
 
-def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basis='period'):
+def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basis='period', taxpayer_name='Synthetic WP'):
     from coretax import export_workbook
     result = year_folder / name
     result.mkdir(parents=True)
     export_workbook({'npwp': npwp, 'year': year, 'year_basis': basis,
-                     'taxpayer_name': 'Synthetic WP', 'complete': True,
+                     'taxpayer_name': taxpayer_name, 'complete': True,
                      'records': [], 'errors': [], 'audit': []},
                     result / 'resume.xlsx', include_details=False)
     return result
@@ -642,29 +642,31 @@ def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basi
 
 def test_ews_reuses_same_verified_spt_destination_as_faktur(tmp_path):
     scope = _scope(tmp_path)
-    # EWS may have a different display spelling; exact NPWP + year + basis,
-    # as proven by the existing SPT workbook, determine the actual folder.
     actual = tmp_path / '0000000000000001 - Existing WP' / '2025'
-    older = _existing_spt(actual, '20251201-100000-000000-abcd')
-    newest = _existing_spt(actual, '20251202-100000-000000-efgh')
+    older = _existing_spt(actual, '20251201-100000-000000-abcd', taxpayer_name='Existing WP')
+    newest = _existing_spt(actual, '20251202-100000-000000-efgh', taxpayer_name='Existing WP')
     previous = (newest / 'resume.xlsx').read_bytes()
-    existing_faktur = newest / 'Detail Faktur' / ('a' * 32)
-    existing_faktur.mkdir(parents=True)
+    existing_faktur = actual / 'Detail Faktur'
+    existing_faktur.mkdir()
     marker = existing_faktur / 'Audit_Faktur.csv'
     marker.write_bytes(b'unchanged')
-    for job in ('7' * 32, '8' * 32):
-        destination, saved, total = collect_ews(
-            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
-            lambda name, path: path.write_bytes(_book()), tmp_path, job,
-            lambda: None, lambda *args: None, scope=scope,
-        )
-        assert destination == newest / 'KKP EWS' / job
-        assert (saved, total) == (1, 1)
-        assert valid_kkp_ews_output(destination, tmp_path, job)
+    destination, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+        lambda name, path: path.write_bytes(_book()), tmp_path, '7' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert destination == actual / 'KKP EWS'
+    assert (saved, total) == (1, 1)
+    assert valid_kkp_ews_output(destination, tmp_path, '7' * 32)
+    with pytest.raises(FileExistsError, match='replacement consent'):
+        collect_ews(EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+                    lambda *_: pytest.fail('Existing output must be retained'),
+                    tmp_path, '8' * 32, lambda: None, lambda *args: None, scope=scope)
     assert (newest / 'resume.xlsx').read_bytes() == previous
     assert marker.read_bytes() == b'unchanged'
     assert not (older / 'KKP EWS').exists()
-    assert len(list((newest / 'KKP EWS').iterdir())) == 2
+    assert not (newest / 'KKP EWS').exists()
+    assert not (scope / 'KKP EWS').exists()
 
 
 @pytest.mark.parametrize('wrong', [
