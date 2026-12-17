@@ -67,6 +67,52 @@ Pengambilan SPT memerlukan tampilan Bahasa Indonesia (ID) dan format angka Indon
 
 Rute `https://coretax.intranet.pajak.go.id/home/id-ID/` hanya menjadi petunjuk navigasi. Aplikasi membuka alamat pencarian wajib pajak yang dikenal satu kali, lalu menunggu kontrol `ObjectPermitNumber` terlihat. Homepage saja tidak membuktikan autentikasi siap. Batas lima menit adalah tenggat maksimum; pekerjaan berlanjut segera setelah kontrol pencarian terverifikasi. Mekanisme yang sama dipakai sesudah pengiriman password pada alur unduhan tanpa mencoba password untuk kedua kali.
 
+## Migrasi folder hasil historis (offline)
+
+Gunakan tool dari checkout pengembangan, bukan saat aplikasi atau CLI sedang
+melakukan scraping/publikasi. Migrasi ini menyalin hasil dari root duplikat
+dengan NPWP dan tahun yang sama ke satu root resmi yang dibuktikan
+oleh resume.xlsx SPT. Nama folder saja bukan bukti bahwa isi workbook benar.
+Run historis dipertahankan utuh agar tautan relatif dan data pemulihan lama
+tidak rusak. Tidak ada flattening, penghapusan sumber, atau rename otomatis.
+
+Dry-run (read-only; opsi receipt membuat satu manifest privat baru di luar
+Downloads dan direktori jobs):
+
+```powershell
+python -m scripts.migrate_historical_output dry-run --downloads "$HOME\Downloads" --npwp <NPWP16> --year 2025 --target-name "<NPWP16> - <Nama resmi WP>" --receipt "$HOME\migration-plan.json"
+```
+
+Periksa manifest dan SHA256 plan secara lokal. Manifest berisi path privat dan
+inventaris checksum; jangan unggah atau commit manifest. Konflik nama
+case-insensitive, file/folder berbeda, receipt scope tidak valid, junction,
+atau direktori staging publikasi yang belum selesai ditolak. Unit identik
+tidak disalin ulang; isi folder yang berbeda tidak digabung secara rekursif.
+Jika menggunakan dasar tahun submit, nyatakan `--basis submission`.
+
+Setelah semua job dihentikan dan operator menyetujui SHA256 plan tersebut:
+
+```powershell
+python -m scripts.migrate_historical_output apply --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
+```
+
+Setiap unit disalin ke staging baru pada volume Downloads, di-flush,
+diverifikasi ulang, lalu dipindahkan tanpa replace (aktivasi hanya Windows).
+Jika terhenti, gunakan receipt dan hash yang sama:
+
+```powershell
+python -m scripts.migrate_historical_output recover --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
+```
+
+Recovery memverifikasi baseline, seluruh sumber dan unit yang telah terpasang;
+unit identik dilewati, perubahan tak terduga menghentikan proses. Folder
+staging yang tertinggal dipertahankan untuk pemeriksaan. Migrasi bersifat
+copy-only per unit, bukan transaksi atomik seluruh pohon, dan tidak mengubah
+checkpoint AppData. Verifikasi sumber dan hasil sebelum mempertimbangkan
+pengarsipan alias atau perubahan struktur lebih lanjut. Migrasi ini tidak
+menyelesaikan promosi nama sementara ketika belum ada root resmi terverifikasi,
+dan tidak menghapus duplikasi fisik sumber secara otomatis.
+
 ## Lokasi hasil dan kerahasiaan
 
 Downloads ditentukan melalui Windows Known Folder API, termasuk lokasi yang dipindahkan, OneDrive, jaringan, atau nama non-ASCII.
