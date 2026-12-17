@@ -363,7 +363,7 @@ def _uv(root, source, env, cancelled):
     raise RuntimeError('uv yang sesuai tidak tersedia. Gunakan executable resmi beserta resource-nya.')
 
 
-def _resources(source, root, cancelled):
+def _resources(source, root, cancelled=lambda: False):
     digest = hashlib.sha256()
     app = root / 'app'
     for name in WORKER_FILES:
