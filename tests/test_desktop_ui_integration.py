@@ -1092,8 +1092,14 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
             '?caseId=0123456789abcdef01234567')
     started = []
 
-    def start(url, browser, *, account):
-        started.append((url, browser, account))
+    scope = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    scope.mkdir(parents=True)
+    from spt_desktop import app as gui
+    monkeypatch.setattr(gui, 'downloads_folder', lambda: tmp_path)
+    monkeypatch.setattr(gui.filedialog, 'askdirectory', lambda **kwargs: str(scope))
+
+    def start(url, browser, headless, *, account, scope):
+        started.append((url, browser, headless, account, scope))
         controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
         return controller.job_id
 
@@ -1131,7 +1137,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     root.update()
     assert app._tool_scope_dialog is None
-    assert started == [(case, app.preferences['browser'], app.preferences['identifier'])]
+    assert started == [(case, app.preferences['browser'], app.preferences['headless'],
+                        app.preferences['identifier'], scope)]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',

@@ -1,6 +1,7 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
 import ctypes
 import ctypes.wintypes as wintypes
+from datetime import datetime
 from pathlib import Path
 import re
 import stat
@@ -15,6 +16,7 @@ FAKTUR_WORKBOOK_NAME = 'Faktur Gabungan.xlsx'
 FAKTUR_CSV_FILENAME = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])-(Penjual|Pembeli)-(Faktur|Detail)\.csv')
 EWS_ORIGIN = 'https://ews.intranet.pajak.go.id'
 KKP_EWS_MONITOR = 'monitor.xls'
+KKP_EWS_FOLDERS = ('SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN')
 _EWS_CASE = re.compile(
     re.escape(EWS_ORIGIN) + r'/mycase/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})'
     r'\?caseId=([0-9a-fA-F]{24})'
@@ -23,6 +25,7 @@ UNVERIFIED_TAXPAYER_FOLDER_NAME = 'Nama WP Belum Terverifikasi'
 _EXPORT_STAMP = r'[0-9]{8}-[0-9]{6}-[0-9]{6}'
 SPT_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-[A-Za-z0-9_-]{1,12}')
 FAKTUR_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-([0-9a-f]{12})-faktur')
+KKP_EWS_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-([0-9a-f]{12})-kkp-ews')
 
 # Match the Win32 device namespace even with extensions (NUL.txt).
 # The superscript digits are explicitly reserved for COM/LPT on Windows.
@@ -37,18 +40,43 @@ def kkp_ews_case_parts(url: str) -> tuple[str, str]:
     return match[1], match[2]
 
 
-def kkp_ews_output(downloads: Path, job_id: str) -> Path:
+def kkp_ews_scope(downloads: Path, scope: str | Path) -> Path:
+    # The user explicitly selects an existing taxpayer/year directory. Never
+    # infer taxpayer identity or year from a filename or unrelated SPT job.
+    downloads = Path(downloads).absolute()
+    path = Path(scope)
+    if not path.is_absolute() or not path.is_relative_to(downloads):
+        raise ValueError('Invalid EWS output scope')
+    parts = path.relative_to(downloads).parts
+    if (len(parts) != 2 or not re.fullmatch(r'[0-9]{16} - .+', parts[0])
+            or not re.fullmatch(r'[0-9]{4}', parts[1]) or not 1900 <= int(parts[1]) <= 2100
+            or any(part in ('.', '..') or part.rstrip(' .') != part for part in parts)):
+        raise ValueError('Invalid EWS output scope')
+    for component in (path, *path.parents):
+        info = component.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or
+                getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError('Invalid EWS output directory')
+    return path
+
+
+def kkp_ews_output(scope: Path, job_id: str) -> Path:
     if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid EWS download job ID')
-    return downloads / f'KKP-EWS-{job_id}' / 'KKP'
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    return scope / f'{stamp}-{job_id[:12]}-kkp-ews' / 'KKP EWS'
 
 
-def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str) -> bool:
-    expected = kkp_ews_output(downloads, job_id)
-    if path != expected:
+def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, scope: Path | None) -> bool:
+    if scope is None or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         return False
-    monitor = expected / KKP_EWS_MONITOR
-    for entry in (expected.parent, expected, expected / 'SPT Badan', expected / 'SPT PPh 21', monitor):
+    scope = kkp_ews_scope(downloads, scope)
+    run = KKP_EWS_EXPORT_FOLDER.fullmatch(path.parent.name)
+    if (path.name != 'KKP EWS' or path.parent.parent != scope
+            or run is None or run[1] != job_id[:12]):
+        return False
+    monitor = path / KKP_EWS_MONITOR
+    for entry in (path.parent, path, *(path / name for name in KKP_EWS_FOLDERS), monitor):
         info = entry.lstat()
         matches_type = stat.S_ISREG(info.st_mode) if entry == monitor else stat.S_ISDIR(info.st_mode)
         if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:

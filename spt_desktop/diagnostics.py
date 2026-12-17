@@ -60,7 +60,7 @@ EVENTS = frozenset({
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
-    'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed', 'kkp_ews.file_failed',
+    'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed', 'kkp_ews.file_failed', 'kkp_ews.inventory',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.

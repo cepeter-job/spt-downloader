@@ -130,13 +130,13 @@ KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
 ## Download KKP EWS
 
 Tools meminta tautan kasus **My Cases** dan meneruskannya lewat izin start privat.
-Worker memakai browser terlihat dengan profil milik aplikasi dan login Satu
-Kemenkeu. Di tab kasus yang sama, detail-assignment mengikat identitas kasus dan
+Worker mengikuti pengaturan headless dengan profil milik aplikasi dan login Satu
+Kemenkeu; browser terlihat hanya diperlukan untuk login manual. Di tab kasus yang sama, detail-assignment mengikat identitas kasus dan
 daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
 `typeField=ORIGINAL`. Sesi tetap di browser. Worker memeriksa nama yang aman
 sebelum unduhan dan mengikat file yang diterima pada respons GET tersebut.
 
-Hasil setiap job diterbitkan bersama di `Downloads/KKP-EWS-<job-id>/KKP/`.
+Operator memilih folder NPWP/tahun yang sesuai; identitas WP/tahun tidak ditebak dari nama file. Hasil setiap job diterbitkan bersama di `Downloads/NPWP - Nama WP/Tahun/<run>-kkp-ews/KKP EWS/`. Lima jenis yang didukung adalah Badan, PPh 21, PPh 23, PPh 4 ayat 2, dan PPN.
 Folder pajak dan monitor BIFF8 `monitor.xls` hanya mencatat file asli `.xlsm`
 yang berhasil diverifikasi. Perubahan dan unggahan KKP tetap dilakukan oleh
 operator di portal.

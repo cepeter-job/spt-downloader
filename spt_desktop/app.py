@@ -9,7 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,messagebox
+from tkinter import ttk,messagebox,filedialog
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
@@ -23,7 +23,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder, kkp_ews_case_parts
+from .paths import downloads_folder, kkp_ews_case_parts, kkp_ews_scope
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
@@ -980,8 +980,18 @@ class App:
                 entry.state(['invalid'])
                 entry.focus_set()
                 return
+            try:
+                downloads = downloads_folder()
+                selected = filedialog.askdirectory(parent=dialog, initialdir=str(downloads),
+                    title=copy_text('tools.kkp_ews.select_scope'), mustexist=True)
+                if not selected:
+                    return
+                scope = kkp_ews_scope(downloads, selected)
+            except (OSError, ValueError):
+                error.set(copy_text('tools.kkp_ews.invalid_scope'))
+                return
             self._close_tool_scope_dialog()
-            self._start_kkp_ews(url)
+            self._start_kkp_ews(url, scope)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -993,12 +1003,13 @@ class App:
         dialog.lift()
         dialog.focus_set()
 
-    def _start_kkp_ews(self, url):
+    def _start_kkp_ews(self, url, scope):
         title = copy_text('tools.kkp_ews')
         try:
             job_id = self.controller.start_kkp_ews(
-                url, self.preferences['browser'], account=self.preferences['identifier'])
-        except (RuntimeError, ValueError):
+                url, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], scope=scope)
+        except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
             return
         self._interaction_seen.clear()

@@ -32,7 +32,7 @@ MESSAGES = {
         'Unduhan KKP EWS selesai.', (), False),
     "kkp_ews.empty": MessageSpec(
         "worker.kkp_ews.empty", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
-        'Kasus ini tidak memiliki KKP PPh Badan atau PPh Pasal 21.', (), False),
+        'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.', (), False),
     "kkp_ews.partial": MessageSpec(
         "worker.kkp_ews.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
         'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.', (), False),

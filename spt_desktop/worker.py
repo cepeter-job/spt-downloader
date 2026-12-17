@@ -579,7 +579,7 @@ def _authorized(args):
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
         if kkp_ews:
             return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
-                               playwright_factory=playwright_factory)
+                               headless=not args.visible, playwright_factory=playwright_factory)
         if kkp:
             return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
                            emit, check_cancel, requests)

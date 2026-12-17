@@ -1,4 +1,4 @@
-"""Download the original Badan and PPh 21 workbooks from one bound EWS case."""
+"""Download the supported original tax workbooks from one bound EWS case."""
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
@@ -21,7 +21,8 @@ from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
-                    downloads_folder, kkp_ews_output, reject_windows_device_component)
+                    downloads_folder, kkp_ews_output, kkp_ews_scope, KKP_EWS_FOLDERS,
+                    reject_windows_device_component)
 
 
 _MAX_CASE_ROWS = 2000
@@ -40,6 +41,23 @@ _TYPE_FIELDS = {
     'pph pasal 21/26': ('SPT PPh 21', 'PPh Pasal 21'),
     'pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
     'spt pph 21': ('SPT PPh 21', 'PPh Pasal 21'),
+    'pph pasal 23': ('SPT PPh 23', 'PPh Pasal 23'),
+    'pph pasal 23 income tax article 23': ('SPT PPh 23', 'PPh Pasal 23'),
+    'pph 23': ('SPT PPh 23', 'PPh Pasal 23'),
+    'spt pph 23': ('SPT PPh 23', 'PPh Pasal 23'),
+    'pph pasal 4 ayat 2': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph pasal 4 ayat (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph pasal 4 ayat (2) final income tax': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph 4 ayat 2': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph 4 ayat (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph pasal 4(2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph pasal 4 (2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'pph 4(2)': ('SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
+    'ppn': ('SPT PPN', 'PPN'),
+    'spt ppn': ('SPT PPN', 'PPN'),
+    'spt masa ppn': ('SPT PPN', 'PPN'),
+    'pajak pertambahan nilai': ('SPT PPN', 'PPN'),
+    'ppn value added tax': ('SPT PPN', 'PPN'),
 }
 
 
@@ -104,7 +122,7 @@ def plan_ews_downloads(case, packet):
         caption = row.get('ewsTypeName') if isinstance(row, dict) else None
         if not isinstance(caption, str) or not caption.strip():
             raise EwsRefused('case_inventory')
-        caption = caption.strip().casefold()
+        caption = ' '.join(caption.casefold().split())
         tax = (('SPT Badan', 'PPh Badan') if caption.startswith('pph badan sektor ')
                else _TYPE_FIELDS.get(caption))
         if tax is None:
@@ -123,7 +141,11 @@ def plan_ews_downloads(case, packet):
     return planned, pending
 
 
-def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=300):
+class EwsManualLoginRequired(AuthBlocked):
+    """The exact EWS case needs a visible login."""
+
+
+def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=300, allow_manual=True):
     """Follow the ordinary EWS/Satu login and return only on the exact case tab."""
     check_cancel()
     page.goto(case.url, wait_until='domcontentloaded', timeout=30_000)
@@ -141,7 +163,11 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
                 offered_saved_login = True
                 if try_saved_login(page, check_cancel, account=account):
                     continue
-            if not notified:
+                if not allow_manual:
+                    raise EwsManualLoginRequired('EWS manual login')
+            if not allow_manual and not offered_saved_login:
+                raise EwsManualLoginRequired('EWS manual login')
+            if allow_manual and not notified:
                 on_login()
                 notified = True
         elif origin == EWS_ORIGIN:
@@ -155,6 +181,9 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
         else:
             raise AuthBlocked('EWS origin')
         page.wait_for_timeout(250)
+    parts = urlsplit(page.url)
+    if not allow_manual and f'{parts.scheme}://{parts.netloc}' == LOGIN_ORIGIN:
+        raise EwsManualLoginRequired('EWS manual login')
     raise AuthBlocked('EWS login')
 
 
@@ -316,7 +345,7 @@ def _write_monitor(path, rows):
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                before_publish=None):
+                scope, before_publish=None):
     """Publish the original files and matching monitor as one fresh run directory."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path)
@@ -325,18 +354,22 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     check_cancel()
     rows, pending = plan_ews_downloads(case, inventory)
     total = len(rows) + pending
+    inventory_count = len(inventory['result']['excelfiles']['ewsfiles'])
+    diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
+                       eligible=total, rejected=inventory_count-total)
     downloads = _safe_path(downloads)
-    final = kkp_ews_output(downloads, job_id)
+    scope = kkp_ews_scope(downloads, scope)
+    final = kkp_ews_output(scope, job_id)
     saved = []
-    directories = _directories(downloads)
+    directories = _directories(scope)
     with DirectoryGuard() as guard:
         guard.include(directories)
-        staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=downloads))
+        staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=scope))
         ident = _identity(staging.lstat())
         try:
-            bundle = staging / 'KKP'
+            bundle = staging / 'KKP EWS'
             bundle.mkdir()
-            for folder in ('SPT Badan', 'SPT PPh 21'):
+            for folder in KKP_EWS_FOLDERS:
                 tax_folder = bundle / folder
                 tax_folder.mkdir()
                 _include_directories(directories, tax_folder)
@@ -378,7 +411,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     return final, len(saved), total
 
 
-def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, playwright_factory):
+def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory):
     progress = Progress(job_id, emit)
 
     def login_required():
@@ -387,35 +420,60 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, playwrigh
 
     try:
         check_cancel()
-        if not isinstance(payload, dict) or set(payload) != {'url', 'account'}:
+        if not isinstance(payload, dict) or set(payload) != {'url', 'account', 'scope'}:
             raise EwsRefused('input')
         case = EwsCase.parse(payload['url'])
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise EwsRefused('account')
-        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=False)
+        scope = kkp_ews_scope(downloads_folder(), payload['scope'])
+        if type(headless) is not bool:
+            raise EwsRefused('input')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=headless)
         with contextlib.ExitStack() as browser_scope:
             profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
             playwright = browser_scope.enter_context(system_ca_manager(playwright_factory()))
             check_cancel()
-            context = playwright.chromium.launch_persistent_context(
-                str(profile), channel=browser, headless=False, accept_downloads=True,
-                service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
+            def launch(hidden):
+                check_cancel()
+                owned = playwright.chromium.launch_persistent_context(
+                    str(profile), channel=browser, headless=hidden, accept_downloads=True,
+                    service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
+                def close_context():
+                    with contextlib.suppress(Exception):
+                        owned.close()
+                browser_scope.callback(close_context)
+                return owned, owned.pages[0] if owned.pages else owned.new_page()
 
-            def close_context():
-                with contextlib.suppress(Exception):
-                    context.close()
-
-            browser_scope.callback(close_context)
-            page = context.pages[0] if context.pages else context.new_page()
-            open_ews_case(page, case, account, login_required, check_cancel)
+            context, page = launch(headless)
+            try:
+                open_ews_case(page, case, account, login_required, check_cancel,
+                              wait_seconds=20 if headless else 300, allow_manual=not headless)
+            except EwsManualLoginRequired:
+                context.close()
+                context, page = launch(False)
+                open_ews_case(page, case, account, login_required, check_cancel)
+                context.close()
+                # Never silently scrape in a visible browser after manual login
+                # when hidden capture was requested. Reopen the owned profile.
+                for attempt in range(3):
+                    try:
+                        context, page = launch(True)
+                        break
+                    except Exception:
+                        if attempt == 2:
+                            raise
+                        check_cancel()
+                        time.sleep(0.5 * (attempt + 1))
+                open_ews_case(page, case, '', login_required, check_cancel,
+                              wait_seconds=20, allow_manual=False)
             reader = EwsReader(page, case, check_cancel)
             output, saved, total = collect_ews(
                 case, reader.inventory(), reader.save, downloads_folder(), job_id,
-                check_cancel, progress.kkp_ews, before_publish=browser_scope.close)
+                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close)
         if saved == total:
             message = ('Unduhan KKP EWS selesai.' if total
-                       else 'Kasus ini tidak memiliki KKP PPh Badan atau PPh Pasal 21.')
+                       else 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.')
             progress.finished(True, output, message=message)
             return 0
         progress.finished(False, output, message='Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.')

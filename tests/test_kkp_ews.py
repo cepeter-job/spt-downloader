@@ -14,7 +14,8 @@ import xlrd
 from support_isolated_browser import browser as browser, context as context
 from spt_desktop import kkp_ews
 from spt_desktop.auth import AuthBlocked
-from spt_desktop.paths import valid_kkp_ews_output
+from spt_desktop.paths import (KKP_EWS_FOLDERS, SPT_EXPORT_FOLDER, kkp_ews_scope,
+                               kkp_ews_output, valid_kkp_ews_output)
 from spt_desktop.kkp_ews import (
     EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads,
 )
@@ -24,6 +25,12 @@ CASE_ID = '0123456789abcdef01234567'
 URL = f'https://ews.intranet.pajak.go.id/mycase/{CASE_UUID}?caseId={CASE_ID}'
 BADAN = '=Audit Résumé + A&B.xlsm'
 PPH21 = 'KKP PPh 21 (01).xlsm'
+
+
+def _scope(downloads):
+    scope = downloads / '0000000000000001 - Synthetic WP' / '2025'
+    scope.mkdir(parents=True, exist_ok=True)
+    return scope
 
 
 def _case(rows, *, case_uuid=CASE_UUID):
@@ -66,10 +73,14 @@ def test_case_link_binds_only_the_reviewed_host_and_path():
 def test_inventory_preserves_literal_names_and_expected_tax_folders():
     rows, missing = plan_ews_downloads(EwsCase.parse(URL), _case([
         _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
-        _row('PPh Pasal 21', PPH21), _row('PPN', 'Unrelated.xlsm'), _row('PPh Pasal 21', None),
+        _row('PPh Pasal 21', PPH21), _row('PPN', 'PPN.xlsm'),
+        _row('PPh Pasal 23', 'PPh23.xlsm'), _row('PPh Pasal 4 Ayat (2)', 'Final.xlsm'),
+        _row('Unrelated tax', 'Unrelated.xlsm'), _row('PPh Pasal 21', None),
     ]))
     assert [(row.filename, row.folder, row.tax) for row in rows] == [
         (BADAN, 'SPT Badan', 'PPh Badan'), (PPH21, 'SPT PPh 21', 'PPh Pasal 21'),
+        ('PPN.xlsm', 'SPT PPN', 'PPN'), ('PPh23.xlsm', 'SPT PPh 23', 'PPh Pasal 23'),
+        ('Final.xlsm', 'SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2'),
     ]
     assert missing == 1
 
@@ -89,7 +100,7 @@ def test_preflight_refuses_wrong_case_and_case_insensitive_path_collision():
         plan_ews_downloads(case, _case([
             _row('PPh Pasal 21', 'one.xlsm'), _row('PPh Pasal 21', 'ONE.xlsm'),
         ]))
-    for tax in ('PPh Pasal 21', 'PPN'):
+    for tax in ('PPh Pasal 21', 'PPN', 'PPh Pasal 23', 'PPh Pasal 4 Ayat (2)', 'Unrelated tax'):
         for name in ('same.xlsm', 'SAME.XLSM'):
             with pytest.raises(EwsRefused, match='filename_collision'):
                 plan_ews_downloads(case, _case([
@@ -122,11 +133,11 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
 
     folder, saved, total = collect_ews(
         case, inventory, save_download, tmp_path, 'a' * 32, lambda: None,
-        lambda done, count, verified: None,
+        lambda done, count, verified: None, scope=_scope(tmp_path),
     )
     assert isinstance(folder, Path)
     assert (saved, total) == (1, 2)
-    assert folder.parts[-2:] == ('KKP-EWS-' + 'a' * 32, 'KKP')
+    assert valid_kkp_ews_output(folder, tmp_path, 'a' * 32, _scope(tmp_path))
     assert (folder / 'SPT Badan' / BADAN).read_bytes() == original
     assert list((folder / 'SPT PPh 21').iterdir()) == []
     monitor = xlrd.open_workbook(str(folder / 'monitor.xls'))
@@ -139,7 +150,8 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
 
 
 @pytest.mark.parametrize('second_forbidden', [False, True])
-def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden):
+@pytest.mark.parametrize('headless', [False, True])
+def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden, headless):
     expected_document = _case([
         _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
         _row('PPh Pasal 21', PPH21),
@@ -171,16 +183,21 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
 
     context.route('**/*', serve)
     events = []
-    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+    launches = []
+    def launch(*args, **kwargs):
+        launches.append(kwargs['headless'])
+        return context
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
-        events.append, lambda: None, playwright_factory=lambda: nullcontext(engine),
+        {'url': URL, 'account': '', 'scope': str(_scope(tmp_path))}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        events.append, lambda: None, headless=headless, playwright_factory=lambda: nullcontext(engine),
     ) == (2 if second_forbidden else 0)
     terminal = events[-1]
     assert terminal['status'] == ('PARTIAL' if second_forbidden else 'COMPLETE')
     location = Path(terminal['output'])
-    assert location == tmp_path / ('KKP-EWS-' + 'b' * 32) / 'KKP'
+    assert launches == [headless]
+    assert valid_kkp_ews_output(location, tmp_path, 'b' * 32, _scope(tmp_path))
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
     expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
     pph21 = location / 'SPT PPh 21' / PPH21
@@ -200,17 +217,19 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
 
 
 
-def test_existing_output_is_never_replaced(tmp_path):
+def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
     case = EwsCase.parse(URL)
-    existing = tmp_path / ('KKP-EWS-' + 'c' * 32) / 'KKP'
+    scope = _scope(tmp_path)
+    existing = kkp_ews_output(scope, 'c' * 32)
+    monkeypatch.setattr(kkp_ews, 'kkp_ews_output', lambda *_args: existing)
     existing.mkdir(parents=True)
     monitor = existing / 'monitor.xls'
     monitor.write_bytes(b'previous run')
     with pytest.raises(OSError):
         collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
-                    tmp_path, 'c' * 32, lambda: None, lambda *args: None)
+                    tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope)
     assert monitor.read_bytes() == b'previous run'
-    assert list(tmp_path.iterdir()) == [existing.parent]
+    assert list(scope.iterdir()) == [existing.parent]
 
 
 
@@ -231,7 +250,7 @@ def test_worker_honors_stop_before_starting_the_browser(tmp_path):
         raise CaptureCancelled('synthetic stop')
 
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path, 'd' * 32, 'msedge', events.append, stop,
+        {'url': URL, 'account': ''}, tmp_path, 'd' * 32, 'msedge', events.append, stop, headless=True,
         playwright_factory=lambda: pytest.fail('Stop happened before browser launch'),
     ) == 4
     assert events[-1]['status'] == 'CANCELLED'
@@ -242,7 +261,7 @@ def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path
     case = EwsCase.parse(URL)
     location, saved, total = collect_ews(
         case, _case([_row('PPh Badan', None)]), lambda name, path: pytest.fail('file unavailable'),
-        tmp_path, 'e' * 32, lambda: None, lambda *args: None,
+        tmp_path, 'e' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (0, 1)
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
@@ -252,9 +271,11 @@ def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path
 
 
 def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp_path, monkeypatch):
-    from spt_desktop.controller import JobController
+    from spt_desktop import controller as jobs
 
-    controller = JobController(tmp_path, lambda event: None)
+    controller = jobs.JobController(tmp_path, lambda event: None)
+    scope = _scope(tmp_path)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
     starts = []
 
     def start(args, browser, headless, operation, *, start_payload):
@@ -263,11 +284,14 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
 
     monkeypatch.setattr(controller, '_start_worker', start)
     with pytest.raises(ValueError):
-        controller.start_kkp_ews(URL.replace('https:', 'http:'))
+        controller.start_kkp_ews(URL.replace('https:', 'http:'), scope=scope)
     assert not starts
-    assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
-    assert starts == [(['--kkp-ews'], 'msedge', False, 'kkp_ews',
-                      {'url': URL, 'account': 'synthetic-account'})]
+    assert controller.start_kkp_ews(URL, account='synthetic-account', scope=scope) == 'synthetic-job'
+    assert starts == [(['--kkp-ews'], 'msedge', True, 'kkp_ews',
+                      {'url': URL, 'account': 'synthetic-account', 'scope': str(scope)})]
+    assert controller._kkp_ews_scope == scope
+    assert controller.start_kkp_ews(URL, headless=False, scope=scope) == 'synthetic-job'
+    assert starts[-1][2] is False
 
 
 
@@ -291,7 +315,7 @@ def test_session_loss_after_inventory_publishes_only_the_monitor(tmp_path):
 
     location, saved, total = collect_ews(
         EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), expired, tmp_path,
-        'f' * 32, lambda: None, lambda *args: None,
+        'f' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (0, 1)
     assert (location / 'monitor.xls').is_file()
@@ -315,19 +339,20 @@ def test_stop_during_browser_teardown_aborts_publication(tmp_path):
         collect_ews(
             EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
             lambda name, path: path.write_bytes(_book()), tmp_path, '0' * 32,
-            check_cancel, lambda *args: None, before_publish=browser_teardown,
+            check_cancel, lambda *args: None, scope=_scope(tmp_path), before_publish=browser_teardown,
         )
-    assert not list(tmp_path.iterdir())
+    assert not list(_scope(tmp_path).iterdir())
 
 
 def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, monkeypatch):
     job = '1' * 32
-    output = tmp_path / ('KKP-EWS-' + job) / 'KKP'
+    scope = _scope(tmp_path)
+    output = kkp_ews_output(scope, job)
     badan = output / 'SPT Badan'
-    badan.mkdir(parents=True)
-    (output / 'SPT PPh 21').mkdir()
+    for name in KKP_EWS_FOLDERS:
+        (output / name).mkdir(parents=True)
     (output / 'monitor.xls').touch()
-    assert valid_kkp_ews_output(output, tmp_path, job)
+    assert valid_kkp_ews_output(output, tmp_path, job, scope)
 
     actual_lstat = Path.lstat
 
@@ -339,7 +364,7 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
         return attributes
 
     monkeypatch.setattr(Path, 'lstat', redirected)
-    assert not valid_kkp_ews_output(output, tmp_path, job)
+    assert not valid_kkp_ews_output(output, tmp_path, job, scope)
 
 
 
@@ -353,9 +378,10 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     controller.job_id = '2' * 32
     controller.process = SimpleNamespace(poll=lambda: 0, returncode=0, stdin=None, stdout=None, stderr=None)
     monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
-    output = tmp_path / ('KKP-EWS-' + controller.job_id) / 'KKP'
-    (output / 'SPT Badan').mkdir(parents=True)
-    (output / 'SPT PPh 21').mkdir()
+    controller._kkp_ews_scope = _scope(tmp_path)
+    output = kkp_ews_output(controller._kkp_ews_scope, controller.job_id)
+    for name in KKP_EWS_FOLDERS:
+        (output / name).mkdir(parents=True)
     (output / 'monitor.xls').touch()
     controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                          'percent': 100, 'output': str(output)})
@@ -408,11 +434,13 @@ def test_file_failure_diagnostics_only_record_fixed_category(tmp_path, monkeypat
 
     _, saved, total = collect_ews(
         EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), fail,
-        tmp_path, '3' * 32, lambda: None, lambda *args: None,
+        tmp_path, '3' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (0, 1)
-    assert records == [('kkp_ews.file_failed', {'job_id': '3' * 32, 'ordinal': 1,
-                                                'kkp_ews_failure': reason})]
+    assert records == [
+        ('kkp_ews.inventory', {'job_id': '3' * 32, 'total': 1, 'eligible': 1, 'rejected': 0}),
+        ('kkp_ews.file_failed', {'job_id': '3' * 32, 'ordinal': 1, 'kkp_ews_failure': reason}),
+    ]
     assert kkp_ews.diagnostics._safe_fields({'ordinal': 1, 'kkp_ews_failure': reason}) == {
         'ordinal': 1, 'kkp_ews_failure': reason,
     }
@@ -429,3 +457,71 @@ def test_stop_after_other_worker_exit_does_not_set_cancel(tmp_path, operation):
     assert controller.stop() is False
     assert not controller._cancel.is_set()
     assert controller._stop_at is None
+
+
+def test_scope_refuses_unrelated_or_non_year_directories(tmp_path):
+    scope = _scope(tmp_path)
+    assert kkp_ews_scope(tmp_path, scope) == scope
+    for wrong in (tmp_path, scope.parent, scope / 'extra', tmp_path / 'other' / '2025'):
+        with pytest.raises((OSError, ValueError)):
+            kkp_ews_scope(tmp_path, wrong)
+
+
+def test_all_five_types_publish_originals_and_monitor(tmp_path):
+    rows = [_row(tax, f'original-{i}.xlsm') for i, tax in enumerate((
+        'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 Ayat (2)', 'PPN'))]
+    scope = _scope(tmp_path)
+    output, saved, total = collect_ews(
+        EwsCase.parse(URL), _case(rows), lambda name, path: path.write_bytes(_book()),
+        tmp_path, '4' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (5, 5)
+    assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope)
+    assert SPT_EXPORT_FOLDER.fullmatch(output.parent.name) is None
+    assert {name: len(list((output / name).glob('*.xlsm'))) for name in KKP_EWS_FOLDERS} == {
+        name: 1 for name in KKP_EWS_FOLDERS}
+    with xlrd.open_workbook(str(output / 'monitor.xls')) as monitor:
+        assert monitor.sheet_by_index(0).col_values(2)[1:] == [
+            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2', 'PPN']
+
+
+def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp_path, monkeypatch):
+    launches, opened, closed, collected, events = [], [], [], [], []
+    scope = _scope(tmp_path)
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+
+    def launch(*args, **kwargs):
+        hidden = kwargs['headless']
+        launches.append(hidden)
+        page = SimpleNamespace(hidden=hidden)
+        return SimpleNamespace(pages=[page], close=lambda: closed.append(hidden))
+
+    def open_case(page, case, account, on_login, check_cancel, **kwargs):
+        opened.append((page.hidden, kwargs.get('allow_manual', True)))
+        if len(opened) == 1:
+            raise kkp_ews.EwsManualLoginRequired('synthetic challenge')
+        if not page.hidden:
+            on_login()
+
+    def inventory(reader):
+        assert reader.page.hidden
+        return _case([])
+
+    def collect(*args, **kwargs):
+        collected.append(kwargs['scope'])
+        return kkp_ews_output(scope, '5' * 32), 0, 0
+
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', open_case)
+    monkeypatch.setattr(EwsReader, 'inventory', inventory)
+    monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': '', 'scope': str(scope)}, tmp_path / 'workspace',
+        '5' * 32, 'msedge', events.append, lambda: None, headless=True,
+        playwright_factory=lambda: nullcontext(engine),
+    ) == 0
+    assert launches == [True, False, True]
+    assert opened == [(True, False), (False, True), (True, False)]
+    assert collected == [scope]
+    assert len([event for event in events if event['type'] == 'login_required']) == 1
+    assert closed and events[-1]['status'] == 'COMPLETE'
