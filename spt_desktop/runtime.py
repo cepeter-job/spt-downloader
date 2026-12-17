@@ -437,13 +437,17 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
     # Penanda ready hanya berlaku bila sumber, lock, Python, dan uv masih cocok;
     # versi paket serta asal interpreter tetap diperiksa ulang sebelum dipakai.
     if (_compatible(info, python_profile) and _managed(info, root)
-            and info.get('packages') == expected and ready.is_file()
-            and ready.read_text(encoding='ascii').strip() == fingerprint):
+            and info.get('packages') == expected
+            and _resource_access('runtime-ready.txt', 'destination_check',
+                                 lambda: _resource_is_file(ready), cancelled)
+            and _resource_access('runtime-ready.txt', 'destination_read',
+                                 lambda: ready.read_text(encoding='ascii'), cancelled).strip() == fingerprint):
         diagnostics.record('runtime.reused')
         on_status('Python dan dependensi siap.')
         return python
     diagnostics.record('runtime.install')
-    ready.unlink(missing_ok=True)
+    _resource_access('runtime-ready.txt', 'destination_remove',
+                     lambda: ready.unlink(missing_ok=True), cancelled)
     uv = _uv(root, source, environment, cancelled)
     if not _compatible(info, python_profile) or not _managed(info, root):
         # Gunakan versi patch terkelola yang tepat, termasuk saat mengganti worker 3.11 lama.
@@ -474,8 +478,6 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
             or info.get('packages') != expected):
         raise RuntimeError('Verifikasi Python/dependensi gagal; persiapan belum selesai.')
     # Terbitkan penanda siap hanya setelah probe interpreter dan seluruh paket lolos.
-    temporary = root / 'runtime-ready.tmp'
-    temporary.write_text(fingerprint, encoding='ascii')
-    temporary.replace(ready)
+    _sync_resource('runtime-ready.txt', ready, fingerprint.encode('ascii'), cancelled)
     on_status('Python dan dependensi siap.')
     return python

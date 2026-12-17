@@ -154,6 +154,7 @@ Pilih SPT yang ingin disedot.</string>
   <string id="setup.hint">Setup Python/uv otomatis saat Mulai. Password hanya tersimpan di Windows Credential Manager.</string>
   <!-- bootstrap: application presentation only -->
   <string id="bootstrap.dialog.body.aplikasi.sudah.berjalan.gunakan.jendela">Aplikasi sudah berjalan. Gunakan jendela yang sudah terbuka.</string>
+  <string id="bootstrap.dialog.body.runtime.ownership">Izin cache runtime tidak sesuai. Jika cache dibuat saat aplikasi dijalankan sebagai administrator, jalankan executable resmi satu kali sebagai administrator untuk pemulihan, lalu buka kembali secara normal. Jika tetap gagal, periksa log dan izin LocalAppData.</string>
   <string id="bootstrap.dialog.body.aplikasi.tidak.dapat.dibuka.periksa">Aplikasi tidak dapat dibuka. Periksa izin LocalAppData dan kelengkapan executable.</string>
   <string id="bootstrap.dialog.title.spt.downloader">SPT Downloader</string>
   <!-- main: application presentation only -->

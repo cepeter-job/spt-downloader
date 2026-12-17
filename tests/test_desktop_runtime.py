@@ -665,7 +665,7 @@ def test_runtime_resource_diagnostic_allowlist_matches_packaged_files():
     runtime = runtime_module()
     diagnostics = runtime.diagnostics
     assert diagnostics.ENUMS['runtime_resource'] == frozenset(
-        (*runtime.WORKER_FILES, 'build-info.json', 'tools/uv.exe'))
+        (*runtime.WORKER_FILES, 'build-info.json', 'tools/uv.exe', 'runtime-ready.txt'))
     assert diagnostics._safe_fields({
         'runtime_resource': 'spt_desktop/faktur.py',
         'runtime_resource_stage': 'destination_read',
@@ -997,3 +997,64 @@ def test_atomic_resource_cleanup_retries_only_owned_temporary(tmp_path, monkeypa
     assert not temporary_files[0].exists()
     assert unrelated.read_bytes() == b'other process'
     assert destination.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('stage', ['destination_check', 'destination_read', 'destination_remove', 'destination_write'])
+def test_runtime_ready_marker_has_bounded_resource_access(setup, monkeypatch, stage):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    ready = root / 'runtime-ready.txt'
+    if stage in ('destination_remove', 'destination_write'):
+        ready.write_text('old-fingerprint', encoding='ascii')
+    real = {'destination_check': Path.stat, 'destination_read': Path.read_text,
+            'destination_remove': Path.unlink, 'destination_write': os.replace}[stage]
+    attempts = []
+    waits = []
+    events = []
+
+    def locked(*args, **kwargs):
+        target = args[1] if stage == 'destination_write' else args[0]
+        if target == ready:
+            attempts.append(target)
+            if len(attempts) == 1:
+                raise PermissionError(13, 'synthetic marker sharing conflict')
+        return real(*args, **kwargs)
+
+    if stage == 'destination_write':
+        monkeypatch.setattr(runtime.os, 'replace', locked)
+    else:
+        monkeypatch.setattr(Path, {'destination_check': 'stat', 'destination_read': 'read_text',
+                                  'destination_remove': 'unlink'}[stage], locked)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    monkeypatch.setattr(runtime.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert len(attempts) >= 2
+    assert waits == [0.05]
+    failures = [fields for event, fields in events if event == 'runtime.resource_access']
+    assert len(failures) == 1
+    assert failures[0]['runtime_resource'] == 'runtime-ready.txt'
+    assert failures[0]['runtime_resource_stage'] == stage
+    assert failures[0]['runtime_resource_attempt'] == 1
+
+
+def test_ready_marker_permanent_access_failure_does_not_authorize_reuse(setup, monkeypatch):
+    runtime, root, source, commands = setup
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    ready = root / 'runtime-ready.txt'
+    fingerprint = ready.read_bytes()
+    original = Path.read_text
+    waits = []
+
+    def denied(path, *args, **kwargs):
+        if path == ready:
+            raise PermissionError(13, 'synthetic marker denial')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', denied)
+    monkeypatch.setattr(runtime.time, 'sleep', waits.append)
+    commands.calls.clear()
+    with pytest.raises(PermissionError):
+        runtime.ensure_runtime(root, lambda _: None, lambda: False)
+    assert waits == [0.05, 0.10, 0.20, 0.40]
+    assert ready.read_bytes() == fingerprint
+    assert not any(call[1:3] == ['pip', 'sync'] for call in commands.calls)

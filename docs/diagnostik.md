@@ -69,6 +69,29 @@ tetap berasal dari manifest privat dan verifikasi adapter.
 
 ## Kegagalan akses resource runtime
 
+Pada startup normal GUI Windows, aplikasi menetapkan default owner token
+proses ke SID pengguna sebelum membuat log atau workspace. Setelah mendapat
+instance lock, aplikasi memeriksa owner cache yang tercantum di allowlist
+resource worker, bytecode Python yang sesuai, binary uv, dan marker
+runtime-ready.txt/legacy runtime-ready.tmp. Owner yang sudah sesuai tidak
+diubah; owner BUILTIN Administrators dapat dikembalikan ke SID pengguna
+apabila token memiliki izin WRITE_OWNER dan WRITE_DAC serta DACL diwariskan
+sepenuhnya. Direktori hanya diperiksa, bukan diubah owner atau ACL-nya.
+Event runtime.cache_ownership
+mencatat ownership_repaired_count atau error tersanitasi. Tidak ada SID,
+nama akun, atau path privat di log. Windows menerima kembali DACL warisan
+yang persis sama saat penggantian owner file agar inheritance tidak putus;
+DACL diverifikasi setelah perubahan. Tidak ada ACE tambahan, elevasi otomatis,
+atau pengaktifan privilege. Reparse point, hardlink, owner lain, ACL khusus,
+atau izin yang ditolak menghentikan startup.
+Jika cache lama dari proses elevated tidak dapat diperiksa/diperbaiki
+dari proses normal, jalankan executable resmi sekali secara eksplisit
+sebagai administrator, lalu jalankan kembali tanpa elevasi. Jika tetap
+gagal, periksa izin LocalAppData. Workspace utama, profil, kredensial,
+checkpoint, hasil unduhan, dan direktori dependency tidak diubah owner-nya
+secara rekursif. Verifikasi resource dan dependency tetap wajib saat Mulai.
+
+
 Sebelum worker SPT, Detail Faktur, MPN atau KKP dimulai, event
 `runtime.resource_access` menunjukkan kegagalan akses file bawaan aplikasi.
 Field yang dicatat:
