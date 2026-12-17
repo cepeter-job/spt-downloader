@@ -20,8 +20,11 @@ def supported():
     return sys.platform == 'win32'
 
 
-def snapshot():
+def snapshot(*, memory=False):
     """Return {pid: (creation_100ns, cpu_100ns, depth)} or None.
+
+    With memory=True, append working set, private bytes and Chromium flag.
+    An empty observed tree is {} in this mode; unavailable remains None.
 
     Read only descendants of this *existing* worker PID. A failed query or
     process churn produces no fabricated complete CPU coverage.
@@ -44,6 +47,14 @@ def snapshot():
         _fields_ = [('dwLowDateTime', wintypes.DWORD),
                     ('dwHighDateTime', wintypes.DWORD)]
 
+    class MemoryCounters(Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [
+            (name, c_size_t) for name in ('PeakWorkingSetSize', 'WorkingSetSize',
+                'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage',
+                'QuotaPeakNonPagedPoolUsage', 'QuotaNonPagedPoolUsage',
+                'PagefileUsage', 'PeakPagefileUsage', 'PrivateUsage')]
+
+
     kernel = WinDLL('kernel32', use_last_error=True)
     kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
@@ -59,11 +70,16 @@ def snapshot():
     kernel.GetProcessTimes.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.restype = wintypes.BOOL
+    if memory:
+        psapi = WinDLL('psapi', use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, POINTER(MemoryCounters), wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
 
     handle = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not handle or handle == c_void_p(-1).value:
         return None
     parents = {}
+    chromium = set()
     try:
         entry = ProcessEntry()
         entry.dwSize = sizeof(entry)
@@ -71,7 +87,12 @@ def snapshot():
         if not ok:
             return None
         while ok:
-            parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            pid = int(entry.th32ProcessID)
+            parents[pid] = int(entry.th32ParentProcessID)
+            if memory and entry.szExeFile.casefold() in {
+                'msedge.exe', 'chrome.exe', 'chromium.exe', 'chrome-headless-shell.exe', 'headless_shell.exe',
+            }:
+                chromium.add(pid)
             entry.dwSize = sizeof(entry)
             ok = kernel.Process32NextW(handle, byref(entry))
         if get_last_error() not in (0, 18):  # ERROR_NO_MORE_FILES
@@ -94,7 +115,7 @@ def snapshot():
         frontier = children
 
     if not descendants:
-        return None
+        return {} if memory else None
     result = {}
     for pid, depth in descendants.items():
         child = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -107,6 +128,12 @@ def snapshot():
                 return None
             result[pid] = (_filetime_ticks(created),
                            _filetime_ticks(system) + _filetime_ticks(user), depth)
+            if memory:
+                counters = MemoryCounters()
+                counters.cb = sizeof(counters)
+                if not psapi.GetProcessMemoryInfo(child, byref(counters), sizeof(counters)):
+                    return None
+                result[pid] += (int(counters.WorkingSetSize), int(counters.PrivateUsage), pid in chromium)
         finally:
             kernel.CloseHandle(child)
     return result
@@ -129,3 +156,37 @@ def paired_cpu_delta(before, after):
         else:
             nested += other_cpu - cpu
     return direct / 10000, nested / 10000
+
+
+def remaining_identities(identities):
+    """Return alive/unknown counts for previously observed (PID, creation time) pairs."""
+    if not supported():
+        return None
+    from ctypes import WinDLL, POINTER, byref, get_last_error, wintypes
+
+    kernel = WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [POINTER(wintypes.FILETIME)] * 4
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    alive = unknown = 0
+    for pid, identity in identities:
+        handle = kernel.OpenProcess(0x101000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        if not handle:
+            unknown += get_last_error() != 87  # ERROR_INVALID_PARAMETER: PID no longer exists.
+            continue
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(byref(t) for t in times)):
+                unknown += 1
+            elif _filetime_ticks(times[0]) == identity:
+                state = kernel.WaitForSingleObject(handle, 0)
+                alive += state == 258
+                unknown += state not in (0, 258)
+        finally:
+            kernel.CloseHandle(handle)
+    return alive, unknown
