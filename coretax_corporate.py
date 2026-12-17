@@ -1354,9 +1354,17 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
             _check_cancel(check_cancel)
             observed_tables.append({'component': selector, 'source_structure': structure,
                            'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-            if phase == 0 and index == 1 and not _turn_grid(
-                    page, grid.locator('p-table'), max_pages, check_cancel, reverse_from_last=True):
-                return refuse('paginator')
+            if phase == 0 and index == 1:
+                if getattr(capture, 'l3b_api_first', False):
+                    # Reuse existing catalogue custody, native registry and
+                    # final projection; no native output is admitted here.
+                    _reacquire_reference_observations(
+                        page, capture, list(CORPORATE_L3_REFERENCE_URLS.values()), check_cancel)
+                    if not capture.acquire_l3b_pages(table, record, max_pages, check_cancel):
+                        return refuse('api_first_unverified')
+                elif not _turn_grid(page, grid.locator('p-table'), max_pages, check_cancel,
+                                    reverse_from_last=True):
+                    return refuse('paginator')
         if phase == 0:
             tables = observed_tables
         elif observed_tables != tables:
@@ -1405,6 +1413,9 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
+              **({'pagination_initialization': [q for q in requests if q.get('Rows') != 10]}
+                 if getattr(capture, 'l3b_api_first', False)
+                 and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}
 
 
@@ -2583,12 +2594,30 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if projection is not None:
                     binding['projection'] = projection
             _advance('grid')
+            l9_group_reset = (name == 'L9' and getattr(capture, 'l3b_api_first', False)
+                              and binding.get('projection', {}).get('kind') == 'corporate-l9-details-v1')
+            if l9_group_reset:
+                from coretax_l9_pagination import MODE
+                binding['projection']['group_pagination'] = MODE
+                l9_deadline = time.monotonic() + 120
             for grid_selector, suffix, groups in GRID_ROLES.get(name, ()):
                 grids = form.locator(grid_selector)
                 if grids.count() != len(groups):
                     return unavailable()
                 for index, group in enumerate(groups):
                     table = grids.nth(index).locator('p-table')
+                    if l9_group_reset:
+                        endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
+                        if table.count() != 1:
+                            return unavailable()
+                        acquired = capture.acquire_l9_group(table, record, endpoint, group,
+                            grid_selector, index, max_pages, check_cancel, l9_deadline)
+                        if acquired is None:
+                            return unavailable()
+                        binding['grids'].append({'name': name+'/'+suffix+'/'+group,
+                            'endpoint': endpoint, 'pages': acquired['pages']})
+                        binding.setdefault('dependencies', []).extend(acquired['initialization'])
+                        continue
                     # L9 groups share the portal's saved page by grid family.
                     # Leave that state at the first page after an owned traversal.
                     if table.count() != 1 or not _turn_grid(

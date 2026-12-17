@@ -48,6 +48,9 @@ MESSAGES = {
     "kkp_ews.invalid": MessageSpec(
         "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.taxpayer": MessageSpec(
+        "worker.kkp_ews.taxpayer", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.', (), False),
     "kkp_ews.period": MessageSpec(
         "worker.kkp_ews.period", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.', (), False),

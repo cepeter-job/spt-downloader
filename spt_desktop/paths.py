@@ -48,8 +48,8 @@ def _ews_directory(path):
         raise ValueError('Invalid EWS output directory')
 
 
-def kkp_ews_taxpayer(downloads: Path, selected: str | Path) -> Path:
-    """Bind publication to the explicitly selected existing taxpayer directory."""
+def kkp_ews_taxpayer(downloads: Path, selected: str | Path, *, allow_missing=False) -> Path:
+    """Validate the exact taxpayer directory derived from the bound case."""
     downloads = Path(downloads).absolute()
     path = Path(selected)
     if (not path.is_absolute() or path.parent != downloads
@@ -57,15 +57,20 @@ def kkp_ews_taxpayer(downloads: Path, selected: str | Path) -> Path:
             or path.name.rstrip(' .') != path.name):
         raise ValueError('Invalid EWS taxpayer directory')
     reject_windows_device_component(path.name)
-    for component in (path, *path.parents):
+    for component in path.parents:
         _ews_directory(component)
+    try:
+        _ews_directory(path)
+    except FileNotFoundError:
+        if not allow_missing:
+            raise
     return path
 
 
 def kkp_ews_scope(downloads: Path, scope: str | Path, *, allow_missing=False) -> Path:
-    """Validate the taxpayer/year path; only the derived year may be new."""
+    """Validate the derived taxpayer/year path, including new directories."""
     path = Path(scope)
-    kkp_ews_taxpayer(downloads, path.parent)
+    kkp_ews_taxpayer(downloads, path.parent, allow_missing=allow_missing)
     if not re.fullmatch(r'[0-9]{4}', path.name) or not 1900 <= int(path.name) <= 2100:
         raise ValueError('Invalid EWS output year')
     try:
@@ -83,12 +88,11 @@ def kkp_ews_output(scope: Path, job_id: str) -> Path:
     return scope / f'{stamp}-{job_id[:12]}-kkp-ews' / 'KKP EWS'
 
 
-def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Path | None) -> bool:
-    if taxpayer is None or not re.fullmatch(r'[0-9a-f]{32}', job_id):
+def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Path | None = None) -> bool:
+    if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         return False
-    taxpayer = kkp_ews_taxpayer(downloads, taxpayer)
     scope = kkp_ews_scope(downloads, path.parent.parent)
-    if scope.parent != taxpayer:
+    if taxpayer is not None and scope.parent != kkp_ews_taxpayer(downloads, taxpayer):
         return False
     run = KKP_EWS_EXPORT_FOLDER.fullmatch(path.parent.name)
     if (path.name != 'KKP EWS' or path.parent.parent != scope

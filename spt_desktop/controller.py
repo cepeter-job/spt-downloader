@@ -14,7 +14,7 @@ from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
-                    kkp_ews_case_parts, kkp_ews_taxpayer, valid_kkp_ews_output)
+                    kkp_ews_case_parts, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -105,7 +105,6 @@ class JobController:
         self.active=False
         self.operation='export'
         self._faktur_scope=None
-        self._kkp_ews_scope=None
         self.job_id=None
         self.process=None
         self._job=None
@@ -165,7 +164,7 @@ class JobController:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
-    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account='', scope):
+    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account=''):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         kkp_ews_case_parts(url)
@@ -173,11 +172,8 @@ class JobController:
             raise ValueError('Akun login tidak valid.')
         if type(headless) is not bool:
             raise ValueError('Mode browser tidak valid.')
-        selected = kkp_ews_taxpayer(downloads_folder(), scope)
-        job_id = self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
-                                    start_payload={'url': url, 'account': account, 'scope': str(selected)})
-        self._kkp_ews_scope = selected
-        return job_id
+        return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
+                                  start_payload={'url': url, 'account': account})
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -443,7 +439,7 @@ class JobController:
                     valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
                              and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
                 elif self.operation == 'kkp_ews':
-                    valid = valid_kkp_ews_output(output, downloads, self.job_id, self._kkp_ews_scope)
+                    valid = valid_kkp_ews_output(output, downloads, self.job_id)
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())
@@ -459,7 +455,6 @@ class JobController:
         self._kkp_inventory_only=False
         self._readers=[]
         self._faktur_scope=None
-        self._kkp_ews_scope=None
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.

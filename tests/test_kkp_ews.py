@@ -164,7 +164,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     def serve(route):
         request = route.request
         if request.url == URL:
-            route.fulfill(body='<div>Periode:102024-092025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
+            route.fulfill(body='<div>NPWP:0000000000000001</div><div>Nama WP:Synthetic WP</div><div>Periode:102024-092025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
                           content_type='text/html')
             return
         parts = urlsplit(request.url)
@@ -190,15 +190,15 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'scope': str(_scope(tmp_path).parent)}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=headless, playwright_factory=lambda: nullcontext(engine),
     ) == (2 if second_forbidden else 0)
     terminal = events[-1]
     assert terminal['status'] == ('PARTIAL' if second_forbidden else 'COMPLETE')
     location = Path(terminal['output'])
     assert launches == [headless]
-    assert valid_kkp_ews_output(location, tmp_path, 'b' * 32, _scope(tmp_path).parent)
-    assert location.parent.parent == _scope(tmp_path).parent / '2024'
+    assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
+    assert location.parent.parent == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
     expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
     pph21 = location / 'SPT PPh 21' / PPH21
@@ -275,8 +275,6 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
     from spt_desktop import controller as jobs
 
     controller = jobs.JobController(tmp_path, lambda event: None)
-    scope = _scope(tmp_path)
-    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
     starts = []
 
     def start(args, browser, headless, operation, *, start_payload):
@@ -285,13 +283,12 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
 
     monkeypatch.setattr(controller, '_start_worker', start)
     with pytest.raises(ValueError):
-        controller.start_kkp_ews(URL.replace('https:', 'http:'), scope=scope.parent)
+        controller.start_kkp_ews(URL.replace('https:', 'http:'))
     assert not starts
-    assert controller.start_kkp_ews(URL, account='synthetic-account', scope=scope.parent) == 'synthetic-job'
+    assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
     assert starts == [(['--kkp-ews'], 'msedge', True, 'kkp_ews',
-                      {'url': URL, 'account': 'synthetic-account', 'scope': str(scope.parent)})]
-    assert controller._kkp_ews_scope == scope.parent
-    assert controller.start_kkp_ews(URL, headless=False, scope=scope.parent) == 'synthetic-job'
+                      {'url': URL, 'account': 'synthetic-account'})]
+    assert controller.start_kkp_ews(URL, headless=False) == 'synthetic-job'
     assert starts[-1][2] is False
 
 
@@ -379,7 +376,6 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     controller.job_id = '2' * 32
     controller.process = SimpleNamespace(poll=lambda: 0, returncode=0, stdin=None, stdout=None, stderr=None)
     monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
-    controller._kkp_ews_scope = _scope(tmp_path).parent
     output = kkp_ews_output(_scope(tmp_path), controller.job_id)
     for name in KKP_EWS_FOLDERS:
         (output / name).mkdir(parents=True)
@@ -515,11 +511,11 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
 
     monkeypatch.setattr(kkp_ews, 'open_ews_case', open_case)
     monkeypatch.setattr(EwsReader, 'inventory', inventory)
-    monkeypatch.setattr(EwsReader, 'period_year', lambda reader: 2025)
+    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads: scope)
     monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'scope': str(scope.parent)}, tmp_path / 'workspace',
+        {'url': URL, 'account': ''}, tmp_path / 'workspace',
         '5' * 32, 'msedge', events.append, lambda: None, headless=True,
         playwright_factory=lambda: nullcontext(engine),
     ) == 0
@@ -589,9 +585,9 @@ def test_invalid_period_refused(period):
     ['01122025', '102024-092025'], ['01122025', 'invalid'], ['13202025'],
 ])
 def test_ambiguous_or_invalid_rendered_period_refused(values):
-    page = SimpleNamespace(url=URL, evaluate=lambda *_: {'periods': values})
+    page = SimpleNamespace(url=URL, evaluate=lambda *_: {'periods': values, 'npwps': ['0000000000000001'], 'names': ['Synthetic WP']})
     with pytest.raises(EwsRefused, match='period'):
-        EwsReader(page, EwsCase.parse(URL), lambda: None).period_year()
+        EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(Path('Downloads'))
 
 
 def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
@@ -609,3 +605,24 @@ def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
     other = tmp_path / '0000000000000002 - Other WP'
     other.mkdir()
     assert not valid_kkp_ews_output(output, tmp_path, '6' * 32, other)
+
+
+@pytest.mark.parametrize('npwps,names', [
+    ([], ['Synthetic WP']), (['000000000000001'], ['Synthetic WP']),
+    (['0000000000000001', '0000000000000002'], ['Synthetic WP']),
+    (['0000000000000001'], ['Synthetic WP', 'Other WP']),
+    (['0000000000000001'], ['']),
+])
+def test_automatic_scope_refuses_missing_or_ambiguous_identity(tmp_path, npwps, names):
+    with pytest.raises(EwsRefused, match='taxpayer'):
+        kkp_ews.case_output_scope(tmp_path, {
+            'npwps': npwps, 'names': names, 'periods': ['01122025'],
+        })
+    assert not list(tmp_path.iterdir())
+
+
+def test_automatic_scope_uses_same_taxpayer_sanitization_as_spt(tmp_path):
+    assert kkp_ews.case_output_scope(tmp_path, {
+        'npwps': ['0000000000000001'], 'names': ['Synthetic / WP'],
+        'periods': ['102024-092025'],
+    }) == tmp_path / '0000000000000001 - Synthetic _ WP' / '2024'

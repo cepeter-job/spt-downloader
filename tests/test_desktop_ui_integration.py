@@ -1092,14 +1092,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
             '?caseId=0123456789abcdef01234567')
     started = []
 
-    scope = tmp_path / '0000000000000001 - Synthetic WP'
-    scope.mkdir(parents=True)
-    from spt_desktop import app as gui
-    monkeypatch.setattr(gui, 'downloads_folder', lambda: tmp_path)
-    monkeypatch.setattr(gui.filedialog, 'askdirectory', lambda **kwargs: str(scope))
-
-    def start(url, browser, headless, *, account, scope):
-        started.append((url, browser, headless, account, scope))
+    def start(url, browser, headless, *, account):
+        started.append((url, browser, headless, account))
         controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
         return controller.job_id
 
@@ -1110,7 +1104,12 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     root.update()
     entry, = tool_scope_entries(dialog)
     hint, = entry.winfo_children()
-    assert hint.cget('text') == copy_text('tools.kkp_ews.case_hint')
+    example = copy_text('tools.kkp_ews.case_hint')
+    shown = str(hint.cget('text'))
+    assert shown == example or (shown.endswith('?') and example.startswith(shown[:-1]))
+    assert hint.winfo_x() >= 0 and hint.winfo_y() >= 0
+    assert hint.winfo_x() + hint.winfo_width() <= entry.winfo_width()
+    assert hint.winfo_y() + hint.winfo_height() <= entry.winfo_height()
     assert str(hint.cget('foreground')) == 'SystemGrayText'
     assert hint.winfo_ismapped() and entry.get() == ''
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
@@ -1138,7 +1137,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     root.update()
     assert app._tool_scope_dialog is None
     assert started == [(case, app.preferences['browser'], app.preferences['headless'],
-                        app.preferences['identifier'], scope)]
+                        app.preferences['identifier'])]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',

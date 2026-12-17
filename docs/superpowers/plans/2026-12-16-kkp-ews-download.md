@@ -4,7 +4,7 @@
 
 **Architecture** — Tk supplies the case link to a separate read-only worker. The owned browser uses the EWS session for the case inventory and original-file GETs. The worker publishes the verified workbooks and BIFF8 monitor together in a fresh Downloads run folder.
 
-**Accepted design** — Use the verified EWS routes, literal `originFile` names and `.xlsm` extension. The operator selects the existing taxpayer directory; derive the tax year from the unique validated rendered EWS period; the new run contains `KKP EWS/` with separate tax folders and `monitor.xls`. Honor the headless setting, using a visible browser for manual login if needed. Preserve the existing Coretax KKP Generator flow.
+**Accepted design** — Use the verified EWS routes, literal `originFile` names and `.xlsm` extension. Derive NPWP, taxpayer name and start year from the unique validated rendered EWS case labels; the new run contains `KKP EWS/` with separate tax folders and `monitor.xls`. Honor the headless setting, using a visible browser for manual login if needed. Preserve the existing Coretax KKP Generator flow.
 
 - [x] Write synthetic protocol, classification, filename and workbook round-trip tests. Exercise incorrect case binding, invalid filenames, collisions and incomplete downloads.
 - [x] Implement the owned EWS session, exact GETs and output publication. Report missing or failed files as partial and record only verified files in the monitor.

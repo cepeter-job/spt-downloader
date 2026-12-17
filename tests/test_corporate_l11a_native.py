@@ -72,7 +72,7 @@ def packets(model='Normal', transport='singletons', *, form=None, pages=None, pr
         for page in values:
             raw.append(packet({'IsSuccessful': True, 'Payload': {
                 'Data': page['data'], 'TotalRecords': page['total']}}, len(raw) + 1,
-                GRIDS[endpoint], request(page['offset'])))
+                GRIDS[endpoint], {**request(page['offset']), 'Rows': page['rows']}))
     for url, kinds in transports(transport):
         raw.append(packet({'IsSuccessful': True, 'Payload': [catalog(kind) for kind in kinds]},
                           len(raw) + 1, url, None, method='GET'))
@@ -86,7 +86,7 @@ def bindings(transport='singletons', *, pages=None):
             for index, (url, _) in enumerate(transports(transport))]
     return [old_bindings()[0], {'name': 'L11-A', 'paths': [[ROOT]], 'grids': [],
         'responses': [{'name': 'L11-A/' + endpoint, 'endpoint': GRIDS[endpoint],
-                       'requests': [request(page['offset']) for page in values]}
+                       'requests': [{**request(page['offset']), 'Rows': page['rows']} for page in values]}
                       for endpoint, values in pages.items()],
         'projection': {'kind': 'corporate-l11a-v1', 'builds': dict(L11C_PINS), 'route': DETAIL,
             'locale': 'id-ID', 'timezone': 'Asia/Jakarta', 'references': refs,
@@ -748,3 +748,63 @@ def test_l11a_completeness_refusal_preserves_source_modes(monkeypatch, mode, use
     assert actual['capture_complete'] is (mode == 'json-first')
     assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
                for event, data in events)
+
+
+
+@pytest.mark.parametrize('mode', ['valid', 'mixed', 'missing', 'changed_duplicate'])
+def test_l11a_observed_50_rows_initial_250_and_reverse_rewind(mode):
+    form, pages = entertainment_inputs()
+    endpoint = ENDPOINTS[1]
+    sample = pages[endpoint][0]['data'][0]
+    rows = [{**deepcopy(sample), 'RecordId': f'synthetic-{i}', 'Description': f'SYNTHETIC {i}'}
+            for i in range(285)]
+    pages[endpoint] = [{'offset': offset, 'rows': 50, 'total': 285, 'data': rows[offset:offset+50]}
+                       for offset in (250, 200, 150, 100, 50, 0)]
+    observed = bindings('none', pages=pages)
+    observed[1]['projection']['kind'] = 'corporate-l11a-entertainment-only-v1'
+    raw = packets(transport='none', form=form, pages=pages)
+    # The actual browser rewinds from the saved final page, then advances;
+    # repeated requests retain distinct sequences and identical body bytes.
+    repeated = [p for p in raw if p['context']['url'] == GRIDS[endpoint]
+                and p['context']['request_json']['First'] != 0]
+    for item in reversed(repeated):
+        data = json.loads(item['body'])['Payload']
+        if mode == 'changed_duplicate' and item is repeated[0]:
+            data['Data'][0]['Description'] = 'SYNTHETIC CHANGED'
+        raw.append(packet({'IsSuccessful': True, 'Payload': data}, len(raw)+1,
+                          GRIDS[endpoint], item['context']['request_json']))
+    if mode == 'mixed':
+        for item in raw:
+            q = item['context'].get('request_json')
+            if item['context']['url'] == GRIDS[endpoint] and q['First'] == 250:
+                q['Rows'] = 10
+        for response in observed[1]['responses']:
+            if response['endpoint'] == GRIDS[endpoint]:
+                response['requests'][0]['Rows'] = 10
+        result = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, observed)
+        assert not result['eligible'] and result['sections'] == []
+        return
+    if mode == 'missing':
+        raw = [p for p in raw if p['context']['url'] != GRIDS[endpoint]
+               or p['context']['request_json']['First'] != 0]
+    if mode == 'changed_duplicate':
+        with pytest.raises(JsonSafetyError):
+            adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, observed)
+        return
+    result = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, observed)
+    if mode == 'missing':
+        assert not result['eligible']
+        return
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
+    section, _, contract = completeness_parts(result)
+    table = section['tables'][1]
+    assert table['body_row_count'] == 285
+    assert [r[-1] for r in table['rows']] == [f'SYNTHETIC {i}' for i in range(285)]
+    assert [p['rows'] for p in contract['groups'][1]['pages']] == [50]*5+[35]
+    replay = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, observed)
+    assert replay == result
+    for response in observed[1]['responses']:
+        if response['endpoint'] == GRIDS[endpoint]:
+            response['requests'][0]['Rows'] = 10
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)

@@ -22,6 +22,7 @@ from test_corporate_l9_grids import HEADERS
 from test_corporate_l9_details_consumer import (recap, wire_asset, LABELS,
     shared_catalog_contract as shared_catalog_contract)
 from test_corporate_l9_observer import Fixture as RecapFixture
+from l1d_observer_fixture import ASSET
 from test_json_hybrid_native import browser as browser
 
 
@@ -179,3 +180,223 @@ def test_real_observer_original_custody_held_replay_and_reopened_full_l9(
             assert fixture.unexpected == []
     finally:
         fixture.close()
+
+
+
+class SharedOffsetFixture(Fixture):
+    """All tangible groups inherit the same persisted 50/150 state."""
+    totals = [183, 1, 0, 0, 0] + [0] * 7
+
+    def __init__(self, browser, monkeypatch, urls, *, mode='ok'):
+        self.mode, self.group_queries = mode, []
+        super().__init__(browser, monkeypatch, urls)
+
+    def route(self, route):
+        req = route.request
+        if req.url not in {url for _, url in projection.L9_GRIDS}:
+            return super().route(route)
+        q = req.post_data_json
+        index, = [i for i, (name, endpoint) in enumerate(projection.L9_GRIDS)
+                  if endpoint == req.url and name.rsplit('/', 1)[1] == q['GroupType']]
+        first, size = q['First'], q['Rows']
+        assert size == (50 if index < 5 else 10)
+        self.group_queries.append((index, first, size))
+        total = self.totals[index]
+        if self.mode == 'changed_total' and index == 1 and first == 0:
+            total += 1
+        if self.mode == 'auth' and index == 1 and first == 0:
+            return route.fulfill(status=403, content_type='application/json', body='{}')
+        data = [{**wire_asset(index), 'RecordId': f'synthetic-{index}-{n}'}
+                for n in range(first, min(first + size, total))]
+        if self.mode == 'nonempty_overflow' and index == 1 and first == 150:
+            data = [wire_asset(index)]
+        if (self.mode == 'changed_repeat' and index == 0 and first == 150
+                and self.group_queries.count((index, first, size)) > 1):
+            data[0]['Notes'] = 'SYNTHETIC CHANGED'
+        self.requests.append((req.url, req.method))
+        return route.fulfill(content_type='application/json', body=corpus.wire({
+            'IsSuccessful': True, 'Payload': {'Data': data, 'TotalRecords': total, 'Index': None}}))
+
+    def document(self):
+        source = super().document()
+        old = "GroupType:c.group,First:first,Rows:10,SortField:''"
+        new = ("GroupType:c.group,First:c.endpoint.endsWith('/l9-table-1-grid')?150:first,"
+               "Rows:c.endpoint.endsWith('/l9-table-1-grid')?50:10,SortField:''")
+        assert old in source
+        return source.replace(old, new)
+
+
+@pytest.mark.parametrize('mode', ['ok', 'changed_total', 'nonempty_overflow', 'changed_repeat', 'auth'])
+def test_l9_group_reset_50_150_with_exact_original_custody(
+        browser, tmp_path, monkeypatch, shared_catalog_contract, mode):
+    from coretax_l9_pagination import MODE
+    fixture = SharedOffsetFixture(browser, monkeypatch, shared_catalog_contract, mode=mode)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+            if mode in ('changed_total', 'nonempty_overflow', 'changed_repeat'):
+                with pytest.raises(adapter.JsonSafetyError):
+                    observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+                return
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            if mode == 'auth':
+                assert forms is None and 'authorization-rejected' in manifest['reasons']
+                return
+            assert forms is not None and manifest['complete']
+            l9 = next(f for f in forms if f['name'] == 'L9')
+            assert l9['projection']['group_pagination'] == MODE
+            assert [[p['offset'] for p in g['pages']] for g in l9['grids']] == [
+                [0,50,100,150]] + [[0]]*11
+            assert len(l9['dependencies']) == 4
+            assert all(d['request_json']['First'] == 150 for d in l9['dependencies'])
+            for i in range(5):
+                actual = [first for group, first, _ in fixture.group_queries if group == i]
+                assert actual == ([150,0,50,100,150] if i == 0 else [150,0])
+            original = list(capture.iter_bodies())
+            result = adapter.adapt_corporate_detail(iter(original), fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+            section = next(s for s in result['sections'] if s['name'] == 'L9')
+            assert [t['body_row_count'] for t in section['tables']] == fixture.totals
+            receipt = result['provenance']['field_contracts']['L9']['pagination_initialization']
+            assert [r['total'] for r in receipt] == [1,0,0,0]
+            held_record = {**fixture.record, 'detail_url': ROUTE}
+            held = checkpoint_bodies(tmp_path, manifest, held_record, corpus.SCOPE)
+            assert adapter.adapt_corporate_detail(held, held_record, corpus.SCOPE, forms) == result
+            assert fixture.unexpected == []
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            receipt[0]['total'] = 0
+            assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    finally:
+        fixture.close()
+
+
+
+@pytest.mark.parametrize('payload,reason', [
+    (None, 'unsupported_l9_initialization_payload'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('0'), 'Index': 1}, 'unsupported_l9_initialization_payload'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('10001'), 'Index': None}, 'unsupported_l9_initialization_total'),
+    ({'Data': None, 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'unsupported_l9_initialization_data'),
+    ({'Data': [None], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'unsupported_l9_initialization_data'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'incomplete_l9_initialization_page'),
+])
+def test_l9_group_initialization_refuses_unreviewed_payload(payload, reason):
+    from coretax_l9_pagination import page_shape
+    from coretax_json import _UnsupportedMetadata
+    with pytest.raises(_UnsupportedMetadata, match=reason):
+        page_shape({'First': 0, 'Rows': 50, 'GroupType': 'Group 1'}, payload)
+
+
+def test_l9_group_initialization_keeps_identity_and_page_budgets_closed():
+    from coretax_l9_pagination import page_shape, plan
+    q = {'First': 0, 'Rows': 50, 'GroupType': 'Group 1'}
+    with pytest.raises(adapter.JsonSafetyError, match='identity'):
+        page_shape(q, {'Data': [{'GroupType': 'Group 2'}], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None})
+    assert plan(q, 183, 3) is None
+    assert plan(q, 183, True) is None
+    assert plan(q, 183, 0) is None
+    assert [page['First'] for page in plan(q, 183, 4)] == [0, 50, 100, 150]
+
+
+
+def _fallback_result(totals, *, missing_group2=False):
+    tables = []
+    for i, total in enumerate(totals):
+        n = 0 if i == 1 and missing_group2 else total
+        tables.append({'name': f'Tabel {i+1}', 'source_structure': projection.l9_grid_structure(i),
+                       'complete': True, 'source_total': n, 'body_row_count': n,
+                       'rows': [['SYNTHETIC']] * n + [['TOTAL']], 'footer': [['TOTAL']]})
+    return {'capture_complete': True, 'sections': [{'name': 'L9', 'tables': tables}],
+            'errors': [], 'attachments': []}
+
+
+@pytest.mark.parametrize('defect', ['valid', 'stale', 'missing', 'duplicate', 'foreign', 'footer'])
+def test_l9_fallback_reconciles_owned_group_not_dom_zero_or_total_sum(defect):
+    counts = SharedOffsetFixture.totals
+    expected = {name: count for (name, _), count in zip(projection.L9_GRIDS, counts, strict=True)}
+    result = _fallback_result(counts, missing_group2=defect == 'stale')
+    tables = result['sections'][0]['tables']
+    if defect == 'missing':
+        tables.pop(1)
+    elif defect == 'duplicate':
+        tables.append(deepcopy(tables[1]))
+    elif defect == 'foreign':
+        tables[1]['source_structure'] = projection.l9_grid_structure(2)
+    elif defect == 'footer':
+        tables[1]['rows'] = tables[1]['footer']
+    # A different presentation order is not a different grid identity.
+    tables.reverse()
+    driver._reconcile_l9_dom(result, expected)
+    assert result['capture_complete'] is (defect == 'valid')
+    assert bool(result['errors']) is (defect != 'valid')
+
+
+def test_actual_l9_stale_group_cannot_publish_complete_dom_fallback(
+        browser, tmp_path, monkeypatch, shared_catalog_contract):
+    fixture = SharedOffsetFixture(browser, monkeypatch, shared_catalog_contract)
+    original_adapt = adapter.adapt_corporate_detail
+    def refuse_later(*args, **kwargs):
+        result = original_adapt(*args, **kwargs)
+        assert result['eligible']
+        return {**result, 'eligible': False, 'reason': 'synthetic_later_form_refusal'}
+    monkeypatch.setattr(adapter, 'adapt_corporate_detail', refuse_later)
+    calls = []
+    def fallback(page, **kwargs):
+        calls.append(kwargs)
+        return _fallback_result(fixture.totals, missing_group2=True)
+    monkeypatch.setattr(driver, 'capture_detail', fallback)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+            result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE, tmp_path, capture, 100, None)
+            assert len(calls) == 1
+            totals = calls[0]['l9_expected_totals']
+            assert list(totals.values()) == fixture.totals
+            assert result['detail_source']['used'] == 'dom'
+            assert result['detail_source']['capture']['complete']
+            assert not result['capture_complete']
+            assert result['sections'][0]['tables'][1]['complete'] is False
+            assert [e['object'] for e in result['errors']] == [projection.L9_GRIDS[1][0]]
+            # Same originals also prove the contradiction on held replay.
+            held_record = {**fixture.record, 'detail_url': ROUTE}
+            held = checkpoint_bodies(tmp_path, result['detail_source']['capture'], held_record, corpus.SCOPE)
+            checked = {}
+            assert list(driver._track_l9_original_totals(held, held_record, corpus.SCOPE, ROUTE, checked)) == held
+            assert checked == totals
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode', ['first', 'size', 'unavailable', 'foreign'])
+def test_owned_l9_dom_recovery_uses_only_inspected_read_controls(browser, mode):
+    page = browser.new_page()
+    try:
+        first = ('<button class="p-paginator-first" onclick="resetGroup()">First</button>'
+                 if mode == 'first' else '<button class="p-paginator-first" disabled>First</button>')
+        dropdown = ('<div class="p-paginator-rpp-options"><span class="p-dropdown-label">50</span>'
+                    '<button class="p-dropdown-trigger" onclick="showSizes()">Size</button></div>'
+                    if mode == 'size' else '')
+        page.set_content('<div class="p-tabview-panel"><rshshr-citr-l9-form><p-accordiontab>'
+            '<span class="p-accordion-header-text">HARTA BERWUJUD</span><p-panel>'
+            '<span class="p-panel-title">KELOMPOK 2</span><rshshr-citr-l9-form-grid1>'
+            '<p-table><table><tbody></tbody></table><div class="p-paginator">'
+            + first + dropdown + '</div></p-table></rshshr-citr-l9-form-grid1></p-panel>'
+            '</p-accordiontab></rshshr-citr-l9-form></div><script>'
+            'window.resetCount=0;function resetGroup(){resetCount++;document.querySelector("tbody").insertRow().insertCell().textContent="SYNTHETIC";}'
+            'function showSizes(){const ul=document.createElement("ul");ul.className="p-dropdown-items";'
+            'const li=document.createElement("li");li.textContent="10";ul.append(li);document.body.append(ul);'
+            'li.onclick=()=>{ul.remove();resetGroup();};}</script>')
+        structure = projection.l9_grid_structure(0 if mode == 'foreign' else 1)
+        assert driver._recover_l9_dom_table(page, page.locator('table'), structure, None) is (mode in ('first','size'))
+        assert page.evaluate('window.resetCount') == (1 if mode in ('first','size') else 0)
+    finally:
+        page.close()
