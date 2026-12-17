@@ -548,6 +548,8 @@ def _cli_transport_failure(error):
         return 'timeout'
     if code == 'ERR_ABORTED':
         return 'navigation_aborted'
+    if re.match(r'^(?:Page\.goto: )?Navigation to "[^"\r\n]+" is interrupted by another navigation to "', first):
+        return 'navigation_interrupted'
     if first.startswith('TargetClosedError:') or type(error).__name__ == 'TargetClosedError' or re.match(
             r'^(?:[A-Za-z_]+\.[A-Za-z_]+: )?Target page, context or browser has been closed', first):
         return 'context_closed'
@@ -612,8 +614,28 @@ def authenticate(page, noninteractive):
             print('Do not enter any password or verification code into this script.')
             input('After sign-in, press Enter here to continue: ')
     if not noninteractive:
-        _cli_search_navigation(page, 'after_signin')
-    # Preserve the existing login boundary and timeouts.
+        # The browser may have completed its own redirect while the CLI
+        # was waiting for Enter. Do not interrupt that document unnecessarily.
+        with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
+            route = _cli_search_route(page)
+            timing['cli_search_route'] = route
+            timing['cli_post_signin_action'] = ('already_search' if route == 'expected_search'
+                                                 else 'navigate')
+        if route != 'expected_search':
+            try:
+                _cli_search_navigation(page, 'after_signin')
+            except PlaywrightError as error:
+                # Only a recognized competing navigation can be recovered,
+                # and only if the same page has reached the authorized route.
+                # Unknown/closed/aborted transports remain fatal.
+                if (_cli_transport_failure(error) != 'navigation_interrupted'
+                        or _cli_search_route(page) != 'expected_search'):
+                    raise
+                diagnostics.record('cli.post_signin_redirect',
+                                   cli_navigation_attempt='after_signin',
+                                   cli_search_route='expected_search',
+                                   cli_post_signin_action='redirect_collision')
+    # Preserve the existing login boundary and readiness timeouts.
     _cli_verify_search(page, timeout=20000 if noninteractive else 45000)
 
 

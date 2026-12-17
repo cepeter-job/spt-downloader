@@ -31,6 +31,8 @@ class Page:
             raise self.failure[1]
         if self.failure and self.failure[0] == 'after_signin' and self.navigations == 2:
             raise self.failure[1]
+        if self.navigations == 2:
+            self.url = SEARCH_URL
         return SimpleNamespace(status=200)
 
     def locator(self, selector):
@@ -87,7 +89,8 @@ def test_navigation_failure_logs_only_safe_category(tmp_path, message, category)
     ('after_signin', 'cli_navigation'),
 ])
 def test_later_startup_failure_is_attributed_without_retry(tmp_path, monkeypatch, boundary, phase):
-    page = Page(visible=False, failure=(boundary, TimeoutError(PRIVATE)))
+    page = Page(visible=False, failure=(boundary, TimeoutError(PRIVATE)),
+                url=SEARCH_URL.replace('taxpayer-search', 'login') if boundary == 'after_signin' else SEARCH_URL)
     monkeypatch.setattr('builtins.input', lambda prompt: '')
     with diagnostics.session(tmp_path, 'cli') as log:
         with pytest.raises(TimeoutError):
@@ -106,7 +109,8 @@ def test_later_startup_failure_is_attributed_without_retry(tmp_path, monkeypatch
 
 @pytest.mark.parametrize('mode', ['ready', 'manual', 'existing_session'])
 def test_successful_startup_preserves_original_authentication_sequence(tmp_path, monkeypatch, mode):
-    page = Page(visible=mode == 'ready')
+    page = Page(visible=mode == 'ready',
+                url=SEARCH_URL.replace('taxpayer-search', 'login') if mode == 'manual' else SEARCH_URL)
     prompts = []
     monkeypatch.setattr('builtins.input', lambda prompt: prompts.append(prompt))
     with diagnostics.session(tmp_path, 'cli') as log:
@@ -148,3 +152,92 @@ def test_cli_schema_refuses_arbitrary_status_route_and_text(tmp_path):
     assert PRIVATE not in json.dumps(rows)
     row, = [r for r in rows if r['event'] == 'phase.completed']
     assert 'cli_http_status' not in row
+
+@pytest.mark.parametrize('ready', [True, False])
+def test_manual_signin_already_search_does_not_interrupt_redirect(tmp_path, monkeypatch, ready):
+    page = Page(visible=False, url=SEARCH_URL.replace('taxpayer-search', 'login'))
+
+    def signed_in(prompt):
+        page.url = SEARCH_URL
+        page.visible = ready
+
+    monkeypatch.setattr('builtins.input', signed_in)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        coretax.authenticate(page, False)
+        assert log.flush()
+    assert page.calls == ['goto', 'front', 45000]
+    assert any(r.get('cli_post_signin_action') == 'already_search' for r in records(tmp_path))
+
+
+@pytest.mark.parametrize('category, destination, recovered', [
+    ('navigation_interrupted', 'search', True),
+    ('navigation_interrupted', 'wrong_locale', False),
+    ('navigation_interrupted', 'outside', False),
+    ('unknown', 'search', False),
+    ('navigation_aborted', 'search', False),
+])
+def test_post_signin_collision_recovery_is_route_and_signature_bound(tmp_path, monkeypatch,
+                                                                 category, destination, recovered):
+    message = {
+        'navigation_interrupted': 'Page.goto: Navigation to "https://private/' + PRIVATE
+                                  + '" is interrupted by another navigation to "https://private/next"',
+        'unknown': 'Unexpected error: ' + PRIVATE,
+        'navigation_aborted': 'Page.goto: net::ERR_ABORTED at https://private/' + PRIVATE,
+    }[category]
+    page = Page(visible=False, url=SEARCH_URL.replace('taxpayer-search', 'login'))
+    original = page.goto
+
+    def goto(url, **kwargs):
+        response = original(url, **kwargs)
+        if page.navigations == 2:
+            page.url = {'search': SEARCH_URL, 'wrong_locale': SEARCH_URL.replace('/id-ID/', '/en-US/'),
+                        'outside': 'https://private/'}[destination]
+            raise Error(message)
+        return response
+
+    monkeypatch.setattr(page, 'goto', goto)
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with diagnostics.session(tmp_path, 'cli') as log:
+        if recovered:
+            coretax.authenticate(page, False)
+        else:
+            with pytest.raises(Error):
+                coretax.authenticate(page, False)
+        assert log.flush()
+    rows = records(tmp_path)
+    assert any(r.get('transport_failure') == category for r in rows)
+    assert any(r.get('cli_post_signin_action') == 'redirect_collision' for r in rows) == recovered
+    assert page.navigations == 2
+    assert (45000 in page.calls) == recovered
+    assert PRIVATE not in json.dumps(rows) and 'https://private' not in json.dumps(rows)
+
+
+def test_already_search_still_requires_visible_control(tmp_path, monkeypatch):
+    page = Page(visible=False, failure=('readiness', TimeoutError(PRIVATE)))
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(TimeoutError):
+            coretax.authenticate(page, False)
+        assert log.flush()
+    assert page.calls == ['goto', 'front', 45000]
+    assert any(r.get('phase') == 'cli_search_readiness' and r['event'] == 'phase.failed'
+               for r in records(tmp_path))
+
+
+def test_post_signin_route_change_during_readiness_still_refuses(tmp_path, monkeypatch):
+    page = Page(visible=False)
+    original = page.wait_for
+
+    def wait(**kwargs):
+        original(**kwargs)
+        page.url = SEARCH_URL.replace('/id-ID/', '/en-US/')
+
+    monkeypatch.setattr(page, 'wait_for', wait)
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(CoretaxLanguageMismatch):
+            coretax.authenticate(page, False)
+        assert log.flush()
+    assert page.calls == ['goto', 'front', 45000]
+    assert any(r.get('phase') == 'cli_search_readiness' and r['event'] == 'phase.failed'
+               and r.get('cli_search_route') == 'other_search_locale' for r in records(tmp_path))

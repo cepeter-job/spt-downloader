@@ -243,7 +243,12 @@ cli_search_readiness membedakan tahap yang gagal. Status HTTP, kategori route,
 indikator kontrol pencarian, dan kategori transport_failure hanya dicatat jika
 tersedia; unknown berarti penyebab belum terklasifikasi. Tidak ada URL privat,
 pesan exception mentah, kredensial, token, atau payload yang dicatat. Diagnosis
-ini tidak mengubah alur login, batas waktu, atau keputusan keamanan.
+ini tidak mengubah batas waktu atau keputusan keamanan. Setelah login manual,
+CLI tidak mengulang navigasi jika browser sudah berada pada route pencarian
+yang tepat. Konflik redirect yang dikenali hanya dapat dilanjutkan apabila
+route akhir tepat dan kontrol pencarian terverifikasi dalam batas waktu
+yang sama. Error transport lain tetap gagal. cli_post_signin_action mencatat
+already_search, navigate, atau redirect_collision tanpa URL atau nilai privat.
 
 ### Live test CLI khusus SPT Badan
 
