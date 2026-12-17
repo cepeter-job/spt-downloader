@@ -2619,6 +2619,33 @@ sequence, not a reconstructed ten-row assumption. Held replay reruns the
 same adapter and final contract; historical ten-row proof shape is unchanged.
 This change grants no new acquisition or publication authority.
 
+## L10-A/L11-A direct page acquisition (experimental, stacked on #469)
+
+Only the existing fresh Corporate CLI JSON-first opt-in may use the
+five exact online grid endpoints: L10-A and L11-A tables 1, 2, 3, 5.
+Keep current build/owner/visibility/provider bindings and downstream
+native/held-replay contracts unchanged; the offline L11-A table remains
+primary DTO evidence. Require exactly one original natural POST, exact
+reviewed unfiltered 10/50 query, in-range aligned offset, stable total,
+canonical page cardinality, same selected return, owned visible table,
+and same document/locale/timezone. Reuse that page even if it is last;
+derive only First for missing offsets. Never dispatch to fix an overflow
+seed, change a paginator, retry an uncertain response or add a transport.
+Bound each form to 120 s shared across its online grids, 8 s/request,
+4 MiB response, existing attempt limits and min(max_pages,1000).
+Every direct result must match a unique original captured response byte
+for byte. Stop, authorization, identity, changed total, original-byte
+contradiction retain refusal authority; no mixed publication or
+implicit passive retry. Keep the existing projection and reference
+catalog checks and whole-return fallback. Diagnostics are counts/timing
+only, without source values or credentials.
+
+Live benchmark baseline #469 exact 74586a3: 340.50871 s total, 197.55756 s
+observation, 14.08965 s projection, 38.08552 s export/verification, 525
+original responses, full native JSON publication (L3-B 4654, L9 184,
+L10-A 31, L11-A 285). Compare like-for-like scope and output; do not treat
+an unmeasured prospective reduction as live performance evidence.
+
 ## L9 DOM fallback completeness and L11-A observed page-size contract
 
 Verified original L9 response totals are negative completeness evidence
