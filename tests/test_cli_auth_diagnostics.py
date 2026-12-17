@@ -9,9 +9,17 @@ import coretax
 from coretax_browser import CoretaxLanguageMismatch, SEARCH_URL
 from spt_desktop import diagnostics
 from test_diagnostics import records
+from support_isolated_browser import browser as browser
 
 
 PRIVATE = 'SYNTHETIC_PRIVATE_AUTH_QUERY'
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    ticks = [0.0]
+    monkeypatch.setattr(coretax, 'time', SimpleNamespace(monotonic=lambda: ticks[0]))
+    return ticks
 
 
 class Page:
@@ -21,10 +29,18 @@ class Page:
         self.failure = failure
         self.calls = []
         self.navigations = 0
+        self.url_waits = []
+
+    def wait_for_url(self, predicate, *, wait_until, timeout):
+        assert wait_until == 'commit' and 0 < timeout <= 45000
+        self.url_waits.append(timeout)
+        if not predicate(self.url):
+            raise TimeoutError(PRIVATE)
 
     def goto(self, url, **kwargs):
         assert url == SEARCH_URL
-        assert kwargs == {'wait_until': 'domcontentloaded', 'timeout': 60000}
+        assert kwargs['wait_until'] == 'domcontentloaded'
+        assert kwargs['timeout'] == 60000 if not self.navigations else 0 < kwargs['timeout'] <= 45000
         self.calls.append('goto')
         self.navigations += 1
         if self.failure and self.failure[0] == 'navigation':
@@ -201,7 +217,7 @@ def test_post_signin_collision_recovery_is_route_and_signature_bound(tmp_path, m
         if recovered:
             coretax.authenticate(page, False)
         else:
-            with pytest.raises(Error):
+            with pytest.raises((Error, CoretaxLanguageMismatch)):
                 coretax.authenticate(page, False)
         assert log.flush()
     rows = records(tmp_path)
@@ -241,3 +257,143 @@ def test_post_signin_route_change_during_readiness_still_refuses(tmp_path, monke
     assert page.calls == ['goto', 'front', 45000]
     assert any(r.get('phase') == 'cli_search_readiness' and r['event'] == 'phase.failed'
                and r.get('cli_search_route') == 'other_search_locale' for r in records(tmp_path))
+
+@pytest.mark.parametrize('destination', ['search', 'home', 'outside', 'wrong_locale'])
+def test_delayed_login_redirect_waits_before_navigating(tmp_path, monkeypatch, clock, destination):
+    page = Page(visible=False, url='https://private/login?' + PRIVATE)
+    destinations = {'search': SEARCH_URL, 'home': SEARCH_URL.replace('taxpayer-search', 'home'),
+                    'outside': 'https://private/login?' + PRIVATE,
+                    'wrong_locale': SEARCH_URL.replace('/id-ID/', '/en-US/')}
+
+    def wait(predicate, *, wait_until, timeout):
+        assert wait_until == 'commit' and timeout == 15000
+        page.url_waits.append(timeout)
+        page.url = destinations[destination]
+        if predicate(page.url):
+            clock[0] += 3
+        else:
+            clock[0] += 15
+            raise TimeoutError(PRIVATE)
+
+    monkeypatch.setattr(page, 'wait_for_url', wait)
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with diagnostics.session(tmp_path, 'cli') as log:
+        if destination == 'outside':
+            with pytest.raises(TimeoutError):
+                coretax.authenticate(page, False)
+        elif destination == 'wrong_locale':
+            with pytest.raises(CoretaxLanguageMismatch):
+                coretax.authenticate(page, False)
+        else:
+            coretax.authenticate(page, False)
+        assert log.flush()
+    assert page.url_waits == [15000]
+    assert page.navigations == (2 if destination == 'home' else 1)
+    if destination in ('search', 'home'):
+        assert page.calls[-1] == (42000 if destination == 'search' else 30000)
+    else:
+        assert page.calls == ['goto', 'front']
+    assert PRIVATE not in json.dumps(records(tmp_path))
+
+
+@pytest.mark.parametrize('settles', [True, False])
+def test_delayed_collision_shares_one_deadline_and_never_retries(tmp_path, monkeypatch, clock, settles):
+    page = Page(visible=False, url=SEARCH_URL.replace('taxpayer-search', 'home'))
+    original = page.goto
+
+    def goto(url, **kwargs):
+        response = original(url, **kwargs)
+        if page.navigations == 2:
+            assert kwargs['timeout'] == 30000
+            clock[0] += 1
+            page.url = 'https://private/callback?' + PRIVATE
+            raise Error('Page.goto: Navigation to "https://private/start" is interrupted by another navigation to "https://private/callback"')
+        return response
+
+    def wait(predicate, *, wait_until, timeout):
+        assert wait_until == 'commit'
+        page.url_waits.append(timeout)
+        if len(page.url_waits) == 1:
+            assert timeout == 15000
+            clock[0] += 15
+            raise TimeoutError(PRIVATE)
+        assert timeout == 29000
+        if not settles:
+            clock[0] += 29
+            raise TimeoutError(PRIVATE)
+        clock[0] += 4
+        page.url = SEARCH_URL
+        assert predicate(page.url)
+
+    monkeypatch.setattr(page, 'goto', goto)
+    monkeypatch.setattr(page, 'wait_for_url', wait)
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with diagnostics.session(tmp_path, 'cli') as log:
+        if settles:
+            coretax.authenticate(page, False)
+        else:
+            with pytest.raises(TimeoutError):
+                coretax.authenticate(page, False)
+        assert log.flush()
+    assert page.navigations == 2
+    assert page.url_waits == [15000, 29000]
+    assert page.calls[-1] == (25000 if settles else 'goto')
+    assert PRIVATE not in json.dumps(records(tmp_path))
+
+
+def test_post_signin_budget_exhaustion_never_disables_timeout(monkeypatch, clock):
+    page = Page(visible=False, url=SEARCH_URL.replace('taxpayer-search', 'home'))
+
+    def wait(*args, **kwargs):
+        clock[0] = 45
+        raise TimeoutError(PRIVATE)
+
+    monkeypatch.setattr(page, 'wait_for_url', wait)
+    monkeypatch.setattr('builtins.input', lambda prompt: '')
+    with pytest.raises(TimeoutError):
+        coretax.authenticate(page, False)
+    assert page.calls == ['goto', 'front']
+
+def test_manual_signin_waits_for_real_delayed_browser_redirect(browser, monkeypatch, tmp_path):
+    import time
+
+    # Only intercepted synthetic pages; no portal traffic or credentials.
+    monkeypatch.setattr(coretax, 'time', time)
+    context = browser.new_context()
+    calls = []
+    login_url = 'https://login.example.test/callback'
+
+    def respond(route):
+        url = route.request.url
+        if url == SEARCH_URL:
+            calls.append('search')
+            if calls.count('search') == 1:
+                route.fulfill(body='<html>synthetic login</html>', content_type='text/html')
+            else:
+                route.fulfill(body='<input id="ObjectPermitNumber">', content_type='text/html')
+        elif url == login_url:
+            calls.append('login')
+            route.fulfill(body='<html>synthetic login</html>', content_type='text/html')
+        else:
+            route.abort()
+
+    try:
+        context.route('**/*', respond)
+        page = context.new_page()
+
+        def signed_in(prompt):
+            page.goto(login_url, wait_until='domcontentloaded')
+            page.evaluate('(url) => { setTimeout(() => location.href = url, 150); }', SEARCH_URL)
+
+        monkeypatch.setattr('builtins.input', signed_in)
+        with diagnostics.session(tmp_path, 'cli') as log:
+            coretax.authenticate(page, False)
+            assert log.flush()
+        assert calls == ['search', 'login', 'search']
+        assert page.url == SEARCH_URL
+        rows = records(tmp_path)
+        assert any(r.get('cli_post_signin_action') == 'already_search' for r in rows)
+        assert not any(r.get('phase') == 'cli_navigation' and
+                       r.get('cli_navigation_attempt') == 'after_signin' for r in rows)
+    finally:
+        context.close()

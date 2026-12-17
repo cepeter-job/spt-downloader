@@ -566,9 +566,8 @@ def _cli_startup_phase(phase, **fields):
             raise
 
 
-def _cli_search_route(page):
+def _cli_route(url):
     # Only fixed route classes; never record a URL or authentication query.
-    url = page.url
     if not trusted_origin(url):
         return 'other_origin'
     path = urlparse(url).path
@@ -579,9 +578,13 @@ def _cli_search_route(page):
     return 'other_coretax_route'
 
 
-def _cli_search_navigation(page, attempt):
+def _cli_search_route(page):
+    return _cli_route(page.url)
+
+
+def _cli_search_navigation(page, attempt, *, timeout=60000):
     with _cli_startup_phase('cli_navigation', cli_navigation_attempt=attempt) as timing:
-        response = page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
+        response = page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=timeout)
         if response is not None:
             timing['cli_http_status'] = response.status
         timing['cli_search_route'] = _cli_search_route(page)
@@ -596,6 +599,60 @@ def _cli_verify_search(page, timeout=None):
         timing['cli_search_control_visible'] = True
         timing['cli_search_route'] = _cli_search_route(page)
         require_indonesian_search_route(page)
+
+
+_CLI_POST_SIGNIN_MS = 45000
+_CLI_REDIRECT_GRACE_MS = 15000
+
+
+def _cli_remaining_ms(deadline):
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        raise PlaywrightTimeout('Post-sign-in readiness deadline expired')
+    return remaining
+
+
+def _cli_wait_search_route(page, timeout):
+    # Commit is sufficient to observe the route; the separate readiness
+    # gate still requires the real search control and exact final route.
+    page.wait_for_url(lambda url: _cli_route(url) in ('expected_search', 'other_search_locale'),
+                      wait_until='commit', timeout=timeout)
+
+
+def _cli_after_signin(page):
+    deadline = time.monotonic() + _CLI_POST_SIGNIN_MS / 1000
+    with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
+        route = _cli_search_route(page)
+        if route not in ('expected_search', 'other_search_locale'):
+            # Pump browser events instead of sleeping or racing the login
+            # callback. Never actively navigate from an external origin.
+            try:
+                _cli_wait_search_route(page, min(_CLI_REDIRECT_GRACE_MS, _cli_remaining_ms(deadline)))
+            except PlaywrightTimeout:
+                pass  # A settled Coretax home may require one explicit navigation.
+            route = _cli_search_route(page)
+        timing['cli_search_route'] = route
+        if route == 'other_search_locale':
+            require_indonesian_search_route(page)
+        if route == 'other_origin':
+            raise PlaywrightTimeout('Sign-in redirect did not return to the authorized origin')
+        timing['cli_post_signin_action'] = ('already_search' if route == 'expected_search' else 'navigate')
+    if route != 'expected_search':
+        try:
+            _cli_search_navigation(page, 'after_signin', timeout=_cli_remaining_ms(deadline))
+        except PlaywrightError as error:
+            if _cli_transport_failure(error) != 'navigation_interrupted':
+                raise
+            # The competing navigation may still be committing. Wait once
+            # within the same deadline, never issue a second goto.
+            with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
+                _cli_wait_search_route(page, _cli_remaining_ms(deadline))
+                timing['cli_search_route'] = _cli_search_route(page)
+                require_indonesian_search_route(page)
+                timing['cli_post_signin_action'] = 'redirect_collision'
+            diagnostics.record('cli.post_signin_redirect', cli_navigation_attempt='after_signin',
+                               cli_search_route='expected_search', cli_post_signin_action='redirect_collision')
+    _cli_verify_search(page, timeout=_cli_remaining_ms(deadline))
 
 
 def authenticate(page, noninteractive):
@@ -614,29 +671,9 @@ def authenticate(page, noninteractive):
             print('Do not enter any password or verification code into this script.')
             input('After sign-in, press Enter here to continue: ')
     if not noninteractive:
-        # The browser may have completed its own redirect while the CLI
-        # was waiting for Enter. Do not interrupt that document unnecessarily.
-        with _cli_startup_phase('cli_search_probe', cli_navigation_attempt='after_signin') as timing:
-            route = _cli_search_route(page)
-            timing['cli_search_route'] = route
-            timing['cli_post_signin_action'] = ('already_search' if route == 'expected_search'
-                                                 else 'navigate')
-        if route != 'expected_search':
-            try:
-                _cli_search_navigation(page, 'after_signin')
-            except PlaywrightError as error:
-                # Only a recognized competing navigation can be recovered,
-                # and only if the same page has reached the authorized route.
-                # Unknown/closed/aborted transports remain fatal.
-                if (_cli_transport_failure(error) != 'navigation_interrupted'
-                        or _cli_search_route(page) != 'expected_search'):
-                    raise
-                diagnostics.record('cli.post_signin_redirect',
-                                   cli_navigation_attempt='after_signin',
-                                   cli_search_route='expected_search',
-                                   cli_post_signin_action='redirect_collision')
-    # Preserve the existing login boundary and readiness timeouts.
-    _cli_verify_search(page, timeout=20000 if noninteractive else 45000)
+        _cli_after_signin(page)
+    else:
+        _cli_verify_search(page, timeout=20000)
 
 
 class _DetailSource(argparse.Action):
