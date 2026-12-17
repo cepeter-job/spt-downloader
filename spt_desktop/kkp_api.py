@@ -25,6 +25,7 @@ from coretax_portal_request import (
     CORETAX_BROWSER_REQUEST as _CALL, CORETAX_SESSION_PREFIX as _SESSION_STORAGE_PREFIX,
 )
 from . import diagnostics
+from .kkp_runtime_probe import stall_fields
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
@@ -481,6 +482,7 @@ class KkpApi:
                 outcome = 'rejected'
             else:
                 outcome = 'malformed'
+        timings.update(stall_fields(timings))
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000, **timings)
