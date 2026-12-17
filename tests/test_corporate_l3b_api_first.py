@@ -224,3 +224,42 @@ def test_api_first_failure_uses_whole_return_dom_or_stops(
             assert fixture.unexpected == []
     finally:
         fixture.close()
+
+
+def test_owned_api_first_cleanup_warning_preserves_result(browser, monkeypatch, tmp_path):
+    from playwright.sync_api import ElementHandle
+    from spt_desktop import diagnostics
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok')
+    real_dispose = ElementHandle.dispose
+    secret = 'SYNTHETIC PRIVATE DRIVER MESSAGE'
+    attempts = []
+
+    def dispose(handle):
+        if handle.evaluate("(e) => e.tagName === 'TABLE' && !!e.closest('rshshr-citr-l3-grid2')"):
+            attempts.append(True)
+            real_dispose(handle)
+            raise RuntimeError(secret)
+        return real_dispose(handle)
+
+    monkeypatch.setattr(ElementHandle, 'dispose', dispose)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                                   tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                    approved_digest=fixture.pins[ASSET])
+                manifest = capture.drain()
+                assert forms is not None and manifest['complete']
+            assert log.flush()
+        assert attempts == [True]
+        events = [json.loads(line) for path in (tmp_path / 'log' / 'logs').glob('diag-*.jsonl')
+                  for line in path.read_text(encoding='utf-8').splitlines()]
+        warnings = [event for event in events
+                    if event['event'] == 'corporate.l3b_native_cleanup_failed']
+        assert len(warnings) == 1
+        assert secret not in json.dumps(events)
+    finally:
+        fixture.close()

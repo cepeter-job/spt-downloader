@@ -2031,7 +2031,9 @@ class DetailJsonCapture:
                 try:
                     owner.dispose()
                 except Exception:
-                    pass  # Owned cleanup cannot replace Stop or the original refusal.
+                    # Cleanup cannot replace Stop or the original refusal.
+                    # Driver exception text may contain private source values.
+                    diagnostics.record('corporate.l3b_native_cleanup_failed', level='WARNING')
             diagnostics.record('corporate.l3b_native_acquisition', pages=pages,
                                status='COMPLETE' if complete else 'PARTIAL',
                                duration_ms=(time.monotonic() - started) * 1000)
