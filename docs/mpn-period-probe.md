@@ -56,3 +56,31 @@ production inventory. The first stale response is saved privately in
 stale-preparation; reset replies are not inventory evidence. If the control
 is unavailable or reset fails, remain PARTIAL. Do not manipulate persisted
 browser state. Live acceptance of the control is still required.
+
+
+## Direct API page size and operator follow-up
+
+Direct API now requests 50 rows for the initial owned list Search; the
+paginator's exact 50 option and original response are required if the initial
+size differs. The original observed list/detail bootstrap and fixed query
+custody remain unchanged. Set SPT_MPN_DIRECT_PAGE_SIZE=10 for the explicit
+rollback; other values refuse. Legacy is not changed. If the picker cannot
+be proved, the capture remains PARTIAL rather than silently using 10.
+
+The prior experiment matched 903/903 parent fingerprints in 20 requests at
+50 rows versus 92 at 10. The multi-value OR returned only 5/73, all from the
+first candidate. The expanded probe runs the following independently:
+
+- all-years 50 comparison;
+- exact single-code equality for all nonempty held year partitions and one
+  empty catalog candidate (not an exhaustive scan of unused codes);
+- original and reversed OR serialization;
+- candidate IN array and endsWith(year) string.
+
+Each operator is compared to the same complete all-years parent baseline,
+with separate private receipts. Missing, extra, changed, wrong-code and
+out-of-year rows cannot certify a match. Unsupported operators are reported
+separately, and safety refusals stop the experiment. Production year
+filtering remains disabled. The user is testing one authorized taxpayer
+for consistency; results do not establish other taxpayers or all catalog
+codes. CLI exit code remains the production capture status.

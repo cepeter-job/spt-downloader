@@ -1,5 +1,6 @@
 """Owned Accounting navigation and opt-in read-only grid API transport."""
 import hashlib
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -190,6 +191,10 @@ class AccountingUI:
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
+        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
+                                 if direct_api else None)
+        if self.direct_list_size not in (None, '10', '50'):
+            raise MpnUnsupported('MPN direct page size configuration is unsupported')
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
         self.observer.preparation_scope = self._inventory_scope()
         self.observer.preparation_npwp = run.get('npwp')
@@ -709,6 +714,46 @@ class AccountingUI:
         diagnostics.record('mpn.pagination_reset_verified', mpn_paginator_kind='list',
                            mpn_request_first=0, mpn_request_rows=result['request']['Rows'])
 
+    def _select_initial_page_size(self, snapshot, size):
+        # Keep the actual DOM list bootstrap and observed detail contract.
+        # Only the owned pager may change size; no rewriting a source request.
+        original = snapshot['request']
+        self.diagnostic_stage = 'page_size'
+        self._owned()
+        paginator = self._ready_one(self.list_owner.locator('.p-paginator'))
+        label = self._ready_one(paginator.locator('.p-dropdown-label'))
+        if label.inner_text(timeout=1000).strip() != str(original['Rows']):
+            raise MpnSafetyError('MPN page-size label disagrees with original Search')
+        panel = self.page.locator('.p-dropdown-panel:visible')
+        if panel.count():
+            raise MpnUnsupported('MPN unexpected page-size panel')
+        trigger = self._ready_one(paginator.locator('.p-dropdown-trigger'))
+        self._click_ready(trigger, actual_timeout_ms=5000)
+        option = self._ready_one(panel.get_by_role('option', name=str(size), exact=True))
+        marker = self.observer.sequence
+        action = self._click_ready(option, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline-time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        while panel.count():
+            self._owned()
+            if panel.count() != 1 or time.monotonic() >= self.preparation_deadline:
+                raise MpnUnsupported('MPN page-size panel did not close')
+            self.page.wait_for_timeout(100)
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or result['request']['Rows'] != size
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query({**original,'Rows':size})
+                or label.inner_text(timeout=1000).strip() != str(size)):
+            raise MpnSafetyError('MPN page-size selection response is unproved')
+        self._owned()
+        diagnostics.record('mpn.direct_page_size_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=size)
+        return result
+
     def open(self):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -795,6 +840,9 @@ class AccountingUI:
                     raise MpnSafetyError('MPN initial Search offset is not zero')
                 if stale_binding is not None and normalized_mpn_query(request) != normalized_mpn_query(stale_binding):
                     raise MpnSafetyError('MPN reset Search query changed')
+                requested = getattr(self, 'direct_list_size', None)
+                if requested is not None and request['Rows'] != int(requested):
+                    snapshot = self._select_initial_page_size(snapshot, int(requested))
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'

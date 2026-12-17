@@ -322,7 +322,8 @@ def test_production_warm_search_requires_fresh_zero_offset(browser,tmp_path,monk
     job=tmp_path/'job'
     job.mkdir()
     with portal(browser,monkeypatch,transaction_date_clear='valid',
-                warm_search_first=offset,warm_reset='first') as (page,metrics):
+                warm_search_first=offset,warm_reset='first',
+                delayed_page_size=direct_api and offset==25) as (page,metrics):
         stale=[]
         def route(route):
             q=route.request.post_data_json
@@ -386,3 +387,54 @@ def test_first_page_reset_control_is_owned_bounded_and_required(browser,tmp_path
         if case!='numbered':
             assert not run['mpn']['evidence']
             assert not metrics['detail']
+
+def test_alternative_period_operators_preserve_values_and_types():
+    from coretax_mpn_period_probe import alternative_rule
+    codes=['01012025','02022025']
+    assert alternative_rule('reversed',codes,2025)['Value']==list(reversed(codes))
+    assert alternative_rule('in',codes,2025)=={**period_rule(codes),'MatchMode':'in'}
+    assert alternative_rule('suffix',codes,2025)=={
+        'PropertyName':'PeriodCode','MatchMode':'endsWith','Value':'2025','CaseSensitive':True,'AsString':False}
+    with pytest.raises(MpnUnsupported):
+        alternative_rule('unknown',codes,2025)
+
+
+def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,tmp_path,monkeypatch):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    import coretax_mpn_ui
+    from test_mpn_capture_browser import portal
+    parents=source_rows(3)
+    parents[0]['PeriodCode']='01012025'
+    parents[1]['PeriodCode']='02022025'
+    parents[2]['PeriodCode']='02022025'
+    codes=['01012025','02022025','01032025']
+    requests=[]
+    with portal(browser,monkeypatch,direct_case='success',catalog_response=json.loads(catalog())) as (page,metrics):
+        def route(route):
+            q=route.request.post_data_json
+            if q['Rows']!=50:
+                route.fallback()
+                return
+            f=next(f for f in q['Filters'] if f['PropertyName']=='PeriodCode')
+            assert f['MatchMode']=='equals' and type(f['Value']) is str
+            requests.append((f['Value'],q['First']))
+            rows=[r for r in parents if r['PeriodCode']==f['Value']] if q['First']==0 else []
+            raw=snapshot(rows,first=q['First'],total=q['First']+50)['raw'].replace(
+                b'"Payload":{',b'"Payload":{"Index":null,',1)
+            route.fulfill(body=raw,content_type='application/json')
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
+        base=snapshot([])['request']
+        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+            for i,code in enumerate(codes):
+                directory=tmp_path/str(i)
+                directory.mkdir()
+                expected={r['RecordId']:_source_digest(r) for r in parents if r['PeriodCode']==code}
+                result=scan(ui,expected,period_plan(catalog(),2025),directory,scoped=True,max_pages=3,
+                            baseline_query=base,baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS,
+                            candidate_rule=period_rule([code]),prepared=i>0,expected_code=code)
+                assert result['match']
+                assert result['actual_parents']==len(expected)
+        assert requests==[(code,first) for code in codes for first in (0,50)]
+        assert not metrics['detail']

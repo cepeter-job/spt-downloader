@@ -1116,8 +1116,19 @@ Accounting grid requests preserve either reviewed literal `en-US` or `id-ID`
 LanguageId. Bind one language throughout the owned attempt and held original
 query reconciliation; a change between known languages is fatal, unknown codes
 remain unsupported. The reference GET stays strictly id-ID. Retain the already
-verified initial page size and owned pagination instead of changing its optional
-picker. The pinned read-only detail action may use the exact source-named
+verified initial page size for legacy owned pagination. The explicit direct API
+transport now requests an initial owned list size of 50 (rollback
+SPT_MPN_DIRECT_PAGE_SIZE=10; other values refuse). If the original Search uses
+a different size, select the exact numeric option from the single owned
+paginator, within the shared preparation deadline, and require its original
+offset-zero unfiltered response, unchanged normalized query except Rows,
+and matching label. Never force clicks or silently fall back. Keep the
+ordinary observed list and completed observed detail bootstrap before direct
+reads; the chosen size must stay fixed in capture and held custody. Detail
+grid size is not deliberately changed. The live 50-row API contract matched
+903/903 original parent identities and content, with 20 list reads including
+terminal proof vs 92 for 10. The initial UI picker is a distinct live
+acceptance requirement. The pinned read-only detail action may use the exact source-named
 `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain the
 legacy exact Detail Transaksi title branch and reject contradictory action
 metadata. Bind the selected row first, and require the unique visible Detail
@@ -1278,6 +1289,23 @@ Safe same-taxpayer rejected experimental pages retain private diagnostic
 receipts; foreign-owner or unsafe bodies remain refused. Live availability
 and behavior of the first-page control remain to be established; synthetic
 tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
+
+The 78-code OR experiment returned only the first candidate's five parents
+against the 73-parent held year (13 observed codes). Do not enable it.
+Investigate on the same authorized taxpayer: single equality for every
+nonempty baseline partition and one empty catalog candidate; compare each
+RecordId and typed digest to its held partition and require the exact code.
+Run reversed OR, candidate IN, and candidate endsWith(year) separately against
+the complete held year, not as fallback production queries. Each operator is
+unproved on Accounting until live comparison. Single partitions use one
+owned document, a bounded fresh offset-zero query each, the same catalog,
+a final drain, independent private receipts, and aggregate caps of 256
+pages/64 MiB; the entire catalog is not certified by that sampled experiment.
+A transport/unsupported operator may be recorded and the next explicit
+experiment may open a fresh owned document; any safety refusal ends the
+experiment. Do not expose the query or record identifiers. All results
+remain diagnostic-only even if they match. One-taxpayer consistency testing
+does not establish cross-taxpayer generality.
 
 The OR serializer is known from submitted SPT, not yet established on
 Accounting. Candidate codes derive from the current header PeriodCode
