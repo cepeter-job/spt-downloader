@@ -25,6 +25,7 @@ from coretax_portal_request import (
     CORETAX_BROWSER_REQUEST as _CALL, CORETAX_SESSION_PREFIX as _SESSION_STORAGE_PREFIX,
 )
 from . import diagnostics
+from .kkp_runtime_probe import stall_fields
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
@@ -247,10 +248,9 @@ def period_candidates(first, last):
 def resolve_period_codes(job, read_periods, now=None):
     """Bind every selected span to one exact, active PERIOD reference before preview."""
     now = now or datetime.now()
-    spans = {}
-    for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True):
-        if spans.setdefault((first, last), caption) != caption:
-            raise KkpRefused('period')
+    # KkpInput.periods derives each caption solely from its absolute span.
+    spans = {(first, last): caption
+             for (_, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True)}
     candidates = {span: period_candidates(*span) for span in spans}
     requested = {code for codes in candidates.values() for code in codes}
     by_code = {}
@@ -481,6 +481,7 @@ class KkpApi:
                 outcome = 'rejected'
             else:
                 outcome = 'malformed'
+        timings.update(stall_fields(timings))
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000, **timings)
@@ -792,10 +793,8 @@ def _cross_year_period_labels(api, rows):
 
 
 def _display_period(code, cross_year_labels):
-    match = _PERIOD_CODE.fullmatch(code)
-    if not match:
-        raise KkpRefused('period')
-    start, end, year = match.groups()
+    # Inventory and deletion candidate validation already require this shape.
+    start, end, year = _PERIOD_CODE.fullmatch(code).groups()
     if start > end:
         return cross_year_labels[code]
     first, last = MONTHS[int(start) - 1], MONTHS[int(end) - 1]

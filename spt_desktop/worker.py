@@ -27,6 +27,7 @@ from .interaction import ConsentTimeout, Requests, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
+from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
@@ -404,7 +405,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise KkpRefused('account')
         diagnostics.record('operation.started', job_id=job_id, operation='kkp', headless=headless)
-        with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
+        action = 'update' if catalog_refresh else 'read' if listing else 'delete' if deleting else 'write'
+        with (kkp_runtime_monitor(job_id, action), temporary_profile(root, 'login-run') as profile,
+              system_ca_manager(playwright_factory()) as playwright):
             # The batch needs an owned page throughout preflight and execution.
             context, page = authenticate_owned(playwright, profile, browser, headless,
                                                auth_event, check_cancel, account=account)

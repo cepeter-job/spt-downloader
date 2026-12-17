@@ -61,6 +61,7 @@ EVENTS = frozenset({
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
+    'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -125,7 +126,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
-    'spt_desktop/kkp_api.py',
+    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py',
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
@@ -421,6 +422,9 @@ ENUMS = {
     'kkp_api_owner_id': frozenset({'preserved', 'replaced'}),
     'kkp_profile_step': frozenset({'guard_before', 'guard_after', 'json_decode', 'list_parse', 'fingerprint'}),
     'kkp_rpc_mode': frozenset({'legacy', 'combined_read', 'combined_write'}),
+    'kkp_action': frozenset({'update', 'read', 'write', 'delete'}),
+    'kkp_tree_state': frozenset({'observed', 'unavailable'}),
+    'kkp_cleanup_state': frozenset({'remaining', 'unavailable', 'clear_observed'}),
     'kkp_visibility_start': frozenset({'visible', 'hidden'}),
     'kkp_visibility_end': frozenset({'visible', 'hidden'}),
     'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
@@ -605,6 +609,20 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    for name in ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
+                 'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes', 'kkp_chromium_private_bytes'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 1 << 50:
+            result[name] = value
+    for name in ('kkp_owned_processes', 'kkp_chromium_processes', 'kkp_observed_remaining', 'kkp_identity_unknown'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 256:
+            result[name] = value
+    for name, limit in (('kkp_cpu_percent', 100), ('kkp_page_reads_sec', 10_000_000),
+                        ('kkp_pages_input_sec', 10_000_000)):
+        value = fields.get(name)
+        if type(value) in (int, float) and 0 <= value <= limit:
+            result[name] = round(value, 2)
     attempt = fields.get('runtime_resource_attempt')
     if type(attempt) is int and 1 <= attempt <= 5:
         result['runtime_resource_attempt'] = attempt
@@ -644,7 +662,7 @@ def _safe_fields(fields):
                  'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
                  'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
                  'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
-                 'kkp_body_await_residual_ms'):
+                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
@@ -664,7 +682,7 @@ def _safe_fields(fields):
             result[name] = value
     for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
-                 'handler_present', 'kkp_focus_start', 'kkp_focus_end'):
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result
