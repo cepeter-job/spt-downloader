@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+from . import diagnostics
 from .build_info import resource_root
 from .kkp_plan import KkpRefused, MAX_CATALOG_OPTIONS, TAXES, valid_catalog_label
 
@@ -28,26 +29,38 @@ def _validate(entries):
                 raise KkpRefused('catalog')
 
 
-def _read_catalog(path):
+def _read_catalog(path, *, source='local'):
     try:
         with path.open('rb') as stream:
             raw = stream.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
-            return {}
-        document = json.loads(raw)
-        if (not isinstance(document, dict) or set(document) != {'version', 'entries'}
-                or type(document['version']) is not int or document['version'] != _VERSION):
-            return {}
-        entries = document['entries']
-        _validate(entries)
-        return entries
-    except (OSError, ValueError, RecursionError):
-        return {}
+            reason = 'oversized'
+        else:
+            document = json.loads(raw)
+            if (not isinstance(document, dict) or set(document) != {'version', 'entries'}
+                    or type(document['version']) is not int or document['version'] != _VERSION):
+                reason = 'schema'
+            else:
+                entries = document['entries']
+                _validate(entries)
+                return entries
+    except FileNotFoundError:
+        if source == 'local':
+            return {}  # Normal on a new profile.
+        reason = 'missing'
+    except OSError:
+        reason = 'unreadable'
+    except (ValueError, RecursionError):
+        reason = 'invalid'
+    diagnostics.record('kkp.catalog_read_failed', level='WARNING',
+                       kkp_catalog_source=source, kkp_catalog_read_reason=reason)
+    return {}
 
 
 def load_catalog(root):
     """Use the complete local list for each refreshed tax, with bundled defaults."""
-    return {**_read_catalog(resource_root() / _BUNDLED_FILE), **_read_catalog(Path(root) / _FILE)}
+    return {**_read_catalog(resource_root() / _BUNDLED_FILE, source='bundled'),
+            **_read_catalog(Path(root) / _FILE)}
 
 
 def save_catalog(root, entries):

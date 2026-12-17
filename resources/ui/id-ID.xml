@@ -81,8 +81,10 @@
   <string id="kkp.catalog.loading">Menyiapkan sesi Coretax untuk memperbarui daftar Jenis KKP SPT…</string>
   <string id="kkp.catalog.load">Perbarui dari Coretax</string>
   <string id="kkp.catalog.stopping">Menghentikan pembaruan daftar Jenis KKP SPT…</string>
-  <string id="kkp.catalog.missing">Pilihan untuk SPT ini dimuat dari Coretax saat menyiapkan pratinjau.</string>
-  <string id="kkp.catalog.choices">Lengkapi pilihan jenis kertas kerja dan objek pajak di tab {tax}.</string>
+  <string id="kkp.catalog.missing">Daftar belum tersedia. Klik Update Jenis KKP SPT Coretax atau lanjutkan ke pratinjau untuk memilih dari Coretax.</string>
+  <string id="kkp.catalog.choices">Periksa kembali pilihan jenis kertas kerja dan objek pajak di tab {tax}.</string>
+  <string id="kkp.catalog.choose_worksheet">Pilih jenis kertas kerja di tab {tax}.</string>
+  <string id="kkp.catalog.choose_objects">Pilih minimal satu objek pajak di tab {tax}.</string>
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
   <string id="kkp.catalog.unifikasi.help">untuk unifikasi, bisa pilih lebih dari satu SPT</string>
   <string id="kkp.catalog.multi.help">Klik untuk memilih satu atau beberapa objek pajak.</string>

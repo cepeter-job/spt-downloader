@@ -60,7 +60,7 @@ EVENTS = frozenset({
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
-    'kkp.delete_candidates', 'kkp.profile',
+    'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -372,6 +372,8 @@ ENUMS = {
     'kkp_visibility_start': frozenset({'visible', 'hidden'}),
     'kkp_visibility_end': frozenset({'visible', 'hidden'}),
     'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
+    'kkp_catalog_source': frozenset({'bundled', 'local'}),
+    'kkp_catalog_read_reason': frozenset({'oversized', 'schema', 'missing', 'unreadable', 'invalid'}),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',

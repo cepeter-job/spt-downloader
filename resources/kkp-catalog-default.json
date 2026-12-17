@@ -2,8 +2,56 @@
   "version": 1,
   "entries": {
     "rupiah": {
+      "Kertas Kerja PPh Badan Sektor Bank Konvensional": [
+        "Pajak Penghasilan Badan Bank Konvensional"
+      ],
+      "Kertas Kerja PPh Badan Sektor Bank Syariah": [
+        "Pajak Penghasilan Badan Bank Syariah"
+      ],
+      "Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi": [
+        "Pajak Penghasilan Badan Dana Pensiun dan Asuransi"
+      ],
       "Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa": [
         "Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur": [
+        "Pajak Penghasilan Badan Manufaktur"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan": [
+        "Pajak Penghasilan Badan Sekuritas dan Keuangan"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur": [
+        "Pajak Penghasilan Badan Properti dan Infrastruktur"
+      ]
+    },
+    "dolar": {
+      "Kertas Kerja PPh Badan Sektor Bank Konvensional": [
+        "Pajak Penghasilan Badan Bank Konvensional"
+      ],
+      "Kertas Kerja PPh Badan Sektor Bank Syariah": [
+        "Pajak Penghasilan Badan Bank Syariah"
+      ],
+      "Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi": [
+        "Pajak Penghasilan Badan Dana Pensiun dan Asuransi"
+      ],
+      "Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa": [
+        "Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur": [
+        "Pajak Penghasilan Badan Manufaktur"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan": [
+        "Pajak Penghasilan Badan Sekuritas dan Keuangan"
+      ],
+      "Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur": [
+        "Pajak Penghasilan Badan Properti dan Infrastruktur"
+      ]
+    },
+    "pph21": {
+      "Kertas Kerja Pemotongan Pajak": [
+        "Pajak Penghasilan Pasal 21",
+        "Pajak Penghasilan Pasal 21 Final",
+        "Pajak Penghasilan Pasal 26"
       ]
     },
     "unifikasi": {
@@ -16,6 +64,27 @@
         "Pajak Penghasilan Pasal 23",
         "Pajak Penghasilan Pasal 26",
         "Pajak Penghasilan Pasal 4 Ayat (2) Final"
+      ]
+    },
+    "ppn": {
+      "Kertas Kerja Pajak Penjualan atas Barang Mewah": [
+        "Pajak Penjualan Atas Barang Mewah Penyerahan Dalam Negeri",
+        "Pajak Penjualan Atas Barang Mewah Tanggung Jawab Secara Renteng",
+        "Pajak Penjualan Atas Barang Mewah atas Pembayaran PPnBM Yang Semula Mendapatkan Fasilitas",
+        "Pajak Penjualan Atas Barang Mewah yang Dipungut oleh Pemungut PPN",
+        "Pajak Penjualan Atas Barang Mewah yang Seharusnya Tidak Dibebaskan/Tidak Dipungut",
+        "Pajak Penjualan atas Barang Mewah dari Impor Barang Kena Pajak"
+      ],
+      "Kertas Kerja Pajak Pertambahan Nilai": [
+        "PPN Atas Pemanfaatan Barang Kena Pajak Tidak Berwujud dan/atau Jasa Kena Pajak dari Luar Daerah Pabean di Dalam Daerah Pabean",
+        "PPN Impor Barang Kena Pajak",
+        "PPN Pembayaran kembali Pajak Masukan yang Wajib Dibayar Kembali bagi PKP yang Belum Melakukan Penyerahan BKP dan/atau JKP dan/atau Ekspor BKP dan/atau JKP",
+        "PPN Tanggung Jawab Secara Renteng",
+        "PPN atas Kegiatan Membangun Sendiri",
+        "PPN atas Pembayaran PPN yang Semula Mendapatkan Fasilitas",
+        "PPN atas Perolehan yang PPN-nya Tidak Seharusnya Dibebaskan/Tidak Dipungut",
+        "PPN untuk Penyerahan Dalam Negeri",
+        "PPN yang Dipungut oleh Pemungut PPN"
       ]
     }
   }

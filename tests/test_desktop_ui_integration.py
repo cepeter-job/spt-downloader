@@ -616,12 +616,15 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     assert not dialog.url_error.winfo_ismapped()
     assert dialog.settings[0].instate(['!invalid'])
     dialog.taxes['rupiah'].set(True)
-    dialog._choice_tabs.select(dialog.choice_fields['rupiah'])
+    rupiah = dialog.choice_fields['rupiah']
+    rupiah.worksheet.set('Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa')
+    rupiah._load_objects()
+    dialog._choice_tabs.select(rupiah)
     dialog.load.invoke()
     root.update()
     assert not starts and dialog._choice_tabs.select() == str(fields)
     assert fields.worksheet.winfo_viewable()
-    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.ppn'))
+    assert dialog.status.get() == format_text('kkp.catalog.choose_worksheet', tax=copy_text('kkp.tax.ppn'))
     dialog.taxes['rupiah'].set(False)
     worksheet = dialog.choice_fields['ppn'].worksheet
     worksheet.current(1)
@@ -849,6 +852,9 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
     dialog.url.set(case)
     dialog.taxes['ppn'].set(True)
     dialog.taxes['rupiah'].set(include_bundled)
+    # Simulate a genuinely unavailable catalog without relying on shipped omissions.
+    worksheet = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    dialog.set_catalog({'rupiah': {worksheet: ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']}})
     root.update()
     dialog.load.invoke()
     expected = {'url': case, 'start': '2025-01', 'end': '2025-12', 'taxes': ['ppn']}
@@ -860,6 +866,35 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
         }}
     assert starts == [expected]
     assert not messages and not dialog.confirmed
+
+
+def test_kkp_fresh_profile_has_every_tax_and_preserves_valid_selections(window):
+    from spt_desktop.kkp_catalog import load_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    root, app, controller, messages = window
+    assert not (app.workspace / 'kkp-catalog.json').exists()
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    catalog = load_catalog(app.workspace)
+    assert set(dialog.choice_fields) == set(catalog) == set(TAXES)
+    for kind, fields in dialog.choice_fields.items():
+        dialog.taxes[kind].set(True)
+        root.update()
+        assert tuple(fields.worksheet.cget('values')) == tuple(catalog[kind])
+        for worksheet, objects in catalog[kind].items():
+            fields.worksheet.set(worksheet)
+            fields._load_objects()
+            if fields._multiple:
+                assert list(fields.objects.get(0, 'end')) == objects
+                fields.objects.selection_set(0)
+            else:
+                assert tuple(fields.objects.cget('values')) == tuple(objects)
+            assert fields.selection() == {'worksheet': worksheet, 'tax_objects': objects[:1]}
+        previous = fields.selection()
+        dialog.set_catalog(catalog)
+        assert fields.selection() == previous
+    assert not controller.active and not messages
 
 
 def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
@@ -895,8 +930,13 @@ def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_object
     assert dialog.choice_fields['unifikasi'].worksheet.get() == worksheet
     dialog.load.invoke()
     assert not starts
-    assert dialog.status.get() == format_text('kkp.catalog.choices', tax=copy_text('kkp.tax.unifikasi'))
+    assert dialog.status.get() == format_text('kkp.catalog.choose_objects', tax=copy_text('kkp.tax.unifikasi'))
 
+    fields = dialog.choice_fields['unifikasi']
+    fields.objects.selection_set(0, 1)
+    dialog.load.invoke()
+    assert not starts and dialog.status.get() == copy_text('kkp.catalog.multi.invalid')
+    fields.objects.selection_clear(0, 'end')
     settings = app.settings()
     assert copy_text('settings.kkp.catalog.refresh') not in tool_buttons(settings)
     app._settings_close()

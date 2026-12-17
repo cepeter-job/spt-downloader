@@ -49,8 +49,12 @@ di dalam iframe tersebut dengan sesi operator; token tidak pernah keluar dari
 halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
 dihapus.
 
-Katalog bawaan berisi label yang sudah diverifikasi di Coretax dan langsung
-tersedia di Tools. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
+Katalog bawaan berisi label hasil pembaruan referensi Coretax untuk kelima
+jenis SPT (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, dan PPN) dan
+langsung tersedia di Tools pada profil baru. Jika ada beberapa jenis kertas
+kerja atau objek, operator memilih secara eksplisit; tidak ada pilihan jamak
+Unifikasi otomatis. Data lokal yang sah tetap menggantikan daftar bawaan per
+jenis SPT; pilihan yang masih sah dipertahankan saat memuat ulang. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
 menggunakan URL Komponen yang Disematkan yang sama dan membaca data referensi
 untuk semua jenis SPT yang didukung dengan filter yang sama seperti formulir.
 Katalog berhasil dimuat ulang tanpa meninggalkan jendela KKP; pembaruan gagal

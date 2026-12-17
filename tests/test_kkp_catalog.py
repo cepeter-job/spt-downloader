@@ -3,13 +3,20 @@ import json
 import pytest
 
 from spt_desktop.kkp_catalog import load_catalog, save_catalog
-from spt_desktop.kkp_plan import KkpRefused
+from spt_desktop.kkp_plan import KkpRefused, TAXES
 from spt_desktop.runtime import WORKER_FILES
 
 
 def test_bundled_choices_are_available_without_settings_refresh(tmp_path):
     assert 'resources/kkp-catalog-default.json' in WORKER_FILES
     entries = load_catalog(tmp_path)
+    assert set(entries) == set(TAXES)
+    assert {kind: len(worksheets) for kind, worksheets in entries.items()} == {
+        'rupiah': 7, 'dolar': 7, 'pph21': 1, 'unifikasi': 1, 'ppn': 2,
+    }
+    assert {kind: sum(map(len, worksheets.values())) for kind, worksheets in entries.items()} == {
+        'rupiah': 7, 'dolar': 7, 'pph21': 3, 'unifikasi': 8, 'ppn': 15,
+    }
     assert entries['rupiah']['Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'] == [
         'Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa',
     ]
@@ -54,3 +61,29 @@ def test_unrecognized_local_catalog_falls_back_to_bundled_choices(tmp_path, inva
     bundled = load_catalog(tmp_path)
     (tmp_path / 'kkp-catalog.json').write_text(invalid, encoding='utf-8')
     assert load_catalog(tmp_path) == bundled
+
+
+def test_catalog_read_failure_reports_safe_source_and_preserves_defaults(tmp_path, monkeypatch):
+    from spt_desktop import kkp_catalog
+
+    events = []
+    monkeypatch.setattr(kkp_catalog.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    bundled = load_catalog(tmp_path)
+    assert not events
+    (tmp_path / 'kkp-catalog.json').write_text('{', encoding='utf-8')
+    assert load_catalog(tmp_path) == bundled
+    assert events == [('kkp.catalog_read_failed', {
+        'level': 'WARNING', 'kkp_catalog_source': 'local', 'kkp_catalog_read_reason': 'invalid',
+    })]
+
+
+def test_unreadable_bundled_catalog_reports_failure(tmp_path, monkeypatch):
+    from spt_desktop import kkp_catalog
+
+    events = []
+    monkeypatch.setattr(kkp_catalog, 'resource_root', lambda: tmp_path)
+    monkeypatch.setattr(kkp_catalog.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    assert load_catalog(tmp_path) == {}
+    assert events == [('kkp.catalog_read_failed', {
+        'level': 'WARNING', 'kkp_catalog_source': 'bundled', 'kkp_catalog_read_reason': 'missing',
+    })]
