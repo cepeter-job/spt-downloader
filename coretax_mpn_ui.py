@@ -449,16 +449,79 @@ class AccountingUI:
                 raise MpnUnsupported('MPN inspected control readiness deadline exceeded')
             self.page.wait_for_timeout(min(100, max(1, int((deadline - time.monotonic()) * 1000))))
 
-    def _click_ready(self, locator, *, actual_timeout_ms=1000, capture_requests=False):
+    def _filter_probe(self, locator, deadline):
+        # Fixed categories only; never retain DOM text, identifiers or hit targets.
+        self._owned()
+        started = time.monotonic()
+        remaining = int((deadline - started) * 1000)
+        if remaining <= 0:
+            raise MpnUnsupported('MPN filter probe deadline exceeded')
+        try:
+            probe = self._observer_call(locator.evaluate, r'''el => {
+                const start = performance.now();
+                const r = el.getBoundingClientRect();
+                const style = getComputedStyle(el);
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                let state = 'ready';
+                if (el.closest('[disabled],[aria-disabled="true"],.p-disabled')) state = 'disabled';
+                else if (!r.width || !r.height || style.visibility === 'hidden') state = 'hidden';
+                else if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) state = 'outside_viewport';
+                else {
+                    const hit = document.elementFromPoint(x, y);
+                    if (!hit || !(hit === el || el.contains(hit))) {
+                        state = hit && hit.closest('.p-blockui,.p-blockui-document,.p-datatable-loading-overlay,.p-component-overlay,.p-dialog-mask,.block-ui-wrapper,[aria-busy="true"]')
+                            ? 'loading_overlay' : 'intercepted';
+                    }
+                }
+                return {state, ms: performance.now() - start};
+            }''', timeout=min(1000, remaining))
+        except PlaywrightTimeoutError:
+            return 'probe_timeout', None, None
+        wall = (time.monotonic() - started) * 1000
+        self._owned()
+        renderer = probe['ms']
+        return probe['state'], renderer, max(0, wall - renderer)
+
+    def _filter_event(self, control, step, state, started, *, renderer=None, residual=None):
+        diagnostics.record('mpn.filter_actionability',
+            level='WARNING' if state in ('refused', 'probe_timeout', 'trial_timeout', 'renderer_delay_suspected') else 'INFO',
+            mpn_filter_control=control, mpn_filter_step=step, mpn_filter_action_state=state,
+            mpn_filter_renderer_ms=renderer, mpn_filter_residual_ms=residual,
+            duration_ms=(time.monotonic() - started) * 1000)
+
+    def _click_ready(self, locator, *, actual_timeout_ms=1000, capture_requests=False, filter_action=None):
         deadline = self.preparation_deadline or time.monotonic() + 5
+        started = time.monotonic()
+        previous_state = None
+        trial_logged = stall_logged = False
         while True:
             self._owned()
             remaining = int((deadline - time.monotonic()) * 1000)
             if remaining <= 0:
                 raise MpnUnsupported('MPN inspected action readiness deadline exceeded')
+            if filter_action is not None:
+                state, renderer, residual = self._filter_probe(locator, deadline)
+                if state != previous_state:
+                    self._filter_event(*filter_action, state, started, renderer=renderer, residual=residual)
+                    previous_state = state
+                if residual is not None and residual >= 1000 and not stall_logged:
+                    self._filter_event(*filter_action, 'renderer_delay_suspected', started,
+                                       renderer=renderer, residual=residual)
+                    stall_logged = True
+                # Trial click remains authoritative, including offscreen scroll.
+                # Never dispatch a real click until Playwright proves actionability.
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    raise MpnUnsupported('MPN inspected action readiness deadline exceeded')
+                if state in ('disabled', 'hidden', 'probe_timeout'):
+                    self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+                    continue
             try:
                 self._observer_call(locator.click, trial=True, timeout=min(1000, remaining))
             except PlaywrightTimeoutError:
+                if filter_action is not None and not trial_logged:
+                    self._filter_event(*filter_action, 'trial_timeout', started)
+                    trial_logged = True
                 continue  # Only actionability is retried; the actual click occurs once.
             self._owned()
             remaining = int((deadline - time.monotonic()) * 1000)
@@ -479,25 +542,51 @@ class AccountingUI:
         options = {ZERO_DROPDOWN: ('Yes', 'No'), CANCELLED_DROPDOWN: ('No',), DEBIT_DROPDOWN: ('Debit',)}
         if caption not in options.get(selector, ()):
             raise MpnUnsupported('MPN inspected dropdown caption is unsupported')
-        trigger = self._ready_one(selector + ' .p-dropdown-trigger')
-        self._click_ready(trigger)
-        option = self._ready_one(self.page.locator('.p-dropdown-panel:visible').get_by_role(
-            'option', name=caption, exact=True))
-        self._click_ready(option)
-        # PrimeNG may keep the selected panel visible during its close animation.
-        # Do not open the next inspected dropdown while its options still exist.
-        deadline = self.preparation_deadline or time.monotonic() + 5
-        while True:
-            self._owned()
-            count = self._observer_call(self.page.locator('.p-dropdown-panel:visible').count)
-            if count > 1:
-                raise MpnUnsupported('MPN inspected dropdown close owner is ambiguous')
-            remaining = int((deadline - time.monotonic()) * 1000)
-            if remaining <= 0:
-                raise MpnUnsupported('MPN inspected dropdown close readiness deadline exceeded')
-            if count == 0:
+        control = {ZERO_DROPDOWN: 'zero_value', CANCELLED_DROPDOWN: 'cancelled',
+                   DEBIT_DROPDOWN: 'debit_credit'}[selector]
+        started = time.monotonic()
+        step = 'selection'
+        try:
+            owner = self._ready_one(selector)
+            label = self._ready_one(owner.locator('.p-dropdown-label'))
+            # The unique visible label is only an optimization. Original Search
+            # predicates and parent evidence remain the authoritative scope gate.
+            panel = self.page.locator('.p-dropdown-panel:visible')
+            if self._observer_call(panel.count) != 0:
+                raise MpnUnsupported('MPN unexpected open dropdown panel')
+            if self._observer_call(label.inner_text, timeout=1000).strip() == caption:
+                self._owned()
+                self._filter_event(control, step, 'already_selected', started)
                 return
-            self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+            step = 'trigger'
+            trigger = self._ready_one(owner.locator('.p-dropdown-trigger'))
+            self._click_ready(trigger, actual_timeout_ms=5000, filter_action=(control, step))
+            step = 'option'
+            option = self._ready_one(panel.get_by_role('option', name=caption, exact=True))
+            self._click_ready(option, actual_timeout_ms=5000, filter_action=(control, step))
+            # Do not open the next dropdown while this panel is closing.
+            step = 'close'
+            deadline = self.preparation_deadline or time.monotonic() + 5
+            while True:
+                self._owned()
+                count = self._observer_call(panel.count)
+                if count > 1:
+                    raise MpnUnsupported('MPN inspected dropdown close owner is ambiguous')
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    raise MpnUnsupported('MPN inspected dropdown close readiness deadline exceeded')
+                if count == 0:
+                    break
+                self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+            step = 'selection'
+            if self._observer_call(label.inner_text, timeout=1000).strip() != caption:
+                raise MpnUnsupported('MPN selected filter label differs from requested caption')
+            self._owned()
+            self._filter_event(control, step, 'selected', started)
+        except (MpnUnsupported, PlaywrightError):
+            # No extra renderer calls on refusal; safety/Stop propagate unchanged.
+            self._filter_event(control, step, 'refused', started)
+            raise
 
     def _clear_initial_transaction_date(self, snapshot, grid):
         request = snapshot.get('request') if isinstance(snapshot, dict) else None

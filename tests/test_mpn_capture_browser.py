@@ -719,7 +719,8 @@ def test_inspected_dropdown_close_readiness_precedes_the_next_action(
         collect_mpn(page,run,tmp_path)
         assert run['complete'] is complete
         assert run['mpn']['status']==('COMPLETE' if complete else 'PARTIAL')
-        assert page.evaluate('window.syntheticDropdownClicks')==(6 if complete else 2)
+        # The two already-selected No filters need no click; only Debit changes.
+        assert page.evaluate('window.syntheticDropdownClicks') == 2
         assert len(metrics['detail'])==(1 if complete else 0)
         assert metrics['unknown']==0
 

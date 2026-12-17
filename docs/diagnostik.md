@@ -1657,6 +1657,14 @@ hingga sumber/owner asli terbukti dan ada acceptance build-matched.
 
 ### Kesiapan dialog detail MPN (3 November 2026)
 
+`mpn.filter_actionability` mencatat kontrol tetap (zero_value, cancelled,
+debit_credit), tahap selection/trigger/option/close, dan kategori kesiapan.
+Label yang sudah sesuai tidak diklik ulang. Kontrol disabled, overlay loading,
+intersepsi klik, timeout dan dugaan keterlambatan renderer/RPC dilaporkan tanpa
+teks DOM, selector, identitas, token, atau isi respons. Selisih durasi RPC dan
+evaluasi hanya indikasi keterlambatan, bukan bukti renderer macet. Batas waktu
+persiapan dan validasi query asli tetap berlaku.
+
 `mpn.detail_readiness_failed` mencatat satu penolakan pada pemeriksaan kesiapan
 yang sudah ada. `mpn_ui_stage` membedakan `detail_dialog`, `detail_title`, dan
 `detail_grid`. State terakhir `mpn_readiness_state` hanya salah satu dari

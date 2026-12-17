@@ -772,6 +772,15 @@ owned pagination, Stop, terminal failures, source/privacy budgets and final drai
 DOM needs complete ordered visible binding and exact decimal validation of all
 three amounts/rate; otherwise replace the whole detail with verified JSON.
 
+MPN bootstrap skips a uniquely owned visible filter label already equal to the
+required caption; this does not authorize capture without original Search
+predicates and parent-row verification. Otherwise use bounded trial readiness
+and one actual click per trigger/option, wait for panel closure, then verify the
+label again. Keep the original preparation deadline. Filter diagnostics use only
+fixed control/step/state categories and bounded renderer/RPC timing; residual
+delay suggests scheduling or transport contention, not proof of a renderer stall.
+No overlay dismissal, forced clicks, selector text or credential/payload logging.
+
 Fresh CLI runs may use `--mpn-only` to bind the exact taxpayer through the
 existing desktop MPN scope helper without collecting SPT inventory or details.
 The run records `cli_detail_scope=mpn-only`, zero SPT records, parent tax

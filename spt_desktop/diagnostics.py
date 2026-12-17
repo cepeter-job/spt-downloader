@@ -37,7 +37,7 @@ EVENTS = frozenset({
     'worker.forced_stop', 'worker.stop', 'worker.stop_received', 'worker.stop_observed',
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
     'pdf.source_rejected', 'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
-    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
+    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.filter_actionability', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
     'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
@@ -239,6 +239,11 @@ ENUMS = {
     'mpn_catalog_state': frozenset({'accepted', 'observed_unbound', 'not_observed'}),
     'mpn_readiness_state': frozenset({'unobserved', 'missing', 'hidden', 'visible', 'ambiguous'}),
     'mpn_readiness_reason': frozenset({'deadline', 'ambiguous'}),
+    'mpn_filter_control': frozenset({'zero_value', 'cancelled', 'debit_credit'}),
+    'mpn_filter_step': frozenset({'selection', 'trigger', 'option', 'close'}),
+    'mpn_filter_action_state': frozenset({'already_selected', 'selected', 'ready', 'disabled',
+        'loading_overlay', 'intercepted', 'outside_viewport', 'hidden', 'probe_timeout',
+        'renderer_delay_suspected', 'trial_timeout', 'refused'}),
     'corporate_l3_extra_layout': frozenset({'reviewed_pair_hidden_extra',
         'reviewed_pair_visible_extra', 'reviewed_pair_unproved'}),
     'corporate_l3_extra_owner': frozenset({'reviewed_pair_unproved',
@@ -630,7 +635,7 @@ def _safe_fields(fields):
                  'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
                  'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
                  'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
-                 'kkp_body_await_residual_ms'):
+                 'kkp_body_await_residual_ms', 'mpn_filter_renderer_ms', 'mpn_filter_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
