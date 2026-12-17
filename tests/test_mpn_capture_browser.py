@@ -25,7 +25,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            parent_detail_display=None, dialog_close_delay=0,
            period_clear_in_grid=False, ambiguous_period_clear=False,
            duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False,
-           direct_case=None, rounded_terminal=False):
+           direct_case=None, rounded_terminal=False, warm_search_first=None):
     import coretax_mpn_ui as ui
     list_headers = ['Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
         'Detail Jenis Pencatatan', 'Mata Uang', 'Jenis Transaksi', 'Nilai Mata Uang',
@@ -96,6 +96,10 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     async function detail(id){const host=document.getElementById('isShowDetail');host.style.display='block';const response=await fetch('/accounting/api/taxpayeraccounting/listdetail',{method:'POST',body:JSON.stringify(payload('detail',id,[]))});const body=await response.json();const table=host.querySelector('table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){let tr=document.createElement('tr');cells(tr,['01-02-2026','01-02-2026',row.TransactionNumber,row.AccountingTypeCode,row.AccountingTypeDetailCode,number(row.CurrencyAmount),number(row.HeaderExchangeRate),number(row.Amount),row.ReferenceNumber]);table.tBodies[0].append(tr);}}
     document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction','IsDebitIsCredit'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
     '''
+    if warm_search_first is not None:
+        main = main.replace("JSON.stringify(payload('list',TAXPAYER,filters))",
+                            "JSON.stringify({...payload('list',TAXPAYER,filters),"
+                            "First:searches>1?"+str(warm_search_first)+":0})")
     if rounded_terminal:
         main = main.replace('async function loadList(){', 'async function loadList(first=0){')
         main = main.replace("JSON.stringify(payload('list',TAXPAYER,filters))",

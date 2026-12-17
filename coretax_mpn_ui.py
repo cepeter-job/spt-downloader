@@ -12,7 +12,7 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          mpn_reviewed_filter_shape,
                          DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
-                         rounded_terminal_total, validate_terminal_probe)
+                         rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -724,6 +724,15 @@ class AccountingUI:
             finally:
                 self.observer.end_action(action)
             self._stop()
+            if getattr(self.observer, 'experimental_baseline', None) is not None:
+                if (not snapshot.get('experimental_anchor') or not snapshot.get('diagnostic_only')
+                        or not mpn_experimental_anchor_matches(snapshot['request'], self.observer.experimental_baseline)
+                        or self.observer.latest.get('list') is not snapshot):
+                    raise MpnSafetyError('MPN experimental Search anchor is unproved')
+                # This grid can retain stale DOM pagination. Its response is
+                # diagnostic only; no DOM rows or original inventory admitted.
+                self.list_snapshot = snapshot
+                break
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
             if (not snapshot.get('preparation_only')
                     and self._unfiltered(snapshot, inventory_scope=self._inventory_scope())):
@@ -811,7 +820,11 @@ class AccountingUI:
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                     or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            if (not self._unfiltered(snapshot, inventory_scope=self._inventory_scope())
+            experimental_anchor = (
+                snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
+                and mpn_experimental_anchor_matches(snapshot['request'],
+                                                    getattr(self.observer, 'experimental_baseline', None)))
+            if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
@@ -1014,6 +1027,10 @@ class AccountingUI:
                              or query['First'] % 50
                              or query != {**self.period_probe_query, 'First': query['First']}):
             raise MpnSafetyError('MPN experimental period probe query is unproved')
+        if previous is not None and previous.get('experimental_anchor') and not (
+                period_probe and query['First'] == 0 and previous.get('diagnostic_only')
+                and mpn_experimental_anchor_matches(previous['request'], observer.experimental_baseline)):
+            raise MpnSafetyError('MPN experimental reset lacks its verified first query')
         if (observer.latest.get('list') is not self.list_snapshot
                 or observer.latest.get(kind) is not previous):
             raise MpnSafetyError('MPN grid changed before direct dispatch')

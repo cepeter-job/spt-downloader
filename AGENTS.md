@@ -1255,6 +1255,21 @@ COMPLETE held baseline. It reopens a fresh owned Accounting Document for each
 experimental scan, verifies the exact original PERIOD catalog inventory,
 and compares a 50-row all-years scan and a 50-row candidate multi-period
 OR-equality scan to baseline parent RecordId and original typed content.
+Warm Accounting Search may retain First=10 (observed 17 December 2026)
+with zero rows and rounded TotalRecords=20. In the explicit experiment only,
+admit one action-bound Search receipt as a diagnostic anchor after validating
+the held baseline identity, language, sort, Debit scope, allowed page size,
+aligned offset, optional reviewed default date filter and returned row ownership.
+Retain its original bytes privately; never admit its rows as evidence.
+Require the same reviewed source pins as the held baseline, fresh Document
+ownership, catalog binding and no pending traffic. Start the actual experimental
+scan from the held baseline query with First=0 and Rows=50, not the retained
+DOM offset or date filter. No request rewriting, sticky-failure reset or
+production fallback. Same-taxpayer decoded experimental pages that contradict
+the pagination contract retain private receipts marked rejected; unsafe or
+foreign-owner bodies remain refused, not saved. Production Search and custody
+are unchanged.
+
 The OR serializer is known from submitted SPT, not yet established on
 Accounting. Candidate codes derive from the current header PeriodCode
 year predicate; report malformed/unknown catalog entries and refuse scoped

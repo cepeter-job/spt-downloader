@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import os
 import time
 
 from playwright.sync_api import Error as PlaywrightError
@@ -52,7 +53,7 @@ def baseline(run, folder):
     if not run.get('complete') or value.get('status') != 'COMPLETE':
         raise MpnUnsupported('MPN period probe requires a complete baseline')
     bindings = {b['path']: b for b in value['bindings']}
-    parents, catalog = {}, None
+    parents, catalog, first_query = {}, None, None
     with mpn_custody(run, folder) as readers:
         for item, stream in readers:
             stream.seek(0)
@@ -61,19 +62,23 @@ def baseline(run, folder):
             if binding['kind'] == 'catalog':
                 catalog = raw
             elif binding['kind'] == 'list':
+                if first_query is None:
+                    first_query = deepcopy(binding['request'])
                 for row in decode_mpn(raw)['Payload']['Data']:
                     identifier = row['RecordId']
                     if identifier in parents:
                         raise MpnUnsupported('MPN period probe baseline contains duplicate parents')
                     parents[identifier] = (row.get('PeriodCode'), _source_digest(row))
-    if catalog is None or len(parents) != value['headers']:
+    if (catalog is None or first_query is None or first_query['First'] != 0
+            or not mpn_parent_filters_match(first_query, inventory_scope=DEBIT_NONZERO_INVENTORY)
+            or len(parents) != value['headers']):
         raise MpnUnsupported('MPN period probe baseline catalog/coverage unavailable')
     plan = period_plan(catalog, run['year'])
     wanted = {identifier: digest for identifier, (code, digest) in parents.items()
               if period_code_year(code) in (None, run['year'])}
     missing = sum(code not in plan['codes'] for code, _ in parents.values()
                   if period_code_year(code) in (None, run['year']))
-    return plan, {identifier: digest for identifier, (_, digest) in parents.items()}, wanted, missing
+    return plan, {identifier: digest for identifier, (_, digest) in parents.items()}, wanted, missing, first_query
 
 
 def page_contract(payload, first, size, previous, mode):
@@ -101,17 +106,23 @@ def compare(expected, actual):
             'match': expected == actual}
 
 
-def scan(ui, expected, plan, directory, *, scoped, max_pages):
+def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=None, baseline_pins=None):
     """Fresh owned Accounting UI, one bounded sequential diagnostic scan."""
     started = time.monotonic()
+    if baseline_query is not None:
+        ui.observer.experimental_baseline = deepcopy(baseline_query)
+        ui.observer.diagnostic_directory = directory
     ui.open()
+    if baseline_query is not None and (
+            not ui.list_snapshot.get('experimental_anchor') or ui.pins != baseline_pins):
+        raise MpnSafetyError('MPN experimental source pins or Search anchor changed')
     ui._freeze_catalog()
     if ui.reference_raw is None:
         ui._acquire_reference(ui.list_snapshot)
     current = period_plan(ui.reference_raw, ui.run['year'])
     if current != plan:
         raise MpnSafetyError('MPN period probe catalog plan changed')
-    initial = deepcopy(ui.list_snapshot['request'])
+    initial = deepcopy(baseline_query if baseline_query is not None else ui.list_snapshot['request'])
     if initial['First'] != 0 or not mpn_parent_filters_match(initial, inventory_scope=DEBIT_NONZERO_INVENTORY):
         raise MpnSafetyError('MPN period probe initial scope changed')
     initial['Rows'] = 50
@@ -138,35 +149,53 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages):
                 raise MpnUnsupported('MPN experimental page unsuccessful')
             payload = body['Payload']
             rows = payload['Data']
-            if rounded:
-                validate_terminal_probe(payload, first, 50, actual_count)
-                state = 'empty-probe'
-            else:
-                mode, previous, state = page_contract(payload, first, 50, previous, mode)
-            for row in rows:
-                identifier = row.get('RecordId')
-                if (not _identity(identifier) or identifier in collected
-                        or row.get('TaxpayerAggregateIdentifier') != ui.taxpayer
-                        or row.get('TaxpayerTIN') != ui.run['npwp'] or row.get('IsCancelled') is not False
-                        or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
-                    raise MpnSafetyError('MPN experimental row identity/scope changed')
-                collected[identifier] = _source_digest(row)
-                year = period_code_year(row.get('PeriodCode'))
-                out_of_year += int(year is not None and year != ui.run['year'])
-                unknown_period += int(year is None)
-                not_in_candidate += int(row.get('PeriodCode') not in plan['codes'])
+            # Store only safe, same-taxpayer original responses. Even a page
+            # that fails the count/terminal/duplicate contract stays private,
+            # with an explicit diagnostic state and never a capture binding.
+            if (not isinstance(rows, list) or any(
+                    not isinstance(row, dict)
+                    or row.get('TaxpayerAggregateIdentifier') != ui.taxpayer
+                    or row.get('TaxpayerTIN') != ui.run['npwp'] for row in rows)):
+                raise MpnSafetyError('MPN experimental response owner is unproved')
             total_bytes += len(raw)
             if total_bytes > PROBE_BUDGET:
                 raise MpnUnsupported('MPN experimental byte cap reached')
             name = f'{index+1:06d}.json'
             with (directory / name).open('xb') as stream:
                 stream.write(raw)
-            receipts.append({'path': name, 'sha256': hashlib.sha256(raw).hexdigest(),
-                             'bytes': len(raw), 'request': query, 'state': state,
-                             'actual_rows': len(rows), 'literal_total': source_integer(payload['TotalRecords'])})
-            # Private diagnostic-only original bytes and request bindings; never a manifest.
+                stream.flush()
+                os.fsync(stream.fileno())
+            receipt = {'path': name, 'sha256': hashlib.sha256(raw).hexdigest(),
+                       'bytes': len(raw), 'request': query, 'state': 'unvalidated',
+                       'actual_rows': len(rows)}
+            receipts.append(receipt)
             from coretax_browser import _atomic_checkpoint
-            _atomic_checkpoint(directory / 'diagnostic-receipt.json', {'pages': receipts})
+            receipt_path = directory / 'diagnostic-receipt.json'
+            _atomic_checkpoint(receipt_path, {'pages': receipts})
+            try:
+                receipt['literal_total'] = source_integer(payload['TotalRecords'])
+                if rounded:
+                    validate_terminal_probe(payload, first, 50, actual_count)
+                    state = 'empty-probe'
+                else:
+                    mode, previous, state = page_contract(payload, first, 50, previous, mode)
+                for row in rows:
+                    identifier = row.get('RecordId')
+                    if (not _identity(identifier) or identifier in collected
+                            or row.get('IsCancelled') is not False
+                            or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
+                        raise MpnSafetyError('MPN experimental row identity/scope changed')
+                    collected[identifier] = _source_digest(row)
+                    year = period_code_year(row.get('PeriodCode'))
+                    out_of_year += int(year is not None and year != ui.run['year'])
+                    unknown_period += int(year is None)
+                    not_in_candidate += int(row.get('PeriodCode') not in plan['codes'])
+                receipt['state'] = state
+            except (MpnSafetyError, MpnUnsupported) as error:
+                receipt.update(state='rejected', failure_type=type(error).__name__)
+                raise
+            finally:
+                _atomic_checkpoint(receipt_path, {'pages': receipts})
             ui.list_snapshot = snapshot
             actual_count += len(rows)
             if state in ('terminal', 'empty-probe'):
@@ -198,7 +227,7 @@ def run_period_probe(page, run, folder, *, max_pages):
         report = {'format': 'mpn-period-probe-v1', 'production_scope_changed': False}
         phase = 'baseline'
         try:
-            plan, all_parents, wanted, missing = baseline(run, folder)
+            plan, all_parents, wanted, missing, first_query = baseline(run, folder)
             report.update(catalog_codes=plan['catalog_codes'], year_codes=len(plan['codes']),
                           unclassified_codes=plan['unclassified_codes'], missing_labels=plan['missing_labels'],
                           baseline_uncovered_parents=missing, baseline_parents=len(all_parents),
@@ -214,7 +243,8 @@ def run_period_probe(page, run, folder, *, max_pages):
                 guard.include(_mpn_directories(directory))
                 probe_run = {**run, 'mpn': {'inventory_scope': DEBIT_NONZERO_INVENTORY}}
                 with AccountingUI(page, probe_run, directory) as ui:
-                    result = scan(ui, expected, plan, directory, scoped=scoped, max_pages=max_pages)
+                    result = scan(ui, expected, plan, directory, scoped=scoped, max_pages=max_pages,
+                                  baseline_query=first_query, baseline_pins=run['mpn']['source_pins'])
                 report[name] = {'status': 'MATCH' if result['match'] else 'MISMATCH', **result}
                 if not result['match']:
                     break

@@ -163,3 +163,145 @@ def test_owned_first_rounded_search_returns_candidate_not_complete(tmp_path, mon
         observer.end_action(token)
     finally:
         observer.close()
+
+@pytest.mark.parametrize('scoped', [False, True])
+@pytest.mark.parametrize('offset', [0, 10, 50])
+def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeypatch, scoped, offset):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    from coretax_mpn_ui import AccountingUI
+    from test_mpn_capture_browser import portal
+    import coretax_mpn_ui
+    import hashlib
+    parents = source_rows(3)
+    expected = {r['RecordId']: _source_digest(r) for r in parents}
+    queries = []
+    stale_raw = snapshot([], first=offset, total=offset+10)['raw'].replace(
+        b'"Payload":{', b'"Payload":{"Index":null,', 1)
+    with portal(browser, monkeypatch, direct_case='success',
+                warm_search_first=offset, catalog_response=json.loads(catalog())) as (page, metrics):
+        def route(route):
+            query = route.request.post_data_json
+            names = {f['PropertyName'] for f in query['Filters']}
+            if query['Rows'] == 10 and 'TransactionType' in names:
+                queries.append(('anchor',query))
+                route.fulfill(body=stale_raw,content_type='application/json')
+                return
+            if query['Rows'] != 50:
+                route.fallback()
+                return
+            queries.append(('probe',query))
+            assert route.request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
+            first = query['First']
+            raw = snapshot(parents if first == 0 else [], first=first,total=first+50)['raw']
+            raw = raw.replace(b'"Payload":{', b'"Payload":{"Index":null,',1)
+            route.fulfill(body=raw,content_type='application/json')
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run = scope_run()
+        run['mpn'] = {'inventory_scope': DEBIT_NONZERO_INVENTORY}
+        base = snapshot(parents)['request']
+        with AccountingUI(page,run,tmp_path) as ui:
+            result = scan(ui,expected,period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3,
+                          baseline_query=base,baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS)
+            assert result['match']
+        assert [(k,q['First'],q['Rows']) for k,q in queries] == [
+            ('anchor',offset,10),('probe',0,50),('probe',50,50)]
+        assert not metrics['detail']
+        for kind, query in queries[1:]:
+            assert 'TransactionDate' not in {f['PropertyName'] for f in query['Filters']}
+            assert ('PeriodCode' in {f['PropertyName'] for f in query['Filters']}) is scoped
+        path = tmp_path/'preparation-cardinality'
+        receipt = json.loads((path/'receipt.json').read_text(encoding='utf-8'))
+        assert receipt['reason'] == 'experimental_search_anchor'
+        assert (path/'response.json').read_bytes() == stale_raw
+        assert receipt['sha256'] == hashlib.sha256(stale_raw).hexdigest()
+        assert receipt['request']['First'] == offset
+
+
+@pytest.mark.parametrize('change', ['owner','language','sort','cancelled','extra','type','unaligned'])
+def test_experimental_anchor_rejects_query_drift(change):
+    from coretax_mpn import mpn_experimental_anchor_matches
+    base = snapshot([])['request']
+    anchor = deepcopy(base)
+    anchor['First'] = 10
+    if change == 'owner':
+        anchor['TaxpayerAggregateIdentifier'] = '00000000-0000-4000-8000-000000000999'
+    elif change == 'language':
+        anchor['LanguageId'] = 'id-ID'
+    elif change == 'sort':
+        anchor['SortOrder'] = 1
+    elif change == 'cancelled':
+        anchor['Filters'][0]['Value'] = '1'
+    elif change == 'extra':
+        anchor['Filters'].append({'PropertyName':'PeriodCode','Value':'01012025','MatchMode':'equals'})
+    elif change == 'type':
+        anchor['Filters'][1]['Value'] = False
+    else:
+        anchor['First'] = 11
+    assert not mpn_experimental_anchor_matches(anchor,base)
+
+
+def test_rejected_experimental_page_remains_private(browser,tmp_path,monkeypatch):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    import coretax_mpn_ui
+    from test_mpn_capture_browser import portal
+    parents = source_rows(3)
+    raw = snapshot(parents,total=54)['raw'].replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
+    with portal(browser,monkeypatch,direct_case='success',warm_search_first=10,
+                catalog_response=json.loads(catalog())) as (page,metrics):
+        def route(route):
+            q=route.request.post_data_json
+            if q['Rows']==50:
+                route.fulfill(body=raw,content_type='application/json')
+            elif 'TransactionType' in {f['PropertyName'] for f in q['Filters']}:
+                route.fulfill(body=snapshot([],first=10,total=20)['raw'].replace(
+                    b'"Payload":{',b'"Payload":{"Index":null,',1),content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
+        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+            with pytest.raises(MpnSafetyError):
+                scan(ui,{},period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
+                     baseline_query=snapshot([])['request'],baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS)
+        receipt=json.loads((tmp_path/'diagnostic-receipt.json').read_text(encoding='utf-8'))
+        assert receipt['pages'][0]['state']=='rejected'
+        assert (tmp_path/'000001.json').read_bytes()==raw
+        assert not metrics['detail']
+
+@pytest.mark.parametrize('case', ['foreign_row','changed_pins','production'])
+def test_warm_anchor_cannot_bypass_identity_or_production(browser,tmp_path,monkeypatch,case):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    import coretax_mpn_ui
+    from test_mpn_capture_browser import portal
+    parents = source_rows(1)
+    if case == 'foreign_row':
+        parents[0]['TaxpayerTIN'] = '0000000000000999'
+    rows = parents if case == 'foreign_row' else []
+    raw = snapshot(rows,first=10,total=20)['raw'].replace(
+        b'"Payload":{',b'"Payload":{"Index":null,',1)
+    with portal(browser,monkeypatch,direct_case='success',warm_search_first=10,
+                catalog_response=json.loads(catalog())) as (page,metrics):
+        def route(route):
+            q = route.request.post_data_json
+            if 'TransactionType' in {f['PropertyName'] for f in q['Filters']}:
+                assert q['Rows']==10
+                route.fulfill(body=raw,content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
+        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+            if case=='production':
+                with pytest.raises(MpnUnsupported):
+                    ui.open()
+            else:
+                pins={} if case=='changed_pins' else coretax_mpn_ui.CURRENT_SOURCE_PINS
+                with pytest.raises(MpnSafetyError):
+                    scan(ui,{},period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
+                         baseline_query=snapshot([])['request'],baseline_pins=pins)
+        assert not (tmp_path/'000001.json').exists()
+        if case != 'changed_pins':
+            assert not (tmp_path/'preparation-cardinality').exists()
+        assert not metrics['detail']

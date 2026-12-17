@@ -16,7 +16,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
                          DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT, TERMINAL_PROBE_ORIGIN,
-                         rounded_terminal_total, validate_terminal_probe, normalized_mpn_query)
+                         rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
+                         mpn_experimental_anchor_matches)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -46,6 +47,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.diagnostic_directory = None
         self.preparation_scope = None
         self.preparation_npwp = None
+        self.experimental_baseline = None
         self.parent_id = None
         self.closed = False
         self._document = None
@@ -391,6 +393,37 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             diagnostic_probe = (kind == 'list' and self.direct_action is not None
                                 and self.direct_action.get('period_probe') is True
                                 and self.direct_action['request'] is request)
+            anchor = (kind == 'list' and self.experimental_baseline is not None
+                      and self.direct_action is None and action is not None and action is self._action
+                      and action['attempt'] is attempt and action['request'] is request
+                      and self._document is not None and not self._binding_document)
+            if anchor:
+                if (not mpn_experimental_anchor_matches(posted, self.experimental_baseline)
+                        or len(rows) > posted['Rows']):
+                    raise MpnSafetyError('MPN experimental Search scope changed')
+                ids = set()
+                for row in rows:
+                    if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
+                            or row['RecordId'] in ids
+                            or row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+                            or row.get('TaxpayerTIN') != self.preparation_npwp
+                            or row.get('IsCancelled') is not False
+                            or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
+                        raise MpnSafetyError('MPN experimental Search identity/scope changed')
+                    ids.add(row['RecordId'])
+                cardinality['mpn_expected_rows'] = min(posted['Rows'], max(0, total - posted['First']))
+                cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                    raw, posted, rows, kind, 'experimental_search_anchor', cardinality, attempt,
+                    preparation=True)
+                if cardinality['mpn_rejected_retention'] != 'saved':
+                    raise MpnUnsupported('MPN experimental Search receipt unavailable')
+                from spt_desktop import diagnostics
+                diagnostics.record('mpn.experimental_search_anchor', mpn_paginator_kind=kind, **cardinality)
+                self.sequence += 1
+                receipt = {'sequence': self.sequence, 'kind': 'list', 'request': deepcopy(posted),
+                           'diagnostic_only': True, 'experimental_anchor': True}
+                self.latest[kind] = action['snapshot'] = receipt
+                return
             terminal_role = None
             probe = (self.direct_action is not None and self.direct_action.get('terminal_probe') is True
                      and self.direct_action['request'] is request)

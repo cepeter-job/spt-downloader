@@ -31,3 +31,17 @@ Rounded terminal tests now cover 10/25/50 and first-page short/empty cases.
 Only an owned empty aligned probe closes a rounded candidate. The prior
 10-row acceptance remains the baseline; 25/50 and first-page shapes need
 live verification.
+
+
+## Warm-session pagination reset
+
+A real warm Search retained First=10, Rows=10, TotalRecords=20 and Data=[].
+The cause inside the portal's retained state is not established. The experiment
+uses the same reviewed Document/provider ownership and a single Search action
+as a diagnostic anchor; its offset and optional default date are never copied
+into the first experimental query. The verified baseline query seeds First=0,
+Rows=50. The original preparation response is retained privately under
+preparation-cardinality, and no preparation rows enter production or experimental
+inventory. Each safely decoded same-taxpayer experimental page has an explicit
+receipt state; a rejected page cannot become evidence. Source pin, taxpayer,
+language, scope, catalog and final-drain checks remain required.

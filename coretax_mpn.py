@@ -231,6 +231,28 @@ def mpn_preparation_date_query(request, *, inventory_scope):
                                          inventory_scope=inventory_scope))
 
 
+def mpn_experimental_anchor_matches(request, baseline):
+    # The held baseline is the only query allowed to seed the experiment.
+    # A UI Search can retain an offset and the reviewed default date interval;
+    # neither is accepted as inventory or copied into the experimental query.
+    scope = DEBIT_NONZERO_INVENTORY
+    if (not isinstance(request, dict) or not isinstance(baseline, dict)
+            or type(baseline.get('First')) is not int or baseline['First'] != 0
+            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in (10, 25, 50)
+            or type(request.get('First')) is not int or request['First'] < 0
+            or type(request.get('Rows')) is not int or request['Rows'] not in (10, 25, 50)
+            or request['First'] % request['Rows']
+            or not mpn_parent_filters_match(baseline, inventory_scope=scope)):
+        return False
+    if mpn_preparation_date_query(request, inventory_scope=scope):
+        request = {**request, 'Filters': [rule for rule in request['Filters']
+                                         if rule['PropertyName'] != 'TransactionDate']}
+    if not mpn_parent_filters_match(request, inventory_scope=scope):
+        return False
+    return normalized_mpn_query(request) == normalized_mpn_query(
+        {**baseline, 'Rows': request['Rows']})
+
+
 def mpn_parent_matches_scope(header, inventory_scope):
     if inventory_scope in DEBIT_SCOPES and header.get('TransactionType') != 'Debit':
         return False
