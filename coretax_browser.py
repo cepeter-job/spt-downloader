@@ -4338,9 +4338,14 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
-            packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
             if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-                _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+                from coretax_build_pins import historical_corporate_replay
+                # Full custody and current projection checks remain mandatory.
+                with historical_corporate_replay(audit.get('capture')):
+                    packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                    _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+            else:
+                checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],
