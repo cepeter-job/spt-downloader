@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from coretax_mpn import MpnSafetyError
+from coretax_mpn import DEBIT_NONZERO_INVENTORY, MpnSafetyError
 from coretax_mpn_ui import AccountingUI
 from spt_desktop import diagnostics
 from test_diagnostics import records
@@ -99,7 +99,7 @@ def test_second_page_binding_change_records_binding_changed(tmp_path):
     ui._stop = lambda: None
     ui._state = lambda: None
     ui._owned = lambda: None
-    ui._unfiltered = lambda snapshot: True
+    ui.run = {'mpn': {'inventory_scope': DEBIT_NONZERO_INVENTORY}}
     ui.observer = SimpleNamespace(sequence=first['sequence'],
                                   latest={'list': {'sequence': first['sequence']}})
     ui._wait = lambda marker, kind: second
