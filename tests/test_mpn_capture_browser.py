@@ -1067,3 +1067,42 @@ def test_parent_binding_uses_dom_snapshot_after_catalog_labels_finish(browser, t
         collect_mpn(page, run, tmp_path)
         assert run['complete'] and run['mpn']['status'] == 'COMPLETE'
         assert len(metrics['detail']) == 1
+
+
+@pytest.mark.parametrize('direct_api', [False, True])
+def test_search_cardinality_refusal_retains_private_body_not_evidence(browser, tmp_path, monkeypatch, direct_api):
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import mpn_custody
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    header, _ = payment_source()
+    raw = snapshot([header], total=7)['raw']
+    job = tmp_path / 'job'
+    job.mkdir()
+    with portal(browser, monkeypatch) as (page, metrics):
+        def mismatch(route):
+            posted = route.request.post_data_json
+            if any(rule.get('PropertyName') == 'TransactionType' for rule in posted['Filters']):
+                route.fulfill(body=raw, content_type='application/json')
+            else:
+                route.fallback()
+        page.route('**/accounting/api/taxpayeraccounting/list', mismatch)
+        run = scope_run()
+        with diagnostics.session(tmp_path / 'log', 'worker') as log:
+            collect_mpn(page, run, job, direct_api=direct_api)
+            assert log.flush()
+        value = run['mpn']
+        assert value['status'] == 'PARTIAL' and not run['complete']
+        assert not value['evidence'] and not value['bindings'] and not value['rows']
+        assert not metrics['detail']
+        rejected = job / 'mpn' / value['attempt'] / 'rejected-cardinality'
+        assert (rejected / 'response.json').read_bytes() == raw
+        receipt = json.loads((rejected / 'receipt.json').read_text(encoding='utf-8'))
+        assert receipt['sha256'] == hashlib.sha256(raw).hexdigest()
+        event, = [e for e in records(tmp_path / 'log') if e['event'] == 'mpn.observer_refused']
+        assert event['mpn_response_action'] == 'preparation'
+        assert event['mpn_response_total'] == 7 and event['mpn_actual_rows'] == 1
+        assert event['mpn_rejected_retention'] == 'saved'
+        # Diagnostic body must be irrelevant to held validated evidence.
+        with mpn_custody(run, job):
+            pass

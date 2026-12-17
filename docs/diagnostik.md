@@ -1680,6 +1680,15 @@ hingga sumber/owner asli terbukti dan ada acceptance build-matched.
 
 ### Kesiapan dialog detail MPN (3 November 2026)
 
+Penolakan cardinality MPN mencatat First, Rows, TotalRecords yang valid,
+jumlah baris yang diharapkan/aktual, bentuk Index, dan status penyimpanan
+diagnostik. Respons yang tidak lolos tetap PARTIAL. Maksimal satu respons
+asli yang aman dan beridentitas sesuai disimpan di direktori privat percobaan
+`rejected-cardinality` bersama receipt SHA-256 dan request ternormalisasi.
+Bukti ini tidak menjadi evidence tervalidasi atau bagian workbook/Downloads.
+Varian reference catalog hanya dicatat sebagai jumlah jenis, jumlah dikenal,
+jumlah tak dikenal, dan keberadaan PERIOD; bukan izin menerima jalur baru.
+
 `mpn.filter_actionability` mencatat kontrol tetap (zero_value, cancelled,
 debit_credit), tahap selection/trigger/option/close, dan kategori kesiapan.
 Label yang sudah sesuai tidak diklik ulang. Kontrol disabled, overlay loading,

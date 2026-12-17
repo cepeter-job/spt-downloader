@@ -828,6 +828,17 @@ body, 256MiB raw evidence and 10000/10MiB canonical rows; a reached capture cap
 stays PARTIAL. New MPN/resume modules and the sanitized resource belong only to
 the explicit worker allowlist; GUI dependencies and native SPT gates are intact.
 
+Cardinality refusals remain terminal. Log only bounded numeric First, Rows,
+TotalRecords (valid original integer only), expected and actual row counts and
+Index shape. One rejected original body (max MAX_BODY) may be retained under the
+current private MPN attempt's rejected-cardinality directory with a digest and
+normalized request receipt; require owned request/document state and matching
+row owner, exclusive files and pinned ordinary directories. Never admit this
+diagnostic into evidence, replay, workbook or Downloads; storage failure cannot
+authorize capture. Alternate reference route diagnostics count known and unknown
+catalog types and PERIOD presence only; do not admit variants or infer a new
+contract without actual original observations.
+
 MPN physical verification reads the fixed header and bounded ordered body in
 one worksheet stream and the fixed Audit scope in one bounded stream, including
 read-only workbooks. Keep exact dimensions, every value/literal type, empty

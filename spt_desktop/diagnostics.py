@@ -222,6 +222,7 @@ ENUMS = {
         'reset_overlay_wait', 'advance_probe', 'advance_click', 'advance_marker_wait',
         'advance_overlay_wait', 'other', 'total'}),
     'mpn_catalog_variant_kind': frozenset({'not_observed', 'query_variant', 'path_variant'}),
+    'mpn_catalog_period_present': frozenset({'yes', 'no'}),
     'table_page_stage': frozenset({'initial', 'advanced'}),
     'table_initial_stage': frozenset({'size_idle_timeout', 'first_idle_timeout',
         'first_idle_complete', 'size_complete'}),
@@ -325,6 +326,9 @@ ENUMS = {
     'mpn_capture_stage': frozenset({'session', 'open', 'parent_inventory',
         'parent_detail', 'final_drain'}),
     'mpn_paginator_kind': frozenset({'list', 'detail'}),
+    'mpn_rejected_retention': frozenset({'saved', 'not_configured', 'identity_unproved', 'storage_failed'}),
+    'mpn_response_action': frozenset({'direct', 'preparation', 'passive'}),
+    'mpn_response_index_shape': frozenset({'missing', 'null', 'present'}),
     'mpn_observer_reason': frozenset({
         'request_shape', 'request_handler', 'request_transport', 'response_request',
         'response_status', 'response_content_type', 'response_body',
@@ -498,6 +502,7 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
     'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
     'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed',
@@ -600,6 +605,14 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    for name in ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
+                 'mpn_expected_rows', 'mpn_actual_rows'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 999_999_999:
+            result[name] = value
+    catalog_mask = fields.get('mpn_catalog_type_mask')
+    if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
+        result['mpn_catalog_type_mask'] = catalog_mask
     attempt = fields.get('runtime_resource_attempt')
     if type(attempt) is int and 1 <= attempt <= 5:
         result['runtime_resource_attempt'] = attempt

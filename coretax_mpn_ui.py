@@ -39,6 +39,24 @@ def _reference_route_kind(url):
     return 'query_variant' if parts.path == REFERENCE_PATH else 'path_variant'
 
 
+def _reference_type_shape(url):
+    prefix = '/referencedata/api/currentreferencedata/id-ID/'
+    parts = urlsplit(url)
+    if (parts.scheme != 'https' or parts.netloc != urlsplit(ORIGIN).netloc
+            or not parts.path.startswith(prefix) or len(parts.path) > 4096):
+        return None
+    codes = parts.path[len(prefix):].split(',')
+    if not 1 <= len(codes) <= 64 or not all(re.fullmatch(r'[A-Z][A-Z0-9_]{0,95}', code) for code in codes):
+        return None
+    reviewed = REFERENCE_PATH.rsplit('/', 1)[-1].split(',')
+    expected = set(reviewed)
+    mask = sum(1 << index for index, code in enumerate(reviewed) if code in codes)
+    return {'mpn_catalog_type_mask': mask, 'mpn_catalog_type_count': len(codes),
+            'mpn_catalog_known_count': len(expected.intersection(codes)),
+            'mpn_catalog_unknown_count': sum(code not in expected for code in codes),
+            'mpn_catalog_period_present': 'yes' if 'PERIOD' in codes else 'no'}
+
+
 def _other_reference_get(url):
     return _reference_route_kind(url) != 'not_observed'
 
@@ -93,10 +111,11 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
     preparation_catalog_seen = False
     preparation_reference_variant = False
     preparation_variant_kind = 'not_observed'
+    preparation_shape = {}
     deadline = time.monotonic() + 60
 
     def reference_request(request):
-        nonlocal preparation_catalog_seen, preparation_reference_variant, preparation_variant_kind
+        nonlocal preparation_catalog_seen, preparation_reference_variant, preparation_variant_kind, preparation_shape
         # Inspect the frame only for a recognized reference GET; never log
         # or read any URL, query, body, response or taxpayer identifier.
         if request.method != 'GET' or request.resource_type not in ('xhr', 'fetch'):
@@ -109,6 +128,7 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
             preparation_reference_variant |= variant_kind != 'not_observed'
             if variant_kind == 'path_variant' or preparation_variant_kind == 'not_observed':
                 preparation_variant_kind = variant_kind
+                preparation_shape = _reference_type_shape(url) or {}
 
     def allowed(url):
         if '#' in url:
@@ -158,7 +178,8 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
                                                     else 'not_observed'),
                            mpn_catalog_route_shape=('alternate_reference_get'
                                                     if preparation_reference_variant else 'not_observed'),
-                           mpn_catalog_variant_kind=preparation_variant_kind)
+                           mpn_catalog_variant_kind=preparation_variant_kind,
+                           **preparation_shape)
 
 
 class AccountingUI:
@@ -168,6 +189,10 @@ class AccountingUI:
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
+        attempt = run.get('mpn', {}).get('attempt')
+        if isinstance(attempt, str) and re.fullmatch(r'[0-9a-f]{32}', attempt):
+            from pathlib import Path
+            self.observer.diagnostic_directory = Path(folder) / 'mpn' / attempt
         self.pins, self.catalogs, self.catalog = {}, {}, {}
         self.catalog_codes = {}
         self.source_failed = False

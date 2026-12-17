@@ -42,6 +42,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.safety_failed = False
         self.failed = False
         self.failure_reason = None
+        self.diagnostic_directory = None
         self.parent_id = None
         self.closed = False
         self._document = None
@@ -60,7 +61,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if self.check_cancel:
             self.check_cancel()
 
-    def _reject(self, *, safety=False, reason=None, kind=None):
+    def _reject(self, *, safety=False, reason=None, kind=None, cardinality=None):
         if safety:
             self.safety_failed = True
         else:
@@ -81,7 +82,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 diagnostics.record(
                     'mpn.observer_refused', level='WARNING',
                     mpn_observer_reason=self.failure_reason,
-                    mpn_paginator_kind=kind if kind in ('list', 'detail') else None)
+                    mpn_paginator_kind=kind if kind in ('list', 'detail') else None,
+                    **(cardinality or {}))
         self.pending.clear()
         self.latest.clear()
         self.end_action()
@@ -267,6 +269,43 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if entry is not None and entry[0] is request:
             self._reject(reason='request_transport', kind=entry[1])
 
+    def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt):
+        # A rejected response is diagnostic only: never make it a snapshot or
+        # reference it from evidence, provenance, workbook proof or replay.
+        if self.diagnostic_directory is None:
+            return 'not_configured'
+        key = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'HeaderRecordId'
+        owner = self.taxpayer_id if kind == 'list' else self.parent_id
+        if (attempt is not self._navigation_attempt or self.safety_failed or self.failed
+                or self.closed or self._binding_document or self._document is None
+                or not _identity(owner)
+                or any(not isinstance(row, dict) or row.get(key) != owner for row in rows)):
+            return 'identity_unproved'
+        receipt = {'format': 'mpn-rejected-cardinality-v1', 'kind': kind, 'reason': reason,
+                   'counts': fields, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(),
+                   'request': deepcopy(posted)}
+        # Keep the first refused body only, bounded by decode_mpn's MAX_BODY.
+        # Exclusive names and ordinary pinned ancestors avoid alias/overwrite.
+        try:
+            from spt_desktop.output_windows import DirectoryGuard
+            root = Path(self.diagnostic_directory)
+            with DirectoryGuard() as guard:
+                guard.include(_mpn_directories(root))
+                rejected = root / 'rejected-cardinality'
+                rejected.mkdir(exist_ok=False)
+                guard.include(_mpn_directories(rejected))
+                with (rejected / 'response.json').open('xb') as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                with (rejected / 'receipt.json').open('x', encoding='utf-8') as stream:
+                    json.dump(receipt, stream, ensure_ascii=False, indent=2)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            return 'saved'
+        except (OSError, ValueError, RuntimeError, MpnSafetyError):
+            return 'storage_failed'
+
     def on_response(self, response):
         request = response.request
         entry = self.pending.pop(id(request), None)
@@ -276,6 +315,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         attempt = self._navigation_attempt
         action = self._action
         reason = 'response_request'
+        cardinality = None
         try:
             if (self.page.url != self.navigation_source or response.url != request.url
                     or self._posted(request, kind) != posted):
@@ -302,16 +342,26 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             payload = decoded.get('Payload')
             if not isinstance(payload, dict) or not isinstance(payload.get('Data'), list):
                 raise MpnUnsupported('MPN grid payload is unsupported')
-            # Keep these refusals terminal and distinct without persisting
-            # source totals, offsets, row values, or exception messages.
+            # Bounded numeric diagnostics, never row values or arbitrary totals.
+            rows = payload['Data']
+            cardinality = {'mpn_request_first': posted['First'], 'mpn_request_rows': posted['Rows'],
+                           'mpn_actual_rows': len(rows),
+                           'mpn_response_action': ('direct' if self.direct_action is not None and
+                                                   self.direct_action['request'] is request else
+                                                   'preparation' if action is not None and
+                                                   action['request'] is request else 'passive'),
+                           'mpn_response_index_shape': ('missing' if 'Index' not in payload else
+                                                        'null' if payload['Index'] is None else 'present')}
             reason = 'response_total_invalid'
             total = source_integer(payload.get('TotalRecords'))
-            rows = payload['Data']
+            cardinality['mpn_response_total'] = total
             reason = 'response_offset_exceeds_total'
             if posted['First'] > total:
                 raise MpnUnsupported('MPN page count does not reconcile')
+            expected = min(posted['Rows'], total - posted['First'])
+            cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
-            if len(rows) != min(posted['Rows'], total - posted['First']):
+            if len(rows) != expected:
                 raise MpnUnsupported('MPN page count does not reconcile')
             reason = 'response_row_shape_invalid'
             if not all(isinstance(row, dict) for row in rows):
@@ -338,7 +388,11 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         except MpnSafetyError:
             self._reject(safety=True)
         except Exception:
-            self._reject(reason=reason, kind=kind)
+            if cardinality is not None and reason in (
+                    'response_total_invalid', 'response_offset_exceeds_total', 'response_row_count_mismatch'):
+                cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                    raw, posted, rows, kind, reason, cardinality, attempt)
+            self._reject(reason=reason, kind=kind, cardinality=cardinality)
         finally:
             if action is not None and action['request'] is request:
                 action['request'] = None
