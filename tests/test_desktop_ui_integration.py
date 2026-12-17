@@ -897,7 +897,7 @@ def test_kkp_fresh_profile_has_every_tax_and_preserves_valid_selections(window):
     assert not controller.active and not messages
 
 
-def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_objects(window, monkeypatch):
+def test_kkp_inline_refresh_reloads_open_form_and_accepts_all_unifikasi_objects(window, monkeypatch):
     from datetime import date
 
     from spt_desktop import kkp_window
@@ -907,9 +907,11 @@ def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_object
     root, app, controller, messages = window
     case = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
             'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
-    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
-               'Pajak Penghasilan Pasal 26']
+    from spt_desktop.kkp_catalog import load_catalog
+
     worksheet = 'Kertas Kerja Pemotongan Pajak'
+    objects = load_catalog(app.workspace)['unifikasi'][worksheet]
+    assert len(objects) == 8
     starts = []
 
     def start_kkp(config, browser, headless, *, account):
@@ -932,11 +934,6 @@ def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_object
     assert not starts
     assert dialog.status.get() == format_text('kkp.catalog.choose_objects', tax=copy_text('kkp.tax.unifikasi'))
 
-    fields = dialog.choice_fields['unifikasi']
-    fields.objects.selection_set(0, 1)
-    dialog.load.invoke()
-    assert not starts and dialog.status.get() == copy_text('kkp.catalog.multi.invalid')
-    fields.objects.selection_clear(0, 'end')
     settings = app.settings()
     assert copy_text('settings.kkp.catalog.refresh') not in tool_buttons(settings)
     app._settings_close()
@@ -966,7 +963,7 @@ def test_kkp_inline_refresh_reloads_open_form_and_accepts_three_unifikasi_object
     assert str(fields.objects.cget('font')) == 'SPTToolsBody'
     assert fields.objects.winfo_viewable()
     assert dialog.url.get() == case
-    fields.objects.selection_set(0, 2)
+    fields.objects.selection_set(0, 'end')
     chosen = [fields.objects.get(index) for index in fields.objects.curselection()]
     assert set(chosen) == set(objects)
     dialog.load.invoke()
@@ -1000,6 +997,35 @@ def test_kkp_masa_pane_submits_multiple_tax_objects(window, monkeypatch, kind):
     assert starts[0]['choices'] == {kind: {
         'worksheet': 'Synthetic worksheet', 'tax_objects': ['Synthetic A', 'Synthetic C'],
     }}
+    assert not messages and not dialog.confirmed
+
+
+@pytest.mark.parametrize(('kind', 'worksheet_index', 'count'), [
+    ('unifikasi', 0, 8), ('pph21', 0, 3), ('ppn', 0, 6), ('ppn', 1, 9),
+])
+def test_kkp_masa_pane_submits_every_bundled_object(window, monkeypatch, kind, worksheet_index, count):
+    from spt_desktop.kkp_catalog import load_catalog
+
+    root, app, controller, messages = window
+    starts = []
+    monkeypatch.setattr(controller, 'start_kkp', lambda config, *args, **kwargs: starts.append(config),
+                        raising=False)
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.url.set('https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+                   'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    dialog.taxes[kind].set(True)
+    root.update()
+    fields = dialog.choice_fields[kind]
+    worksheet, objects = list(load_catalog(app.workspace)[kind].items())[worksheet_index]
+    assert len(objects) == count
+    fields.worksheet.set(worksheet)
+    fields._load_objects()
+    fields.objects.selection_set(0, 'end')
+    dialog.load.invoke()
+    assert len(starts) == 1 and starts[0]['choices'] == {
+        kind: {'worksheet': worksheet, 'tax_objects': objects},
+    }
     assert not messages and not dialog.confirmed
 
 

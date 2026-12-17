@@ -28,7 +28,7 @@ from . import diagnostics
 from .kkp_plan import (
     BUSINESS_PROCESS, GUID, MAX_CATALOG_OPTIONS, MAX_GRID_ROWS, MONTHS, MULTI_OBJECT_TAXES, ORIGIN, OWNER, TAXES,
     KkpRefused, KkpRow, KkpWriteNotSent, inventory_display_rows, preview_digest, select_kkp_deletion,
-    select_tax_objects, valid_catalog_label,
+    select_tax_objects, valid_catalog_label, valid_tax_objects,
 )
 
 BUSINESS_PROCESS_CODE = 'AUDIT'
@@ -574,6 +574,10 @@ def plan_rows(job, catalog, request):
                 objects = tuple(_choose(request, 'tax_objects', TAXES[kind], options))
             else:
                 objects = (_choose(request, 'tax_object', TAXES[kind], options),)
+        # Both saved and live selections use the same cardinality and uniqueness
+        # contract; resolve only objects offered by this current worksheet.
+        if not valid_tax_objects(kind, list(objects)):
+            raise KkpRefused('selection')
         selected[kind] = worksheet, objects
     planned = []
     for (kind, first, last), (_, caption) in zip(job.spans(), job.periods(), strict=True):

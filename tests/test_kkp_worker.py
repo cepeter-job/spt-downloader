@@ -14,6 +14,7 @@ from spt_desktop.kkp_plan import KkpRefused, preview_digest
 
 @pytest.mark.parametrize(('mode', 'status', 'exit_code', 'writes'), [
     ('verified', 'COMPLETE', 0, 2),
+    ('unifikasi_all', 'COMPLETE', 0, 16),
     ('uncertain', 'PARTIAL', 2, 1),
     ('rejected', 'PARTIAL', 2, 1),
     ('stopped', 'CANCELLED', 4, 1),
@@ -34,6 +35,23 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     previews = []
     stopped = False
     api = FakeApi(create_mode={'uncertain': 'wrong_row', 'rejected': 'rejected'}.get(mode, 'ok'))
+    expected_codes = ['WP_VAT_TOT01']
+    if mode == 'unifikasi_all':
+        from support_kkp_api import reference, reference_item
+        from spt_desktop.kkp_api import REFERENCE_TYPES, parse_reference
+        from spt_desktop.kkp_catalog import load_catalog
+
+        packet['input']['taxes'] = ['unifikasi']
+        worksheet = 'Kertas Kerja Pemotongan Pajak'
+        objects = load_catalog(tmp_path)['unifikasi'][worksheet]
+        assert len(objects) == 8
+        data = reference()
+        expected_codes = [f'WP_WH_SYNTH{i:02}' for i in range(len(objects))]
+        data[2]['Details'] = [
+            reference_item(code, obj, {'WorkingPaperTypeCode': 'WP_WH', 'TaxReturnTypes': ['ICT_WTR']})
+            for obj, code in zip(objects, expected_codes, strict=True)
+        ]
+        api.read_reference = lambda: parse_reference(data, REFERENCE_TYPES)
 
     def check_cancel():
         if stopped:
@@ -46,7 +64,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         request_id = event['request_id']
         if request['step'] == 'confirm':
             previews.append(request)
-            assert [row['period'] for row in request['rows']] == ['Januari 2025', 'Februari 2025']
+            assert [row['period'] for row in request['rows']] == [
+                month for month in ('Januari 2025', 'Februari 2025') for _ in expected_codes
+            ]
             assert not api.creates
             with pytest.raises(ValueError, match='Invalid KKP confirmation'):
                 controller.respond('kkp', request_id, {'confirm': True, 'digest': 'stale'})
@@ -54,7 +74,13 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         elif request['step'] == 'tax_objects':
             with pytest.raises(KkpRefused, match='selection'):
                 controller.respond('kkp', request_id, {'options': ['Synthetic object', 'Missing']})
-            reply = {'options': request['options'][:1]}
+            if mode == 'unifikasi_all':
+                assert len(request['options']) == 8
+                with pytest.raises(KkpRefused, match='selection'):
+                    controller.respond('kkp', request_id, {'options': [request['options'][0]] * 2})
+                reply = {'options': request['options']}
+            else:
+                reply = {'options': request['options'][:1]}
         else:
             with pytest.raises(ValueError, match='Invalid KKP option'):
                 controller.respond('kkp', request_id, {'option': 'Missing'})
@@ -158,7 +184,9 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             assert {('spt_desktop/kkp_api.py', 'execute_api_batch'),
                     ('spt_desktop/kkp_api.py', 'create_and_verify')} <= frames
     assert len(api.creates) == writes
-    assert all(payload['BaseData']['TaxObjectType'] == 'WP_VAT_TOT01' for payload in api.creates)
+    assert [payload['BaseData']['TaxObjectType'] for payload in api.creates] == (
+        expected_codes * 2 if mode == 'unifikasi_all' else expected_codes * writes
+    )
     assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
     assert not folder.exists()
     terminal = events[-1]
@@ -170,7 +198,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
         assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
     if mode == 'session_expired':
         assert 'Sesi Coretax berakhir' in terminal['message']
-    assert terminal['processed'] == {'verified': 2, 'stopped': 1}.get(mode, 0)
+    assert terminal['processed'] == {'verified': 2, 'unifikasi_all': 16, 'stopped': 1}.get(mode, 0)
     assert terminal.get('kkp_create_row') == (writes or None)
     assert terminal.get('kkp_create_rejected', False) is (mode == 'rejected')
     assert parse_event(json.dumps(terminal), controller.job_id, operation='kkp') == terminal

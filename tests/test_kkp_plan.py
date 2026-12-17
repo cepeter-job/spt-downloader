@@ -33,9 +33,11 @@ def test_cross_year_range_keeps_both_years_and_includes_end_month():
     ]
 
 
-def test_upfront_unifikasi_choices_bind_all_three_independent_objects():
-    objects = ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 4 Ayat (2) Final',
-               'Pajak Penghasilan Pasal 26']
+def test_upfront_unifikasi_choices_bind_all_eight_independent_objects(tmp_path):
+    from spt_desktop.kkp_catalog import load_catalog
+
+    objects = load_catalog(tmp_path)['unifikasi']['Kertas Kerja Pemotongan Pajak']
+    assert len(objects) == 8
     job = parse_input(config(taxes=['unifikasi'], choices={
         'unifikasi': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': objects},
     }))
@@ -54,7 +56,7 @@ def test_upfront_choices_can_cover_only_the_checked_taxes_with_a_catalog():
     assert not job.catalog_refresh
 
 
-@pytest.mark.parametrize('kind', ['pph21', 'ppn'])
+@pytest.mark.parametrize('kind', ['pph21', 'unifikasi', 'ppn'])
 def test_upfront_masa_choices_accept_multiple_catalog_objects(kind):
     objects = ['Synthetic A', 'Synthetic B', 'Synthetic C', 'Synthetic D']
     job = parse_input(config(taxes=[kind], choices={kind: {'worksheet': 'Worksheet', 'tax_objects': objects}}))
@@ -65,7 +67,7 @@ def test_upfront_masa_choices_accept_multiple_catalog_objects(kind):
     {'taxes': ['ppn'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A']}}},
     {'taxes': ['rupiah'], 'choices': {'rupiah': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
     {'taxes': ['ppn'], 'choices': {'ppn': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'A']}}},
-    {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': ['A', 'B']}}},
+    {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet', 'tax_objects': []}}},
     {'taxes': ['unifikasi'], 'choices': {'unifikasi': {'worksheet': 'Worksheet',
         'tax_objects': ['Pajak Penghasilan Pasal 23', 'Pajak Penghasilan Pasal 23']}}},
     {'taxes': ['ppn'], 'choices': {}},
@@ -124,3 +126,14 @@ def test_delete_selection_accepts_all_61_only_with_explicit_confirmation():
     assert select_kkp_deletion(packet, {**reply, 'confirm': False}) == ()
     with pytest.raises(KkpRefused, match='^consent$'):
         select_kkp_deletion(packet, {**reply, 'digest': 'stale'})
+
+
+@pytest.mark.parametrize('kind', ['pph21', 'unifikasi', 'ppn'])
+def test_live_multi_selection_requires_unique_offered_objects(kind):
+    from spt_desktop.kkp_plan import TAXES, select_tax_objects
+
+    packet = {'tax': TAXES[kind], 'options': ['A', 'B', 'C']}
+    assert select_tax_objects(packet, {'options': ['A', 'B', 'C']}) == ['A', 'B', 'C']
+    for invalid in ([], ['A', 'A'], ['A', 'Foreign worksheet object']):
+        with pytest.raises(KkpRefused, match='^selection$'):
+            select_tax_objects(packet, {'options': invalid})

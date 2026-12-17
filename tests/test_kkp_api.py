@@ -262,6 +262,60 @@ def test_live_choices_are_requested_from_reference_catalog():
     assert [payload['BaseData']['TaxObjectType'] for payload in api.creates] == ['WP_VAT_TOT01', 'WP_VAT_TOT02']
 
 
+@pytest.mark.parametrize(('kind', 'worksheet_index', 'count'), [
+    ('unifikasi', 0, 8), ('pph21', 0, 3), ('ppn', 0, 6), ('ppn', 1, 9),
+])
+@pytest.mark.parametrize('upfront', [True, False])
+def test_all_masa_objects_resolve_to_unique_rows_with_explicit_consent(
+        tmp_path, monkeypatch, kind, worksheet_index, count, upfront):
+    from spt_desktop.kkp_catalog import load_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    worksheet, objects = list(load_catalog(tmp_path)[kind].items())[worksheet_index]
+    assert len(objects) == count
+    tax_code = {'unifikasi': 'ICT_WTR', 'pph21': 'ICT_WITR', 'ppn': 'VAT_VATR'}[kind]
+    data = reference()
+    # Synthetic codes with real bundled captions; no assumed production codes.
+    data[1]['Details'] = [reference_item('WP_SYNTH', worksheet, {'TaxReturnTypeCodeList': [tax_code]})]
+    codes = {obj: f'WP_SYNTH_TOT{i:02}' for i, obj in enumerate(objects)}
+    data[2]['Details'] = [
+        reference_item(code, obj, {'WorkingPaperTypeCode': 'WP_SYNTH', 'TaxReturnTypes': [tax_code]})
+        for obj, code in codes.items()
+    ]
+    api = FakeApi()
+
+    def read_reference():
+        api.calls.append('reference')
+        return parse_reference(data, REFERENCE_TYPES)
+
+    monkeypatch.setattr(api, 'read_reference', read_reference)
+    job = _job(taxes=[kind], choices={kind: {'worksheet': worksheet, 'tax_objects': objects}} if upfront else None)
+    expected = [(month, obj) for month in ('Januari 2025', 'Februari 2025') for obj in objects]
+
+    def request(packet, confirm):
+        if packet['step'] == 'tax_objects':
+            assert packet['tax'] == TAXES[kind] and packet['options'] == objects
+            return {'options': objects}
+        assert packet['step'] == 'confirm'
+        assert not api.creates or all(row['exists'] for row in packet['rows'])
+        assert [(row['period'], row['tax_object']) for row in packet['rows']] == expected
+        assert all(row['worksheet'] == worksheet and row['tax'] == TAXES[kind] for row in packet['rows'])
+        return {'confirm': confirm, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='^consent$'):
+        run_api_batch(api, job, lambda packet: request(packet, False), lambda: None, lambda *_: None)
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+
+    run_api_batch(api, job, lambda packet: request(packet, True), lambda: None, lambda *_: None)
+    expected_codes = [(period, codes[obj]) for period in ('01012025', '02022025') for obj in objects]
+    assert [(payload['BaseData']['TaxPeriod'], payload['BaseData']['TaxObjectType'])
+            for payload in api.creates] == expected_codes
+    assert len(api.creates) == 2 * count and len(set(expected_codes)) == 2 * count
+    # Same exact batch is now existing; no additional writes.
+    run_api_batch(api, job, lambda packet: request(packet, True), lambda: None, lambda *_: None)
+    assert len(api.creates) == 2 * count
+
+
 @pytest.mark.parametrize(('mode', 'reason', 'rows_after'), [
     ('rejected', 'create_rejected', 0),
     ('silent', 'result', 0),

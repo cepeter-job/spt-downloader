@@ -72,7 +72,9 @@ pratinjau serta hasil tetap di kanan.
 
 Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
 bulan dan objek terpilih untuk setiap jenis Masa. PPh 21, Unifikasi, dan PPN
-mendukung beberapa objek dalam satu jenis kertas kerja. Proses bisnis
+mendukung satu, beberapa, atau seluruh objek yang tersedia dalam satu jenis
+kertas kerja. Tidak ada pembatasan khusus kombinasi Unifikasi; objek harus
+unik dan cocok dengan referensi Coretax terkini. Proses bisnis
 Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
 Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
 Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk
