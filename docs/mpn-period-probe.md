@@ -116,3 +116,43 @@ A guarded COMPLETE includes year_scope_proof in run.json. Native query
 receipts/bytes live under the current private attempt's year-scope directory;
 replay must retain that directory and the existing all-years originals.
 Do not copy raw records to public result folders or PR comments.
+
+
+## Scoped-only coverage prerequisite
+
+After the guarded acceptance, investigate candidate complement operators:
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-all-years --mpn-coverage-probe
+
+Use the same authorized taxpayer and year. First complete the ordinary
+all-years capture. Four independently owned, read-only list experiments
+then compare exact original parent identities and typed fingerprints:
+
+| Probe | Expected partition |
+| --- | --- |
+| not-in-year | Non-null parents not in the selected year candidate codes |
+| not-in-known-control | Unknown non-null parents plus parents from deliberately omitted observed codes |
+| not-in-known | Non-null parents outside all syntactically valid catalog codes |
+| is-null | Parents with null or missing PeriodCode |
+
+The previous held live data derives 7,043 valid catalog codes, 5,946
+unclassified codes, 830 non-null complement parents, 12 positive-control
+parents, no unknown non-null parents and no null parents. Those numbers
+describe only the previous run; all lists and expected counts are derived
+from current originals, not hardcoded. The large catalog query is about
+78 KB on that baseline; its server support is not yet established.
+A positive control prevents a broken always-empty operator from appearing
+successful. A null/unknown-positive sample is still required to verify
+those cases. Do not fabricate a taxpayer record or change any data.
+
+Each probe has separate private original bytes and receipts under
+mpn-coverage-probe, rechecked against held original baseline fingerprints.
+summary.json reports aggregate MATCH/MISMATCH/NOT_PROVEN, operator counts,
+hash/custody status and remaining contracts. Production capture and workbook
+are unchanged; CLI exit code describes the all-years capture. Even MATCH
+does not authorize scoped-only. If a filter is unsupported, the probe reports
+it rather than broadening the request or accepting a silent fallback.
+Stop on identity or other safety failures. Existing guarded/all-years
+production modes remain available. Scope-only list/detail bootstrap and
+publication custody must be implemented only after the coverage contract
+is proved.
