@@ -661,6 +661,15 @@ def test_kkp_combined_write_exact_worker_override(monkeypatch, tmp_path, value):
     assert 'SPT_KKP_COMBINED_WRITE_RPC' not in bootstrap_environment(tmp_path)
 
 
+@pytest.mark.parametrize('value', ['0', '1', 'true', ''])
+def test_kkp_runtime_probe_only_passes_explicit_worker_flag(tmp_path, monkeypatch, value):
+    runtime = runtime_module()
+    monkeypatch.setenv('SPT_DIAG_KKP_RUNTIME', value)
+    assert runtime.worker_environment().get('SPT_DIAG_KKP_RUNTIME') == ('1' if value == '1' else None)
+    assert 'SPT_DIAG_KKP_RUNTIME' not in runtime.bootstrap_environment(tmp_path)
+    assert 'SPT_DIAG_KKP_RUNTIME' not in runtime._OS_ENV_ALLOWLIST
+
+
 def test_runtime_resource_diagnostic_allowlist_matches_packaged_files():
     runtime = runtime_module()
     diagnostics = runtime.diagnostics
