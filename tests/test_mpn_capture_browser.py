@@ -37,7 +37,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         'Jenis Pencatatan', 'Detail Jenis Pencatatan', 'Nilai Mata Uang',
         'Nilai Tukar Transaksi Induk', 'Jumlah', 'Referensi']
     header, detail = payment_source(amount='-1250.501')
-    header.update(Amount=0, CurrencyCode='IDR', RevenueCode='411211', PaymentCode='100',
+    header.update(CurrencyCode='IDR', RevenueCode='411211', PaymentCode='100',
                   AccountingTypeCode='OtherTaxReturn', AccountingTypeDetailCode='DBP',
                   Reference='SYNTHETIC RAW REF', ReferenceNumber='SYNTHETIC REF', ReferenceType=reference_type,
                   TransactionNumber='SYNTHETIC-PARENT-0007')
@@ -78,6 +78,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             parents.append(parent)
     if direct_case == 'credit_row':
         parents[10]['TransactionType'] = 'Credit'
+    if direct_case == 'zero_row':
+        parents[10]['Amount'] = 0
     list_raw = (snapshot(parents[:10], total=11)['raw'] if direct_case
                 else snapshot([] if empty else parents)['raw'])
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
@@ -88,7 +90,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     const number=n=>Number(n).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:ROUNDED?2:3});
     const cells=(tr,values)=>{for(const value of values){let td=document.createElement('td');td.textContent=value;tr.append(td);}};
     const payload=(kind,id,filters)=>({[kind==='list'?'TaxpayerAggregateIdentifier':'RecordId']:id,First:0,Rows:10,SortField:kind==='list'?'PostingDate':'TransactionDate',SortOrder:-1,LanguageId:LANGUAGE,Filters:filters});
-    async function loadList(){searches++;const filters=[{PropertyName:'IsCancelled',Value:'0',MatchMode:'equals',CaseSensitive:true,AsString:false}];const type=document.querySelector('#IsDebitIsCredit .p-dropdown-label').textContent;if(type==='Debit'||type==='Credit')filters.push({PropertyName:'TransactionType',Value:type,MatchMode:'equals'});if(searches<=2||STUCK)filters.push({PropertyName:'TransactionDate',Value:['2026/09/01','2026/10/26'],MatchMode:'between'});const response=await fetch('/accounting/api/taxpayeraccounting/list',{method:'POST',body:JSON.stringify(payload('list',TAXPAYER,filters))});const body=await response.json();const table=document.querySelector('acc-balance-sheet-light-grid table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){const tr=document.createElement('tr');const td=document.createElement('td');const button=document.createElement('button');button.title='Detail Transaksi';button.innerHTML='<span class="pi pi-list"></span>';button.onclick=()=>detail(row.RecordId);td.append(button);tr.append(td);cells(tr,['01-02-2026','01-02-2026','OtherTaxReturn','DBP',row.CurrencyCode,row.TransactionType,'0','0','1','0','0','SYNTHETIC REF',row.RevenueCode,'SYNTHETIC KAP',row.PaymentCode,row.PeriodCode,row.TransactionNumber,'','','','','','']);table.tBodies[0].append(tr);}}
+    async function loadList(){searches++;const filters=[{PropertyName:'IsCancelled',Value:'0',MatchMode:'equals',CaseSensitive:true,AsString:false}];if(document.querySelector('#ShowZeroValue .p-dropdown-label').textContent==='No')filters.push({PropertyName:'Amount',Value:0,MatchMode:'notEquals'});const type=document.querySelector('#IsDebitIsCredit .p-dropdown-label').textContent;if(type==='Debit'||type==='Credit')filters.push({PropertyName:'TransactionType',Value:type,MatchMode:'equals'});if(searches<=2||STUCK)filters.push({PropertyName:'TransactionDate',Value:['2026/09/01','2026/10/26'],MatchMode:'between'});const response=await fetch('/accounting/api/taxpayeraccounting/list',{method:'POST',body:JSON.stringify(payload('list',TAXPAYER,filters))});const body=await response.json();const table=document.querySelector('acc-balance-sheet-light-grid table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){const tr=document.createElement('tr');const td=document.createElement('td');const button=document.createElement('button');button.title='Detail Transaksi';button.innerHTML='<span class="pi pi-list"></span>';button.onclick=()=>detail(row.RecordId);td.append(button);tr.append(td);cells(tr,['01-02-2026','01-02-2026','OtherTaxReturn','DBP',row.CurrencyCode,row.TransactionType,'0','0','1','1','0','SYNTHETIC REF',row.RevenueCode,'SYNTHETIC KAP',row.PaymentCode,row.PeriodCode,row.TransactionNumber,'','','','','','']);table.tBodies[0].append(tr);}}
     async function detail(id){const host=document.getElementById('isShowDetail');host.style.display='block';const response=await fetch('/accounting/api/taxpayeraccounting/listdetail',{method:'POST',body:JSON.stringify(payload('detail',id,[]))});const body=await response.json();const table=host.querySelector('table');table.tBodies[0].replaceChildren();for(const row of body.Payload.Data){let tr=document.createElement('tr');cells(tr,['01-02-2026','01-02-2026',row.TransactionNumber,row.AccountingTypeCode,row.AccountingTypeDetailCode,number(row.CurrencyAmount),number(row.HeaderExchangeRate),number(row.Amount),row.ReferenceNumber]);table.tBodies[0].append(tr);}}
     document.addEventListener('DOMContentLoaded',()=>{head(document.querySelector('acc-balance-sheet-light-grid table'),LISTHEAD);head(document.querySelector('#isShowDetail table'),DETAILHEAD);document.querySelector('form').onsubmit=e=>{e.preventDefault();loadList();};for(const id of ['ShowZeroValue','ShowCancelledTransaction','IsDebitIsCredit'])document.querySelector('#'+id+' .p-dropdown-trigger').onclick=()=>dropdown(id);document.querySelector('.p-dialog-header-close').onclick=()=>document.getElementById('isShowDetail').style.display='none';loadList();if(PENDING_REFERENCE)fetch(PENDING_REFERENCE);});
     '''
@@ -118,7 +120,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         "o.onclick=()=>{parent.querySelector", "o.onclick=()=>{window.syntheticDropdownClicks++;parent.querySelector").replace(
         "onclick=()=>dropdown(id);", "onclick=()=>{window.syntheticDropdownClicks++;dropdown(id);};")
     if parent_amounts is not None:
-        main = main.replace("row.TransactionType,'0','0','1','0','0',",
+        main = main.replace("row.TransactionType,'0','0','1','1','0',",
             "row.TransactionType,number(row.CurrencyAmount),number(row.CurrencyAmountLeft),"
             "number(row.ExchangeRate),number(row.Amount),number(row.AmountLeft),")
     if tooltip_action:
@@ -354,7 +356,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
                 assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                 assert request.post_data_json['Rows'] == 10
                 assert [(item['PropertyName'], item['Value']) for item in request.post_data_json['Filters']] == [
-                    ('IsCancelled', '0'), ('TransactionType', 'Debit')]
+                    ('IsCancelled', '0'), ('Amount', 0), ('TransactionType', 'Debit')]
+                assert type(request.post_data_json['Filters'][1]['Value']) is int
                 raw = snapshot([] if direct_case == 'short_page' else parents[10:], total=11)['raw']
             request_route.fulfill(body=raw, content_type='application/json')
         elif path == '/accounting/api/taxpayeraccounting/listdetail':
@@ -406,18 +409,18 @@ def test_real_ui_uses_full_dom_or_whole_detail_json_without_losing_source_precis
         assert run['mpn']['rows'][0]['amount'] == '-1250.501'
         assert len(metrics['detail']) == 1
         assert len(metrics['list']) == 4 and metrics['unknown'] == 0
-        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled', 'TransactionType']
+        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled', 'Amount', 'TransactionType']
 
 
 
-@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers', 'credit_row'])
+@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers', 'credit_row', 'zero_row'])
 def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case):
     from coretax_mpn import MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
 
     with portal(browser, monkeypatch, direct_case=case) as (page, metrics):
         run = scope_run()
-        if case in ('wrong_parent', 'credit_row'):
+        if case in ('wrong_parent', 'credit_row', 'zero_row'):
             with pytest.raises(MpnSafetyError):
                 collect_mpn(page, run, tmp_path, direct_api=True)
         else:
@@ -426,7 +429,7 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
         assert not page.evaluate('Boolean(window.syntheticNext)')
         assert metrics['unknown'] == 0
         assert len(metrics['detail']) == {
-            'success': 2, 'short_page': 1, 'wrong_parent': 2, 'no_session': 1, 'mixed_providers': 0, 'credit_row': 1,
+            'success': 2, 'short_page': 1, 'wrong_parent': 2, 'no_session': 1, 'mixed_providers': 0, 'credit_row': 1, 'zero_row': 1,
         }[case]
         assert [query['First'] for query in metrics['list'] if query['First']] == (
             [] if case in ('no_session', 'mixed_providers') else [10])
@@ -434,7 +437,7 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
             capture = run['mpn']
             assert run['complete'] and capture['status'] == 'COMPLETE'
             assert capture['headers'] == 11
-            assert capture['inventory_scope'] == 'debit-v1'
+            assert capture['inventory_scope'] == 'debit-nonzero-v1'
             assert [row['source'] for row in capture['rows']] == ['dom', 'json']
             assert [row['amount'] for row in capture['rows']] == ['-1250.501', '-1250.501']
             assert [(entry['kind'], entry['request']['First'])
@@ -446,7 +449,7 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
             direct_list.pop('origin')
             direct_detail = next(entry for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1')
             direct_detail.pop('origin')
-            with pytest.raises(MpnSafetyError, match='more than one observed detail parent'):
+            with pytest.raises(MpnSafetyError, match='observed grids cannot resume'):
                 with mpn_custody(run, tmp_path):
                     pass
         else:
@@ -516,7 +519,7 @@ def test_different_absent_detail_codes_do_not_manufacture_blank_row_uniqueness(b
     from coretax_mpn_browser import collect_mpn
     from test_mpn_catalog_inventory import original_catalog
     with portal(browser,monkeypatch,catalog_response=original_catalog([]),duplicate_parent='same',
-                parent_amounts=('0','0'),parent_detail_codes=['SYNTHETIC-A','SYNTHETIC-B'],
+                parent_amounts=('1','1'),parent_detail_codes=['SYNTHETIC-A','SYNTHETIC-B'],
                 parent_detail_display='') as (page,metrics):
         run=scope_run()
         collect_mpn(page,run,tmp_path)
@@ -930,7 +933,7 @@ def test_different_hidden_references_do_not_disambiguate_the_same_rendered_tax_c
         assert metrics['detail'] == []
 
 
-@pytest.mark.parametrize('amounts', [('1250','2500'),('0','-2500'),
+@pytest.mark.parametrize('amounts', [('1250','2500'),('1','-2500'),
     ('999999999999999','-999999999999999')])
 def test_same_parent_captions_require_exact_unique_visible_integer_tuples(browser, tmp_path, monkeypatch, amounts):
     from coretax_mpn_browser import collect_mpn
@@ -944,7 +947,7 @@ def test_same_parent_captions_require_exact_unique_visible_integer_tuples(browse
         assert metrics['unknown']==0
 
 
-@pytest.mark.parametrize('amounts', [('1250','1250.0'),('0','-0'),('1250.01','2500'),
+@pytest.mark.parametrize('amounts', [('1250','1250.0'),('1250.01','2500'),
     ('1000000000000000','2500')])
 def test_same_or_unproved_parent_numeric_tuples_remain_partial_before_actions(browser, tmp_path, monkeypatch, amounts):
     from coretax_mpn_browser import collect_mpn

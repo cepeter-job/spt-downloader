@@ -20,6 +20,8 @@ MAX_EVIDENCE = 256 * 1024 * 1024
 MAX_RESPONSES = 4096
 REQUEST_LANGUAGES = ('en-US', 'id-ID')
 DEBIT_INVENTORY = 'debit-v1'
+DEBIT_NONZERO_INVENTORY = 'debit-nonzero-v1'
+DEBIT_SCOPES = (DEBIT_INVENTORY, DEBIT_NONZERO_INVENTORY)
 DIRECT_API_TRANSPORT = 'direct-api-v1'
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
@@ -157,21 +159,38 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
     return total
 
 
-def mpn_equals_filter(rule, name, value):
+def mpn_filter_matches(rule, name, value, mode):
     return (isinstance(rule, dict)
             and set(rule) <= {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
-            and rule.get('PropertyName') == name and rule.get('Value') == value
-            and rule.get('MatchMode') == 'equals'
+            and rule.get('PropertyName') == name
+            and type(rule.get('Value')) is type(value) and rule['Value'] == value
+            and rule.get('MatchMode') == mode
             and rule.get('CaseSensitive', True) is True and rule.get('AsString', False) is False)
 
 
-def mpn_parent_filters_match(request, *, debit_only):
+def mpn_scope_filters(inventory_scope):
+    filters = []
+    if inventory_scope == DEBIT_NONZERO_INVENTORY:
+        filters.append(('Amount', 0, 'notEquals'))
+    if inventory_scope in DEBIT_SCOPES:
+        filters.append(('TransactionType', 'Debit', 'equals'))
+    return filters
+
+
+def mpn_parent_filters_match(request, *, inventory_scope):
     filters = request.get('Filters') if isinstance(request, dict) else None
-    if not isinstance(filters, list) or len(filters) != (2 if debit_only else 1):
+    expected = [('IsCancelled', '0', 'equals'), *mpn_scope_filters(inventory_scope)]
+    return (isinstance(filters, list) and len(filters) == len(expected)
+            and all(any(mpn_filter_matches(rule, *spec) for rule in filters) for spec in expected))
+
+
+def mpn_parent_matches_scope(header, inventory_scope):
+    if inventory_scope in DEBIT_SCOPES and header.get('TransactionType') != 'Debit':
         return False
-    cancelled = any(mpn_equals_filter(rule, 'IsCancelled', '0') for rule in filters)
-    return cancelled and (not debit_only or any(
-        mpn_equals_filter(rule, 'TransactionType', 'Debit') for rule in filters))
+    if inventory_scope == DEBIT_NONZERO_INVENTORY:
+        amount = header.get('Amount')
+        return type(amount) is MpnNumber and source_number(amount) != 0
+    return True
 
 
 def normalized_mpn_query(request):
@@ -540,7 +559,7 @@ def validate_mpn(run):
         raise ValueError('MPN private evidence byte budget exceeded')
     if 'attempt' in value or 'provenance' in value:
         validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
-    if 'inventory_scope' in value and value['inventory_scope'] != DEBIT_INVENTORY:
+    if 'inventory_scope' in value and value['inventory_scope'] not in DEBIT_SCOPES:
         raise MpnSafetyError('MPN inventory scope is unsupported')
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
@@ -601,7 +620,9 @@ def _reconcile_held(run, readers):
     request_language = None
     seen_paths = set()
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
-    debit_only = value.get('inventory_scope') == DEBIT_INVENTORY
+    inventory_scope = value.get('inventory_scope')
+    original_list_query = None
+    direct_detail_parents = set()
     direct_started = False
     observed_detail_parent = None
     current_list_ids = set()
@@ -656,15 +677,20 @@ def _reconcile_held(run, readers):
                 if (observed_progress is None or observed_progress[0] != observed_progress[1]
                         or kind == 'list' and request['First'] == 0):
                     raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
+                if kind == 'list' and request != {**original_list_query, 'First': request['First']}:
+                    raise MpnSafetyError('MPN direct list query changed from its observed bootstrap')
                 if kind == 'detail':
                     observed_query = detail_queries[observed_detail_parent]
                     if (request[identity] == observed_detail_parent
                             or any(query[key] != expected for key, expected in observed_query.items()
                                    if key != identity)):
                         raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
+                    direct_detail_parents.add(request[identity])
                 direct_started = True
-            elif direct_started:
-                raise MpnSafetyError('MPN observed grids cannot resume after direct dispatch')
+            elif direct_started or (kind == 'list' and observed_detail_parent is not None
+                                    and (observed_progress := detail_offsets.get(observed_detail_parent)) is not None
+                                    and observed_progress[0] == observed_progress[1]):
+                raise MpnSafetyError('MPN observed grids cannot resume after the direct bootstrap')
             elif kind == 'detail':
                 if observed_detail_parent is not None and observed_detail_parent != request[identity]:
                     raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
@@ -673,8 +699,10 @@ def _reconcile_held(run, readers):
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
                     or list_query is not None and list_query != query
-                    or not mpn_parent_filters_match(request, debit_only=debit_only)):
+                    or not mpn_parent_filters_match(request, inventory_scope=inventory_scope)):
                 raise MpnSafetyError('MPN held parent inventory query changed')
+            if original_list_query is None:
+                original_list_query = request
             validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
             list_first += len(rows)
             list_total = total
@@ -684,7 +712,7 @@ def _reconcile_held(run, readers):
                 if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
                         or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
                         or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
-                        or debit_only and header.get('TransactionType') != 'Debit'):
+                        or not mpn_parent_matches_scope(header, inventory_scope)):
                     raise MpnSafetyError('MPN held parent identity/scope changed')
                 identifier, fingerprint = header['RecordId'], _source_digest(header)
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:
@@ -770,6 +798,8 @@ def _reconcile_held(run, readers):
     for row in value['rows']:
         detail, expected = originals[row['record_id']]
         if row['source'] == 'dom':
+            if row['header_id'] in direct_detail_parents:
+                raise MpnSafetyError('MPN direct detail has no DOM source')
             dates = [source_display_date(detail.get(key)) for key in ('TransactionDate', 'PostingDate')]
             if any(date is None for date in dates):
                 raise MpnSafetyError('MPN DOM date lacks its bounded original projection')

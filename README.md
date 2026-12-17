@@ -102,13 +102,14 @@ Setiap job live penuh CLI mengambil MPN setelah detail SPT, termasuk saat
 inventaris SPT Dilaporkan yang sah kosong. Di desktop, pilih **Tools → Unduh MPN**.
 Tahun mengikuti **masa/tahun pajak induk**, sehingga pembayaran tahun berikutnya
 tetap dapat masuk. Pengambilan memilih **Debit** pada **Menampilkan Debit/Kredit**
-dan memeriksa induk Debit yang tidak dibatalkan, termasuk nilai nol dan masa
-induk berbeda. Mode DOM
+serta **No** pada **Tampilkan Transaksi yang Dibatalkan** dan **Menampilkan
+transaksi dengan nilai 0**. Inventaris hanya mencakup induk Debit yang tidak
+dibatalkan dan bernilai nonnol. Mode DOM
 memakai tampilan detail hanya jika identitas dan seluruh nilai presisinya cocok;
 satu detail induk memakai JSON asli seluruhnya bila DOM tidak lengkap atau ambigu.
 Mode JSON memakai respons XHR asli `list`/`listdetail` dari navigasi baca UI.
 
-Audit MPN mencatat filter Debit, jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
+Audit MPN mencatat cakupan Debit dan pengecualian nilai nol, jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
 detail dikecualikan, unresolved, duplikat dan status komponen. Batas atau kegagalan
 MPN membuat pekerjaan MPN atau job live penuh CLI **PARTIAL**. `--inventory-only`
 dan ekspor offline capture lama tidak menambahkan cakupan MPN. Checkpoint dan
@@ -122,7 +123,7 @@ Layout administratif lama tetap dapat diverifikasi saat hasil lama dipertahankan
 | Berkas | Isi |
 | --- | --- |
 | `resume.xlsx` | Ringkasan proses saat ini, Daftar SPT, dan Audit; indeks menaut ke workbook serta lembar detail yang tepat. Pada desktop, ringkasan menyatakan pilihan pengguna. |
-| `MPN_<tahun>.xlsx` | Pembayaran Accounting dari induk Debit dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
+| `MPN_<tahun>.xlsx` | Pembayaran Accounting dari induk Debit bernilai nonnol dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
 | `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, dan seterusnya memiliki file terpisah; setiap file berisi seluruh form teramati milik model itu. |
 | `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Pasal 21/26, satu sheet per form/tab teramati. |
 | `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Unifikasi, satu sheet per form/tab teramati. |
@@ -192,8 +193,8 @@ browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
 live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
 Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
-lanjutan dan detail berikutnya melalui API Accounting. Filter Debit tetap
-berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber
+lanjutan dan detail berikutnya melalui API Accounting. Ketiga filter Buku
+Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber
 Accounting belum lolos verifikasi. Mode ini memerlukan provider Accounting yang
 sudah ditinjau dan tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
 

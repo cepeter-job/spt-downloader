@@ -8,7 +8,8 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          dom_numbers_match, parent_numeric_binding, taxpayer_id, captured_catalogs,
                          source_display_date as _date, validate_page_total,
-                         normalized_mpn_query, period_code_year, DEBIT_INVENTORY, mpn_equals_filter,
+                         normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
+                         mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope,
                          DIRECT_POST_ORIGIN, MAX_BODY)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
@@ -40,6 +41,10 @@ def _reference_route_kind(url):
 
 def _other_reference_get(url):
     return _reference_route_kind(url) != 'not_observed'
+
+ZERO_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowZeroValue'
+CANCELLED_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction'
+DEBIT_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#IsDebitIsCredit'
 
 LIST_HEADERS = ('Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
                 'Detail Jenis Pencatatan', 'Mata Uang', 'Jenis Transaksi', 'Nilai Mata Uang',
@@ -471,8 +476,8 @@ class AccountingUI:
                 raise
 
     def _dropdown(self, selector, caption):
-        # Only the two reviewed fixed captions are used by this preparation path.
-        if caption not in ('Yes', 'No'):
+        options = {ZERO_DROPDOWN: ('Yes', 'No'), CANCELLED_DROPDOWN: ('No',), DEBIT_DROPDOWN: ('Debit',)}
+        if caption not in options.get(selector, ()):
             raise MpnUnsupported('MPN inspected dropdown caption is unsupported')
         trigger = self._ready_one(selector + ' .p-dropdown-trigger')
         self._click_ready(trigger)
@@ -512,7 +517,7 @@ class AccountingUI:
                 or not isinstance(value, list) or len(value) != 2
                 or any(type(part) is not str for part in value)
                 or self._unfiltered_reason({'request': {'Filters': remaining}},
-                                           debit_only=self._debit_only()) is not None):
+                                           inventory_scope=self._inventory_scope()) is not None):
             return False
         self._owned()
         calendar = grid.locator('p-calendar#filterTransactionDate')
@@ -592,13 +597,14 @@ class AccountingUI:
                     != {ORIGIN + path for path in self.pins}):
             raise MpnUnsupported('MPN reviewed loaded script providers are unavailable')
         self.diagnostic_stage = 'dropdowns'
-        self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowZeroValue', 'Yes')
-        self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction', 'No')
-        if self._debit_only():
+        scope = self._inventory_scope()
+        self._dropdown(ZERO_DROPDOWN, 'No' if scope == DEBIT_NONZERO_INVENTORY else 'Yes')
+        self._dropdown(CANCELLED_DROPDOWN, 'No')
+        if scope in DEBIT_SCOPES:
             label = self._ready_one('acc-balance-sheet-light form label[for="IsDebitIsCredit"]')
             if self._observer_call(label.inner_text, timeout=1000).strip() != 'Menampilkan Debit/Kredit':
                 raise MpnUnsupported('MPN inspected Debit filter changed')
-            self._dropdown('acc-balance-sheet-light form ui-dropdown#IsDebitIsCredit', 'Debit')
+            self._dropdown(DEBIT_DROPDOWN, 'Debit')
         self.diagnostic_stage = 'search'
         search = self._ready_one('acc-balance-sheet-light form button#submit')
         if search.inner_text(timeout=1000).strip() != 'Cari':
@@ -617,11 +623,11 @@ class AccountingUI:
                 self.observer.end_action(action)
             self._stop()
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if self._unfiltered(snapshot, debit_only=self._debit_only()):
+            if self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
-            refusal = self._unfiltered_reason(snapshot, debit_only=self._debit_only())
+            refusal = self._unfiltered_reason(snapshot, inventory_scope=self._inventory_scope())
             # The reviewed list owner is p-table inside its single ui-grid.
             # A PrimeNG header filter can be a sibling of p-table; searching
             # only the table silently misses an eligible owned clear control.
@@ -700,7 +706,7 @@ class AccountingUI:
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                     or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            if (not self._unfiltered(snapshot, debit_only=self._debit_only())
+            if (not self._unfiltered(snapshot, inventory_scope=self._inventory_scope())
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
@@ -800,22 +806,22 @@ class AccountingUI:
                         and self.catalog_codes.get(references[i][0]) is None for i in differing)):
             self._acquire_reference(snapshot)
 
-    def _debit_only(self):
-        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope') == DEBIT_INVENTORY
+    def _inventory_scope(self):
+        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope')
 
     @staticmethod
-    def _unfiltered_reason(snapshot, *, debit_only=False):
+    def _unfiltered_reason(snapshot, *, inventory_scope=None):
         # Categorize only the original owned request's structure, not its
         # contents. A diagnostic category must never authorize inventory.
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
         filters = request.get('Filters') if isinstance(request, dict) else None
         if not isinstance(filters, list) or any(not isinstance(f, dict) for f in filters):
             return 'request_shape'
-        if debit_only:
-            scope = [rule for rule in filters if rule.get('PropertyName') == 'TransactionType']
-            if len(scope) != 1 or not mpn_equals_filter(scope[0], 'TransactionType', 'Debit'):
+        for spec in mpn_scope_filters(inventory_scope):
+            matching = [rule for rule in filters if rule.get('PropertyName') == spec[0]]
+            if len(matching) != 1 or not mpn_filter_matches(matching[0], *spec):
                 return 'additional_filter'
-            filters = [rule for rule in filters if rule is not scope[0]]
+            filters = [rule for rule in filters if rule is not matching[0]]
         if len(filters) != 1:
             if any(f.get('PropertyName') in ('TransactionDate', 'PeriodCode')
                    for f in filters):
@@ -824,13 +830,13 @@ class AccountingUI:
         rule = filters[0]
         if rule.get('PropertyName') != 'IsCancelled':
             return 'cancelled_filter_missing'
-        if mpn_equals_filter(rule, 'IsCancelled', '0'):
+        if mpn_filter_matches(rule, 'IsCancelled', '0', 'equals'):
             return None
         return 'cancelled_filter_modified'
 
     @staticmethod
-    def _unfiltered(snapshot, *, debit_only=False):
-        return AccountingUI._unfiltered_reason(snapshot, debit_only=debit_only) is None
+    def _unfiltered(snapshot, *, inventory_scope=None):
+        return AccountingUI._unfiltered_reason(snapshot, inventory_scope=inventory_scope) is None
 
     _PAGINATOR_FIELDS = (('TaxpayerAggregateIdentifier', 'taxpayer'),
                          ('RecordId', 'record_id'), ('Rows', 'rows'),
@@ -894,10 +900,13 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query):
+    def _direct_page(self, kind, query, previous):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
+        if (observer.latest.get('list') is not self.list_snapshot
+                or observer.latest.get(kind) is not previous):
+            raise MpnSafetyError('MPN grid changed before direct dispatch')
         if (self.pins not in self._source_pin_pairs() or not self.catalog_frozen
                 or self.source_pending or observer.pending or observer.direct_action is not None
                 or getattr(self.page.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
@@ -953,7 +962,7 @@ class AccountingUI:
             self._state()
             if snapshot['first'] != expected_first:
                 reason = 'first_mismatch'
-            elif kind == 'list' and not self._unfiltered(snapshot, debit_only=self._debit_only()):
+            elif kind == 'list' and not self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
                 reason = 'filter_changed'
             elif normalized_mpn_query(snapshot['request']) != binding:
                 reason = 'binding_changed'
@@ -996,7 +1005,8 @@ class AccountingUI:
             if page_index + 1 == max_pages:
                 raise MpnUnsupported('MPN owned paginator page cap reached')
             if direct or (kind == 'list' and getattr(self, '_direct_detail_query', None) is not None):
-                snapshot = self._direct_page(kind, {**initial['request'], 'First': expected_first})
+                query = {**initial['request'], 'First': expected_first}
+                snapshot = self._direct_page(kind, query, snapshot)
                 continue
             marker = self.observer.sequence
             self._owned()
@@ -1184,7 +1194,7 @@ class AccountingUI:
             if (snapshot is None or self.observer.latest.get('list') is not snapshot
                     or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
                     or header.get('TaxpayerTIN') != self.run['npwp'] or header.get('IsCancelled') is not False
-                    or header.get('TransactionType') != 'Debit'
+                    or not mpn_parent_matches_scope(header, self._inventory_scope())
                     or period_code_year(header.get('PeriodCode')) not in (None, self.run['year'])
                     or not any(row['RecordId'] == parent_id and _digest(row) == _digest(header)
                                for row in snapshot['rows'])):
@@ -1192,7 +1202,7 @@ class AccountingUI:
             if self.observer.pending:
                 raise MpnUnsupported('MPN direct detail has unsettled grid traffic')
             self._observer_call(self.observer.begin_detail, parent_id)
-            initial = self._direct_page('detail', {**direct_query, 'RecordId': parent_id})
+            initial = self._direct_page('detail', {**direct_query, 'RecordId': parent_id}, None)
             for page in self._pages('detail', None, initial, max_pages):
                 yield page, None
             return

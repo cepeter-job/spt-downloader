@@ -19,7 +19,7 @@ def payment_source(*, amount='-1250.50', period='01012025', paid='2026-02-01T00:
                    header_period='01012025'):
     header = {'RecordId': HEADER, 'TaxpayerAggregateIdentifier': TAXPAYER,
               'TaxpayerTIN': '0000000000000001', 'PeriodCode': header_period,
-              'ReferenceNumber': 'SYNTHETIC-PARENT-0001', 'IsCancelled': False, 'TransactionType': 'Debit'}
+              'ReferenceNumber': 'SYNTHETIC-PARENT-0001', 'IsCancelled': False, 'TransactionType': 'Debit', 'Amount': 1}
     detail = {'RecordId': DETAIL, 'HeaderRecordId': HEADER, 'PeriodCode': period,
               'Amount': '__amount__', 'CurrencyAmount': '__amount__',
               'HeaderExchangeRate': 1, 'CurrencyCode': 'IDR',

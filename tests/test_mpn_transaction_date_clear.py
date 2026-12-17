@@ -42,10 +42,10 @@ def test_owned_transaction_calendar_clear_then_second_search_completes(browser, 
         assert page.evaluate('window.syntheticDateClicks') == 1
         assert page.evaluate('window.syntheticSearchClicks') == 2
         assert all({f['PropertyName'] for f in query['Filters']} <=
-                   {'IsCancelled', 'TransactionType', 'TransactionDate'}
+                   {'IsCancelled', 'Amount', 'TransactionType', 'TransactionDate'}
                    and any(f['PropertyName'] == 'TransactionDate' for f in query['Filters'])
                    for query in metrics['list'][:-1])
-        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled', 'TransactionType']
+        assert [f['PropertyName'] for f in metrics['list'][-1]['Filters']] == ['IsCancelled', 'Amount', 'TransactionType']
         assert len(metrics['detail']) == (0 if empty else 1)
 
 

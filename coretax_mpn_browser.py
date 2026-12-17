@@ -13,7 +13,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          source_integer, _identity, MpnNumber, require_mpn,
                          project_payment, validate_mpn, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
-                         period_code_year, DEBIT_INVENTORY, mpn_parent_filters_match,
+                         period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
+                         mpn_parent_matches_scope,
                          DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
@@ -215,6 +216,13 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             raise MpnSafetyError('MPN owned request language changed')
         data['First'], data['Rows'] = first, size
         data['SortOrder'] = -1
+        if kind == 'list':
+            for rule in data['Filters']:
+                if (isinstance(rule, dict) and rule.get('PropertyName') == 'Amount'
+                        and rule.get('MatchMode') == 'notEquals'
+                        and type(rule.get('Value')) is MpnNumber and rule['Value'] == '0'):
+                    # Keep the exact reviewed numeric zero as a JSON integer during dispatch and held replay.
+                    rule['Value'] = 0
         return data
 
     def on_request(self, request):
@@ -499,7 +507,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     value.update(status='PENDING', inventory_complete=False, details_complete=False,
                  headers=0, details=0, rows=[], audit=[], evidence=[], provenance=[],
                  coverage={'excluded': 0, 'unresolved': 0, 'duplicates': 0},
-                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_INVENTORY)
+                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_NONZERO_INVENTORY)
     if direct_api:
         value['capture_transport'] = DIRECT_API_TRANSPORT
     else:
@@ -591,9 +599,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
                 if total_mode is None:
                     total_mode = snapshot.get('total_mode', 'fixed-v1')
                 headers, total = _accept_snapshot(snapshot, 'list', first, total, total_mode=total_mode)
-                if (not mpn_parent_filters_match(snapshot['request'], debit_only=True)
-                        or any(header.get('TransactionType') != 'Debit' for header in headers)):
-                    raise MpnSafetyError('MPN parent snapshot does not prove Debit scope')
+                scope = value['inventory_scope']
+                if (not mpn_parent_filters_match(snapshot['request'], inventory_scope=scope)
+                        or not all(mpn_parent_matches_scope(header, scope) for header in headers)):
+                    raise MpnSafetyError('MPN parent snapshot does not prove nonzero Debit scope')
                 list_item = evidence(snapshot, 'list')
                 for header_index, header in enumerate(headers):
                     stop()
