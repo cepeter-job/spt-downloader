@@ -678,3 +678,32 @@ def test_ews_refuses_mismatched_existing_spt_scope(tmp_path, wrong):
                     lambda *_: pytest.fail('Must validate scope before download'),
                     tmp_path, '9' * 32, lambda: None, lambda *args: None, scope=scope)
     assert not (result / 'KKP EWS').exists()
+
+
+@pytest.mark.parametrize('body', [
+    '<div>NPWP</div><div>0000000000000001</div><div>NAMA WAJIB PAJAK</div><div>PT SYNTHETIC - COMPANY</div><div>Periode:01122025</div>',
+    '<pre>NPWP\n\n0000000000000001\nNAMA WAJIB PAJAK\n\nPT SYNTHETIC - COMPANY\nPeriode\n01122025</pre>',
+    '<table><tr><td>NPWP</td><td>0000000000000001</td></tr><tr><td>NAMA WAJIB PAJAK</td><td>PT SYNTHETIC - COMPANY</td></tr><tr><td>Periode</td><td>01122025</td></tr></table>',
+])
+def test_ews_rendered_metadata_label_value_layouts(context, tmp_path, body):
+    page = context.new_page()
+    page.route(URL, lambda route: route.fulfill(body=body, content_type='text/html'))
+    page.goto(URL)
+    assert EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path) == (
+        tmp_path / '0000000000000001 - PT SYNTHETIC - COMPANY' / '2025')
+
+
+@pytest.mark.parametrize('reason', ['case_binding', 'case_inventory', 'metadata', 'period', 'taxpayer', 'transport'])
+def test_ews_boundary_diagnostics_allow_fixed_reason_only(reason):
+    fields = {'kkp_ews_boundary': 'metadata', 'kkp_ews_outcome': 'blocked',
+              'kkp_ews_failure': reason, 'npwp': 'private', 'url': 'private'}
+    assert kkp_ews.diagnostics._safe_fields(fields) == {
+        'kkp_ews_boundary': 'metadata', 'kkp_ews_outcome': 'blocked', 'kkp_ews_failure': reason,
+    }
+
+
+def test_inventory_case_identity_is_checked_before_metadata():
+    reader = EwsReader(SimpleNamespace(), EwsCase.parse(URL), lambda: None)
+    reader._get = lambda *_: {'result': {'caseID': 'unrelated'}}
+    with pytest.raises(EwsRefused, match='case_binding'):
+        reader.inventory()

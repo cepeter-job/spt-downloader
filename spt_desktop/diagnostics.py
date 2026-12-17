@@ -62,7 +62,7 @@ EVENTS = frozenset({
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
-    'kkp_ews.file_failed', 'kkp_ews.inventory',
+    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -105,7 +105,7 @@ _CORPORATE_FORM_NAMES = frozenset({
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
@@ -140,7 +140,12 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
-    'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown'}),
+    'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
+        'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
+        'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata'}),
+    'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
+                                   'publication'}),
+    'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),
     'runtime_resource': _RUNTIME_RESOURCE_NAMES,
     'runtime_resource_stage': frozenset({'source_check', 'source_read', 'destination_mkdir',
         'destination_check', 'destination_read', 'destination_write', 'destination_remove',
