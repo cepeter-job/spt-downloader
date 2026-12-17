@@ -419,3 +419,28 @@ def test_masa_refresh_refuses_fetch_only_assets(tax, missing_role):
 
     assert _masa_builds(Page(), tax, None) is None
     assert not local_pins_path().exists()
+
+
+@pytest.mark.parametrize('choice,clears,approved,expected', [
+    ('CARRY_FORWARD', False, False, 'build_unreviewed'),
+    ('CARRY_FORWARD', True, True, 'facility_null_write'),
+    ('FAST_REFUND', False, True, 'stored_choice_other'),
+])
+def test_active_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choice, clears, approved, expected):
+    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, diagnostics
+    seen = []
+    monkeypatch.setattr(diagnostics, 'record', lambda event, **fields: seen.append((event, fields)))
+    source = raw_source(choice)
+    source['ExportTangibleTaxableGoods']['SellingPrice'] = 0
+    source['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
+    if clears:
+        source.update(TaxPeriod='12122025', FacilityRegisters=[])
+        source['TotalDeliveryOfGoodsAndServices']['SellingPrice'] = 0
+    clock = {'attempt': 'a' * 32, 'start_ms': 1767200400000, 'end_ms': 1767200400001,
+             'timezone': 'Asia/Jakarta'}
+    with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
+        project(source, clock_interval=clock, period_year=_corporate_json('2025'),
+                build_digest=_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 if approved else '0' * 64)
+    assert seen == [('ppn.calendar_gate', {'ppn_calendar_gate': expected})]
+    assert diagnostics._safe_fields({'ppn_calendar_gate': expected, 'value': 'private'}) == {
+        'ppn_calendar_gate': expected}
