@@ -1319,6 +1319,42 @@ a guarded production gate, not a request-count optimization yet. A reduced
 guard must separately prove unknown-code coverage before dropping all-years
 inventory. Do not assert cross-taxpayer generality.
 
+Native scoped-only opt-in follows the 17 December 2026 live coverage
+MATCH at 81a2640: notIn(year) 830/830, notIn(known minus controls) 12/12,
+notIn(7,043 known codes) empty, isNull empty; all 24 pages held-replayed.
+No positive live null or malformed parent sample exists. Do not make this
+mode default or assert cross-taxpayer coverage. --mpn-scoped-only requires
+--mpn-only --mpn-direct-api (50-row mode), exclusive with the guarded,
+all-years and probe modes. One positively owned initial unfiltered Search
+page is retained solely as a bootstrap witness, not inventory. Derive IN,
+notIn and isNull from the original catalog; exclude only valid known codes
+from the unknown-code predicate. Require the positive control to include
+every matching observed bootstrap parent fingerprint; no foreign control
+codes. Require complete empty unknown and null inventories with original
+terminal proof. All three guards are read-only and separately held.
+The native IN query is the only accepted list inventory, tagged
+scoped-post-v1; do not promote diagnostic snapshots. Require original
+identity, exact query, catalog, uniqueness, rounded terminal proof, and
+all observed in-year bootstrap fingerprints. Reconcile all selected-year
+positive-control records exactly with IN, including those outside bootstrap.
+For nonempty IN, the first parent must match the first observed in-year
+parent; preserve one completed observed Detail Transaksi capture and close
+before any native inventory read, then reuse that detail exactly once.
+If no observed in-year anchor is present and IN has records, refuse rather
+than scanning all-years or inventing a direct detail contract. A verified
+empty IN may complete without details if positive control is established
+from known out-of-year bootstrap parents. A wholly empty bootstrap cannot
+establish the positive control and remains PARTIAL. Unknown/null rows,
+provider/catalog change, wrong identity, missing control or terminal proof
+refuse; no automatic fallback. During replay keep bootstrap and all guard
+originals locked through publication, verify their exact queries, byte
+hashes, fingerprints, catalog digest, owner and pagination; reconcile main
+native list/detail evidence against that context. Audit sheet identifies
+scoped acquisition and counts actual scoped parents; payment sheet must
+match the all-years baseline. Preserve prior checkpoint/workbook schema
+for legacy and guarded modes. Explicit rollback --mpn-year-scoped or
+--mpn-all-years. Live scoped-only acceptance is required on the same WP.
+
 Scoped-only investigation follows guarded-in-v1 live acceptance (903
 all-years parents, 73 year parents, identical workbook, exit 0).
 Opt-in --mpn-coverage-probe requires --mpn-only --mpn-direct-api on

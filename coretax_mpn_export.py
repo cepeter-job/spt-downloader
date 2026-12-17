@@ -49,6 +49,8 @@ def _proof(run):
     validate_mpn(run)
     value = run['mpn']
     scope = {'inventory_scope': value['inventory_scope']} if 'inventory_scope' in value else {}
+    if value.get('year_scope_mode') == 'scoped-only-in-v1':
+        scope['inventory_acquisition'] = 'scoped-only-in-v1'
     return {'format': 'spt-downloader-mpn', 'version': 1, **scope,
             **{key: deepcopy(value[key]) for key in (
                 'scope', 'taxpayer_id', 'detail_source', 'status', 'inventory_complete',
@@ -69,6 +71,8 @@ def _audit_entries(proof):
             ('Detail duplikat', counts.get('duplicates')),
             ('Detail belum diproses', proof['details'] - len(proof['rows']) - sum(counts.values())
              if proof.get('coverage') is not None else None)]
+    if proof.get('inventory_acquisition') == 'scoped-only-in-v1':
+        entries.append(('Cakupan induk dibaca', 'Tahun pajak pilihan (scoped-only)'))
     if proof.get('inventory_scope') in DEBIT_SCOPES:
         entries.append(('Filter transaksi induk', 'Debit'))
     if proof.get('inventory_scope') == DEBIT_NONZERO_INVENTORY:
@@ -155,13 +159,17 @@ def read_mpn_proof(workbook):
                     'provenance', 'coverage'}
         if isinstance(proof, dict) and 'inventory_scope' in proof:
             required.add('inventory_scope')
+        if isinstance(proof, dict) and 'inventory_acquisition' in proof:
+            if proof['inventory_acquisition'] != 'scoped-only-in-v1' or proof.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+                raise ValueError('MPN workbook acquisition scope is unsupported')
+            required.add('inventory_acquisition')
         if (not isinstance(proof, dict) or set(proof) != required or type(proof['version']) is not int
                 or proof['version'] != 1 or not isinstance(proof['scope'], list) or len(proof['scope']) != 3):
             raise ValueError('MPN proof schema is unsupported')
         from coretax_exporter import validate_scope, validate_excel_value
         npwp, year, basis = proof['scope']
         validate_scope(npwp, year)
-        value = {key: deepcopy(proof[key]) for key in required - {'format', 'provenance'}}
+        value = {key: deepcopy(proof[key]) for key in required - {'format', 'provenance', 'inventory_acquisition'}}
         value.update(required=True, evidence=[])
         validate_mpn({'npwp': npwp, 'year': year, 'year_basis': basis, 'complete': False, 'mpn': value})
         import re
