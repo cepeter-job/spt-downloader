@@ -99,6 +99,25 @@ def open_selection(active_app, payload=None, request_id='a' * 32):
     return dialog
 
 
+def test_selection_window_maximize_preserves_grab_and_selected_rows(active_app):
+    root, app, controller = active_app
+    dialog = open_selection(active_app)
+    tree = named_widget(dialog, 'records')
+    tree.selection_set('record-0')
+    root.update()
+    assert not dialog.transient()
+    assert dialog.resizable() == (1, 1)
+    dialog.state('zoomed')
+    settle(root)
+    assert dialog.state() == 'zoomed' and root.grab_current() is dialog
+    assert tree.selection() == ('record-0',)
+    dialog.state('normal')
+    settle(root)
+    assert dialog.state() == 'normal' and root.grab_current() is dialog
+    assert tree.selection() == ('record-0',)
+    assert not controller.replies and not controller.stopped
+
+
 def test_selection_context_uses_matching_job_snapshot(active_app):
     root, app, controller = active_app
     app.npwp.set('0000000000000002')

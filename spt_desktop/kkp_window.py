@@ -111,7 +111,10 @@ class KkpWindow(tk.Toplevel):
         super().__init__(parent or root)
         self.start_batch, self.respond = start, respond
         self.catalog_refresh = catalog_refresh
-        self.transient(parent or root)
+        # The generator needs a normal native maximize/restore button.
+        # Keep the small catalog-refresh dialog transient.
+        if catalog_refresh:
+            self.transient(parent or root)
         self.title(copy_text('settings.kkp.catalog.refresh' if catalog_refresh else 'tools.kkp'))
         scale = configure_dialog(self, root, size_dip=(700, 190) if catalog_refresh else (1000, 650))
         def px(value):
@@ -213,7 +216,7 @@ class KkpWindow(tk.Toplevel):
                 self.choice_fields[kind] = choice
                 self._choice_tabs.add(choice, text=short_labels.get(kind, label))
                 self._choice_tabs.hide(choice)
-                token = variable.trace_add('write', self._show_tax_choices)
+                token = variable.trace_add('write', lambda *_args, kind=kind: self._tax_changed(kind))
                 self._tax_traces.append((variable, token))
             self._choice_tabs.grid(row=2, sticky='ew')
             self._choice_tabs.grid_remove()
@@ -339,6 +342,13 @@ class KkpWindow(tk.Toplevel):
     def set_catalog(self, catalog):
         for kind, choice in self.choice_fields.items():
             choice.set_worksheets(catalog.get(kind, {}))
+
+    def _tax_changed(self, kind):
+        if kind in ('rupiah', 'dolar') and self.taxes[kind].get():
+            other = 'dolar' if kind == 'rupiah' else 'rupiah'
+            if self.taxes[other].get():
+                self.taxes[other].set(False)
+        self._show_tax_choices()
 
     def _show_tax_choices(self, *_args):
         checked = []
