@@ -298,3 +298,32 @@ def test_held_detail_frontier_is_independent_and_cannot_omit_terminal(monkeypatc
             with pytest.raises(MpnSafetyError):
                 with mpn_custody(run,tmp_path):
                     pass
+
+
+@pytest.mark.parametrize('terminal', [True, False])
+def test_held_frontier_reordered_reviewed_filters_preserve_original_request(monkeypatch, tmp_path, terminal):
+    import coretax_mpn_browser as module
+    from test_mpn_paginator_refused import reviewed_query, reordered_query
+    headers = source_rows(23)
+    class UI(SyntheticUI):
+        children = {h['RecordId']: [] for h in headers}
+        def list_pages(self, max_pages):
+            for index, (first, total, rows) in enumerate(
+                    [(0, 11, headers[:10]), (10, 21, headers[10:20])]
+                    + ([(20, 23, headers[20:])] if terminal else [])):
+                page = frontier_snapshot(rows, first, total)
+                (reviewed_query if index == 0 else reordered_query)(page['request'])
+                yield page
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    module.collect_mpn(object(), run, tmp_path)
+    assert (run['mpn']['status'] == 'COMPLETE') is terminal
+    bindings = [b for b in run['mpn']['bindings'] if b['kind'] == 'list']
+    assert bindings[0]['request']['Filters'][0]['PropertyName'] == 'Amount'
+    assert bindings[1]['request']['Filters'][0]['PropertyName'] == 'IsCancelled'
+    with mpn_custody(run, tmp_path):
+        pass
+    bindings[1]['request']['Filters'][0]['Value'] = 0
+    with pytest.raises(MpnSafetyError):
+        with mpn_custody(run, tmp_path):
+            pass

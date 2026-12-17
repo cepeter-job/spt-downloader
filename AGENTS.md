@@ -1203,8 +1203,16 @@ continuation total First+Rows+1. Bind identical queries, page sizes and language
 contiguous offsets and previous frontier=next First+1. Query identity fills the
 reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for comparison
 only, so a Search request that omits those optional keys and a paginator request
-that writes them explicitly are the same query; non-default explicit values and
-every other field remain exact, and stored raw requests are never rewritten. Only an original nonempty
+that writes them explicitly are the same query. For the exact reviewed three
+nonzero Debit list predicates only, canonicalize order after strict per-rule
+name/operator/value-type/default validation; other filter sets remain ordered.
+The observed 17 December page-two refusal identified Filters after both scopes
+passed, so order is the remaining semantic difference under existing comparison.
+Do not infer the exact second-page order from old logs; log the fixed acd/cad/etc
+order and six optional-key presence bits on new accepted pages. Direct dispatch
+and held direct-origin checks retain literal original order and parameters.
+Non-default explicit values and every other field remain exact, and stored raw
+requests are never rewritten. Only an original nonempty
 terminal page with total=First+row count closes it, including a full terminal
 page. A promised continuation followed by an empty page contradicts that proof.
 Missing/non-null Index, arbitrary total changes, gaps, changed identities/content,

@@ -1024,7 +1024,12 @@ kunci opsional `CaseSensitive`/`AsString` yang absen diisi dengan
 default yang direview (`true`/`false`), sehingga serialisasi
 Search yang menghilangkan kunci dan serialisasi paginator yang
 menulis default secara eksplisit dianggap query yang sama.
-Nilai eksplisit non-default tetap berbeda, dan semua bidang lain
+Hanya tiga predikat Debit nonzero yang sudah lolos pemeriksaan nama, tipe,
+nilai, operator, dan default boleh dibandingkan tanpa urutan. Log halaman
+inventory menyimpan kode urutan a/c/d (Amount/IsCancelled/TransactionType) dan
+mask keberadaan CaseSensitive/AsString (dua bit per predikat dalam urutan a,c,d).
+Request asli dan dispatch direct tidak berubah. Nilai eksplisit non-default
+tetap berbeda, dan semua bidang lain
 tetap dibandingkan persis. Normalisasi hanya untuk perbandingan;
 request mentah dan bukti yang disimpan tidak ditulis ulang. Khusus
 `binding_changed`, `mpn_paginator_field` mencatat bidang binding

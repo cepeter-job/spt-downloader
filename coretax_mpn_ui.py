@@ -10,6 +10,7 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          source_display_date as _date, validate_page_total,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
+                         mpn_reviewed_filter_shape,
                          DIRECT_POST_ORIGIN, MAX_BODY)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
@@ -1074,7 +1075,7 @@ class AccountingUI:
             else:
                 reason = None
             if reason is not None:
-                fields = {}
+                fields = (mpn_reviewed_filter_shape(snapshot['request']) if kind == 'list' else {})
                 if reason == 'binding_changed':
                     fields['mpn_paginator_field'] = self._paginator_field(
                         binding, snapshot['request'])
@@ -1096,7 +1097,8 @@ class AccountingUI:
                     mpn_expected_rows=min(snapshot['page_size'], total - expected_first),
                     mpn_response_index_shape=('missing' if 'Index' not in payload else
                                               'null' if payload['Index'] is None else 'present'),
-                    mpn_inventory_total_mode=mode, pages=page_index + 1)
+                    mpn_inventory_total_mode=mode, pages=page_index + 1,
+                    **mpn_reviewed_filter_shape(snapshot['request']))
             if snapshot['total'] != total:
                 raise MpnSafetyError('MPN paginator total differs from its original response')
             snapshot['total_mode'] = mode

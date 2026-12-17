@@ -341,6 +341,7 @@ ENUMS = {
         'filter_changed'}),
     'mpn_paginator_field': frozenset({'taxpayer', 'record_id', 'rows',
         'sort_field', 'sort_order', 'language', 'filters', 'other'}),
+    'mpn_filter_order': frozenset({'acd', 'adc', 'cad', 'cda', 'dac', 'dca'}),
     'mpn_paginator_filter_shape': frozenset({'none', 'case_sensitive_added',
         'case_sensitive_removed', 'as_string_added', 'as_string_removed',
         'both_added', 'both_removed', 'mixed'}),
@@ -611,6 +612,9 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 999_999_999:
             result[name] = value
+    filter_mask = fields.get('mpn_filter_default_mask')
+    if type(filter_mask) is int and 0 <= filter_mask <= 63:
+        result['mpn_filter_default_mask'] = filter_mask
     catalog_mask = fields.get('mpn_catalog_type_mask')
     if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
         result['mpn_catalog_type_mask'] = catalog_mask

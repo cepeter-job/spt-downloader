@@ -19,7 +19,7 @@ from test_mpn_source_custody import source_ui
 SECRET = 'SYNTHETIC_PRIVATE_FILTER_VALUE'
 
 
-def paged(ui, packets, *, mutate_second=None):
+def paged(ui, packets, *, mutate_second=None, mutate_first=None):
     """Drive actual observer requests/responses and actual AccountingUI._pages."""
     def respond(packet, mutate=False):
         request = Request(ui.page)
@@ -27,6 +27,8 @@ def paged(ui, packets, *, mutate_second=None):
         body['First'] = packet['first']
         if mutate and mutate_second is not None:
             mutate_second(body)
+        elif not mutate and mutate_first is not None:
+            mutate_first(body)
         request.post_data = json.dumps(body)
         ui.observer.on_request(request)
         response = Response(request)
@@ -249,3 +251,85 @@ def test_normalized_query_keeps_nondefault_filter_values_distinct():
 def test_normalized_query_passes_through_unsupported_shapes(value, expected):
     from coretax_mpn import normalized_mpn_query
     assert normalized_mpn_query(value) == expected
+
+
+def reviewed_query(body):
+    body['Filters'] = [
+        {'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'},
+        {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals'},
+        {'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'},
+    ]
+
+
+def reordered_query(body):
+    reviewed_query(body)
+    body['Filters'] = [body['Filters'][1], body['Filters'][0], body['Filters'][2]]
+    for rule in body['Filters']:
+        rule.update(CaseSensitive=True, AsString=False)
+
+
+def test_reviewed_three_filter_order_and_defaults_reconcile_live_observer(tmp_path, monkeypatch):
+    rows = source_rows(23)
+    packets = [frontier_snapshot(rows[:10], 0, 11),
+               frontier_snapshot(rows[10:20], 10, 21),
+               frontier_snapshot(rows[20:], 20, 23)]
+    ui, _, _ = source_ui(tmp_path, monkeypatch)
+    ui.run['mpn'] = {'inventory_scope': DEBIT_NONZERO_INVENTORY}
+    root = tmp_path / 'diag'
+    try:
+        with diagnostics.session(root, 'worker') as log:
+            pages = paged(ui, packets, mutate_first=reviewed_query, mutate_second=reordered_query)
+            assert log.flush()
+        assert [p['total'] for p in pages] == [11, 21, 23]
+        assert [p['first'] for p in pages] == [0, 10, 20]
+        assert pages[0]['request']['Filters'][0]['PropertyName'] == 'Amount'
+        assert pages[1]['request']['Filters'][0]['PropertyName'] == 'IsCancelled'
+        events = [r for r in records(root) if r['event'] == 'mpn.inventory_page_cardinality']
+        assert [e['mpn_filter_order'] for e in events] == ['acd', 'cad', 'cad']
+        assert [e['mpn_filter_default_mask'] for e in events] == [0, 63, 63]
+        assert not any(r['event'] == 'mpn.paginator_refused' for r in records(root))
+    finally:
+        ui.observer.close()
+
+
+@pytest.mark.parametrize('change', ['amount_type', 'cancelled_type', 'credit', 'operator',
+                                    'nondefault', 'extra_key', 'extra_filter', 'duplicate', 'missing'])
+def test_reviewed_filter_normalization_never_hides_scope_changes(change):
+    from coretax_mpn import normalized_mpn_query, mpn_reviewed_filter_shape
+    from copy import deepcopy
+    base = {'TaxpayerAggregateIdentifier': 'SYNTHETIC', 'First': 0}
+    reviewed_query(base)
+    second = deepcopy(base)
+    second['First'] = 10
+    reordered_query(second)
+    rules = second['Filters']
+    if change == 'amount_type':
+        rules[1]['Value'] = '0'
+    elif change == 'cancelled_type':
+        rules[0]['Value'] = 0
+    elif change == 'credit':
+        rules[2]['Value'] = 'Credit'
+    elif change == 'operator':
+        rules[1]['MatchMode'] = 'equals'
+    elif change == 'nondefault':
+        rules[0]['CaseSensitive'] = False
+    elif change == 'extra_key':
+        rules[0]['Unexpected'] = True
+    elif change == 'extra_filter':
+        rules.append({'PropertyName': 'TransactionDate', 'Value': [SECRET, SECRET], 'MatchMode': 'between'})
+    elif change == 'duplicate':
+        rules[2] = deepcopy(rules[0])
+    else:
+        rules.pop()
+    assert not mpn_reviewed_filter_shape(second)
+    assert normalized_mpn_query(base) != normalized_mpn_query(second)
+
+
+def test_diagnostic_filter_order_and_mask_allowlist(tmp_path):
+    with diagnostics.session(tmp_path, 'worker') as log:
+        diagnostics.record('mpn.inventory_page_cardinality', mpn_filter_order=SECRET,
+                           mpn_filter_default_mask=64)
+        assert log.flush()
+    event, = [e for e in records(tmp_path) if e['event'] == 'mpn.inventory_page_cardinality']
+    assert 'mpn_filter_order' not in event and 'mpn_filter_default_mask' not in event
+    assert SECRET not in json.dumps(event)

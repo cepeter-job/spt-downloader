@@ -211,14 +211,33 @@ def mpn_parent_matches_scope(header, inventory_scope):
     return True
 
 
+def mpn_reviewed_filter_shape(request):
+    # Only the exact three independent predicates of the current Debit scope.
+    # No arbitrary names, values, or unreviewed operators enter diagnostics.
+    if (not isinstance(request, dict) or 'TaxpayerAggregateIdentifier' not in request
+            or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
+        return {}
+    abbreviations = {'Amount': 'a', 'IsCancelled': 'c', 'TransactionType': 'd'}
+    order = ''.join(abbreviations[rule['PropertyName']] for rule in request['Filters'])
+    by_name = {rule['PropertyName']: rule for rule in request['Filters']}
+    mask = sum(1 << (index * 2 + flag)
+               for index, name in enumerate(abbreviations)
+               for flag, key in enumerate(('CaseSensitive', 'AsString'))
+               if key in by_name[name])
+    return {'mpn_filter_order': order, 'mpn_filter_default_mask': mask}
+
+
 def normalized_mpn_query(request):
     """Query identity without First, with filter defaults filled in.
 
     The Search and paginator actions serialize the same logical filter
     differently: one omits the optional CaseSensitive/AsString keys, the
     other writes their reviewed defaults explicitly. Comparison only;
-    the raw request and stored evidence are never rewritten. Non-default
-    explicit values stay distinct, as does every other field.
+    the raw request and stored evidence are never rewritten. For the exact
+    reviewed nonzero Debit list predicates, order is also immaterial: each
+    required predicate has already been independently type/value validated.
+    No other filter set is reordered. Non-default values and other fields
+    stay distinct; direct dispatch retains its original request order.
     """
     if not isinstance(request, dict):
         return request
@@ -231,6 +250,8 @@ def normalized_mpn_query(request):
                 rule = {**rule, 'CaseSensitive': rule.get('CaseSensitive', True),
                         'AsString': rule.get('AsString', False)}
             normalized.append(rule)
+        if mpn_reviewed_filter_shape(request):
+            normalized.sort(key=lambda rule: rule['PropertyName'])
         query['Filters'] = normalized
     return query
 
