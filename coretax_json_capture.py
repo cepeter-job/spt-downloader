@@ -1749,13 +1749,13 @@ class DetailJsonCapture:
         self._hold(directory)
         return path.relative_to(self.folder).as_posix()
 
-    def _process(self, entry, deadline, check_cancel, *, maximum_bytes=None):
+    def _process(self, entry, deadline, check_cancel, *, maximum_bytes=None) -> bytes | None:
         self._cancel(check_cancel)
         self._verify_binding()
         response = entry['response']
         if response is None:
             self._reason('response-metadata-unavailable')
-            return
+            return None
         declared = entry.get('content_length')
         maximum = self._limits['body_bytes']
         if maximum_bytes is not None:
@@ -1774,38 +1774,38 @@ class DetailJsonCapture:
         if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
                                      or int(declared) > maximum):
             self._reason('body-size-limit')
-            return
+            return None
         if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
             self._reason('attempt-byte-limit')
-            return
+            return None
         # Driver membaca seluruh body sekaligus; batas byte/waktu diperiksa lagi
         # sesudahnya, sehingga batas ini bukan jaminan RAM atau interupsi seketika.
         try:
             raw = response.body()
         except Exception:
             self._reason('body-read-failed')
-            return
+            return None
         self._cancel(check_cancel)
         self._verify_binding()
         if time.monotonic() >= deadline:
             self._reason('drain-deadline')
-            return
+            return None
         if not isinstance(raw, bytes) or len(raw) > maximum:
             self._reason('body-size-limit')
-            return
+            return None
         self._read_bytes += len(raw)
         if self._read_bytes > self._limits['attempt_bytes']:
             self._reason('attempt-byte-limit')
-            return
+            return None
         try:
             payload = _json(raw)
             secret = _has_secret(payload)
         except (ValueError, JsonSafetyError, RecursionError, UnicodeError):
             self._reason('invalid-json')
-            return
+            return None
         if secret:
             self._reason('secret-body')
-            return
+            return None
         successful = isinstance(payload, dict) and payload.get('IsSuccessful') is True
         if entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and successful:
             self._l10a_successful_envelopes.add((entry['url'], entry['sequence']))

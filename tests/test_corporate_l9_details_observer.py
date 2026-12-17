@@ -275,3 +275,30 @@ def test_l9_group_reset_50_150_with_exact_original_custody(
             assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     finally:
         fixture.close()
+
+
+
+@pytest.mark.parametrize('payload,reason', [
+    (None, 'unsupported_l9_initialization_payload'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('0'), 'Index': 1}, 'unsupported_l9_initialization_payload'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('10001'), 'Index': None}, 'unsupported_l9_initialization_total'),
+    ({'Data': None, 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'unsupported_l9_initialization_data'),
+    ({'Data': [None], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'unsupported_l9_initialization_data'),
+    ({'Data': [], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None}, 'incomplete_l9_initialization_page'),
+])
+def test_l9_group_initialization_refuses_unreviewed_payload(payload, reason):
+    from coretax_l9_pagination import page_shape
+    from coretax_json import _UnsupportedMetadata
+    with pytest.raises(_UnsupportedMetadata, match=reason):
+        page_shape({'First': 0, 'Rows': 50, 'GroupType': 'Group 1'}, payload)
+
+
+def test_l9_group_initialization_keeps_identity_and_page_budgets_closed():
+    from coretax_l9_pagination import page_shape, plan
+    q = {'First': 0, 'Rows': 50, 'GroupType': 'Group 1'}
+    with pytest.raises(adapter.JsonSafetyError, match='identity'):
+        page_shape(q, {'Data': [{'GroupType': 'Group 2'}], 'TotalRecords': adapter._CorporateNumber('1'), 'Index': None})
+    assert plan(q, 183, 3) is None
+    assert plan(q, 183, True) is None
+    assert plan(q, 183, 0) is None
+    assert [page['First'] for page in plan(q, 183, 4)] == [0, 50, 100, 150]
