@@ -84,10 +84,23 @@ yang persis sama saat penggantian owner file agar inheritance tidak putus;
 DACL diverifikasi setelah perubahan. Tidak ada ACE tambahan, elevasi otomatis,
 atau pengaktifan privilege. Reparse point, hardlink, owner lain, ACL khusus,
 atau izin yang ditolak menghentikan startup.
-Jika cache lama dari proses elevated tidak dapat diperiksa/diperbaiki
-dari proses normal, jalankan executable resmi sekali secara eksplisit
-sebagai administrator, lalu jalankan kembali tanpa elevasi. Jika tetap
-gagal, periksa izin LocalAppData. Workspace utama, profil, kredensial,
+Jika file cache lama dari proses elevated tidak dapat diperiksa/diperbaiki
+dari proses normal, executable resmi dapat dijalankan sekali secara eksplisit
+sebagai administrator dengan akun pengguna yang sama, lalu dibuka tanpa elevasi.
+Pemulihan ini hanya berlaku untuk file yang memenuhi syarat. Jika workspace
+atau direktori cache dimiliki Administrators, startup elevated juga menolak
+direktori tersebut (CacheDirectoryOwnerError). Minta administrator memeriksa
+direktori yang bersangkutan melalui Properties > Security > Advanced dan
+memulihkan owner akun pengguna serta memverifikasi ACL/inheritance; jangan
+memilih penggantian owner/izin pada subcontainer atau objek turunan dan jangan
+mereset ACL secara massal. Penolakan akses sebelum owner bisa dibaca juga
+memerlukan pemeriksaan manual. Jika Known Folder LocalAppData dialihkan melalui
+junction atau alias sehingga path handle berbeda, startup sengaja menolak;
+gunakan lokasi yang sah tanpa alias atau hubungi administrator.
+Sharing/lock violation (winerror 32/33) saat membuka handle diulang maksimal
+lima kali dengan jeda 50/100/200/400 ms. Jika tetap terkunci, pesan khusus
+CacheSharingError meminta pengguna menutup proses yang memakai cache, bukan
+mengubah ownership. Workspace utama, profil, kredensial,
 checkpoint, hasil unduhan, dan direktori dependency tidak diubah owner-nya
 secara rekursif. Verifikasi resource dan dependency tetap wajib saat Mulai.
 

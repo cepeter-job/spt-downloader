@@ -6,6 +6,18 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
+
+
+class CacheDirectoryOwnerError(PermissionError):
+    """Directory ownership requires separately authorized manual repair."""
+
+
+class CacheSharingError(OSError):
+    """An open still failed after bounded sharing-violation retries."""
+
+
+_SHARING_RETRY_DELAYS = (0.05, 0.10, 0.20, 0.40)
 
 
 class _FileInfo(ctypes.Structure):
@@ -97,9 +109,16 @@ class _Security:
         access = 0x00020000 | 0x80  # READ_CONTROL | FILE_READ_ATTRIBUTES
         if write_owner:
             access |= 0x00080000 | 0x00040000  # WRITE_OWNER | WRITE_DAC; never enable a privilege
-        handle = self.kernel.CreateFileW(str(path), access, 3, None, 3, 0x02200000, None)
-        if handle == ctypes.c_void_p(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
+        for delay in (*_SHARING_RETRY_DELAYS, None):
+            handle = self.kernel.CreateFileW(str(path), access, 3, None, 3, 0x02200000, None)
+            if handle != ctypes.c_void_p(-1).value:
+                break
+            code = ctypes.get_last_error()
+            if code not in (32, 33):
+                raise ctypes.WinError(code)
+            if delay is None:
+                raise CacheSharingError(13, 'Runtime cache sharing violation', None, code)
+            time.sleep(delay)
         try:
             info = _FileInfo()
             if not self.kernel.GetFileInformationByHandle(handle, ctypes.byref(info)):
@@ -182,9 +201,11 @@ class _Security:
             kind = self.owner_kind(handle, user)
         if kind == 'user':
             return False
-        if kind != 'administrators' or directory:
+        if directory:
             # Changing a directory security descriptor can propagate ACL
             # changes into descendants. Do not do so, even for cache parents.
+            raise CacheDirectoryOwnerError('Unexpected runtime cache directory owner')
+        if kind != 'administrators':
             raise PermissionError('Unexpected runtime cache owner')
         with self.open_cache(path, directory=False, write_owner=True) as handle:
             kind = self.owner_kind(handle, user)
@@ -245,7 +266,7 @@ def normalize_cache_ownership(root, worker_files):
 
     A non-elevated token may be unable to inspect or change an administrator-
     owned legacy file. Refuse rather than taking ownership via extra privileges
-    or silently weakening its ACL. An explicitly elevated launch can repair it.
+    or silently weakening its ACL. An explicitly elevated launch may repair\n    eligible files; directories require separate manual repair.
     """
     if sys.platform != 'win32':
         return 0
@@ -272,7 +293,7 @@ def normalize_cache_ownership(root, worker_files):
                 # The workspace also holds private data: never change its owner.
                 with security.open_cache(path, directory=True) as handle:
                     if security.owner_kind(handle, user) != 'user':
-                        raise PermissionError('Unexpected workspace owner')
+                        raise CacheDirectoryOwnerError('Unexpected workspace owner')
                 continue
             repaired += security.normalize_entry(path, user, directory=directory)
     return repaired

@@ -97,7 +97,7 @@ def test_startup_normalizes_existing_known_cache_only(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows cache ownership policy')
-@pytest.mark.parametrize('problem', ['root-owner', 'directory-instead-of-marker', 'denied'])
+@pytest.mark.parametrize('problem', ['root-owner', 'admin-root', 'directory-instead-of-marker', 'denied'])
 def test_startup_refuses_unsafe_or_inaccessible_cache(tmp_path, monkeypatch, problem):
     root = tmp_path / 'workspace'
     root.mkdir()
@@ -106,10 +106,11 @@ def test_startup_refuses_unsafe_or_inaccessible_cache(tmp_path, monkeypatch, pro
         marker.mkdir()
     else:
         marker.touch()
-    fake = _FakeSecurity(root, root_kind='other' if problem == 'root-owner' else 'user',
+    fake = _FakeSecurity(root, root_kind={'root-owner': 'other', 'admin-root': 'administrators'}.get(problem, 'user'),
                          denied=marker if problem == 'denied' else None)
     monkeypatch.setattr(ownership, '_Security', lambda: fake)
-    with pytest.raises(PermissionError):
+    error_type = ownership.CacheDirectoryOwnerError if problem in ('root-owner', 'admin-root') else PermissionError
+    with pytest.raises(error_type):
         ownership.normalize_cache_ownership(root, ())
     if problem != 'denied':
         assert fake.visits == []
@@ -271,14 +272,16 @@ def test_startup_normalization_runs_after_lock_and_before_app(monkeypatch, tmp_p
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows GUI startup')
-def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path):
+@pytest.mark.parametrize('error_type, suffix', [(PermissionError, ''),
+    (ownership.CacheDirectoryOwnerError, '.directory'), (ownership.CacheSharingError, '.sharing')])
+def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path, error_type, suffix):
     import spt_gui
 
     messages = []
     events = []
 
     def denied(*args):
-        raise PermissionError('synthetic denial')
+        raise error_type('synthetic denial')
 
     def refuse_app(*args):
         pytest.fail('App must not start when ownership check fails')
@@ -293,6 +296,7 @@ def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path):
     monkeypatch.setattr(spt_gui.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
     assert spt_gui._run_gui() == 1
     assert len(messages) == 1
+    assert messages[0][1] == spt_gui.copy_text('bootstrap.dialog.body.runtime.ownership' + suffix)
     assert events[0][0] == 'runtime.cache_ownership'
     assert events[0][1]['status'] == 'ERROR'
 
@@ -323,3 +327,97 @@ def test_default_owner_runs_before_diagnostic_session(monkeypatch, fail):
     monkeypatch.setattr(spt_gui.messagebox, 'showerror', lambda *args, **kwargs: seen.append('error'))
     assert spt_gui.main([]) == int(fail)
     assert seen == (['owner', 'error'] if fail else ['owner', 'session', 'gui'])
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows handle boundary')
+@pytest.mark.parametrize('codes, attributes, mismatch, expected', [
+    ([32, 33, 0], 0, False, None),
+    ([32] * 5, 0, False, ownership.CacheSharingError),
+    ([5], 0, False, PermissionError),
+    ([0], 0x400, False, PermissionError),
+    ([0], 0, True, PermissionError),
+])
+def test_open_cache_sharing_and_handle_identity(tmp_path, monkeypatch, codes, attributes, mismatch, expected):
+    security = object.__new__(ownership._Security)
+    attempts, waits, closed = [], [], []
+    path = tmp_path / 'runtime-ready.txt'
+
+    def create(*args):
+        code = codes[len(attempts)]
+        attempts.append(code)
+        ctypes.set_last_error(code)
+        return ctypes.c_void_p(-1).value if code else 7
+
+    def info(handle, pointer):
+        pointer._obj.attributes = attributes
+        pointer._obj.links = 1
+        return True
+
+    def final_path(handle, buffer, size, flags):
+        buffer.value = chr(92) * 2 + '?' + chr(92) + str(path)
+        if mismatch:
+            buffer.value += '.other'
+        return len(buffer.value)
+
+    security.kernel = SimpleNamespace(CreateFileW=create, GetFileInformationByHandle=info,
+                                      GetFinalPathNameByHandleW=final_path, CloseHandle=closed.append)
+    monkeypatch.setattr(ownership.time, 'sleep', waits.append)
+    if expected is None:
+        with security.open_cache(path, directory=False) as handle:
+            assert handle == 7
+    else:
+        with pytest.raises(expected) as exc:
+            with security.open_cache(path, directory=False):
+                pytest.fail('Unsafe or unavailable handle must not be yielded')
+        if expected is ownership.CacheSharingError:
+            assert exc.value.winerror == 32
+    assert attempts == codes
+    assert waits == list(ownership._SHARING_RETRY_DELAYS[:sum(code in (32, 33) for code in codes)])
+    assert closed == ([7] if 0 in codes else [])
+
+
+@pytest.mark.parametrize('directory, kind, expected', [
+    (True, 'administrators', ownership.CacheDirectoryOwnerError),
+    (False, 'other', PermissionError),
+])
+def test_normalize_entry_refuses_without_opening_for_write(tmp_path, directory, kind, expected):
+    security = object.__new__(ownership._Security)
+    calls = []
+
+    @contextmanager
+    def open_cache(path, *, directory, write_owner=False):
+        calls.append(write_owner)
+        yield 7
+
+    security.open_cache = open_cache
+    security.owner_kind = lambda handle, user: kind
+    with pytest.raises(expected):
+        security.normalize_entry(tmp_path, 'user', directory=directory)
+    assert calls == [False]
+
+
+@pytest.mark.parametrize('data, message', [
+    (None, 'Custom runtime cache ACL'),
+    (bytes([2, 0, 8, 0, 1, 0, 0, 0]), 'Invalid runtime cache ACE'),
+    (bytes([2, 0, 12, 0, 1, 0, 0, 0, 0, 16, 2, 0]), 'Non-inherited runtime cache ACE'),
+])
+def test_inherited_acl_refuses_null_or_malformed_ace(data, message):
+    security = object.__new__(ownership._Security)
+    buffer = ctypes.create_string_buffer(data) if data is not None else None
+    freed = []
+
+    def get_security(handle, object_type, flags, owner, group, acl, sacl, descriptor):
+        acl._obj.value = ctypes.addressof(buffer) if buffer is not None else None
+        descriptor._obj.value = 42
+        return 0
+
+    def control(descriptor, control, revision):
+        control._obj.value = 0
+        return True
+
+    security.advapi = SimpleNamespace(GetSecurityInfo=get_security, GetSecurityDescriptorControl=control)
+    security.kernel = SimpleNamespace(LocalFree=lambda value: freed.append(value.value))
+    with pytest.raises(PermissionError, match=message):
+        with security.inherited_acl(7):
+            pytest.fail('Unsafe ACL must not be yielded')
+    assert freed == [42]
