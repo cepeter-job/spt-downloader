@@ -784,14 +784,21 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
         assert not dialog.preview.selection()
         assert not dialog.select_all_kkp.instate(['selected'])
         assert dialog.advance.instate(['disabled'])
-        dialog.preview.selection_set('1', '2')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
         root.update()
-        assert dialog.select_all_kkp.instate(['selected'])
-        dialog.preview.selection_remove('1')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
-        root.update()
-        assert not dialog.select_all_kkp.instate(['selected'])
+        for timestamp, row, expected in ((1000, '1', {'1'}), (2000, '2', {'1', '2'}),
+                                         (3000, '1', {'2'}), (4000, '2', set())):
+            dialog.preview.see(row)
+            root.update()
+            x, y, width, height = dialog.preview.bbox(row, '#1')
+            dialog.preview.event_generate('<ButtonPress-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp)
+            dialog.preview.event_generate('<ButtonRelease-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp + 30)
+            root.update()
+            assert set(dialog.preview.selection()) == expected
+            assert dialog.select_all_kkp.instate(['selected']) == (len(expected) == 2)
+            assert dialog.advance.instate(['disabled']) == (not expected)
+            assert not replies and not confirmation
         dialog.select_all_kkp.invoke()
         assert set(dialog.preview.selection()) == {'1', '2'}
         assert not replies

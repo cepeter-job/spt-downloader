@@ -282,7 +282,10 @@ def test_combined_read_refuses_changed_binding_and_stop(context, monkeypatch, sc
     ('timeout_once', True, 2, None),
     ('timeout_once', False, 1, 'api_unavailable'),
     ('timeout_twice', True, 2, 'api_unavailable'),
-    ('transport', True, 1, 'api_unavailable'),
+    ('transport_once', True, 2, None),
+    ('transport_once', False, 1, 'api_unavailable'),
+    ('transport_twice', True, 2, 'api_unavailable'),
+    ('transport_then_timeout', True, 2, 'api_unavailable'),
     ('token_expired', True, 0, 'api_token'),
 ])
 def test_combined_read_pilot_preserves_bounded_list_retry(context, monkeypatch, scenario, retry, expected_reads, reason):
@@ -297,8 +300,10 @@ def test_combined_read_pilot_preserves_bounded_list_retry(context, monkeypatch, 
         window.reads = 0;
         window.fetch = async (path, {signal}) => {
             window.reads++;
-            if (scenario === 'transport') throw new TypeError('Synthetic transport failure');
-            if (scenario === 'timeout_twice' || (scenario === 'timeout_once' && window.reads === 1)) {
+            if (scenario === 'transport_twice' || (scenario.startsWith('transport_') && window.reads === 1))
+                throw new TypeError('Synthetic transport failure');
+            if (scenario === 'timeout_twice' || (scenario === 'timeout_once' && window.reads === 1) ||
+                (scenario === 'transport_then_timeout' && window.reads === 2)) {
                 return new Promise((_, reject) =>
                     signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
             }
@@ -310,9 +315,9 @@ def test_combined_read_pilot_preserves_bounded_list_retry(context, monkeypatch, 
     api = kkp_api.KkpApi(portal, lambda: None, _CASE.rsplit('/', 1)[-1])
     if reason:
         with pytest.raises(KkpRefused, match=f'^{reason}$'):
-            api.list_rows(retry_timeout=retry)
+            api.list_rows(retry_pre_dispatch=retry)
     else:
-        assert not api.list_rows(retry_timeout=retry)
+        assert not api.list_rows(retry_pre_dispatch=retry)
     assert portal.frame.evaluate('window.reads') == expected_reads
     assert not api.dispatch_attempted
 

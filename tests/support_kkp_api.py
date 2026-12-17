@@ -112,11 +112,11 @@ class FakeApi:
         group = {'ReferenceDataType': 'PERIOD', 'Details': [p for p in self.periods if p['Code'] in codes]}
         return parse_reference([group], ('PERIOD',))['PERIOD']
 
-    def list_rows(self, *, retry_timeout=False):
+    def list_rows(self, *, retry_pre_dispatch=False, for_delete=False):
         self.calls.append('list')
         if self.on_list is not None:
             self.on_list(self)
-        return parse_rows(json.loads(json.dumps(self.server)), CASE_ID)
+        return parse_rows(json.loads(json.dumps(self.server)), CASE_ID, for_delete=for_delete)
 
     def save_working_paper_context(self):
         self.calls.append('context')
