@@ -31,7 +31,7 @@ def is_valid_build_info(value: object) -> TypeGuard[BuildInfo]:
             and type(value['run_attempt']) is int and 1 <= value['run_attempt'] <= 1_000_000)
 
 
-def read_build_info(root: str | os.PathLike[str] | None = None) -> BuildInfo | None:
+def read_build_info(root: str | os.PathLike[str] | None = None, *, strict_io: bool = False) -> BuildInfo | None:
     """Invalid/unavailable metadata is unknown, never environment-supplied."""
     try:
         path = (Path(root) if root is not None else resource_root()) / 'build-info.json'
@@ -47,7 +47,11 @@ def read_build_info(root: str | os.PathLike[str] | None = None) -> BuildInfo | N
         if not is_valid_build_info(value):
             return None
         return value
-    except (OSError, ValueError, TypeError, RecursionError):
+    except OSError:
+        if strict_io:
+            raise
+        return None
+    except (ValueError, TypeError, RecursionError):
         return None
 
 
