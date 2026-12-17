@@ -186,6 +186,30 @@ browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
 `reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
 
+### Eksperimen API-first L3-B
+
+Gunakan `--spt-badan-only --detail-source json-first --l3b-api-first`
+untuk capture CLI baru dengan browser milik aplikasi. Mode opt-in ini
+memverifikasi halaman pertama L3-B dan footer DOM terhadap respons asli,
+kemudian mengambil halaman berikutnya langsung melalui API tanpa klik
+paginator. Request harus berasal dari dokumen, identitas, dan query yang
+terverifikasi; hanya offset First yang boleh berubah. Respons asli tetap
+disimpan oleh observer untuk proyeksi native dan replay checkpoint.
+
+Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
+maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
+akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
+body 4 MiB. Pilot DOM 500 baris tidak memperluas kontrak native ini.
+Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
+dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
+seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
+privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
+
+Periksa detail_source.used dan corporate.l3b_native_acquisition pada
+checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
+tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
+
 ### Pilot API tabel L3-B
 
 Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`

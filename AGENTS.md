@@ -2563,6 +2563,29 @@ operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
 
 
+## Corporate L3-B native API-first acquisition (experimental)
+
+The separate opt-in fresh owned CLI path --spt-badan-only --detail-source
+json-first --l3b-api-first preserves the corporate-l3-v1 original-body
+contract. Verify the observed first-page query, exact DOM seed, row count,
+headers, footer spans and two domestic amounts against the held original
+grid/footer/catalog packets before dispatch. Derive only First from the
+observed query (Rows=10); do not promote the comparison pilot's Rows=500
+to native evidence. Check unique nonempty RecordId, page cardinality, total,
+date order, label projection, stable document/table/paginator and original
+finished-response custody; verify direct reply bytes against the original
+observer packet. Use bounded 500 pages (also respect max_pages), 180 seconds
+acquisition, 8 seconds transport/request, 4 MiB response cap and existing
+capture limits. Preserve raw native names; display normalization is solely
+for seed comparison. No UI page turns on successful acquisition. Record
+only aggregate acquisition timing/status/page count. No change to native
+contract replay or whole-return eligibility: all existing registry, coverage,
+projection, privacy, identity and attachment gates apply. Ordinary evidence
+refusal uses the existing whole-return json-first DOM fallback; fatal
+identity/privacy/auth errors and Stop remain fatal. No defaults or GUI
+behavior changes. Require live acceptance before removing opt-in or
+widening page size.
+
 ## Corporate L3-B direct API comparison
 
 The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of

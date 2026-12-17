@@ -4556,7 +4556,7 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
-                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False):
+                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False, l3b_api_first=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -4679,8 +4679,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             session = nullcontext(None)
                             if detail_source in ('json-first', 'json-only'):
                                 from coretax_json_capture import DetailJsonCapture
+                                api_options = {'l3b_api_first': True} if l3b_api_first and detail_source == 'json-first' else {}
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
-                                                            ordinal=ordinal, check_cancel=check_cancel)
+                                                            ordinal=ordinal, check_cancel=check_cancel, **api_options)
                             pilot_session = nullcontext(None)
                             if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
                                 from coretax_l3b_pilot import L3BDirectPilot

@@ -633,7 +633,7 @@ def _valid_induk_rate_receipt(receipt, descriptors, successful, route):
 class DetailJsonCapture:
     """Enter before inspected View; bind only its verified page, then drain."""
 
-    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None):
+    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None, l3b_api_first=False):
         if (not isinstance(scope, (list, tuple)) or len(scope) != 3
                 or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
                 or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
@@ -698,6 +698,8 @@ class DetailJsonCapture:
         self._induk_rate_dispatch_boundaries = {}
         self._induk_rate_successful_envelopes = set()
         self._corporate = corporate
+        self.l3b_api_first = l3b_api_first is True and corporate
+        self._l3b_api_attempted = False
         self._view_called = False
         self._component_document = None
         self._component_listener = None
@@ -1747,7 +1749,7 @@ class DetailJsonCapture:
         self._hold(directory)
         return path.relative_to(self.folder).as_posix()
 
-    def _process(self, entry, deadline, check_cancel):
+    def _process(self, entry, deadline, check_cancel, *, maximum_bytes=None):
         self._cancel(check_cancel)
         self._verify_binding()
         response = entry['response']
@@ -1756,6 +1758,8 @@ class DetailJsonCapture:
             return
         declared = entry.get('content_length')
         maximum = self._limits['body_bytes']
+        if maximum_bytes is not None:
+            maximum = min(maximum, maximum_bytes)
         l4_dispatch = self._l4_dispatch_boundaries.get(entry['url'])
         l10a_dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
         active_l4 = l4_dispatch is not None and entry['sequence'] > l4_dispatch
@@ -1821,6 +1825,216 @@ class DetailJsonCapture:
             self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
         if active_rate and successful:
             self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
+        return raw
+
+    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0):
+        # Exactly one finished, nonredirected response from the existing owned
+        # observer. Do not infer custody from the in-page fetch return.
+        while time.monotonic() < deadline:
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if self._reasons:
+                return None
+            matches = [item for item in self.request_observations()
+                       if item['url'] == url and item['method'] == method
+                       and item['request_json'] == query and item['sequence'] > after]
+            if len(matches) > 1:
+                return None
+            if matches:
+                seq = matches[0]['sequence']
+                found = [(req, entry) for req, entry in self._requests.items()
+                         if entry['sequence'] == seq]
+                if len(found) != 1:
+                    return None
+                req, entry = found[0]
+                if (getattr(req, 'redirected_from', None) is not None
+                        or getattr(req, 'redirected_to', None) is not None
+                        or entry['state'] == 'failed'):
+                    return None
+                if entry['state'] == 'finished':
+                    if entry.get('status') != 200:
+                        return None
+                    try:
+                        raw = self._process(entry, deadline, check_cancel, maximum_bytes=4 * 1024 * 1024)
+                    finally:
+                        self._requests.pop(req, None)
+                    self._cancel(check_cancel)
+                    self._verify_binding()
+                    return raw if (time.monotonic() < deadline and isinstance(raw, bytes)
+                                   and len(raw) <= 4 * 1024 * 1024) else None
+            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
+        return None
+
+    def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
+        """Opt-in native acquisition; original packets still pass all v1 gates."""
+        from coretax_browser import TABLE_JS
+        from coretax_corporate_projection import (
+            _L3_HEADERS, _L3_FOOTER_SPANS, _l3_integer, _l3_usd_exact, _number,
+            _project_corporate_catalog,
+        )
+        from coretax_json import (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
+                                 CORPORATE_L3_REFERENCE_URLS, _UnsupportedMetadata)
+        from coretax_l3b_pilot import (
+            _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
+            native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
+        )
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if (not self.l3b_api_first or self._l3b_api_attempted or self._result is not None
+                or self._reasons or table.page is not self._bound
+                or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
+                or self.observe_component_lifetime(check_cancel=check_cancel) is None):
+            return False
+        scope = _reviewed_url(record)
+        if scope is None or scope[0] != self._bound_url or record['record_id'] != self.record_id:
+            return False
+        self._l3b_api_attempted = True
+        started = time.monotonic()
+        deadline = started + _NATIVE_CAPTURE_SECONDS
+        pages = 0
+        complete = False
+        owner = None
+        try:
+            owner = table.element_handle(timeout=1000)
+            if owner is None:
+                return False
+            guard = """(doc, spec) => {
+                const t=spec.table, grid=t?.closest('rshshr-citr-l3-grid2');
+                const form=grid?.closest('rshshr-citr-l3-form');
+                const wrapper=t?.closest('p-table');
+                const marker=wrapper?.querySelectorAll('.p-paginator-current');
+                const prev=wrapper?.querySelectorAll('.p-paginator-prev');
+                const next=wrapper?.querySelectorAll('.p-paginator-next');
+                return !!(doc === document && location.href === spec.route && t?.isConnected &&
+                    form && form.querySelectorAll('rshshr-citr-l3-grid2').length === 1 &&
+                    grid.querySelectorAll('table').length === 1 && wrapper &&
+                    wrapper.querySelectorAll('table').length === 1 && marker?.length === 1 &&
+                    marker[0].textContent === spec.marker &&
+                    (spec.total <= 10 || (prev?.length === 1 && next?.length === 1 &&
+                       !next[0].matches('[disabled],.p-disabled'))) &&
+                    !wrapper.querySelector('.p-paginator-prev:not([disabled]):not(.p-disabled)') &&
+                    wrapper.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim() === '10' &&
+                    navigator.language === 'id-ID' &&
+                    Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Jakarta');
+            }"""
+            marker = owner.evaluate("t => t.closest('p-table')?.querySelector('.p-paginator-current')?.textContent")
+            if not isinstance(marker, str):
+                return False
+            match = re.search(r'(?:dari|of)\s+([0-9]+(?:[.,][0-9]{3})*)(?![0-9.,])', marker, re.I)
+            if match is None:
+                return False
+            total = int(re.sub(r'[^0-9]', '', match[1]))
+            spec = {'table': owner, 'route': self._bound_url, 'marker': marker, 'total': total}
+
+            def check():
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if self._reasons or time.monotonic() >= deadline:
+                    return False
+                guarded = self._component_document.evaluate(guard, spec) is True
+                self._cancel(check_cancel)
+                self._verify_binding()
+                return guarded and not self._reasons and time.monotonic() < deadline
+
+            if not check():
+                return False
+            snapshot = owner.evaluate(TABLE_JS)
+            if (snapshot.get('headers') != _L3_HEADERS[1]
+                    or snapshot.get('footer_spans') != _L3_FOOTER_SPANS[1]
+                    or len(snapshot.get('rows', [])) != min(10, total)):
+                return False
+            observations = self.request_observations()
+            grids = [item for item in observations if item['url'] == CORPORATE_L3_GRID_URL]
+            footers = [item for item in observations if item['url'] == CORPORATE_L3_FOOTER_URL]
+            if len(grids) != 1 or len(footers) != 1 or any(
+                    item['method'] != 'POST' or item['status'] != 200 for item in grids + footers):
+                return False
+            footer_query = {'ReturnSheetRecordId': self.record_id}
+            if footers[0]['request_json'] != footer_query:
+                return False
+            plan = native_l3b_plan(grids[0]['request_json'], total, self.record_id, scope[1], max_pages)
+            if plan is None or self._seen + len(plan) - 1 > self._limits['responses']:
+                return False
+
+            def take(url, query, method='POST', after=0):
+                return self._l3b_take_packet(url, query, method,
+                    min(deadline, time.monotonic() + _NATIVE_REQUEST_MS / 1000), check_cancel, after=after)
+
+            seed = take(CORPORATE_L3_GRID_URL, plan[0])
+            footer = take(CORPORATE_L3_FOOTER_URL, footer_query)
+            catalog = take(CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES'], None, 'GET')
+            end = self._sample_clock(self._bound, check_cancel)
+            if seed is None or footer is None or catalog is None or end is None or self._clock_start is None:
+                return False
+            clock = _capture_clock_interval({'attempt': self.attempt,
+                'start_ms': self._clock_start['epoch_ms'], 'end_ms': end['epoch_ms'],
+                'timezone': end['timezone']}, self.attempt)
+            labels = _project_corporate_catalog(_payload(catalog), kind='TAX_TYPE_BY_OTHER_PARTIES',
+                                               clock_interval=clock)['lookups']
+            display, seen, last_date = native_l3b_rows(seed, plan[0], total, labels, set(), None)
+            source_rows = _payload(seed)['Data'] or []
+            if not native_l3b_first_page_matches(display, source_rows, snapshot['rows'], labels):
+                return False
+            amounts = _payload(footer)
+            if not isinstance(amounts, dict) or set(amounts) != {'TaxBase', 'IncomeTax', 'IncomeTaxUsd'}:
+                return False
+            _l3_usd_exact(amounts['IncomeTaxUsd'], nullish=True)
+            totals = [_number(str(_l3_integer(amounts[key], nullish=True)), 0, locale='id-ID')
+                      for key in ('TaxBase', 'IncomeTax')]
+            foot = snapshot.get('footer')
+            if (not isinstance(foot, list) or len(foot) != 3
+                    or any(not isinstance(row, list) or len(row) != 4 for row in foot)
+                    or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals):
+                return False
+            pages = 1
+            js = ('async (doc, spec) => {const same = ' + guard + ';'
+                  'if (!same(doc,spec)) return null;'
+                  'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+                  'return same(doc,spec) ? reply : null;}')
+            for query in plan[1:]:
+                if not check():
+                    return False
+                before = self._seen
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    return False
+                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
+                    'method': 'POST', 'path': urlparse(CORPORATE_L3_GRID_URL).path,
+                    'body': query, 'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024})
+                self._cancel(check_cancel)
+                if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                    self._reason('authorization-rejected')
+                    return False
+                if not check() or not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                    return False
+                raw = take(CORPORATE_L3_GRID_URL, query, after=before)
+                if raw is None:
+                    return False
+                if raw != reply['raw'].encode('utf-8'):
+                    raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
+                _, keys, last_date = native_l3b_rows(raw, query, total, labels, seen, last_date)
+                seen.update(keys)
+                pages += 1
+            if not check() or owner.evaluate(TABLE_JS) != snapshot or not check():
+                return False
+            complete = (self.observe_component_lifetime(check_cancel=check_cancel) is not None
+                        and check())
+            return complete
+        except _UnsupportedMetadata:
+            self._cancel(check_cancel)
+            return False
+        finally:
+            if owner is not None:
+                try:
+                    owner.dispose()
+                except Exception:
+                    pass  # Owned cleanup cannot replace Stop or the original refusal.
+            diagnostics.record('corporate.l3b_native_acquisition', pages=pages,
+                               status='COMPLETE' if complete else 'PARTIAL',
+                               duration_ms=(time.monotonic() - started) * 1000)
 
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)

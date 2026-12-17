@@ -1354,9 +1354,17 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
             _check_cancel(check_cancel)
             observed_tables.append({'component': selector, 'source_structure': structure,
                            'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-            if phase == 0 and index == 1 and not _turn_grid(
-                    page, grid.locator('p-table'), max_pages, check_cancel, reverse_from_last=True):
-                return refuse('paginator')
+            if phase == 0 and index == 1:
+                if getattr(capture, 'l3b_api_first', False):
+                    # Reuse existing catalogue custody, native registry and
+                    # final projection; no native output is admitted here.
+                    _reacquire_reference_observations(
+                        page, capture, list(CORPORATE_L3_REFERENCE_URLS.values()), check_cancel)
+                    if not capture.acquire_l3b_pages(table, record, max_pages, check_cancel):
+                        return refuse('api_first_unverified')
+                elif not _turn_grid(page, grid.locator('p-table'), max_pages, check_cancel,
+                                    reverse_from_last=True):
+                    return refuse('paginator')
         if phase == 0:
             tables = observed_tables
         elif observed_tables != tables:
