@@ -1723,9 +1723,11 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                                     raise JsonSafetyError('Corporate L4 footer contradicts stored totals')
                             except (KeyError, TypeError, ValueError, InvalidOperation):
                                 raise _UnsupportedMetadata('unverified_corporate_l4_footer') from None
-                        if is_auxiliary:
-                            # Keep decoded original values, never reconstruct
-                            # business data from the rendered leaf rows.
+                        if is_auxiliary or (state['section']['name'] == 'L9'
+                                and state['kind'] == 'dependencies'):
+                            # Explicit L9 initialization dependencies retain
+                            # original empty out-of-range packets for replay;
+                            # they never enter generic page coverage.
                             auxiliary_packets[key] = {'payload': payload, 'event': event}
             elif (ctx['url'] == CORPORATE_TIN_LOOKUP_URL and ctx['method'] == 'POST' and ctx['status'] == 400
                   and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False

@@ -2568,6 +2568,107 @@ operations do not activate inventory acceleration. Detail source selection,
 independent View restoration, cancellation and output gates still apply.
 
 
+## Corporate L3-B native API-first acquisition (experimental)
+
+The separate opt-in fresh owned CLI path --spt-badan-only --detail-source
+json-first --l3b-api-first preserves the corporate-l3-v1 original-body
+contract. Verify the observed first-page query, exact DOM seed, row count,
+headers, footer spans and two domestic amounts against the held original
+grid/footer/catalog packets before dispatch. Derive only First from the
+observed query (Rows=10); do not promote the comparison pilot's Rows=500
+to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
+acquisition, inspect the owned paginator and observed initial query, choose
+exactly 10 through the UI and click the inspected First control only if
+needed. Reset has a shared 30-second sub-budget, and each action must
+produce one new matching finished grid request, not merely a label change.
+Keep the original noncanonical-size packet in custody with explicit
+pagination_initialization binding and replay receipt. It must precede
+the seed and reconcile exact typed row values and total against the new
+canonical 10-row partition at its original offset. It is never published
+as an extra page. Historical bindings without initialization remain
+strictly Rows=10. Emit fixed gate categories and aggregate page size,
+offset and total only.
+Check unique nonempty RecordId, page cardinality, total,
+date order, label projection, stable document/table/paginator and original
+finished-response custody; verify direct reply bytes against the original
+observer packet. Use bounded 500 pages (also respect max_pages), 180 seconds
+acquisition, 8 seconds transport/request, 4 MiB response cap and existing
+capture limits. Preserve raw native names; display normalization is solely
+for seed comparison. No UI page turns on successful acquisition. Record
+only aggregate acquisition timing/status/page count. No change to native
+contract replay or whole-return eligibility: all existing registry, coverage,
+projection, privacy, identity and attachment gates apply. Ordinary evidence
+refusal uses the existing whole-return json-first DOM fallback; fatal
+identity/privacy/auth errors and Stop remain fatal. No defaults or GUI
+behavior changes. Require live acceptance before removing opt-in or
+widening page size.
+
+## L10-A observed page-size contract
+
+L10-A's existing reviewed empty and populated native contracts accept only
+literal integer Rows=10 or Rows=50 from the original observed exact query.
+Use one consistent size for every canonical page; offsets must be aligned,
+contiguous from zero, and each populated page must contain exactly
+min(Rows, TotalRecords-First) rows with a stable total. Never synthesize a
+50-row query or relax the selected-return, sort, filter, locale, row order,
+original-response, catalog, lifetime or header gates. Empty still requires
+one exact first-page response with original null/array evidence. Bind each
+compact page digest to the exact observed grid declaration and its original
+successful POST provenance event; preserve the query and original response
+sequence, not a reconstructed ten-row assumption. Held replay reruns the
+same adapter and final contract; historical ten-row proof shape is unchanged.
+This change grants no new acquisition or publication authority.
+
+## L9 DOM fallback completeness and L11-A observed page-size contract
+
+Verified original L9 response totals are negative completeness evidence
+even if whole-return native projection later refuses. Reconcile every
+admitted total by exact reviewed component/group structure (not display
+ordinal or group sum), and require both DOM total and actual body count.
+For a mismatch attempt at most one bounded owned paginator First or
+different inspected size option (10/50); never modify browser storage,
+enable disabled controls, or synthesize DOM values from API. Re-read and
+accept only matching complete DOM. If still contradictory, keep partial
+evidence and refuse COMPLETE; missing or duplicate owners also refuse.
+Recheck old completed corporate DOM checkpoints against held original
+L9 totals before resume, without changing historical original bytes.
+Unsupported original shapes do not establish a total. Conflicting verified
+totals retain safety-error authority.
+
+L11-A consumes the same exact observed unfiltered query contract as L10-A:
+only integer Rows=10 or 50, stable per endpoint; every canonical offset
+aligned and contiguous from zero, exact last-page cardinality, and all
+original duplicate/custody checks and compact final contract remain.
+Use original request size in the final gate and replay, not a hardcoded
+ten-row assumption. Do not expand endpoints or active request authority.
+L3-B experimental CLI progress reports verified original pages at the
+first page, each 25-page boundary and the final page. The UI paginator
+is not moved to report progress. Counts and integer percent in diagnostics
+are informational only; 100% acquisition does not authorize publication.
+
+## L9 group-aware read initialization (experimental)
+
+Only in the owned L3-B API-first CLI experiment, after reviewed L9
+details capability and exact table ownership are established, reset
+each group's observed read query independently (First=0, then full
+contiguous offsets). Allow only observed Rows=10 or Rows=50 and keep
+all other fields including GroupType unchanged. Do not edit browser
+storage or infer a missing group query. A shared stale offset may yield
+an empty response with First >= TotalRecords and First > 0. Admit that
+original packet only as an explicit initialization dependency of the
+same group and query; require an original successful offset-zero seed
+with the same total. Nonempty overflow and changed counts are fatal.
+For an original in-range nonzero page, reacquire it and require byte
+equality. All original packets remain in custody; initialization cannot
+contribute to canonical coverage. Preserve historical Rows=10 proofs;
+the new group_pagination capability is explicit and required for Rows=50
+and initialization dependencies. Final projection checks exact partition,
+query size, group, dependency receipt/sequence/hash and original
+catalogs. The original-packet adapter revalidates this on replay.
+Use 120s shared L9 acquisition budget, 8s request timeout, 4 MiB body,
+existing max_pages/response budgets, Stop and identity/privacy/auth
+hard stops. Log only fixed gates and aggregate ordinal/offset/count.
+
 ## Corporate L3-B direct API comparison
 
 The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of
