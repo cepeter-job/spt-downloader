@@ -1173,6 +1173,75 @@ def _l3_standalone_layout(form):
     }''', [list(pair) for pair in _L3_LAYOUT_CAPTIONS], timeout=1000) is True
 
 
+# One shared cache-busting GET mechanism. Native capture retains its existing
+# observer-owned body custody; the comparison pilot uses a guarded, bounded
+# streaming read because it holds the response directly rather than in a manifest.
+_REFERENCE_REACQUIRE_JS = r"""async (urls, timeoutMs, maximum, allowed) => {
+    if (!allowed() || urls.some(u => new URL(u).origin !== location.origin)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await Promise.all(urls.map(async u => {
+            try {
+                const r = await fetch(u, {cache:'reload', credentials:'include',
+                    ...(maximum === null ? {} : {method:'GET', redirect:'error'}),
+                    signal:controller.signal});
+                if (maximum === null) {
+                    if (r.ok) await r.text();
+                    return null; // Native observer owns the packet.
+                }
+                const mime = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+                if (r.status !== 200 || r.url !== u || r.redirected || !r.body ||
+                    !(mime === 'application/json' || mime.endsWith('+json'))) return null;
+                const reader = r.body.getReader();
+                const decoder = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
+                let bytes = 0;
+                const parts = [];
+                while (true) {
+                    const {done,value} = await reader.read();
+                    if (done) break;
+                    bytes += value.byteLength;
+                    if (bytes > maximum) { controller.abort(); return null; }
+                    parts.push(decoder.decode(value, {stream:true}));
+                }
+                parts.push(decoder.decode());
+                if (controller.signal.aborted || !allowed()) return null;
+                return parts.join('');
+            } catch { return null; }
+        }));
+    } finally { clearTimeout(timer); }
+}"""
+
+
+def _fetch_reference_catalogs(page, urls, check_cancel, *, document=None, guard=None, scope=None, maximum=None):
+    """Use the reviewed reload GET; return a body only in bound comparison mode."""
+    from coretax_browser import _check_cancel
+
+    _check_cancel(check_cancel)
+    if document is None:
+        page.evaluate('([urls, timeout]) => (' + _REFERENCE_REACQUIRE_JS +
+                      ')(urls, timeout, null, () => true)', [urls, _REFERENCE_REACQUIRE_TIMEOUT_MS])
+        _check_cancel(check_cancel)
+        return None
+    from coretax_json import CORPORATE_L3_REFERENCE_URLS
+    if (urls != [CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']]
+            or type(maximum) is not int or not 0 < maximum <= 4 * 1024 * 1024
+            or not isinstance(guard, str) or not isinstance(scope, dict)):
+        return None
+    started = time.monotonic()
+    replies = document.evaluate(
+        'async (doc, spec) => {const same = ' + guard + '; const allowed = () => same(doc, spec.scope) && '
+        'navigator.language === "id-ID" && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta";'
+        'return await (' + _REFERENCE_REACQUIRE_JS + ')(spec.urls, spec.timeout, spec.maximum, allowed);}',
+        {'scope': scope, 'urls': urls, 'timeout': _REFERENCE_REACQUIRE_TIMEOUT_MS, 'maximum': maximum})
+    _check_cancel(check_cancel)
+    if (time.monotonic() - started > _REFERENCE_REACQUIRE_TIMEOUT_MS / 1000
+            or not isinstance(replies, list) or len(replies) != 1
+            or not isinstance(replies[0], str) or len(replies[0].encode('utf-8')) > maximum):
+        return None
+    return replies[0]
+
+
 def _reacquire_reference_observations(page, capture, urls, check_cancel):
     """Reacquire allowlisted reference catalogs the SPA served from cache.
 
@@ -1187,7 +1256,6 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     preserved; the provider/locale/route/lifetime proof is unchanged. The
     deadline is the module-owned _REFERENCE_REACQUIRE_TIMEOUT_MS.
     """
-    from coretax_browser import _check_cancel
     def _observed(items, url):
         return any(item['url'] == url and item['method'] == 'GET'
                    and item.get('request_json') is None and item.get('status') in (None, 200)
@@ -1199,20 +1267,7 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
                if url not in l10a_attempts and not _observed(observations, url)]
     if not missing:
         return observations
-    _check_cancel(check_cancel)
-    page.evaluate(
-        '''([urls, timeoutMs]) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
-            return Promise.all(urls.map(u =>
-                fetch(u, {cache: 'reload', credentials: 'include',
-                          signal: controller.signal})
-                    .then(r => (r.ok ? r.text() : null))
-                    .catch(() => null)))
-              .then(() => clearTimeout(timer));
-        }''',
-        [missing, _REFERENCE_REACQUIRE_TIMEOUT_MS])
-    _check_cancel(check_cancel)
+    _fetch_reference_catalogs(page, missing, check_cancel)
     return capture.request_observations()
 
 
