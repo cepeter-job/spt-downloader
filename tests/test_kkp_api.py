@@ -543,8 +543,6 @@ def test_fiscal_deletion_preview_uses_reference_caption_before_consent():
     api = FakeApi(rows=[server_row('10092025', tax='ICT_RCITR', worksheet='WP_CIT', tax_object='WP_CIT_TOT01')],
                   periods=[reference_item('10092025', _FISCAL_CAPTION)],
                   case={**case_payload(), 'Closed': False})
-    # FakeApi's normal read list does not include deletion-state fields.
-    api.list_rows = lambda **kw: kkp_api.parse_rows(api.server, CASE_ID, for_delete=kw.get('for_delete', False))
 
     def decline(packet):
         assert packet['rows'][0]['period'] == _FISCAL_CAPTION
@@ -569,8 +567,6 @@ def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, op
                   case={**case_payload(), 'Closed': False})
     monkeypatch.setattr(api, 'read_periods', lambda codes: parse_reference(
         [{'ReferenceDataType': 'PERIOD', 'Details': entries}], ('PERIOD',))['PERIOD'])
-    monkeypatch.setattr(api, 'list_rows', lambda **kw: kkp_api.parse_rows(
-        api.server, CASE_ID, for_delete=kw.get('for_delete', False)))
     with pytest.raises(KkpRefused, match='^period$'):
         if operation == 'inventory':
             kkp_api.read_api_inventory(api)
@@ -579,10 +575,8 @@ def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, op
     assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
 
 
-def test_delete_excludes_malformed_period_before_consent(monkeypatch):
+def test_delete_excludes_malformed_period_before_consent():
     api = FakeApi(rows=[server_row('bad period')], case={**case_payload(), 'Closed': False})
-    monkeypatch.setattr(api, 'list_rows', lambda **kw: kkp_api.parse_rows(
-        api.server, CASE_ID, for_delete=kw.get('for_delete', False)))
     with pytest.raises(KkpRefused, match='^delete_empty$'):
         kkp_api.run_api_deletion(api, lambda _: pytest.fail('reached confirmation'), lambda: None)
     assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
