@@ -189,6 +189,40 @@ gunakan pembaruan katalog dari Coretax atau pemilihan langsung saat pratinjau.
 Event hanya mencatat kategori tetap, tanpa path, isi katalog, atau detail
 exception. Ini berbeda dari kegagalan persiapan runtime sebelum worker dimulai.
 
+### Tekanan memori dan lifecycle KKP
+
+Pada Windows, sampling host KKP bersifat opt-in untuk benchmark:
+jalankan EXE dari PowerShell dengan `$env:SPT_DIAG_KKP_RUNTIME='1'` sebelum
+membuka aplikasi (default nonaktif; tutup aplikasi lama terlebih dahulu).
+Worker mengambil sampel setiap dua detik (maksimal 1.800 sampel) selama
+update katalog, read inventory, write, dan delete. Renderer gap dari timing
+API yang sudah ada tetap dicatat tanpa flag ini. Sampling
+berjalan pada thread diagnostik, tanpa subprocess tambahan atau panggilan
+Coretax. `kkp.runtime_sample` mencatat aksi tetap `kkp_action`, RAM total/bebas,
+commit limit/tersedia (byte), CPU host (%), Page Reads/sec dan Pages Input/sec,
+serta jumlah dan total working set/private bytes proses Chromium turunan
+worker. Working set merupakan jumlah per proses, sehingga halaman bersama
+dapat terhitung lebih dari sekali. Nama proses hanya dipakai lokal untuk
+klasifikasi; tidak ada PID, command line, path, payload atau data pajak dalam
+log. Counter yang tidak tersedia dihilangkan; pohon yang tidak dapat dibaca
+bukan nol. Interval bisa lebih panjang bila host sibuk.
+
+`kkp_renderer_gap_ms` adalah evaluasi API dikurangi resource duration (minimum
+nol), hanya ketika resource timing cocok. `kkp_renderer_stall` menandai gap
+minimal 2 detik dan minimal 75% dari evaluasi. Ini indikasi overhead browser,
+bukan bukti penyebab RAM, thread, IPC atau waktu server. Tidak memicu retry,
+perubahan mode API atau perubahan hasil.
+
+Setelah penutupan context/Playwright, `kkp.runtime_cleanup` membandingkan
+identitas proses yang sempat teramati (maksimal 256) dan pohon turunan terakhir.
+`clear_observed` berarti tidak ada proses teramati yang masih hidup;
+`remaining` berarti ada proses yang masih hidup; `unavailable` berarti
+observasi tidak lengkap. Ini bukan bukti global tidak ada orphan.
+Gunakan `worker.finished` dari GUI (setelah worker exit dan Job Object ditutup)
+untuk melengkapi pemeriksaan. Jika probe lambat/tidak tersedia, batas tunggu cleanup tiga detik dan event
+`kkp.runtime_probe_unavailable` tidak mengubah hasil KKP atau Stop.
+Tidak ada proses yang dihentikan oleh probe.
+
 ### Profiling bersama inventory KKP
 
 Event `kkp.profile` mengukur langkah tetap `guard_before`,

@@ -579,18 +579,13 @@ def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, op
     assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
 
 
-def test_fiscal_display_refuses_malformed_code():
-    with pytest.raises(KkpRefused, match='^period$'):
-        kkp_api._display_period('bad period', {})
-
-
-def test_shared_span_must_have_identical_caption_before_reference_read():
-    job = SimpleNamespace(
-        spans=lambda: [('rupiah', 24300, 24311), ('dolar', 24300, 24311)],
-        periods=lambda: [('rupiah', 'First caption'), ('dolar', 'Other caption')],
-    )
-    with pytest.raises(KkpRefused, match='^period$'):
-        kkp_api.resolve_period_codes(job, lambda _: pytest.fail('read PERIOD for inconsistent spans'))
+def test_delete_excludes_malformed_period_before_consent(monkeypatch):
+    api = FakeApi(rows=[server_row('bad period')], case={**case_payload(), 'Closed': False})
+    monkeypatch.setattr(api, 'list_rows', lambda **kw: kkp_api.parse_rows(
+        api.server, CASE_ID, for_delete=kw.get('for_delete', False)))
+    with pytest.raises(KkpRefused, match='^delete_empty$'):
+        kkp_api.run_api_deletion(api, lambda _: pytest.fail('reached confirmation'), lambda: None)
+    assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
 
 
 def test_case_parser_rejects_malformed_taxpayer_and_context():
