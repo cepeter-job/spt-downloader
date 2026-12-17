@@ -1187,11 +1187,17 @@ def test_observed_dated_search_short_page_is_preparation_only(browser, tmp_path,
             assert [e['mpn_request_first'] for e in pages] == ([0, 10] if direct else [0])
         else:
             assert not run['complete'] and value['status'] == 'PARTIAL'
-            assert not value['evidence'] and not value['rows'] and not metrics['detail']
+            assert not value['rows'] and not metrics['detail']
             if case == 'final_short':
-                rejected = job / 'mpn' / value['attempt'] / 'rejected-cardinality'
-                assert (rejected / 'response.json').read_bytes() == raw
+                # The unfiltered first short page is now a candidate, not
+                # preparation evidence or a proof of completeness.
+                tail, = [b for b in value['bindings'] if b.get('terminal_role') == 'rounded-tail-v1']
+                assert (job / tail['path']).read_bytes() == raw
+                assert not any(b.get('terminal_role') == 'empty-probe-v1' for b in value['bindings'])
+                assert not value['inventory_complete']
                 assert any('TransactionDate' not in names for names in queries)
+            else:
+                assert not value['evidence']
 
 @pytest.mark.parametrize('direct_api', [False, True])
 def test_rounded_short_terminal_uses_one_owned_empty_probe(browser, tmp_path, monkeypatch, direct_api):

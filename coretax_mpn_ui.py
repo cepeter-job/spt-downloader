@@ -1005,10 +1005,15 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query, previous, *, terminal_probe=False):
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
+        if period_probe and (terminal_probe or kind != 'list' or not getattr(self, 'period_probe_enabled', False)
+                             or type(query.get('First')) is not int or query['First'] < 0
+                             or query['First'] % 50
+                             or query != {**self.period_probe_query, 'First': query['First']}):
+            raise MpnSafetyError('MPN experimental period probe query is unproved')
         if (observer.latest.get('list') is not self.list_snapshot
                 or observer.latest.get(kind) is not previous):
             raise MpnSafetyError('MPN grid changed before direct dispatch')
@@ -1027,7 +1032,7 @@ class AccountingUI:
         marker, source_marker = observer.sequence, self.source_sequence
         document = observer._document
         observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
-                                  'terminal_probe': terminal_probe}
+                                  'terminal_probe': terminal_probe, 'period_probe': period_probe}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1048,7 +1053,8 @@ class AccountingUI:
             if (self.source_pending or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
-            expected_origin = TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN
+            expected_origin = ('period-probe-diagnostic-v1' if period_probe else
+                               TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
             if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
                 raise MpnSafetyError('MPN direct grid response differs from its owned dispatch')
@@ -1057,14 +1063,15 @@ class AccountingUI:
             observer.direct_action = None
 
     def _pages(self, kind, owner, initial, max_pages):
-        if not isinstance(initial, dict) or initial.get('preparation_only'):
+        if not isinstance(initial, dict) or initial.get('preparation_only') or initial.get('diagnostic_only'):
             raise MpnUnsupported('MPN preparation receipt cannot enter pagination')
         snapshot = initial
         binding = normalized_mpn_query(snapshot['request'])
         payload = decode_mpn(initial['raw'])['Payload']
-        mode = ('frontier-v1' if payload.get('Index', False) is None
-                and initial['total'] == initial['page_size'] + 1
-                and len(initial['rows']) == initial['page_size'] else 'fixed-v1')
+        mode = ('frontier-v1' if initial.get('terminal_role') == 'rounded-tail-v1'
+                or (payload.get('Index', False) is None
+                    and initial['total'] == initial['page_size'] + 1
+                    and len(initial['rows']) == initial['page_size']) else 'fixed-v1')
         expected_first, total = 0, None
         for page_index in range(max_pages):
             self._stop()

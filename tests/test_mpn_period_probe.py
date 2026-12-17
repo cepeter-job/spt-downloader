@@ -1,0 +1,165 @@
+"""Synthetic tests of the isolated period-query experiment."""
+import json
+from copy import deepcopy
+
+import pytest
+
+from coretax_mpn import MpnSafetyError, MpnUnsupported, _source_digest, decode_mpn
+from coretax_mpn_browser import _accept_snapshot
+from coretax_mpn_period_probe import compare, page_contract, period_plan, period_rule, scan
+from test_mpn import scope_run
+from test_mpn_pagination import payload, source_rows
+from test_mpn_capture_protocol import snapshot
+from test_mpn_reference_acquisition import catalog_bytes
+from support_isolated_browser import browser as browser
+
+
+def catalog():
+    body = json.loads(catalog_bytes())
+    group = next(g for g in body['Payload'] if g['ReferenceDataType'] == 'PERIOD')
+    template = group['Details'][0]
+    for code in ['02022025', '01032025', '01122025', '01012024', 'ambiguous']:
+        group['Details'].append({**template, 'Code': code, 'CodeDescription': 'Synthetic '+code})
+    return json.dumps(body).encode()
+
+
+def test_catalog_plan_uses_all_codes_and_reports_unclassified():
+    plan = period_plan(catalog(), 2025)
+    assert plan['codes'] == ['01012025', '01032025', '01122025', '02022025']
+    assert plan['unclassified_codes'] == 1
+    assert period_rule(plan['codes'])['MatchMode'] == 'any-equals-equals-equals-equals'
+    assert period_rule(['01012025'])['Value'] == '01012025'
+    with pytest.raises(MpnUnsupported):
+        period_plan(catalog(), 2026)
+
+
+@pytest.mark.parametrize('codes', [[], ['bad'], ['01012025','01012025'], [None], [{}]])
+def test_period_rule_rejects_unproved_candidates(codes):
+    with pytest.raises(MpnUnsupported):
+        period_rule(codes)
+
+
+@pytest.mark.parametrize('size', [10,25,50])
+def test_experimental_page_contract_distinguishes_empty_and_rounded(size):
+    assert page_contract(payload(0,0),0,size,None,None) == ('fixed-v1',0,'terminal')
+    assert page_contract(payload(0,size),0,size,None,None) == ('frontier-v1',size,'rounded')
+    assert page_contract(payload(size,size+1),0,size,None,None) == ('frontier-v1',size+1,'continue')
+    assert page_contract(payload(3,2*size),size,size,size+1,'frontier-v1') == ('frontier-v1',2*size,'rounded')
+    with pytest.raises(MpnSafetyError):
+        page_contract(payload(3,2*size+2),size,size,size+1,'frontier-v1')
+
+
+@pytest.mark.parametrize('scoped', [False,True])
+@pytest.mark.parametrize('case', ['match','changed','extra','missing'])
+def test_experimental_scan_compares_complete_original_rows(tmp_path, scoped, case):
+    run = scope_run()
+    parents = source_rows(3)
+    expected = {r['RecordId']: _source_digest(r) for r in parents}
+    returned = deepcopy(parents)
+    if case == 'changed':
+        returned[0]['PeriodCode'] = '02022025'
+    elif case == 'extra':
+        returned.append(source_rows(4)[3])
+    elif case == 'missing':
+        returned.pop()
+    class UI:
+        taxpayer = parents[0]['TaxpayerAggregateIdentifier']
+        reference_raw = catalog()
+        def __init__(self):
+            self.run = run
+            self.list_snapshot = snapshot(parents)
+            self.calls = []
+        def open(self): pass
+        def _freeze_catalog(self): pass
+        def finish(self): pass
+        def _direct_page(self, kind, query, previous, *, period_probe):
+            assert kind == 'list' and period_probe and previous is self.list_snapshot
+            self.calls.append(query)
+            rows = returned if query['First'] == 0 else []
+            total = 50 if query['First'] == 0 else 100
+            packet = snapshot(rows,total=total,first=query['First'])
+            packet['raw'] = packet['raw'].replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
+            packet.update(request=query, page_size=50, origin='period-probe-diagnostic-v1', diagnostic_only=True)
+            return packet
+    ui = UI()
+    result = scan(ui, expected, period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
+    assert result['match'] is (case == 'match')
+    assert [q['First'] for q in ui.calls] == [0,50]
+    assert all(q['Rows']==50 for q in ui.calls)
+    assert all(any(f['PropertyName']=='PeriodCode' for f in q['Filters']) is scoped for q in ui.calls)
+    assert result['complete_scan']
+    receipt = json.loads((tmp_path/'diagnostic-receipt.json').read_text(encoding='utf-8'))
+    assert len(receipt['pages']) == 2
+    assert decode_mpn((tmp_path/'000001.json').read_bytes())['Payload']['TotalRecords'] == '50'
+    with pytest.raises(MpnUnsupported):
+        _accept_snapshot(ui.list_snapshot,'list',50)
+
+
+def test_comparison_requires_ids_and_content_not_just_count():
+    assert compare({'a':'x','b':'y'},{'a':'z','c':'y'}) == {
+        'expected_parents':2,'actual_parents':2,'missing':1,'extra':1,'changed':1,'match':False}
+
+@pytest.mark.parametrize('scoped', [False, True])
+def test_real_owned_browser_experimental_query_isolated(browser, tmp_path, monkeypatch, scoped):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    from coretax_mpn_ui import AccountingUI
+    from test_mpn_capture_browser import portal
+    parents = source_rows(3)
+    expected = {r['RecordId']: _source_digest(r) for r in parents}
+    requests = []
+    with portal(browser, monkeypatch, direct_case='success',
+                catalog_response=json.loads(catalog())) as (page, metrics):
+        def route(route):
+            query = route.request.post_data_json
+            if query['Rows'] != 50:
+                route.fallback()
+                return
+            requests.append(query)
+            assert route.request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
+            first = query['First']
+            assert first in (0,50)
+            raw = snapshot(parents if first == 0 else [], first=first, total=first+50)['raw']
+            raw = raw.replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
+            route.fulfill(body=raw,content_type='application/json')
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run = scope_run()
+        run['mpn'] = {'inventory_scope': DEBIT_NONZERO_INVENTORY}
+        with AccountingUI(page,run,tmp_path) as ui:
+            result = scan(ui,expected,period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
+            assert result['match']
+            assert ui.list_snapshot['diagnostic_only']
+            with pytest.raises(MpnUnsupported):
+                _accept_snapshot(ui.list_snapshot,'list',50)
+        assert [q['First'] for q in requests] == [0,50]
+        assert not metrics['detail']
+        assert all(any(f['PropertyName']=='PeriodCode' for f in q['Filters']) is scoped for q in requests)
+
+
+@pytest.mark.parametrize('size', [10,25,50])
+@pytest.mark.parametrize('count', [0,3])
+def test_owned_first_rounded_search_returns_candidate_not_complete(tmp_path, monkeypatch, size, count):
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY
+    from test_mpn_source_custody import source_ui
+    from test_mpn_browser import Request, Response
+    ui, _, _ = source_ui(tmp_path,monkeypatch)
+    observer = ui.observer
+    observer.preparation_scope = DEBIT_NONZERO_INVENTORY
+    observer.preparation_npwp = scope_run()['npwp']
+    try:
+        token = observer.begin_action('list')
+        packet = snapshot(source_rows(count),total=size)
+        query = packet['request']
+        query['Rows'] = size
+        request = Request(ui.page)
+        request.post_data = json.dumps(query)
+        observer.on_request(request)
+        response = Response(request)
+        response._body = packet['raw'].replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
+        observer.on_response(response)
+        result = observer.wait(0,'list',action=token)
+        assert result['terminal_role']=='rounded-tail-v1'
+        assert result['total']==size and len(result['rows'])==count
+        assert not observer.failed
+        observer.end_action(token)
+    finally:
+        observer.close()

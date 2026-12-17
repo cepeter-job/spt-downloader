@@ -409,3 +409,53 @@ def test_rounded_terminal_requires_exact_preceding_frontier(count, total, first,
     from coretax_mpn import rounded_terminal_total
     with pytest.raises(MpnSafetyError):
         rounded_terminal_total(payload(count, total), first, 10, previous)
+
+@pytest.mark.parametrize('size', [10, 25, 50])
+@pytest.mark.parametrize('count_kind', ['empty', 'short', 'multi'])
+def test_generalized_rounded_list_and_held_probe(monkeypatch, tmp_path, size, count_kind):
+    import coretax_mpn_browser as module
+    from coretax_mpn import TERMINAL_PROBE_ORIGIN
+    count = {'empty': 0, 'short': 3, 'multi': 2*size+3}[count_kind]
+    headers = source_rows(count)
+    for header in headers:
+        header['PeriodCode'] = '01012024'
+    def page(rows, first, total):
+        packet = frontier_snapshot(rows, first, total)
+        packet['request']['Rows'] = packet['page_size'] = size
+        return packet
+    class UI(SyntheticUI):
+        def list_pages(self, max_pages):
+            first = 0
+            while count-first >= size:
+                yield page(headers[first:first+size], first, first+size+1)
+                first += size
+            tail = page(headers[first:], first, first+size)
+            tail['terminal_role'] = 'rounded-tail-v1'
+            yield tail
+            probe = page([], first+size, first+2*size)
+            probe.update(origin=TERMINAL_PROBE_ORIGIN, terminal_role='empty-probe-v1')
+            yield probe
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    module.collect_mpn(object(), run, tmp_path)
+    assert run['complete'] and run['mpn']['headers'] == count
+    with mpn_custody(run, tmp_path):
+        pass
+    run['mpn']['inventory_complete'] = False
+    run['mpn']['bindings'].pop()
+    run['mpn']['evidence'].pop()
+    with pytest.raises((MpnSafetyError, ValueError)):
+        with mpn_custody(run, tmp_path):
+            pass
+
+
+@pytest.mark.parametrize('size', [10, 25, 50])
+def test_first_rounded_candidate_requires_probe_and_rejects_wrong_size(size):
+    from coretax_mpn import rounded_terminal_total, validate_terminal_probe
+    assert rounded_terminal_total(payload(0, size), 0, size, None) == size
+    assert rounded_terminal_total(payload(3, size), 0, size, None) == size
+    validate_terminal_probe(payload(0, 2*size), size, size, 0)
+    with pytest.raises(MpnSafetyError):
+        rounded_terminal_total(payload(3, size), 0, size, 1)
+    with pytest.raises(MpnSafetyError):
+        validate_terminal_probe(payload(0, 2*size), size, size, size)

@@ -161,12 +161,15 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
 
 
 def rounded_terminal_total(payload, first, size, previous):
-    # Observed only for list pages of size ten. Keep the literal total.
-    if (type(first) is not int or first <= 0 or type(size) is not int or size != 10 or first % size
-            or type(previous) is not int or previous != first + 1 or not isinstance(payload, dict)
+    # The rounded bound is relative to the actual approved page size.
+    # A first-page short/empty candidate still needs an independent probe.
+    if (type(first) is not int or first < 0 or type(size) is not int or size not in (10, 25, 50)
+            or first % size or (previous is not None if first == 0 else
+                                type(previous) is not int or previous != first + 1)
+            or not isinstance(payload, dict)
             or 'Index' not in payload or payload['Index'] is not None
             or not isinstance(payload.get('Data'), list)
-            or not 0 < len(payload['Data']) < size
+            or not (0 if first == 0 else 1) <= len(payload['Data']) < size
             or source_integer(payload.get('TotalRecords')) != first + size):
         raise MpnSafetyError('MPN rounded terminal page is unproved')
     return first + size
@@ -175,8 +178,10 @@ def rounded_terminal_total(payload, first, size, previous):
 def validate_terminal_probe(payload, first, size, actual):
     # A single aligned next-page read, never a row-bearing continuation.
     # Metadata may be zero, exact, or rounded without a continuation bit.
-    if (type(first) is not int or type(size) is not int or size != 10 or first % size
-            or type(actual) is not int or not first - size < actual < first
+    if (type(first) is not int or type(size) is not int or size not in (10, 25, 50)
+            or first < size or first % size or type(actual) is not int
+            or not (first - size <= actual < first)
+            or actual == first - size and first != size
             or not isinstance(payload, dict) or 'Index' not in payload
             or payload['Index'] is not None or payload.get('Data') != []
             or source_integer(payload.get('TotalRecords')) not in (0, actual, first, first + size)):
@@ -798,7 +803,7 @@ def _reconcile_held(run, readers):
                 original_list_query = request
             if role == 'rounded-tail-v1':
                 rounded_terminal_total(payload, request['First'], request['Rows'], list_total)
-                if list_mode != 'frontier-v1' or len(headers) != list_first:
+                if (list_mode != 'frontier-v1' and list_first != 0) or len(headers) != list_first:
                     raise MpnSafetyError('MPN rounded terminal prior inventory is not unique')
                 rounded_tail = total
             else:

@@ -1225,8 +1225,9 @@ unknown/mixed descriptors are fatal. These rules admit no extra route or request
 and do not relax selected taxpayer, source pins, privacy or publication gates.
 
 Rounded list frontier extension (17 December 2026 observation): only the
-reviewed debit-nonzero-v1 list with Rows=10, First>0 aligned, previous literal
-frontier=First+1, null Index, 1..9 rows and literal TotalRecords=First+10 may
+reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal
+frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows
+rows and literal TotalRecords=First+Rows may
 declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
 identities across the entire list, including the tail. Do not reinterpret
 detail grids or fixed totals. A tail never proves COMPLETE by itself.
@@ -1243,8 +1244,27 @@ not add rows or change any original response metadata. Held replay must check
 literal query, unique coverage, ordering, role, original bytes and probe
 before accepting the derived count. Do not permit additional evidence after
 the probe. Legacy fixed/frontier exact terminal contracts remain unchanged.
-The empty probe variants are bounded proposed contracts pending live
-observation, not established behavior of the portal.
+The original 10-row live terminal was proved by an empty probe whose total
+was probe offset+Rows; the generalized sizes and first-page shapes still
+require independent live acceptance. A first-page rounded empty candidate
+requires the same independent probe; noninitial empty rounded tails remain
+refused. Do not reinterpret exact zero or fixed/detail pagination.
+
+Opt-in CLI --mpn-period-probe requires --mpn-only --mpn-direct-api and a
+COMPLETE held baseline. It reopens a fresh owned Accounting Document for each
+experimental scan, verifies the exact original PERIOD catalog inventory,
+and compares a 50-row all-years scan and a 50-row candidate multi-period
+OR-equality scan to baseline parent RecordId and original typed content.
+The OR serializer is known from submitted SPT, not yet established on
+Accounting. Candidate codes derive from the current header PeriodCode
+year predicate; report malformed/unknown catalog entries and refuse scoped
+comparison if any baseline in-scope parent is uncovered. Preserve the normal
+production all-years capture and workbook, with separate diagnostic-only
+bytes/receipts in mpn-period-probe. No experimental response may enter
+capture evidence, custody, or replay. An experiment failure cannot authorize
+a new production query. Require independent additional-taxpayer evidence
+before enabling server-side filtering. Never publish private responses,
+identities, query values, or workbook data in the PR.
 
 MPN source ownership refusals additionally report only the first failed fixed
 `mpn_ownership_reason`: navigation, frame, method, page_route, request_url or

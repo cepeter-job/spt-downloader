@@ -320,8 +320,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 and self.direct_action is None and not self._binding_document
                 and self._document is not None and action is not None and action is self._action
                 and action['attempt'] is attempt and action['request'] is request
-                and posted['First'] == 0 and posted['Rows'] == total == 10
-                and 0 < len(rows) < total and 'Index' in payload and payload['Index'] is None
+                and posted['First'] == 0 and posted['Rows'] == total
+                and posted['Rows'] in (10, 25, 50)
+                and 0 <= len(rows) < total and 'Index' in payload and payload['Index'] is None
                 and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
             return False
         ids = set()
@@ -387,6 +388,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             total = source_integer(payload.get('TotalRecords'))
             cardinality['mpn_response_total'] = total
             previous = self.latest.get('list')
+            diagnostic_probe = (kind == 'list' and self.direct_action is not None
+                                and self.direct_action.get('period_probe') is True
+                                and self.direct_action['request'] is request)
             terminal_role = None
             probe = (self.direct_action is not None and self.direct_action.get('terminal_probe') is True
                      and self.direct_action['request'] is request)
@@ -408,10 +412,20 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                        mpn_paginator_kind=kind, **cardinality)
                     raise
                 terminal_role = 'empty-probe-v1'
-            elif (kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                    and posted['First'] == 0 and action is not None and action is self._action
+                    and action['attempt'] is attempt and action['request'] is request
+                    and self.direct_action is None and not self._binding_document and self._document is not None
+                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                    and len(rows) < posted['Rows'] and total == posted['Rows']
+                    and 'Index' in payload and payload['Index'] is None):
+                rounded_terminal_total(payload, 0, posted['Rows'], None)
+                terminal_role = 'rounded-tail-v1'
+            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
                     and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
                     and previous['first'] + previous['page_size'] == posted['First']
-                    and len(previous['rows']) == previous['page_size'] == posted['Rows'] == 10
+                    and len(previous['rows']) == previous['page_size'] == posted['Rows']
+                    and posted['Rows'] in (10, 25, 50)
                     and previous['total'] == posted['First'] + 1
                     and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
                     and normalized_mpn_query(posted) == normalized_mpn_query(previous['request'])
@@ -420,12 +434,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 rounded_terminal_total(payload, posted['First'], posted['Rows'], previous['total'])
                 terminal_role = 'rounded-tail-v1'
             reason = 'response_offset_exceeds_total'
-            if terminal_role is None and posted['First'] > total:
+            if not diagnostic_probe and terminal_role is None and posted['First'] > total:
                 raise MpnUnsupported('MPN page count does not reconcile')
             expected = min(posted['Rows'], total - posted['First'])
             cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
-            if terminal_role is None and len(rows) != expected:
+            if not diagnostic_probe and terminal_role is None and len(rows) != expected:
                 if self._preparation_short_page(posted, payload, rows, total, kind, action, attempt, request):
                     from spt_desktop import diagnostics
                     cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
@@ -457,6 +471,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'parent_id': self.parent_id if kind == 'detail' else None}
             if self.direct_action is not None and self.direct_action['request'] is request:
                 self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
+            if diagnostic_probe:
+                self.latest[kind]['origin'] = 'period-probe-diagnostic-v1'
+                self.latest[kind]['diagnostic_only'] = True
             if terminal_role is not None:
                 self.latest[kind]['terminal_role'] = terminal_role
             if (action is not None and action is self._action and action['attempt'] is attempt
@@ -588,7 +605,8 @@ def _digest(value):
 
 
 def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'):
-    if not isinstance(snapshot, dict) or snapshot.get('kind') != kind or snapshot.get('preparation_only'):
+    if (not isinstance(snapshot, dict) or snapshot.get('kind') != kind
+            or snapshot.get('preparation_only') or snapshot.get('diagnostic_only')):
         raise MpnUnsupported('MPN owned page snapshot is unavailable')
     decoded = decode_mpn(snapshot.get('raw'))
     payload = decoded.get('Payload')
@@ -674,6 +692,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
     def evidence(snapshot, kind):
         nonlocal budget
         stop()
+        if snapshot.get('diagnostic_only') or snapshot.get('origin') == 'period-probe-diagnostic-v1':
+            raise MpnSafetyError('MPN experimental period probe cannot enter evidence')
         raw = snapshot['raw']
         decode_mpn(raw)
         if len(value['evidence']) >= MAX_RESPONSES or budget + len(raw) > MAX_EVIDENCE:

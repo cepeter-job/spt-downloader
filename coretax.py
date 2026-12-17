@@ -707,6 +707,8 @@ def parser():
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
     cli.add_argument('--mpn-only', action='store_true',
                      help='Fresh owned-browser capture of MPN only by parent tax period; skip SPT inventory and details')
+    cli.add_argument('--mpn-period-probe', action='store_true',
+                     help='After COMPLETE MPN-only direct capture, compare read-only experimental period/50-row list queries; no production scope change')
     cli.add_argument('--mpn-direct-api', action='store_true',
                      help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
@@ -889,6 +891,8 @@ def _main(argv=None):
     args = cli.parse_args(argv)
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
+    if args.mpn_period_probe and not (args.mpn_only and args.mpn_direct_api):
+        cli.error('--mpn-period-probe requires --mpn-only --mpn-direct-api')
     if args.mpn_only and (
             args.year_basis != 'period' or args.inventory_only or args.spt_badan_only
             or args.detail_limit is not None or args.detail_source == 'json-only'
@@ -1026,6 +1030,9 @@ def _main(argv=None):
                 mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
                 collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                             detail_source=args.detail_source, **mpn_options)
+                if args.mpn_period_probe and run['complete']:
+                    from coretax_mpn_period_probe import run_period_probe
+                    run_period_probe(work_page, run, folder, max_pages=args.max_pages)
             elif run is None:
                 pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
                 if args.direct_pagination_baseline:
