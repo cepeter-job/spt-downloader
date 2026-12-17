@@ -262,6 +262,60 @@ def test_live_choices_are_requested_from_reference_catalog():
     assert [payload['BaseData']['TaxObjectType'] for payload in api.creates] == ['WP_VAT_TOT01', 'WP_VAT_TOT02']
 
 
+@pytest.mark.parametrize(('kind', 'worksheet_index', 'count'), [
+    ('unifikasi', 0, 8), ('pph21', 0, 3), ('ppn', 0, 6), ('ppn', 1, 9),
+])
+@pytest.mark.parametrize('upfront', [True, False])
+def test_all_masa_objects_resolve_to_unique_rows_with_explicit_consent(
+        tmp_path, monkeypatch, kind, worksheet_index, count, upfront):
+    from spt_desktop.kkp_catalog import load_catalog
+    from spt_desktop.kkp_plan import TAXES
+
+    worksheet, objects = list(load_catalog(tmp_path)[kind].items())[worksheet_index]
+    assert len(objects) == count
+    tax_code = {'unifikasi': 'ICT_WTR', 'pph21': 'ICT_WITR', 'ppn': 'VAT_VATR'}[kind]
+    data = reference()
+    # Synthetic codes with real bundled captions; no assumed production codes.
+    data[1]['Details'] = [reference_item('WP_SYNTH', worksheet, {'TaxReturnTypeCodeList': [tax_code]})]
+    codes = {obj: f'WP_SYNTH_TOT{i:02}' for i, obj in enumerate(objects)}
+    data[2]['Details'] = [
+        reference_item(code, obj, {'WorkingPaperTypeCode': 'WP_SYNTH', 'TaxReturnTypes': [tax_code]})
+        for obj, code in codes.items()
+    ]
+    api = FakeApi()
+
+    def read_reference():
+        api.calls.append('reference')
+        return parse_reference(data, REFERENCE_TYPES)
+
+    monkeypatch.setattr(api, 'read_reference', read_reference)
+    job = _job(taxes=[kind], choices={kind: {'worksheet': worksheet, 'tax_objects': objects}} if upfront else None)
+    expected = [(month, obj) for month in ('Januari 2025', 'Februari 2025') for obj in objects]
+
+    def request(packet, confirm):
+        if packet['step'] == 'tax_objects':
+            assert packet['tax'] == TAXES[kind] and packet['options'] == objects
+            return {'options': objects}
+        assert packet['step'] == 'confirm'
+        assert not api.creates or all(row['exists'] for row in packet['rows'])
+        assert [(row['period'], row['tax_object']) for row in packet['rows']] == expected
+        assert all(row['worksheet'] == worksheet and row['tax'] == TAXES[kind] for row in packet['rows'])
+        return {'confirm': confirm, 'digest': preview_digest(packet)}
+
+    with pytest.raises(KkpRefused, match='^consent$'):
+        run_api_batch(api, job, lambda packet: request(packet, False), lambda: None, lambda *_: None)
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+
+    run_api_batch(api, job, lambda packet: request(packet, True), lambda: None, lambda *_: None)
+    expected_codes = [(period, codes[obj]) for period in ('01012025', '02022025') for obj in objects]
+    assert [(payload['BaseData']['TaxPeriod'], payload['BaseData']['TaxObjectType'])
+            for payload in api.creates] == expected_codes
+    assert len(api.creates) == 2 * count and len(set(expected_codes)) == 2 * count
+    # Same exact batch is now existing; no additional writes.
+    run_api_batch(api, job, lambda packet: request(packet, True), lambda: None, lambda *_: None)
+    assert len(api.creates) == 2 * count
+
+
 @pytest.mark.parametrize(('mode', 'reason', 'rows_after'), [
     ('rejected', 'create_rejected', 0),
     ('silent', 'result', 0),
@@ -408,7 +462,9 @@ def test_declined_consent_never_creates():
                                             'tax_objects': ['PPN untuk Penyerahan Dalam Negeri']}}), 'catalog_stale'),
     (FakeApi, lambda: _job(choices={'ppn': {'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai',
                                             'tax_objects': ['Object disappeared']}}), 'catalog_stale'),
-    (FakeApi, lambda: _job(taxes=['rupiah'], choices=None, start='2025-11', end='2026-01'), 'period'),
+    (FakeApi, lambda: _job(taxes=['rupiah'], start='2025-11', end='2026-01', choices={
+        'rupiah': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+                   'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']}}), 'period'),
 ])
 def test_unreviewed_case_or_inventory_is_refused_before_consent(api, job, reason):
     fake = api()
@@ -416,6 +472,125 @@ def test_unreviewed_case_or_inventory_is_refused_before_consent(api, job, reason
         run_api_batch(fake, job(), lambda packet: pytest.fail('reached consent'), lambda: None,
                       lambda *_: pytest.fail('verified a row'))
     assert not fake.creates
+
+
+_FISCAL_CAPTION = 'Oktober 2024 - September 2025'
+_FISCAL_CHOICES = {
+    'rupiah': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+               'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']},
+    'dolar': {'worksheet': 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+              'tax_objects': ['Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa']},
+    'pph21': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': ['Pajak Penghasilan Pasal 21']},
+    'unifikasi': {'worksheet': 'Kertas Kerja Pemotongan Pajak', 'tax_objects': ['Pajak Penghasilan Pasal 23']},
+    'ppn': {'worksheet': 'Kertas Kerja Pajak Pertambahan Nilai',
+            'tax_objects': ['PPN untuk Penyerahan Dalam Negeri']},
+}
+
+
+def _fiscal_job(taxes=None):
+    taxes = list(_FISCAL_CHOICES) if taxes is None else taxes
+    return _job(start='2024-10', end='2025-09', taxes=taxes,
+                choices={kind: _FISCAL_CHOICES[kind] for kind in taxes})
+
+
+def _fiscal_months():
+    return [(f'{month:02}{month:02}{year}', f'{kkp_api.MONTHS[month - 1]} {year}')
+            for year, months in ((2024, range(10, 13)), (2025, range(1, 10))) for month in months]
+
+
+@pytest.mark.parametrize('anchor', [2024, 2025])
+def test_twelve_month_fiscal_batch_preserves_one_badan_span_and_all_months(anchor):
+    code = f'1009{anchor}'
+    months = _fiscal_months()
+    # Source reference decides the fiscal code; the other candidate describes
+    # a different fiscal year and must never be substituted.
+    other = 2025 if anchor == 2024 else 2024
+    wrong_caption = 'Oktober 2025 - September 2026' if anchor == 2024 else 'Oktober 2023 - September 2024'
+    api = FakeApi(periods=[reference_item(code, _FISCAL_CAPTION),
+                           reference_item(f'1009{other}', wrong_caption),
+                           *(reference_item(c, caption) for c, caption in months)])
+    job = _fiscal_job()
+    packets, progress = _run(api, job)
+    confirm, = packets
+    assert [row['period'] for row in confirm['rows']] == [_FISCAL_CAPTION] * 2 + [caption for _, caption in months] * 3
+    assert len(api.creates) == 38 and progress[-1] == (38, 38)
+    assert [payload['BaseData']['TaxPeriod'] for payload in api.creates] == [code] * 2 + [c for c, _ in months] * 3
+    assert [payload['BaseData']['Currency'] for payload in api.creates[:2]] == ['IDR', 'USD']
+    packets, _ = _run(api, job)
+    assert all(row['exists'] for row in packets[0]['rows']) and len(api.creates) == 38
+    listed = kkp_api.read_api_inventory(api)
+    assert sum(row['period'] == _FISCAL_CAPTION for row in listed) == 2
+
+
+@pytest.mark.parametrize('scenario', ['missing', 'wrong_caption', 'ambiguous', 'duplicate', 'expired'])
+def test_fiscal_reference_refusal_precedes_confirmation_and_writes(scenario):
+    entry = reference_item('10092024', _FISCAL_CAPTION)
+    entries = {
+        'missing': [],
+        'wrong_caption': [reference_item('10092024', 'Oktober 2023 - September 2024')],
+        'ambiguous': [entry, reference_item('10092025', _FISCAL_CAPTION)],
+        'duplicate': [entry, entry],
+        'expired': [reference_item('10092024', _FISCAL_CAPTION, valid_to='2001-01-01T00:00:00')],
+    }[scenario]
+    api = FakeApi(periods=entries)
+    with pytest.raises(KkpRefused, match='^period$'):
+        run_api_batch(api, _fiscal_job(['rupiah']), lambda _: pytest.fail('reached confirmation'),
+                      lambda: None, lambda *_: pytest.fail('verified a row'))
+    assert not api.creates and not api.contexts and not api.dispatch_attempted
+
+
+def test_fiscal_deletion_preview_uses_reference_caption_before_consent():
+    api = FakeApi(rows=[server_row('10092025', tax='ICT_RCITR', worksheet='WP_CIT', tax_object='WP_CIT_TOT01')],
+                  periods=[reference_item('10092025', _FISCAL_CAPTION)],
+                  case={**case_payload(), 'Closed': False})
+    # FakeApi's normal read list does not include deletion-state fields.
+    api.list_rows = lambda **kw: kkp_api.parse_rows(api.server, CASE_ID, for_delete=kw.get('for_delete', False))
+
+    def decline(packet):
+        assert packet['rows'][0]['period'] == _FISCAL_CAPTION
+        return {'delete_indices': [0], 'digest': preview_digest(packet), 'confirm': False}
+
+    assert kkp_api.run_api_deletion(api, decline, lambda: None) == 0
+    assert len(api.server) == 1 and not api.dispatch_attempted
+
+
+@pytest.mark.parametrize('scenario', ['unrequested', 'duplicate', 'wrong_caption', 'missing'])
+@pytest.mark.parametrize('operation', ['inventory', 'delete'])
+def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, operation, monkeypatch):
+    entry = reference_item('10092025', _FISCAL_CAPTION)
+    entries = {
+        'unrequested': [reference_item('10092024', _FISCAL_CAPTION)],
+        'duplicate': [entry, entry],
+        'wrong_caption': [reference_item('10092025', 'Oktober 2025 - September 2027')],
+        'missing': [],
+    }[scenario]
+    api = FakeApi(rows=[server_row('10092025', tax='ICT_RCITR', worksheet='WP_CIT',
+                                   tax_object='WP_CIT_TOT01')],
+                  case={**case_payload(), 'Closed': False})
+    monkeypatch.setattr(api, 'read_periods', lambda codes: parse_reference(
+        [{'ReferenceDataType': 'PERIOD', 'Details': entries}], ('PERIOD',))['PERIOD'])
+    monkeypatch.setattr(api, 'list_rows', lambda **kw: kkp_api.parse_rows(
+        api.server, CASE_ID, for_delete=kw.get('for_delete', False)))
+    with pytest.raises(KkpRefused, match='^period$'):
+        if operation == 'inventory':
+            kkp_api.read_api_inventory(api)
+        else:
+            kkp_api.run_api_deletion(api, lambda _: pytest.fail('reached confirmation'), lambda: None)
+    assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
+
+
+def test_fiscal_display_refuses_malformed_code():
+    with pytest.raises(KkpRefused, match='^period$'):
+        kkp_api._display_period('bad period', {})
+
+
+def test_shared_span_must_have_identical_caption_before_reference_read():
+    job = SimpleNamespace(
+        spans=lambda: [('rupiah', 24300, 24311), ('dolar', 24300, 24311)],
+        periods=lambda: [('rupiah', 'First caption'), ('dolar', 'Other caption')],
+    )
+    with pytest.raises(KkpRefused, match='^period$'):
+        kkp_api.resolve_period_codes(job, lambda _: pytest.fail('read PERIOD for inconsistent spans'))
 
 
 def test_case_parser_rejects_malformed_taxpayer_and_context():
@@ -494,7 +669,7 @@ def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, re
     initial_case = case_payload() if context_already_present else case_payload(client={})
     job = _job(end='2025-01')
     catalog = build_catalog(parse_reference(reference(), REFERENCE_TYPES), job.taxes)
-    planned = kkp_api.plan_rows(job, catalog, lambda _: pytest.fail('unexpected prompt'))
+    planned = kkp_api.plan_rows(job, catalog, lambda _: pytest.fail('unexpected prompt'), FakeApi().read_periods)
     created = server_row('01012025')
 
     requests = [('case', initial_case)]

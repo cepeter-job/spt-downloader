@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox
 from spt_desktop.app import App
 from spt_desktop.ui_copy import copy_text
+from spt_desktop.kkp_plan import TAXES
 from spt_desktop import diagnostics
 from spt_desktop.paths import workspace_root,downloads_folder
 from spt_desktop.runtime import resource_root, WORKER_FILES, python_version
@@ -133,9 +134,10 @@ def self_test(report=None):
             require(kkp is not None and kkp.winfo_ismapped()
                     and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
                     and not app.controller.active, "KKP form opens offline")
-            require(bool(kkp.choice_fields['rupiah'].worksheet.get())
+            require(set(kkp.choice_fields) == set(TAXES)
+                    and all(fields.worksheet.cget('values') for fields in kkp.choice_fields.values())
                     and kkp.choice_fields['unifikasi'].objects.size() >= 3,
-                    "bundled KKP catalog available offline")
+                    "bundled KKP catalog available offline for every tax")
             app._close_kkp()
             app.view.tools_button.invoke()
             root.update_idletasks()

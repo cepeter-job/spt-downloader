@@ -60,7 +60,7 @@ EVENTS = frozenset({
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
-    'kkp.delete_candidates', 'kkp.profile',
+    'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -419,6 +419,10 @@ ENUMS = {
     'kkp_visibility_start': frozenset({'visible', 'hidden'}),
     'kkp_visibility_end': frozenset({'visible', 'hidden'}),
     'kkp_resource_state': frozenset({'matched', 'missing', 'ambiguous', 'incomplete', 'unavailable'}),
+    'kkp_catalog_source': frozenset({'bundled', 'local'}),
+    'kkp_catalog_read_reason': frozenset({
+        'oversized', 'schema', 'missing', 'unreadable', 'invalid_json', 'invalid_entries',
+    }),
     'kkp_route_kind': frozenset({'case', 'home', 'search', 'coretax_other', 'satu', 'other'}),
     'kkp_inventory_stage': frozenset({'before_preview', 'preview_verification', 'preview_refresh',
                                       'verification_retry', 'verification', 'verification_refresh',
@@ -535,7 +539,7 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'run_kkp', 'parse_input',
     'run_api_batch', 'execute_api_batch', 'create_and_verify', 'run_api_deletion', '_verify_deletion',
     'read_api_catalog', 'plan_rows',
-    'build_catalog', 'parse_reference', 'parse_case', 'parse_rows', 'check_periods', 'preview_rows',
+    'build_catalog', 'parse_reference', 'parse_case', 'parse_rows', 'resolve_period_codes', '_cross_year_period_labels', 'preview_rows',
     'open_faktur', 'authenticate_faktur', 'capture_faktur', 'faktur_browser_step', '_search', '_result', '_download',
     '_transfer', '_bind_filename',
     'collect_inventory', 'collect_details', 'capture_detail', 'capture_panel', 'capture_table',

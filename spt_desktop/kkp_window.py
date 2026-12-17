@@ -44,8 +44,7 @@ class _CatalogChoice(ttk.Frame):
         if self._multiple:
             choices, self.objects = _object_picker(self)
             choices.grid(row=3, sticky='ew')
-            help_key = 'kkp.catalog.unifikasi.help' if kind == 'unifikasi' else 'kkp.catalog.multi.help'
-            ttk.Label(self, text=copy_text(help_key), style='SPT.Caption.TLabel',
+            ttk.Label(self, text=copy_text('kkp.catalog.multi.help'), style='SPT.Caption.TLabel',
                       wraplength=dip_to_px(490, scale)).grid(row=4, sticky='w')
         else:
             self.objects = ttk.Combobox(self, state='readonly', width=34)
@@ -96,9 +95,14 @@ class _CatalogChoice(ttk.Frame):
             return None
         worksheet = self.worksheet.get()
         objects = self._selected_objects()
-        if (not valid_tax_objects(self._kind, objects)
-                or not set(objects).issubset(self._worksheets.get(worksheet, ()))):
+        if worksheet not in self._worksheets:
+            raise KkpRefused('worksheet')
+        if not objects:
+            raise KkpRefused('objects')
+        if not set(objects).issubset(self._worksheets[worksheet]):
             raise KkpRefused('choices')
+        if not valid_tax_objects(self._kind, objects):
+            raise KkpRefused('object_combination')
         return {'worksheet': worksheet, 'tax_objects': objects}
 
 
@@ -434,11 +438,19 @@ class KkpWindow(tk.Toplevel):
                     fields = self.choice_fields[kind]
                     try:
                         selected = fields.selection()
-                    except KkpRefused:
+                    except KkpRefused as error:
                         self._choice_tabs.select(fields)
-                        widget = fields.objects if fields.worksheet.get() else fields.worksheet
+                        widget = fields.worksheet if error.reason == 'worksheet' else fields.objects
                         widget.focus_set()
-                        self.status.set(format_text('kkp.catalog.choices', tax=self._tax_labels[kind]))
+                        if error.reason == 'worksheet':
+                            message = format_text('kkp.catalog.choose_worksheet', tax=self._tax_labels[kind])
+                        elif error.reason == 'objects':
+                            message = format_text('kkp.catalog.choose_objects', tax=self._tax_labels[kind])
+                        elif error.reason == 'object_combination':
+                            message = copy_text('kkp.catalog.multi.invalid')
+                        else:
+                            message = format_text('kkp.catalog.choices', tax=self._tax_labels[kind])
+                        self.status.set(message)
                         return
                     if selected is not None:
                         choices[kind] = selected
