@@ -4355,8 +4355,25 @@ def project_l10a_populated(rows, *, headers, tax_type, locale, labels, constant_
     return {'rows': rendered, 'provenance': evidence}
 
 
+_L10A_PAGE_SIZES = (10, 50)
+
+
+def _l10a_reviewed_query(query, record_id, offset, *, size=None):
+    """Admit only the observed exact L10-A query and one stable page size."""
+    if (not isinstance(query, dict) or type(offset) is not int or offset < 0
+            or type(query.get('Rows')) is not int or query['Rows'] not in _L10A_PAGE_SIZES
+            or size is not None and query['Rows'] != size
+            or offset % query['Rows']):
+        raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
+    expected = {'ReturnSheetRecordId': record_id, 'First': offset, 'Rows': query['Rows'],
+                'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
+    if _corporate_request_key(query) != _corporate_request_key(expected):
+        raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
+    return expected
+
+
 def _l10a_grid_binding(binding, record_id):
-    """The empty branch needs exactly the reviewed first ten-row request."""
+    """The empty branch needs exactly one reviewed first-page request."""
     grids = binding.get('grids')
     if (not isinstance(grids, list) or len(grids) != 1 or not isinstance(grids[0], dict)
             or set(grids[0]) != {'name', 'endpoint', 'pages'}
@@ -4365,13 +4382,10 @@ def _l10a_grid_binding(binding, record_id):
             or binding.get('responses') or binding.get('dependencies')):
         raise _UnsupportedMetadata('unverified_corporate_l10a_grid_binding')
     page = grids[0]['pages'][0]
-    expected = {'ReturnSheetRecordId': record_id, 'First': 0, 'Rows': 10,
-                'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
     if (not isinstance(page, dict) or set(page) != {'request_json', 'offset'}
-            or type(page['offset']) is not int or page['offset'] != 0
-            or _corporate_request_key(page['request_json']) != _corporate_request_key(expected)):
+            or type(page['offset']) is not int or page['offset'] != 0):
         raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
-    return expected
+    return _l10a_reviewed_query(page['request_json'], record_id, 0)
 
 
 def _l10a_page_source(packets, request):
@@ -4400,7 +4414,7 @@ def _corporate_contract_digest(value):
 def _l10a_source_page(source, query, catalogs):
     """Derive required slots from original page operands, not projected rows.
 
-    At most ten rows per page. Reuse the reviewed scalar renderers and the
+    At most fifty rows per page. Reuse the reviewed scalar renderers and the
     already bound catalog lookups, but independently enumerate every required
     column and retained row id. The digest covers both display and evidence.
     No extra portal read or catalog admission is granted by this contract.
@@ -4491,7 +4505,7 @@ def _l10a_source_contract(kind, root, payload, event, pages, *, catalog_values=(
             'predicate_digest': _corporate_contract_digest(predicates), 'pages': pages}
 
 
-def l10a_projection_complete(section, report, contract, coverage, *, primary_sequence):
+def l10a_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     """Verify the final DTO against compact expectations from verified originals.
 
     This does not replace the adapter's source/custody or catalog checks.
@@ -4537,12 +4551,41 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
     row_cursor = value_cursor = 0
     queries, sequences = [], set()
     try:
-        for page in pages:
+        if not isinstance(events, list) or not isinstance(binding, dict):
+            return False
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        primary = event_map.get(primary_sequence, {})
+        record_id = primary.get('record_id')
+        if not isinstance(record_id, str) or not record_id:
+            return False
+        declared, = binding['grids']
+        if (declared['name'] != L10A_GRID_NAME or declared['endpoint'] != L10A_GRID_ENDPOINT
+                or len(declared['pages']) != len(pages)):
+            return False
+        declared_pages = sorted(declared['pages'], key=lambda p: p['offset'])
+        size = None
+        for page, declaration in zip(pages, declared_pages, strict=True):
             if not isinstance(page, dict):
                 return False
             count, entries, seq, query = (page.get('rows'), page.get('values'),
                                           page.get('sequence'), page.get('query'))
-            if (type(count) is not int or not 0 <= count <= 10 or (not empty and count == 0)
+            query = _l10a_reviewed_query(query, record_id, row_cursor, size=size)
+            size = query['Rows']
+            if type(seq) is not int:
+                return False
+            source = event_map.get(seq, {})
+            if (type(declaration['offset']) is not int or declaration['offset'] != row_cursor
+                    or _corporate_request_key(declaration['request_json']) != _corporate_request_key(query)
+                    or source.get('record_id') != record_id or source.get('url') != L10A_GRID_ENDPOINT
+                    or source.get('method') != 'POST' or type(source.get('status')) is not int
+                    or not 200 <= source['status'] < 300
+                    or _corporate_request_key(source.get('request_json')) != _corporate_request_key(query)):
+                return False
+            if (type(count) is not int or count != min(size, total - row_cursor) or (not empty and count == 0)
                     or type(entries) is not int
                     or entries < (3 if empty else len(L10A_COLUMNS) * count + 2)
                     or entries > (3 if empty else (len(L10A_COLUMNS) + len(L10A_LABELS) + 1) * count + 2)
@@ -4579,7 +4622,7 @@ def l10a_projection_complete(section, report, contract, coverage, *, primary_seq
             return False
         return (_corporate_contract_digest(values[value_cursor + catalog_count:-2])
                 == contract.get('predicate_digest'))
-    except (TypeError, ValueError, OverflowError, RecursionError):
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError, RecursionError, _UnsupportedMetadata):
         return False
 
 
@@ -4631,14 +4674,13 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
             or binding.get('responses') or binding.get('dependencies')):
         raise _UnsupportedMetadata('unverified_corporate_l10a_grid_binding')
     pages, offsets = [], set()
+    size = None
     for page in grids[0]['pages']:
         if (not isinstance(page, dict) or set(page) != {'request_json', 'offset'}
                 or type(page['offset']) is not int or page['offset'] < 0 or page['offset'] in offsets):
             raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
-        query = {'ReturnSheetRecordId': record['record_id'], 'First': page['offset'], 'Rows': 10,
-                 'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
-        if _corporate_request_key(page['request_json']) != _corporate_request_key(query):
-            raise _UnsupportedMetadata('unverified_corporate_l10a_grid_page')
+        query = _l10a_reviewed_query(page['request_json'], record['record_id'], page['offset'], size=size)
+        size = query['Rows']
         offsets.add(page['offset'])
         pages.append((_l10a_page_source(grid_packets, query), query))
     if (len(grids[0]['pages']) == 1 and
@@ -4709,7 +4751,8 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         count = _corporate_integer(page['TotalRecords'])
         data = page['Data']
         if (query['First'] != len(rows) or not isinstance(data, list) or not data
-                or len(data) > 10 or total is not None and total != count):
+                or len(data) != min(query['Rows'], count - query['First'])
+                or total is not None and total != count):
             raise _UnsupportedMetadata('unverified_corporate_l10a_complete_pages')
         total = count
         # Snapshot just this bounded page before the presentation function;

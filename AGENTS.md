@@ -2598,6 +2598,22 @@ identity/privacy/auth errors and Stop remain fatal. No defaults or GUI
 behavior changes. Require live acceptance before removing opt-in or
 widening page size.
 
+## L10-A observed page-size contract
+
+L10-A's existing reviewed empty and populated native contracts accept only
+literal integer Rows=10 or Rows=50 from the original observed exact query.
+Use one consistent size for every canonical page; offsets must be aligned,
+contiguous from zero, and each populated page must contain exactly
+min(Rows, TotalRecords-First) rows with a stable total. Never synthesize a
+50-row query or relax the selected-return, sort, filter, locale, row order,
+original-response, catalog, lifetime or header gates. Empty still requires
+one exact first-page response with original null/array evidence. Bind each
+compact page digest to the exact observed grid declaration and its original
+successful POST provenance event; preserve the query and original response
+sequence, not a reconstructed ten-row assumption. Held replay reruns the
+same adapter and final contract; historical ten-row proof shape is unchanged.
+This change grants no new acquisition or publication authority.
+
 ## L9 group-aware read initialization (experimental)
 
 Only in the owned L3-B API-first CLI experiment, after reviewed L9

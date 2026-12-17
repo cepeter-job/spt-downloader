@@ -233,6 +233,12 @@ katalog, coverage, proyeksi, dan replay. Anggaran L9 120 detik untuk
 semua kelompok, maksimal 8 detik per request dan batas respons 4 MiB.
 L9 mode default tidak berubah.
 
+L10-A menerima ukuran halaman asli 10 atau 50 yang terverifikasi,
+dengan ukuran konsisten, offset berurutan dari nol, jumlah baris dan
+total yang tepat. Semua query dan respons asli tetap terikat pada
+dokumen, katalog, dan registry; validasi akhir dan replay menggunakan
+kontrak yang sama. Tidak ada perubahan parameter request aktif L10-A.
+
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
 ### Pilot API tabel L3-B

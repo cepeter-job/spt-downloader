@@ -2234,12 +2234,13 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
             contracts = provenance.get('field_contracts')
             if not isinstance(contracts, dict):
                 return False
+            binding = next(form for form in forms if isinstance(form, dict)
+                           and form.get('name') == name and not form.get('disabled'))
             if name == 'L10-A':
                 complete = l10a_projection_complete(sections[0], reports[0], contracts.get(name),
-                    decoded.get('coverage'), primary_sequence=provenance.get('primary_sequence'))
+                    decoded.get('coverage'), provenance.get('events'), binding,
+                    primary_sequence=provenance.get('primary_sequence'))
             else:
-                binding = next(form for form in forms if isinstance(form, dict)
-                               and form.get('name') == name and not form.get('disabled'))
                 validator = {'L3': l3_projection_complete, 'L4': l4_projection_complete,
                              'L9': l9_projection_complete, 'L11-A': l11a_projection_complete,
                              'Induk': induk_projection_complete, 'L7': l7_projection_complete,
