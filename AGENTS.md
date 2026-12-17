@@ -1319,6 +1319,31 @@ a guarded production gate, not a request-count optimization yet. A reduced
 guard must separately prove unknown-code coverage before dropping all-years
 inventory. Do not assert cross-taxpayer generality.
 
+Scoped-only investigation follows guarded-in-v1 live acceptance (903
+all-years parents, 73 year parents, identical workbook, exit 0).
+Opt-in --mpn-coverage-probe requires --mpn-only --mpn-direct-api on
+a current COMPLETE all-years baseline; it is incompatible with
+--mpn-year-scoped and --mpn-period-probe. No production scope changes.
+Reconcile original catalog inventory, preserving malformed/unclassified
+catalog values as unknown rather than treating them as valid exclusions.
+Probe candidate notIn(year codes) against the original non-null complement;
+notIn(all valid catalog codes minus observed positive-control codes) against
+the unknown non-null plus control parents; notIn(all valid catalog codes)
+against the unknown non-null inventory; candidate isNull with literal null
+against original missing/null parents. Exact typed parent fingerprints and
+owned pagination/terminal originals are required; an empty response alone
+cannot prove operator support. Use one fresh owned Accounting document per
+probe, reviewed source pins and the original catalog digest, bounded request,
+response and receipt size, no writes, no automatic filter fallback. Retain
+private originals and recheck held receipt query, hashes, identity, pagination
+and fingerprints independently. A mismatched query is diagnostic-only, never
+production evidence; stop on safety refusal. Retain all-years and guarded
+production modes until exclusion semantics (including null and unknown
+positive examples) and scoped detail bootstrap/replay are proved.
+A MATCH on the same taxpayer is not cross-taxpayer evidence and never
+authorizes scoped-only. No private identity, code arrays or raw records in
+public comments/log summaries.
+
 The 78-code OR experiment returned only the first candidate's five parents
 against the 73-parent held year (13 observed codes). Do not enable it.
 Investigate on the same authorized taxpayer: single equality for every
