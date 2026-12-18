@@ -7,9 +7,8 @@ import json
 
 import pytest
 
+import coretax_mpn_period_probe as period_probe
 from coretax_mpn import MpnSafetyError, MpnUnsupported, decode_mpn, mpn_custody, period_code_year
-from coretax_mpn_period_probe import (alternative_rule, hold_year_scope_proof, period_plan,
-                                     validate_year_scope_proof)
 from spt_desktop.output_windows import DirectoryGuard
 from test_mpn import scope_run, TAXPAYER
 from test_mpn_capture_protocol import snapshot
@@ -41,8 +40,8 @@ def fixture(root, count, case):
     readers = [({'path':'catalog'},io.BytesIO(original)),
                ({'path':'all-years'},io.BytesIO(packet(rows,0,len(rows))))]
     initial = {**deepcopy(request), 'Rows':50}
-    plan = period_plan(original, run['year'])
-    initial['Filters'].append(alternative_rule('in',plan['codes'],run['year']))
+    plan = period_probe.period_plan(original, run['year'])
+    initial['Filters'].append(period_probe.alternative_rule('in',plan['codes'],run['year']))
     directory = root/'mpn'/run['mpn']['attempt']/'year-scope'
     directory.mkdir(parents=True)
     selected = [row for row in rows if row['PeriodCode'] in plan['codes']]
@@ -96,7 +95,7 @@ def fixture(root, count, case):
 def test_held_scope_reconciles_short_empty_and_73(tmp_path,count):
     run,readers=fixture(tmp_path,count,'valid')
     with ExitStack() as stack, DirectoryGuard() as guard:
-        held=hold_year_scope_proof(run,tmp_path,readers,stack,guard)
+        held=period_probe.hold_year_scope_proof(run,tmp_path,readers,stack,guard)
         assert len(held)==(3 if count==73 else 2)
 
 
@@ -106,14 +105,14 @@ def test_scope_proof_refuses_incomplete_or_contradictory_originals(tmp_path,case
     run,readers=fixture(tmp_path,73,case)
     with ExitStack() as stack, DirectoryGuard() as guard:
         with pytest.raises((MpnSafetyError,MpnUnsupported)):
-            hold_year_scope_proof(run,tmp_path,readers,stack,guard)
+            period_probe.hold_year_scope_proof(run,tmp_path,readers,stack,guard)
 
 
 def test_scope_proof_rejects_path_escape(tmp_path):
     run,_=fixture(tmp_path,3,'valid')
     run['mpn']['year_scope_proof']['pages'][0]['path']='../outside.json'
     with pytest.raises(MpnSafetyError):
-        validate_year_scope_proof(run['mpn']['year_scope_proof'])
+        period_probe.validate_year_scope_proof(run['mpn']['year_scope_proof'])
 
 
 @pytest.mark.parametrize('case',['match','missing','catalog_drift'])
@@ -146,12 +145,11 @@ def test_guarded_production_capture_keeps_workbook_and_refuses_bad_scope(browser
             route.fulfill(body=raw,content_type='application/json')
         page.route('**/accounting/api/taxpayeraccounting/list',route)
         if case=='catalog_drift':
-            import coretax_mpn_period_probe as module
-            original=module.scan
+            original=period_probe.scan
             def drift(*args,**kwargs):
                 kwargs['catalog_sha256']='b'*64
                 return original(*args,**kwargs)
-            monkeypatch.setattr(module,'scan',drift)
+            monkeypatch.setattr(period_probe,'scan',drift)
         run=scope_run()
         if case=='catalog_drift':
             with pytest.raises(MpnSafetyError):

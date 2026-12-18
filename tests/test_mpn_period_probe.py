@@ -4,9 +4,9 @@ from copy import deepcopy
 
 import pytest
 
+import coretax_mpn_period_probe as period_probe
 from coretax_mpn import MpnSafetyError, MpnUnsupported, _source_digest, decode_mpn
 from coretax_mpn_browser import _accept_snapshot
-from coretax_mpn_period_probe import compare, page_contract, period_plan, period_rule, scan
 from test_mpn import scope_run
 from test_mpn_pagination import payload, source_rows
 from test_mpn_capture_protocol import snapshot
@@ -24,29 +24,29 @@ def catalog():
 
 
 def test_catalog_plan_uses_all_codes_and_reports_unclassified():
-    plan = period_plan(catalog(), 2025)
+    plan = period_probe.period_plan(catalog(), 2025)
     assert plan['codes'] == ['01012025', '01032025', '01122025', '02022025']
     assert plan['unclassified_codes'] == 1
-    assert period_rule(plan['codes'])['MatchMode'] == 'any-equals-equals-equals-equals'
-    assert period_rule(['01012025'])['Value'] == '01012025'
+    assert period_probe.period_rule(plan['codes'])['MatchMode'] == 'any-equals-equals-equals-equals'
+    assert period_probe.period_rule(['01012025'])['Value'] == '01012025'
     with pytest.raises(MpnUnsupported):
-        period_plan(catalog(), 2026)
+        period_probe.period_plan(catalog(), 2026)
 
 
 @pytest.mark.parametrize('codes', [[], ['bad'], ['01012025','01012025'], [None], [{}]])
 def test_period_rule_rejects_unproved_candidates(codes):
     with pytest.raises(MpnUnsupported):
-        period_rule(codes)
+        period_probe.period_rule(codes)
 
 
 @pytest.mark.parametrize('size', [10,25,50])
 def test_experimental_page_contract_distinguishes_empty_and_rounded(size):
-    assert page_contract(payload(0,0),0,size,None,None) == ('fixed-v1',0,'terminal')
-    assert page_contract(payload(0,size),0,size,None,None) == ('frontier-v1',size,'rounded')
-    assert page_contract(payload(size,size+1),0,size,None,None) == ('frontier-v1',size+1,'continue')
-    assert page_contract(payload(3,2*size),size,size,size+1,'frontier-v1') == ('frontier-v1',2*size,'rounded')
+    assert period_probe.page_contract(payload(0,0),0,size,None,None) == ('fixed-v1',0,'terminal')
+    assert period_probe.page_contract(payload(0,size),0,size,None,None) == ('frontier-v1',size,'rounded')
+    assert period_probe.page_contract(payload(size,size+1),0,size,None,None) == ('frontier-v1',size+1,'continue')
+    assert period_probe.page_contract(payload(3,2*size),size,size,size+1,'frontier-v1') == ('frontier-v1',2*size,'rounded')
     with pytest.raises(MpnSafetyError):
-        page_contract(payload(3,2*size+2),size,size,size+1,'frontier-v1')
+        period_probe.page_contract(payload(3,2*size+2),size,size,size+1,'frontier-v1')
 
 
 @pytest.mark.parametrize('scoped', [False,True])
@@ -82,7 +82,7 @@ def test_experimental_scan_compares_complete_original_rows(tmp_path, scoped, cas
             packet.update(request=query, page_size=50, origin='period-probe-diagnostic-v1', diagnostic_only=True)
             return packet
     ui = UI()
-    result = scan(ui, expected, period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
+    result = period_probe.scan(ui, expected, period_probe.period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
     assert result['match'] is (case == 'match')
     assert [q['First'] for q in ui.calls] == [0,50]
     assert all(q['Rows']==50 for q in ui.calls)
@@ -96,13 +96,13 @@ def test_experimental_scan_compares_complete_original_rows(tmp_path, scoped, cas
 
 
 def test_comparison_requires_ids_and_content_not_just_count():
-    assert compare({'a':'x','b':'y'},{'a':'z','c':'y'}) == {
+    assert period_probe.compare({'a':'x','b':'y'},{'a':'z','c':'y'}) == {
         'expected_parents':2,'actual_parents':2,'missing':1,'extra':1,'changed':1,'match':False}
 
 @pytest.mark.parametrize('scoped', [False, True])
 def test_real_owned_browser_experimental_query_isolated(browser, tmp_path, monkeypatch, scoped):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
-    from coretax_mpn_ui import AccountingUI
+    import coretax_mpn_ui as mpn_ui
     from test_mpn_capture_browser import portal
     parents = source_rows(3)
     expected = {r['RecordId']: _source_digest(r) for r in parents}
@@ -124,8 +124,8 @@ def test_real_owned_browser_experimental_query_isolated(browser, tmp_path, monke
         page.route('**/accounting/api/taxpayeraccounting/list',route)
         run = scope_run()
         run['mpn'] = {'inventory_scope': DEBIT_NONZERO_INVENTORY}
-        with AccountingUI(page,run,tmp_path) as ui:
-            result = scan(ui,expected,period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
+        with mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+            result = period_probe.scan(ui,expected,period_probe.period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
             assert result['match']
             assert ui.list_snapshot['diagnostic_only']
             with pytest.raises(MpnUnsupported):
@@ -168,9 +168,8 @@ def test_owned_first_rounded_search_returns_candidate_not_complete(tmp_path, mon
 @pytest.mark.parametrize('offset', [0, 10, 25, 50, 900])
 def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeypatch, scoped, offset):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
-    from coretax_mpn_ui import AccountingUI
+    import coretax_mpn_ui as mpn_ui
     from test_mpn_capture_browser import portal
-    import coretax_mpn_ui
     import hashlib
     parents = source_rows(3)
     expected = {r['RecordId']: _source_digest(r) for r in parents}
@@ -203,9 +202,9 @@ def test_warm_search_anchor_resets_from_held_baseline(browser, tmp_path, monkeyp
         run = scope_run()
         run['mpn'] = {'inventory_scope': DEBIT_NONZERO_INVENTORY}
         base = snapshot(parents)['request']
-        with AccountingUI(page,run,tmp_path) as ui:
-            result = scan(ui,expected,period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3,
-                          baseline_query=base,baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS)
+        with mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+            result = period_probe.scan(ui,expected,period_probe.period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3,
+                          baseline_query=base,baseline_pins=mpn_ui.CURRENT_SOURCE_PINS)
             assert result['match']
         assert [(k,q['First'],q['Rows']) for k,q in queries] == [
             ('anchor',offset,size),('probe',0,50),('probe',50,50)]
@@ -246,7 +245,7 @@ def test_experimental_anchor_rejects_query_drift(change):
 
 def test_rejected_experimental_page_remains_private(browser,tmp_path,monkeypatch):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
-    import coretax_mpn_ui
+    import coretax_mpn_ui as mpn_ui
     from test_mpn_capture_browser import portal
     parents = source_rows(3)
     raw = snapshot(parents,total=54)['raw'].replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
@@ -264,10 +263,10 @@ def test_rejected_experimental_page_remains_private(browser,tmp_path,monkeypatch
         page.route('**/accounting/api/taxpayeraccounting/list',route)
         run=scope_run()
         run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
-        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+        with mpn_ui.AccountingUI(page,run,tmp_path) as ui:
             with pytest.raises(MpnSafetyError):
-                scan(ui,{},period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
-                     baseline_query=snapshot([])['request'],baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS)
+                period_probe.scan(ui,{},period_probe.period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
+                     baseline_query=snapshot([])['request'],baseline_pins=mpn_ui.CURRENT_SOURCE_PINS)
         receipt=json.loads((tmp_path/'diagnostic-receipt.json').read_text(encoding='utf-8'))
         assert receipt['pages'][0]['state']=='rejected'
         assert (tmp_path/'000001.json').read_bytes()==raw
@@ -276,7 +275,7 @@ def test_rejected_experimental_page_remains_private(browser,tmp_path,monkeypatch
 @pytest.mark.parametrize('case', ['foreign_row','changed_pins','production'])
 def test_warm_anchor_cannot_bypass_identity_or_production(browser,tmp_path,monkeypatch,case):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
-    import coretax_mpn_ui
+    import coretax_mpn_ui as mpn_ui
     from test_mpn_capture_browser import portal
     parents = source_rows(1)
     if case == 'foreign_row':
@@ -296,14 +295,14 @@ def test_warm_anchor_cannot_bypass_identity_or_production(browser,tmp_path,monke
         page.route('**/accounting/api/taxpayeraccounting/list',route)
         run=scope_run()
         run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
-        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+        with mpn_ui.AccountingUI(page,run,tmp_path) as ui:
             if case=='production':
                 with pytest.raises(MpnUnsupported):
                     ui.open()
             else:
-                pins={} if case=='changed_pins' else coretax_mpn_ui.CURRENT_SOURCE_PINS
+                pins={} if case=='changed_pins' else mpn_ui.CURRENT_SOURCE_PINS
                 with pytest.raises(MpnSafetyError):
-                    scan(ui,{},period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
+                    period_probe.scan(ui,{},period_probe.period_plan(catalog(),2025),tmp_path,scoped=False,max_pages=3,
                          baseline_query=snapshot([])['request'],baseline_pins=pins)
         assert not (tmp_path/'000001.json').exists()
         if case != 'changed_pins':
@@ -389,19 +388,18 @@ def test_first_page_reset_control_is_owned_bounded_and_required(browser,tmp_path
             assert not metrics['detail']
 
 def test_alternative_period_operators_preserve_values_and_types():
-    from coretax_mpn_period_probe import alternative_rule
     codes=['01012025','02022025']
-    assert alternative_rule('reversed',codes,2025)['Value']==list(reversed(codes))
-    assert alternative_rule('in',codes,2025)=={**period_rule(codes),'MatchMode':'in'}
-    assert alternative_rule('suffix',codes,2025)=={
+    assert period_probe.alternative_rule('reversed',codes,2025)['Value']==list(reversed(codes))
+    assert period_probe.alternative_rule('in',codes,2025)=={**period_probe.period_rule(codes),'MatchMode':'in'}
+    assert period_probe.alternative_rule('suffix',codes,2025)=={
         'PropertyName':'PeriodCode','MatchMode':'endsWith','Value':'2025','CaseSensitive':True,'AsString':False}
     with pytest.raises(MpnUnsupported):
-        alternative_rule('unknown',codes,2025)
+        period_probe.alternative_rule('unknown',codes,2025)
 
 
 def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,tmp_path,monkeypatch):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY
-    import coretax_mpn_ui
+    import coretax_mpn_ui as mpn_ui
     from test_mpn_capture_browser import portal
     parents=source_rows(3)
     parents[0]['PeriodCode']='01012025'
@@ -426,14 +424,14 @@ def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,t
         run=scope_run()
         run['mpn']={'inventory_scope':DEBIT_NONZERO_INVENTORY}
         base=snapshot([])['request']
-        with coretax_mpn_ui.AccountingUI(page,run,tmp_path) as ui:
+        with mpn_ui.AccountingUI(page,run,tmp_path) as ui:
             for i,code in enumerate(codes):
                 directory=tmp_path/str(i)
                 directory.mkdir()
                 expected={r['RecordId']:_source_digest(r) for r in parents if r['PeriodCode']==code}
-                result=scan(ui,expected,period_plan(catalog(),2025),directory,scoped=True,max_pages=3,
-                            baseline_query=base,baseline_pins=coretax_mpn_ui.CURRENT_SOURCE_PINS,
-                            candidate_rule=period_rule([code]),prepared=i>0,expected_code=code)
+                result=period_probe.scan(ui,expected,period_probe.period_plan(catalog(),2025),directory,scoped=True,max_pages=3,
+                            baseline_query=base,baseline_pins=mpn_ui.CURRENT_SOURCE_PINS,
+                            candidate_rule=period_probe.period_rule([code]),prepared=i>0,expected_code=code)
                 assert result['match']
                 assert result['actual_parents']==len(expected)
         assert requests==[(code,first) for code in codes for first in (0,50)]
@@ -448,7 +446,6 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     from contextlib import contextmanager
     from io import BytesIO
 
-    import coretax_mpn_period_probe as probe
     import coretax_mpn_ui as mpn_ui
 
     run = scope_run()
@@ -480,7 +477,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     @contextmanager
     def ui(page, candidate, directory):
         assert candidate is not run
-        assert candidate['mpn'] == {'inventory_scope': probe.DEBIT_NONZERO_INVENTORY}
+        assert candidate['mpn'] == {'inventory_scope': period_probe.DEBIT_NONZERO_INVENTORY}
         assert directory.is_dir()
         yield object()
 
@@ -498,7 +495,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
             selected = options.get('expected_code')
             if selected:
                 assert selected in plan['codes']
-                assert options['candidate_rule'] == period_rule([selected])
+                assert options['candidate_rule'] == period_probe.period_rule([selected])
                 assert options['prepared'] == (kind == '002')
                 if case == 'partition_refused':
                     raise MpnUnsupported('synthetic partition refusal')
@@ -508,13 +505,13 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
                     raise MpnUnsupported('synthetic unsupported suffix')
         mismatch = (kind == 'all-years-50' and case == 'all_years_mismatch'
                     or kind != 'all-years-50' and case == 'no_match')
-        return {**compare(expected, {} if mismatch else expected),
+        return {**period_probe.compare(expected, {} if mismatch else expected),
                 'pages': 1, 'bytes': 100, 'seconds': 0.25}
 
-    monkeypatch.setattr(probe, 'mpn_custody', custody)
+    monkeypatch.setattr(period_probe, 'mpn_custody', custody)
     monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
-    monkeypatch.setattr(probe, 'scan', candidate_scan)
-    report = probe.run_period_probe(None, run, tmp_path, max_pages=5)
+    monkeypatch.setattr(period_probe, 'scan', candidate_scan)
+    report = period_probe.run_period_probe(None, run, tmp_path, max_pages=5)
     root = tmp_path / 'mpn-period-probe'
     assert json.loads((root / 'summary.json').read_text(encoding='utf-8')) == report
     assert run == original
@@ -548,10 +545,9 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
 
 
 def test_probe_refuses_partial_baseline_and_preserves_existing_receipt(tmp_path):
-    from coretax_mpn_period_probe import run_period_probe
 
     run = {'complete': False, 'mpn': {'status': 'PARTIAL'}}
-    report = run_period_probe(None, run, tmp_path, max_pages=1)
+    report = period_probe.run_period_probe(None, run, tmp_path, max_pages=1)
     assert report == {
         'format': 'mpn-period-probe-v1', 'production_scope_changed': False,
         'status': 'NOT_PROVEN', 'failed_phase': 'baseline', 'failure_type': 'MpnUnsupported',
@@ -559,5 +555,5 @@ def test_probe_refuses_partial_baseline_and_preserves_existing_receipt(tmp_path)
     receipt = tmp_path / 'mpn-period-probe' / 'summary.json'
     original = receipt.read_bytes()
     with pytest.raises(FileExistsError):
-        run_period_probe(None, run, tmp_path, max_pages=1)
+        period_probe.run_period_probe(None, run, tmp_path, max_pages=1)
     assert receipt.read_bytes() == original
