@@ -81,15 +81,19 @@ class KkpInput:
         return [(kind, _period(first, last)) for kind, first, last in self.spans()]
 
 
-def _period(first, last):
-    first_year, first_month = divmod(first, 12)
-    last_year, last_month = divmod(last, 12)
-    start = MONTHS[first_month]
-    if first == last:
+def format_period_label(first_year, first_month, last_year, last_month):
+    start = MONTHS[first_month - 1]
+    if (first_year, first_month) == (last_year, last_month):
         return f'{start} {first_year}'
     if first_year != last_year:
         start = f'{start} {first_year}'
-    return f'{start} - {MONTHS[last_month]} {last_year}'
+    return f'{start} - {MONTHS[last_month - 1]} {last_year}'
+
+
+def _period(first, last):
+    first_year, first_month = divmod(first, 12)
+    last_year, last_month = divmod(last, 12)
+    return format_period_label(first_year, first_month + 1, last_year, last_month + 1)
 
 
 def _month(value):

@@ -37,6 +37,8 @@ Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
 
+- **Download KKP EWS** meminta tautan kasus dari **My Cases** di EWS. Selesaikan login Satu Kemenkeu jika diminta, lalu buka hasil dari aplikasi. NPWP 16 digit dan nama WP dibaca dari halaman kasus EWS. Tahun pajak memakai tahun awal Periode kasus. Jika label Periode kasus tidak ada, semua baris daftar KKP terverifikasi harus memiliki tahun pajak yang valid dan sama. Tidak perlu memilih folder. Seperti Detail Faktur, KKP EWS memakai folder hasil SPT terbaru yang NPWP, tahun dan dasar tahunnya terverifikasi melalui resume.xlsx, atau membuat run mandiri berakhiran -kkp-ews jika belum tersedia. Setiap unduhan terpisah di `KKP EWS/<job-id>/`. File asli `.xlsm` berada di folder objek pajak sesuai katalog KKP Generator (Badan, PPh 21/26, Unifikasi, PPN/PPnBM) dan dinamai sesuai Masa Pajak (`<Masa Pajak>.xlsm`), sementara riwayat nama asli EWS (`file name`), `Jenis Pajak`, dan `Masa Pajak` dicatat di `monitor.xls`. Secara default penanda Windows Mark of the Web (`Zone.Identifier`) tetap dipertahankan; centang opsi `trust file KKP macro agar bisa dipakai langsung` di dialog tautan EWS bila ingin menghapus blokir file `.xlsm` terverifikasi secara otomatis setelah diunduh. Mode browser mengikuti Pengaturan; login manual dapat membuka browser terlihat sementara. Jika ada unduhan yang belum berhasil, statusnya `PARTIAL`.
+
 Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuat folder hasil bertanggal di `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
 
 Setelah unduhan, `Faktur Gabungan.xlsx` memuat tab **Faktur Pembelian** dan **Faktur Penjualan**. Masing-masing mencocokkan `TAX_INVOICE_NUMBER` dan `NO_FAKTUR` secara persis untuk tahun dan masa yang sama. Setiap baris detail yang cocok membawa kolom faktur dan nama kedua CSV sumber. Baris tanpa pasangan atau dengan nomor ambigu tetap terlihat melalui kolom **Status pencocokan**. Kolom nominal yang didukung memakai angka Excel dengan tampilan akuntansi tanpa desimal. Tanggal detail dan tanggal faktur pembelian memakai tanggal Excel jika format sumbernya valid. Nomor faktur, NPWP, tanggal faktur penjualan, dan nilai dengan format atau presisi yang tidak didukung tetap berupa teks.
@@ -101,13 +103,15 @@ Setiap detail dibuka hanya melalui kontrol **View** yang dikenali. URL detail ha
 Setiap job live penuh CLI mengambil MPN setelah detail SPT, termasuk saat
 inventaris SPT Dilaporkan yang sah kosong. Di desktop, pilih **Tools → Unduh MPN**.
 Tahun mengikuti **masa/tahun pajak induk**, sehingga pembayaran tahun berikutnya
-tetap dapat masuk. Semua induk
-non-cancelled diperiksa, termasuk nilai nol dan masa induk berbeda. Mode DOM
+tetap dapat masuk. Pengambilan memilih **Debit** pada **Menampilkan Debit/Kredit**
+serta **No** pada **Tampilkan Transaksi yang Dibatalkan** dan **Menampilkan
+transaksi dengan nilai 0**. Inventaris hanya mencakup induk Debit yang tidak
+dibatalkan dan bernilai nonnol. Mode DOM
 memakai tampilan detail hanya jika identitas dan seluruh nilai presisinya cocok;
 satu detail induk memakai JSON asli seluruhnya bila DOM tidak lengkap atau ambigu.
 Mode JSON memakai respons XHR asli `list`/`listdetail` dari navigasi baca UI.
 
-Audit MPN mencatat jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
+Audit MPN mencatat cakupan Debit dan pengecualian nilai nol, jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
 detail dikecualikan, unresolved, duplikat dan status komponen. Batas atau kegagalan
 MPN membuat pekerjaan MPN atau job live penuh CLI **PARTIAL**. `--inventory-only`
 dan ekspor offline capture lama tidak menambahkan cakupan MPN. Checkpoint dan
@@ -121,7 +125,7 @@ Layout administratif lama tetap dapat diverifikasi saat hasil lama dipertahankan
 | Berkas | Isi |
 | --- | --- |
 | `resume.xlsx` | Ringkasan proses saat ini, Daftar SPT, dan Audit; indeks menaut ke workbook serta lembar detail yang tepat. Pada desktop, ringkasan menyatakan pilihan pengguna. |
-| `MPN_<tahun>.xlsx` | Pembayaran Accounting dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
+| `MPN_<tahun>.xlsx` | Pembayaran Accounting dari induk Debit bernilai nonnol dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
 | `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, dan seterusnya memiliki file terpisah; setiap file berisi seluruh form teramati milik model itu. |
 | `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Pasal 21/26, satu sheet per form/tab teramati. |
 | `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Unifikasi, satu sheet per form/tab teramati. |
@@ -185,6 +189,31 @@ Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
 browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
 `reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
+
+### API MPN
+
+Untuk mengambil **MPN saja** tanpa mengunduh daftar dan detail SPT, gunakan
+`--mpn-only`. Tambahkan `--mpn-direct-api` untuk menguji transport API:
+
+```powershell
+.\.venv\Scripts\python.exe coretax.py --mpn-only --mpn-direct-api --profile "$env:LOCALAPPDATA\SPTDownloader-CLI\profile-mpn"
+```
+
+Masukkan NPWP dan tahun pajak saat diminta. Gunakan folder output baru dan
+profil browser khusus. Tanpa `--mpn-direct-api`, mode ini memakai jalur browser
+MPN biasa. Hasil berisi `MPN_<tahun>.xlsx`, `resume.xlsx` dan checkpoint privat,
+tanpa workbook SPT. Mode ini hanya memakai Masa Pajak induk; pengambilan
+ulang harus dimulai sebagai job baru, bukan `--resume`.
+`--from-json` tetap tersedia untuk membangun ulang workbook secara offline
+dengan bukti asli yang tersimpan.
+
+Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
+live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
+Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
+lanjutan dan detail berikutnya melalui API Accounting. Ketiga filter Buku
+Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber Accounting belum lolos
+verifikasi. Mode ini memerlukan provider Accounting yang sudah ditinjau dan
+tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
 
 ### Eksperimen API-first L3-B
 
@@ -262,8 +291,10 @@ Mode ini tidak mengubah ukuran halaman atau posisi paginator, tidak
 mencampur JSON dan DOM, serta tetap memakai kontrak proyeksi asli.
 Seed yang tidak sesuai kontrak, termasuk offset di luar total, tidak
 mengotorisasi request langsung; penolakan yang dapat dipulihkan tetap
-menggunakan fallback seluruh SPT. Default DOM dan jalur pasif tanpa
-flag tidak berubah.
+menggunakan fallback seluruh SPT. Total sumber yang berubah dalam satu
+query adalah kontradiksi fatal, bukan fallback. Empat grid online L11-A
+berbagi anggaran 120 detik; jika habis, fallback berlaku untuk seluruh SPT.
+Default DOM dan jalur pasif tanpa flag tidak berubah.
 
 Baseline live native #469 pada commit 74586a3: 340,51 detik end-to-end,
 525 original responses, L3-B 4.654, L9 184, L10-A 31, L11-A 285 record.

@@ -37,8 +37,8 @@ EVENTS = frozenset({
     'worker.forced_stop', 'worker.stop', 'worker.stop_received', 'worker.stop_observed',
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
     'pdf.source_rejected', 'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
-    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
-    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.grid_wait_timeout',
+    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.filter_actionability', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
+    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.preparation_short_page', 'mpn.experimental_search_anchor', 'mpn.stale_preparation', 'mpn.pagination_reset_verified', 'mpn.direct_page_size_verified', 'mpn.guarded_year_scope_verified', 'mpn.inventory_page_cardinality', 'mpn.terminal_probe_verified', 'mpn.terminal_probe_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
@@ -62,6 +62,7 @@ EVENTS = frozenset({
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
+    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -104,11 +105,11 @@ _CORPORATE_FORM_NAMES = frozenset({
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
-    'coretax_mpn_export.py', 'coretax_mpn_ui.py',
+    'coretax_mpn_export.py', 'coretax_mpn_ui.py', 'coretax_mpn_period_probe.py',
     'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',
     'coretax_corporate_projection.py', 'coretax_corporate_l10d.py',
     'coretax_pph21_json_bindings.py', 'coretax_pph21_observer.py', 'coretax_pph21_projection.py',
@@ -126,7 +127,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
-    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py',
+    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
@@ -139,6 +140,20 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
+    'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
+        'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
+        'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog',
+        'unblock'}),
+    'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
+                                   'publication'}),
+    'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),
+    'kkp_ews_metadata_shape': frozenset({'labels', 'form_controls', 'invalid_reply', 'metadata_limit', 'case_binding'}),
+    'kkp_ews_npwp_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'legacy_15_digits', 'formatted_16_digits', 'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_name_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_period_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
     'runtime_resource': _RUNTIME_RESOURCE_NAMES,
     'runtime_resource_stage': frozenset({'source_check', 'source_read', 'destination_mkdir',
         'destination_check', 'destination_read', 'destination_write', 'destination_remove',
@@ -230,6 +245,7 @@ ENUMS = {
         'reset_overlay_wait', 'advance_probe', 'advance_click', 'advance_marker_wait',
         'advance_overlay_wait', 'other', 'total'}),
     'mpn_catalog_variant_kind': frozenset({'not_observed', 'query_variant', 'path_variant'}),
+    'mpn_catalog_period_present': frozenset({'yes', 'no'}),
     'table_page_stage': frozenset({'initial', 'advanced'}),
     'table_initial_stage': frozenset({'size_idle_timeout', 'first_idle_timeout',
         'first_idle_complete', 'size_complete'}),
@@ -247,6 +263,11 @@ ENUMS = {
     'mpn_catalog_state': frozenset({'accepted', 'observed_unbound', 'not_observed'}),
     'mpn_readiness_state': frozenset({'unobserved', 'missing', 'hidden', 'visible', 'ambiguous'}),
     'mpn_readiness_reason': frozenset({'deadline', 'ambiguous'}),
+    'mpn_filter_control': frozenset({'zero_value', 'cancelled', 'debit_credit'}),
+    'mpn_filter_step': frozenset({'selection', 'trigger', 'option', 'close'}),
+    'mpn_filter_action_state': frozenset({'already_selected', 'selected', 'ready', 'disabled',
+        'loading_overlay', 'intercepted', 'outside_viewport', 'hidden', 'probe_timeout',
+        'renderer_delay_suspected', 'trial_timeout', 'refused'}),
     'corporate_l3_extra_layout': frozenset({'reviewed_pair_hidden_extra',
         'reviewed_pair_visible_extra', 'reviewed_pair_unproved'}),
     'corporate_l3_extra_owner': frozenset({'reviewed_pair_unproved',
@@ -329,8 +350,12 @@ ENUMS = {
         'request_shape', 'footer_request', 'grid_offset', 'grid_or_footer_missing',
         'reference_request', 'lifetime_end', 'visibility_changed', 'api_first_unverified'}),
     'mpn_capture_stage': frozenset({'session', 'open', 'parent_inventory',
-        'parent_detail', 'final_drain'}),
+        'parent_detail', 'year_scope', 'final_drain'}),
     'mpn_paginator_kind': frozenset({'list', 'detail'}),
+    'mpn_rejected_retention': frozenset({'saved', 'already_saved', 'not_configured', 'identity_unproved', 'storage_failed'}),
+    'mpn_inventory_total_mode': frozenset({'fixed-v1', 'frontier-v1'}),
+    'mpn_response_action': frozenset({'direct', 'preparation', 'passive'}),
+    'mpn_response_index_shape': frozenset({'missing', 'null', 'present'}),
     'mpn_observer_reason': frozenset({
         'request_shape', 'request_handler', 'request_transport', 'response_request',
         'response_status', 'response_content_type', 'response_body',
@@ -342,11 +367,12 @@ ENUMS = {
         'filter_changed'}),
     'mpn_paginator_field': frozenset({'taxpayer', 'record_id', 'rows',
         'sort_field', 'sort_order', 'language', 'filters', 'other'}),
+    'mpn_filter_order': frozenset({'acd', 'adc', 'cad', 'cda', 'dac', 'dca'}),
     'mpn_paginator_filter_shape': frozenset({'none', 'case_sensitive_added',
         'case_sensitive_removed', 'as_string_added', 'as_string_removed',
         'both_added', 'both_removed', 'mixed'}),
     'mpn_ui_stage': frozenset({'navigation', 'owner', 'environment', 'source',
-        'dropdowns', 'search', 'period_clear', 'ready', 'detail_dialog', 'detail_title', 'detail_grid'}),
+        'dropdowns', 'search', 'period_clear', 'pagination_reset', 'page_size', 'ready', 'detail_dialog', 'detail_title', 'detail_grid'}),
     'mpn_source_stage': frozenset({'provider', 'pending_budget', 'request_failed',
         'ownership', 'response', 'body', 'body_budget', 'script_digest',
         'catalog_snapshot', 'catalog_late', 'catalog_decode'}),
@@ -473,9 +499,9 @@ ENUMS = {
                        'kkp_existing_inventory', 'kkp_pre_row_inventory',
                        'kkp_pre_dispatch_inventory', 'kkp_post_dispatch_inventory',
                        'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
-    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'export',
+    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'kkp_ews', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
-    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp'}),
+    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp', 'kkp_ews'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'start', 'stop', 'kkp'}),
@@ -507,6 +533,7 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
     'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
     'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed', 'l3b_native_offset', 'l9_pagination_offset',
@@ -518,7 +545,7 @@ COUNTERS = frozenset({
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',
     'faktur_result_title_controls', 'faktur_result_links', 'faktur_result_buttons',
-    'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
+    'count', 'selected', 'removed', 'rejected', 'eligible', 'pending', 'unsupported', 'period_unparsed', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
     'l3b_mismatch_row', 'l3b_mismatch_column', 'l3b_identity_row', 'l3b_page_mismatch_rows', 'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',
@@ -530,13 +557,13 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
-    'FakturTransferInterrupted', 'KkpRefused'})
-MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
+    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused'})
+MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_mpn_period_probe', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
-        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api'))})
+        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
@@ -559,7 +586,10 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'save_output', 'verify_outputs', '_publish_output', '_check_output_scope',
     'validate_export_run', 'export_workbook', 'export_split_workbooks',
     'publish_workbooks', '_replace_selected', '_rollback', '_fingerprint', '_inspect',
-    'pdf_custody', '_verify_stream', 'locked_file', 'include', 'self_test'})
+    'pdf_custody', '_verify_stream', 'locked_file', 'move_no_replace', 'remove_zone_identifier',
+    'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
+    'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
+    'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})
 _active = None
@@ -609,6 +639,17 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    for name in ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
+                 'mpn_expected_rows', 'mpn_actual_rows'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 999_999_999:
+            result[name] = value
+    filter_mask = fields.get('mpn_filter_default_mask')
+    if type(filter_mask) is int and 0 <= filter_mask <= 63:
+        result['mpn_filter_default_mask'] = filter_mask
+    catalog_mask = fields.get('mpn_catalog_type_mask')
+    if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
+        result['mpn_catalog_type_mask'] = catalog_mask
     for name in ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
                  'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes', 'kkp_chromium_private_bytes'):
         value = fields.get(name)
@@ -662,7 +703,8 @@ def _safe_fields(fields):
                  'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
                  'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
                  'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
-                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms'):
+                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms',
+                 'mpn_filter_renderer_ms', 'mpn_filter_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
@@ -682,7 +724,8 @@ def _safe_fields(fields):
             result[name] = value
     for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
-                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall'):
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
+                 'kkp_ews_unblock'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result

@@ -217,3 +217,21 @@ def test_preparation_passively_classifies_reference_route_variant_without_bindin
     assert events[0]['mpn_catalog_preparation']=='not_observed'
     assert not hasattr(page,'reference_raw')
     assert 'SYNTHETIC_ALTERNATE_REFERENCE' not in str(events)
+    if alternate:
+        assert events[0]['mpn_catalog_type_count'] == 1
+        assert events[0]['mpn_catalog_known_count'] == 0
+        assert events[0]['mpn_catalog_unknown_count'] == 1
+        assert events[0]['mpn_catalog_period_present'] == 'no'
+    else:
+        assert 'mpn_catalog_type_count' not in events[0]
+
+
+def test_catalog_variant_shape_is_value_free_and_not_an_admission_rule():
+    import coretax_mpn_ui as ui
+    prefix = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
+    assert ui._reference_type_shape(prefix + 'PERIOD,ACCOUNTING_TYPE,UNREVIEWED_TYPE') == {
+        'mpn_catalog_type_mask': 9, 'mpn_catalog_type_count': 3, 'mpn_catalog_known_count': 2,
+        'mpn_catalog_unknown_count': 1, 'mpn_catalog_period_present': 'yes'}
+    assert ui._reference_type_shape(prefix + 'PERIOD/unsafe') is None
+    assert ui._reference_type_shape('https://foreign.invalid' + ui.REFERENCE_PATH) is None
+    assert ui._reference_route_kind(prefix + 'PERIOD,ACCOUNTING_TYPE,UNREVIEWED_TYPE') == 'path_variant'

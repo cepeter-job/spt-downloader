@@ -200,8 +200,8 @@ def paginator_fixture(tmp_path):
     from test_mpn_capture_protocol import snapshot
     from test_mpn import payment_source
     header, _ = payment_source()
-    first = snapshot([header] * 10, total=11)
-    second = snapshot([header], first=10, total=11)
+    first = snapshot([header] * 10, total=11, debit_only=False)
+    second = snapshot([header], first=10, total=11, debit_only=False)
     second['sequence'] = 2
     capture = SimpleNamespace(sequence=1, latest={'list': first}, _check_state=lambda: None)
     capture.wait = lambda marker, kind: capture.latest[kind]

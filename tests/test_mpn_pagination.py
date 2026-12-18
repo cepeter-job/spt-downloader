@@ -97,7 +97,7 @@ def source_rows(count, *, parent=None):
     return values
 
 
-def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False):
+def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False,slow_next=False,fail_next=False):
     """Drive actual observer requests/responses and actual AccountingUI._pages."""
     from test_mpn_browser import Request,Response
     if parent:
@@ -124,9 +124,17 @@ def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False
             return True
         def click(self,*,timeout):
             self.clicks+=1
+            if fail_next or (slow_next and timeout <= 1000):
+                from playwright.sync_api import TimeoutError
+                raise TimeoutError('Synthetic slow Next')
             self.index+=1
             respond(packets[self.index])
     owner=Owner()
+    if fail_next:
+        from playwright.sync_api import TimeoutError
+        with pytest.raises(TimeoutError, match='Synthetic slow Next'):
+            list(ui._pages(kind,owner,respond(packets[0]),cap))
+        return [],owner
     return list(ui._pages(kind,owner,respond(packets[0]),cap)),owner
 
 
@@ -141,6 +149,19 @@ def test_actual_pages_derives_frontier_and_owns_paginator_until_terminal(tmp_pat
     assert [page['total'] for page in pages]==[11,21,23]
     assert [page['total_mode'] for page in pages]==['frontier-v1']*3
     assert owner.clicks==2
+    ui.observer.close()
+
+
+@pytest.mark.parametrize('fail_next', [False, True])
+def test_parent_next_waits_without_replaying_click(tmp_path, monkeypatch, fail_next):
+    from test_mpn_source_custody import source_ui
+    ui, _, _ = source_ui(tmp_path, monkeypatch)
+    rows = source_rows(11)
+    packets = [frontier_snapshot(rows[:10], 0, 11), frontier_snapshot(rows[10:], 10, 11)]
+    pages, owner = owned_pages(ui, packets, slow_next=True, fail_next=fail_next)
+    assert [page['first'] for page in pages] == ([] if fail_next else [0, 10])
+    assert owner.clicks == 1
+    assert ui.observer._action is None
     ui.observer.close()
 
 
@@ -187,15 +208,15 @@ def test_held_list_query_equates_explicit_filter_defaults(monkeypatch,tmp_path,e
             yield second
     monkeypatch.setattr(module,'AccountingUI',UI)
     run=scope_run()
-    module.collect_mpn(object(),run,tmp_path)
-    assert run['mpn']['status']=='COMPLETE'
     if held:
+        module.collect_mpn(object(),run,tmp_path)
+        assert run['mpn']['status']=='COMPLETE'
         with mpn_custody(run,tmp_path):
             pass
     else:
         with pytest.raises(MpnSafetyError):
-            with mpn_custody(run,tmp_path):
-                pass
+            module.collect_mpn(object(),run,tmp_path)
+        assert run['mpn']['status']=='PARTIAL'
 
 
 def test_out_of_year_headers_skip_detail_capture_with_custody_proof(monkeypatch,tmp_path):
@@ -298,3 +319,164 @@ def test_held_detail_frontier_is_independent_and_cannot_omit_terminal(monkeypatc
             with pytest.raises(MpnSafetyError):
                 with mpn_custody(run,tmp_path):
                     pass
+
+
+@pytest.mark.parametrize('terminal', [True, False])
+def test_held_frontier_reordered_reviewed_filters_preserve_original_request(monkeypatch, tmp_path, terminal):
+    import coretax_mpn_browser as module
+    from test_mpn_paginator_refused import reviewed_query, reordered_query
+    headers = source_rows(23)
+    class UI(SyntheticUI):
+        children = {h['RecordId']: [] for h in headers}
+        def list_pages(self, max_pages):
+            for index, (first, total, rows) in enumerate(
+                    [(0, 11, headers[:10]), (10, 21, headers[10:20])]
+                    + ([(20, 23, headers[20:])] if terminal else [])):
+                page = frontier_snapshot(rows, first, total)
+                (reviewed_query if index == 0 else reordered_query)(page['request'])
+                yield page
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    module.collect_mpn(object(), run, tmp_path)
+    assert (run['mpn']['status'] == 'COMPLETE') is terminal
+    bindings = [b for b in run['mpn']['bindings'] if b['kind'] == 'list']
+    assert bindings[0]['request']['Filters'][0]['PropertyName'] == 'Amount'
+    assert bindings[1]['request']['Filters'][0]['PropertyName'] == 'IsCancelled'
+    with mpn_custody(run, tmp_path):
+        pass
+    bindings[1]['request']['Filters'][0]['Value'] = 0
+    with pytest.raises(MpnSafetyError):
+        with mpn_custody(run, tmp_path):
+            pass
+
+@pytest.mark.parametrize('case', ['complete', 'missing_probe', 'duplicate', 'gap',
+                                  'nonempty_probe', 'bad_total', 'wrong_query', 'bad_index'])
+def test_rounded_903_terminal_capture_and_held_replay(monkeypatch, tmp_path, case):
+    import coretax_mpn_browser as module
+    from coretax_mpn import TERMINAL_PROBE_ORIGIN
+    headers = source_rows(903)
+    for header in headers:
+        header['PeriodCode'] = '01012024'
+    class UI(SyntheticUI):
+        def list_pages(self, max_pages):
+            for first in range(0, 900, 10):
+                yield frontier_snapshot(headers[first:first+10], first, first+11)
+            tail = deepcopy(headers[900:])
+            if case == 'duplicate':
+                tail[0] = deepcopy(headers[0])
+            page = frontier_snapshot(tail, 890 if case == 'gap' else 900, 910)
+            page['terminal_role'] = 'rounded-tail-v1'
+            yield page
+            if case == 'missing_probe':
+                return
+            probe = frontier_snapshot([headers[0]] if case == 'nonempty_probe' else [],
+                                      910, 921 if case == 'bad_total' else 910)
+            probe.update(origin=TERMINAL_PROBE_ORIGIN, terminal_role='empty-probe-v1')
+            if case == 'wrong_query':
+                probe['request']['Filters'].reverse()
+            if case == 'bad_index':
+                probe['raw'] = probe['raw'].replace(b'"Index":null,', b'')
+            yield probe
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    if case not in ('complete', 'missing_probe'):
+        with pytest.raises(MpnSafetyError):
+            module.collect_mpn(object(), run, tmp_path)
+        assert run['mpn']['status'] == 'PARTIAL'
+        return
+    module.collect_mpn(object(), run, tmp_path)
+    value = run['mpn']
+    assert value['headers'] == 903
+    assert (value['status'] == 'COMPLETE') is (case == 'complete')
+    with mpn_custody(run, tmp_path):
+        pass
+    bindings = value['bindings']
+    tail = next(b for b in bindings if b.get('terminal_role') == 'rounded-tail-v1')
+    assert decode_mpn((tmp_path / tail['path']).read_bytes())['Payload']['TotalRecords'] == '910'
+    if case == 'complete':
+        probe = bindings[-1]
+        assert probe['origin'] == TERMINAL_PROBE_ORIGIN and probe['request']['First'] == 910
+        assert len(value['evidence']) == 92
+        # Missing probe cannot certify completeness even with matching data counters.
+        original = deepcopy(value)
+        value['bindings'].pop()
+        value['evidence'].pop()
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+        run['mpn'] = original
+        run['mpn']['bindings'][-1]['request']['Filters'][1]['Value'] = False
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+        run['mpn']['bindings'][-1]['request']['Filters'][1]['Value'] = 0
+        run['mpn']['bindings'][-1]['request']['First'] = 920
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(run, tmp_path):
+                pass
+
+
+@pytest.mark.parametrize('total', [0, 903, 910, 920])
+def test_empty_probe_keeps_bounded_literal_total(total):
+    from coretax_mpn import rounded_terminal_total, validate_terminal_probe
+    assert rounded_terminal_total(payload(3, 910), 900, 10, 901) == 910
+    validate_terminal_probe(payload(0, total), 910, 10, 903)
+
+
+@pytest.mark.parametrize('count,total,first,previous', [
+    (3, 910, 900, 900), (3, 910, 890, 891), (3, 911, 900, 901),
+    (0, 910, 900, 901), (10, 910, 900, 901)])
+def test_rounded_terminal_requires_exact_preceding_frontier(count, total, first, previous):
+    from coretax_mpn import rounded_terminal_total
+    with pytest.raises(MpnSafetyError):
+        rounded_terminal_total(payload(count, total), first, 10, previous)
+
+@pytest.mark.parametrize('size', [10, 25, 50])
+@pytest.mark.parametrize('count_kind', ['empty', 'short', 'multi'])
+def test_generalized_rounded_list_and_held_probe(monkeypatch, tmp_path, size, count_kind):
+    import coretax_mpn_browser as module
+    from coretax_mpn import TERMINAL_PROBE_ORIGIN
+    count = {'empty': 0, 'short': 3, 'multi': 2*size+3}[count_kind]
+    headers = source_rows(count)
+    for header in headers:
+        header['PeriodCode'] = '01012024'
+    def page(rows, first, total):
+        packet = frontier_snapshot(rows, first, total)
+        packet['request']['Rows'] = packet['page_size'] = size
+        return packet
+    class UI(SyntheticUI):
+        def list_pages(self, max_pages):
+            first = 0
+            while count-first >= size:
+                yield page(headers[first:first+size], first, first+size+1)
+                first += size
+            tail = page(headers[first:], first, first+size)
+            tail['terminal_role'] = 'rounded-tail-v1'
+            yield tail
+            probe = page([], first+size, first+2*size)
+            probe.update(origin=TERMINAL_PROBE_ORIGIN, terminal_role='empty-probe-v1')
+            yield probe
+    monkeypatch.setattr(module, 'AccountingUI', UI)
+    run = scope_run()
+    module.collect_mpn(object(), run, tmp_path)
+    assert run['complete'] and run['mpn']['headers'] == count
+    with mpn_custody(run, tmp_path):
+        pass
+    run['mpn']['inventory_complete'] = False
+    run['mpn']['bindings'].pop()
+    run['mpn']['evidence'].pop()
+    with pytest.raises((MpnSafetyError, ValueError)):
+        with mpn_custody(run, tmp_path):
+            pass
+
+
+@pytest.mark.parametrize('size', [10, 25, 50])
+def test_first_rounded_candidate_requires_probe_and_rejects_wrong_size(size):
+    from coretax_mpn import rounded_terminal_total, validate_terminal_probe
+    assert rounded_terminal_total(payload(0, size), 0, size, None) == size
+    assert rounded_terminal_total(payload(3, size), 0, size, None) == size
+    validate_terminal_probe(payload(0, 2*size), size, size, 0)
+    with pytest.raises(MpnSafetyError):
+        rounded_terminal_total(payload(3, size), 0, size, 1)
+    with pytest.raises(MpnSafetyError):
+        validate_terminal_probe(payload(0, 2*size), size, size, size)

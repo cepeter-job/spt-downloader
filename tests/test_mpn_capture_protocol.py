@@ -10,7 +10,7 @@ from coretax_mpn import decode_mpn, MpnUnsupported, MpnSafetyError, require_mpn
 from test_mpn import scope_run, payment_source, HEADER, DETAIL
 
 
-def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='en-US'):
+def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='en-US', debit_only=True):
     # Encode numeric markers as original numeric literals, including their scale.
     from coretax_mpn import MpnNumber
     def wire(value):
@@ -27,6 +27,9 @@ def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='e
     request = {'First': first, 'Rows': 10, 'SortField': 'PostingDate' if kind == 'list' else 'TransactionDate',
                'SortOrder': -1, 'LanguageId': language, 'Filters': [] if kind == 'detail' else
                [{'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals'}]}
+    if kind == 'list' and debit_only:
+        request['Filters'].append({'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'})
+        request['Filters'].append({'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'})
     from test_mpn import TAXPAYER
     request['TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'] = TAXPAYER if kind == 'list' else parent
     return {'kind': kind, 'rows': data, 'raw': raw, 'total': total,
@@ -72,6 +75,19 @@ class SyntheticUI:
             self.check_cancel()
 
 
+
+def test_debit_query_requires_string_cancellation_value_from_original_json():
+    from coretax_mpn import DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match
+
+    request = snapshot([])['request']
+    scope = DEBIT_NONZERO_INVENTORY
+    assert mpn_parent_filters_match(request, inventory_scope=scope)
+    assert not mpn_parent_filters_match(snapshot([], debit_only=False)['request'], inventory_scope=scope)
+    for index, value in ((0, 0), (1, '0'), (1, False)):
+        altered = deepcopy(request)
+        altered['Filters'][index]['Value'] = value
+        assert not mpn_parent_filters_match(altered, inventory_scope=scope)
+
 def test_absent_parent_pages_are_not_a_verified_empty_inventory(monkeypatch, tmp_path):
     import coretax_mpn_browser as browser
     class MissingPages(SyntheticUI):
@@ -109,9 +125,8 @@ def prepare(monkeypatch, *, dom=None, duplicate=False, language='en-US',
             header_period='01012025'):
     import coretax_mpn_browser as browser
     header, detail = payment_source(amount='-1250.501')
-    # Zero-valued header in the scope year by default; callers may move it
-    # out of scope to exercise the header-year skip.
-    header.update(Amount=decode_mpn(b'{"n":0}')['n'], PeriodCode=header_period)
+    # Callers may move the parent out of scope to exercise the header-year skip.
+    header['PeriodCode'] = header_period
     positive = deepcopy(detail)
     positive.update(RecordId='00000000-0000-4000-8000-000000000004',
                     Amount=decode_mpn(b'{"n":40}')['n'])
@@ -152,7 +167,7 @@ def test_mixed_reviewed_request_languages_cannot_reconcile_as_one_attempt(monkey
             pass
 
 
-def test_all_zero_later_year_headers_skip_details_with_header_year_proof(monkeypatch, tmp_path):
+def test_later_year_headers_skip_details_with_header_year_proof(monkeypatch, tmp_path):
     from coretax_mpn import mpn_custody
     browser, instances = prepare(monkeypatch, header_period='01012026')
     run = scope_run()

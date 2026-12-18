@@ -224,10 +224,12 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
 
 @pytest.mark.parametrize('defect', ['no-owner','deadline','guard','ambiguous','identity','method',
     'seed-missing','payload','empty-null','overflow','pre-dispatch-owner','direct-missing',
-    'bytes','final-owner','extra-request','cleanup'])
+    'bytes','final-owner','extra-request','cleanup','driver-error','driver-stop','driver-binding',
+    'between-pages','l11-empty-null'])
 def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defect):
     """Fast protocol doubles cover refusal boundaries not driven by browser fixtures."""
-    import time
+    from playwright.sync_api import Error as PlaywrightError
+    import coretax_json_capture as capture_module
     from types import SimpleNamespace
     from coretax_l3b_pilot import _reviewed_url
     from test_corporate_l10a_projection import selected, request as seed_request
@@ -238,7 +240,11 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
         seed['ReturnSheetRecordId']='synthetic-foreign'
     if defect=='overflow':
         seed['First']=100
-    total=0 if defect=='empty-null' else 63
+    total=0 if defect in ('empty-null','l11-empty-null') else (113 if defect=='between-pages' else 63)
+    endpoint=GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
+    clock=[0.]
+    if defect=='between-pages':
+        monkeypatch.setattr(capture_module,'time', SimpleNamespace(monotonic=lambda:clock[0]))
     def wire(first):
         payload={'Data': None if total==0 else [{}]*max(0,min(50,total-first)),
                  'TotalRecords':total,'Index':None}
@@ -246,7 +252,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
             payload['Index']=1
         return corpus.wire({'IsSuccessful':True,'Payload':payload}).encode()
     def observation(q,sequence):
-        return {'url':GRID,'method':'GET' if defect=='method' else 'POST',
+        return {'url':endpoint,'method':'GET' if defect=='method' else 'POST',
                 'frame_url':route,'sequence':sequence,'request_json':q,'status':200}
     obs=[observation(seed,1)]
     if defect=='ambiguous':
@@ -261,6 +267,8 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
             counters['guard']+=1
             return counters['guard']!= {'guard':1,'pre-dispatch-owner':3,'final-owner':5}.get(defect)
         counters['dispatch']+=1
+        if defect in ('driver-error','driver-stop','driver-binding'):
+            raise PlaywrightError('synthetic driver failure')
         q=spec['body']
         obs.append(observation(q,len(obs)+1))
         fake._seen+=1
@@ -271,21 +279,33 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     def take(url,q,method,deadline,check_cancel,*,after):
         if defect=='seed-missing' and q==seed or defect=='direct-missing' and q!=seed:
             return None
+        if defect=='between-pages' and q!=seed:
+            clock[0]=31.
         return wire(q['First'])
+    def stop(*args):
+        if defect=='driver-stop' and counters['dispatch']:
+            raise KeyboardInterrupt
+    def verify():
+        if defect=='driver-binding' and counters['dispatch']:
+            raise adapter.JsonSafetyError('synthetic document changed')
     page=object()
     fake=SimpleNamespace(l3b_api_first=True,_result=None,_reasons=[],_bound_url=route,
         record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
         _component_document=SimpleNamespace(evaluate=evaluate),_seen=len(obs),_limits={'responses':1024},
-        _verify_binding=lambda:None,_cancel=lambda *a:None,observe_component_lifetime=lambda **kw:{},
+        _verify_binding=verify,_cancel=stop,observe_component_lifetime=lambda **kw:{},
         request_observations=lambda:list(obs),_l3b_take_packet=take,_reason=lambda value:None)
     table=SimpleNamespace(page=page,element_handle=lambda **kw:None if defect=='no-owner' else SimpleNamespace(dispose=dispose))
     def acquire():
-        return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,GRID,1000,None,
-            time.monotonic()+(-1 if defect=='deadline' else 30))
-    if defect in ('identity','bytes'):
+        return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,endpoint,1000,None,
+            capture_module.time.monotonic()+(-1 if defect=='deadline' else 30))
+    if defect=='driver-stop':
+        with pytest.raises(KeyboardInterrupt):
+            acquire()
+    elif defect in ('identity','bytes','driver-binding'):
         with pytest.raises(adapter.JsonSafetyError):
             acquire()
     else:
         assert acquire() is (defect in ('empty-null','cleanup'))
     assert counters['dispose']==(0 if defect=='no-owner' else 1)
-    assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request','cleanup') else 0)
+    assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
+        'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)

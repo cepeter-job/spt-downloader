@@ -1,5 +1,6 @@
-"""Inspected Accounting UI navigation only; never manufacture/replay a POST."""
+"""Owned Accounting navigation and opt-in read-only grid API transport."""
 import hashlib
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -8,13 +9,22 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          dom_numbers_match, parent_numeric_binding, taxpayer_id, captured_catalogs,
                          source_display_date as _date, validate_page_total,
-                         normalized_mpn_query)
-from coretax_mpn_browser import AccountingObserver, _digest
+                         normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
+                         mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
+                         mpn_reviewed_filter_shape, mpn_parent_filters_match,
+                         DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
+                         rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches)
+from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
 
 SOURCE_PINS = {
     '/accounting/id-ID/main.fedea3c4d025195e.js': '7a76f131ac13b124087c4c968154d0f73c26a92069dc8d6dd59791f908d4bdf1',
     '/accounting/id-ID/vendor.5900c4ddec796b87.js': 'b876e4421e8d8caa81b98928f23e672e5da7069fa7ab30ab14318b5f3726af5c',
+}
+CURRENT_SOURCE_PINS = {
+    '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
+    '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
 REFERENCE_PATH = ('/referencedata/api/currentreferencedata/id-ID/'
                   'ACCOUNTING_TYPE,ACCOUNTING_TYPE_DETAIL,REVENUE_CHART_OF_ACCOUNTS_6_DIGITS_SEGMENT,PERIOD')
@@ -32,8 +42,30 @@ def _reference_route_kind(url):
     return 'query_variant' if parts.path == REFERENCE_PATH else 'path_variant'
 
 
+def _reference_type_shape(url):
+    prefix = '/referencedata/api/currentreferencedata/id-ID/'
+    parts = urlsplit(url)
+    if (parts.scheme != 'https' or parts.netloc != urlsplit(ORIGIN).netloc
+            or not parts.path.startswith(prefix) or len(parts.path) > 4096):
+        return None
+    codes = parts.path[len(prefix):].split(',')
+    if not 1 <= len(codes) <= 64 or not all(re.fullmatch(r'[A-Z][A-Z0-9_]{0,95}', code) for code in codes):
+        return None
+    reviewed = REFERENCE_PATH.rsplit('/', 1)[-1].split(',')
+    expected = set(reviewed)
+    mask = sum(1 << index for index, code in enumerate(reviewed) if code in codes)
+    return {'mpn_catalog_type_mask': mask, 'mpn_catalog_type_count': len(codes),
+            'mpn_catalog_known_count': len(expected.intersection(codes)),
+            'mpn_catalog_unknown_count': sum(code not in expected for code in codes),
+            'mpn_catalog_period_present': 'yes' if 'PERIOD' in codes else 'no'}
+
+
 def _other_reference_get(url):
     return _reference_route_kind(url) != 'not_observed'
+
+ZERO_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowZeroValue'
+CANCELLED_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction'
+DEBIT_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#IsDebitIsCredit'
 
 LIST_HEADERS = ('Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
                 'Detail Jenis Pencatatan', 'Mata Uang', 'Jenis Transaksi', 'Nilai Mata Uang',
@@ -82,10 +114,11 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
     preparation_catalog_seen = False
     preparation_reference_variant = False
     preparation_variant_kind = 'not_observed'
+    preparation_shape = {}
     deadline = time.monotonic() + 60
 
     def reference_request(request):
-        nonlocal preparation_catalog_seen, preparation_reference_variant, preparation_variant_kind
+        nonlocal preparation_catalog_seen, preparation_reference_variant, preparation_variant_kind, preparation_shape
         # Inspect the frame only for a recognized reference GET; never log
         # or read any URL, query, body, response or taxpayer identifier.
         if request.method != 'GET' or request.resource_type not in ('xhr', 'fetch'):
@@ -98,6 +131,7 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
             preparation_reference_variant |= variant_kind != 'not_observed'
             if variant_kind == 'path_variant' or preparation_variant_kind == 'not_observed':
                 preparation_variant_kind = variant_kind
+                preparation_shape = _reference_type_shape(url) or {}
 
     def allowed(url):
         if '#' in url:
@@ -147,16 +181,27 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
                                                     else 'not_observed'),
                            mpn_catalog_route_shape=('alternate_reference_get'
                                                     if preparation_reference_variant else 'not_observed'),
-                           mpn_catalog_variant_kind=preparation_variant_kind)
+                           mpn_catalog_variant_kind=preparation_variant_kind,
+                           **preparation_shape)
 
 
 class AccountingUI:
-    def __init__(self, page, run, folder, *, check_cancel=None):
+    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False):
         self.page, self.run, self.folder = page, run, folder
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
+        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
+                                 if direct_api else None)
+        if self.direct_list_size not in (None, '10', '50'):
+            raise MpnUnsupported('MPN direct page size configuration is unsupported')
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
+        self.observer.preparation_scope = self._inventory_scope()
+        self.observer.preparation_npwp = run.get('npwp')
+        attempt = run.get('mpn', {}).get('attempt')
+        if isinstance(attempt, str) and re.fullmatch(r'[0-9a-f]{32}', attempt):
+            from pathlib import Path
+            self.observer.diagnostic_directory = Path(folder) / 'mpn' / attempt
         self.pins, self.catalogs, self.catalog = {}, {}, {}
         self.catalog_codes = {}
         self.source_failed = False
@@ -176,6 +221,8 @@ class AccountingUI:
         self.list_snapshot = None
         self.list_owner = None
         self.preparation_deadline = None
+        self.direct_api = direct_api
+        self._direct_detail_query = None
 
     def __enter__(self):
         self.page.on('request', self._source_request)
@@ -252,13 +299,17 @@ class AccountingUI:
                                mpn_source_stage=stage, error=error, status='PARTIAL',
                                mpn_ownership_reason=ownership_reason if stage == 'ownership' else None)
 
+    def _source_pin_pairs(self):
+        return SOURCE_PINS, CURRENT_SOURCE_PINS
+
     def _source_request(self, request):
         if (self.closed or not self.observer.committed
                 or self.observer.safety_failed or self.observer.failed
                 or request.frame is not self.page.main_frame or request.method != 'GET'):
             return
         url = request.url
-        pin = SOURCE_PINS.get(url.removeprefix(ORIGIN)) if url.startswith(ORIGIN + '/') else None
+        path = url.removeprefix(ORIGIN) if url.startswith(ORIGIN + '/') else None
+        pin = next((pair[path] for pair in self._source_pin_pairs() if path in pair), None)
         kind = request.resource_type
         catalog = url == ORIGIN + REFERENCE_PATH and kind in ('xhr', 'fetch')
         if kind in ('xhr', 'fetch'):
@@ -432,16 +483,79 @@ class AccountingUI:
                 raise MpnUnsupported('MPN inspected control readiness deadline exceeded')
             self.page.wait_for_timeout(min(100, max(1, int((deadline - time.monotonic()) * 1000))))
 
-    def _click_ready(self, locator, *, actual_timeout_ms=1000, capture_requests=False):
+    def _filter_probe(self, locator, deadline):
+        # Fixed categories only; never retain DOM text, identifiers or hit targets.
+        self._owned()
+        started = time.monotonic()
+        remaining = int((deadline - started) * 1000)
+        if remaining <= 0:
+            raise MpnUnsupported('MPN filter probe deadline exceeded')
+        try:
+            probe = self._observer_call(locator.evaluate, r'''el => {
+                const start = performance.now();
+                const r = el.getBoundingClientRect();
+                const style = getComputedStyle(el);
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                let state = 'ready';
+                if (el.closest('[disabled],[aria-disabled="true"],.p-disabled')) state = 'disabled';
+                else if (!r.width || !r.height || style.visibility === 'hidden') state = 'hidden';
+                else if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) state = 'outside_viewport';
+                else {
+                    const hit = document.elementFromPoint(x, y);
+                    if (!hit || !(hit === el || el.contains(hit))) {
+                        state = hit && hit.closest('.p-blockui,.p-blockui-document,.p-datatable-loading-overlay,.p-component-overlay,.p-dialog-mask,.block-ui-wrapper,[aria-busy="true"]')
+                            ? 'loading_overlay' : 'intercepted';
+                    }
+                }
+                return {state, ms: performance.now() - start};
+            }''', timeout=min(1000, remaining))
+        except PlaywrightTimeoutError:
+            return 'probe_timeout', None, None
+        wall = (time.monotonic() - started) * 1000
+        self._owned()
+        renderer = probe['ms']
+        return probe['state'], renderer, max(0, wall - renderer)
+
+    def _filter_event(self, control, step, state, started, *, renderer=None, residual=None):
+        diagnostics.record('mpn.filter_actionability',
+            level='WARNING' if state in ('refused', 'probe_timeout', 'trial_timeout', 'renderer_delay_suspected') else 'INFO',
+            mpn_filter_control=control, mpn_filter_step=step, mpn_filter_action_state=state,
+            mpn_filter_renderer_ms=renderer, mpn_filter_residual_ms=residual,
+            duration_ms=(time.monotonic() - started) * 1000)
+
+    def _click_ready(self, locator, *, actual_timeout_ms=1000, capture_requests=False, filter_action=None):
         deadline = self.preparation_deadline or time.monotonic() + 5
+        started = time.monotonic()
+        previous_state = None
+        trial_logged = stall_logged = False
         while True:
             self._owned()
             remaining = int((deadline - time.monotonic()) * 1000)
             if remaining <= 0:
                 raise MpnUnsupported('MPN inspected action readiness deadline exceeded')
+            if filter_action is not None:
+                state, renderer, residual = self._filter_probe(locator, deadline)
+                if state != previous_state:
+                    self._filter_event(*filter_action, state, started, renderer=renderer, residual=residual)
+                    previous_state = state
+                if residual is not None and residual >= 1000 and not stall_logged:
+                    self._filter_event(*filter_action, 'renderer_delay_suspected', started,
+                                       renderer=renderer, residual=residual)
+                    stall_logged = True
+                # Trial click remains authoritative, including offscreen scroll.
+                # Never dispatch a real click until Playwright proves actionability.
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    raise MpnUnsupported('MPN inspected action readiness deadline exceeded')
+                if state in ('disabled', 'hidden', 'probe_timeout'):
+                    self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+                    continue
             try:
                 self._observer_call(locator.click, trial=True, timeout=min(1000, remaining))
             except PlaywrightTimeoutError:
+                if filter_action is not None and not trial_logged:
+                    self._filter_event(*filter_action, 'trial_timeout', started)
+                    trial_logged = True
                 continue  # Only actionability is retried; the actual click occurs once.
             self._owned()
             remaining = int((deadline - time.monotonic()) * 1000)
@@ -459,47 +573,58 @@ class AccountingUI:
                 raise
 
     def _dropdown(self, selector, caption):
-        # Only the two reviewed fixed captions are used by this preparation path.
-        if caption not in ('Yes', 'No'):
+        options = {ZERO_DROPDOWN: ('Yes', 'No'), CANCELLED_DROPDOWN: ('No',), DEBIT_DROPDOWN: ('Debit',)}
+        if caption not in options.get(selector, ()):
             raise MpnUnsupported('MPN inspected dropdown caption is unsupported')
-        trigger = self._ready_one(selector + ' .p-dropdown-trigger')
-        self._click_ready(trigger)
-        option = self._ready_one(self.page.locator('.p-dropdown-panel:visible').get_by_role(
-            'option', name=caption, exact=True))
-        self._click_ready(option)
-        # PrimeNG may keep the selected panel visible during its close animation.
-        # Do not open the next inspected dropdown while its options still exist.
-        deadline = self.preparation_deadline or time.monotonic() + 5
-        while True:
-            self._owned()
-            count = self._observer_call(self.page.locator('.p-dropdown-panel:visible').count)
-            if count > 1:
-                raise MpnUnsupported('MPN inspected dropdown close owner is ambiguous')
-            remaining = int((deadline - time.monotonic()) * 1000)
-            if remaining <= 0:
-                raise MpnUnsupported('MPN inspected dropdown close readiness deadline exceeded')
-            if count == 0:
+        control = {ZERO_DROPDOWN: 'zero_value', CANCELLED_DROPDOWN: 'cancelled',
+                   DEBIT_DROPDOWN: 'debit_credit'}[selector]
+        started = time.monotonic()
+        step = 'selection'
+        try:
+            owner = self._ready_one(selector)
+            label = self._ready_one(owner.locator('.p-dropdown-label'))
+            # The unique visible label is only an optimization. Original Search
+            # predicates and parent evidence remain the authoritative scope gate.
+            panel = self.page.locator('.p-dropdown-panel:visible')
+            if self._observer_call(panel.count) != 0:
+                raise MpnUnsupported('MPN unexpected open dropdown panel')
+            if self._observer_call(label.inner_text, timeout=1000).strip() == caption:
+                self._owned()
+                self._filter_event(control, step, 'already_selected', started)
                 return
-            self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+            step = 'trigger'
+            trigger = self._ready_one(owner.locator('.p-dropdown-trigger'))
+            self._click_ready(trigger, actual_timeout_ms=5000, filter_action=(control, step))
+            step = 'option'
+            option = self._ready_one(panel.get_by_role('option', name=caption, exact=True))
+            self._click_ready(option, actual_timeout_ms=5000, filter_action=(control, step))
+            # Do not open the next dropdown while this panel is closing.
+            step = 'close'
+            deadline = self.preparation_deadline or time.monotonic() + 5
+            while True:
+                self._owned()
+                count = self._observer_call(panel.count)
+                if count > 1:
+                    raise MpnUnsupported('MPN inspected dropdown close owner is ambiguous')
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    raise MpnUnsupported('MPN inspected dropdown close readiness deadline exceeded')
+                if count == 0:
+                    break
+                self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+            step = 'selection'
+            if self._observer_call(label.inner_text, timeout=1000).strip() != caption:
+                raise MpnUnsupported('MPN selected filter label differs from requested caption')
+            self._owned()
+            self._filter_event(control, step, 'selected', started)
+        except (MpnUnsupported, PlaywrightError):
+            # No extra renderer calls on refusal; safety/Stop propagate unchanged.
+            self._filter_event(control, step, 'refused', started)
+            raise
 
     def _clear_initial_transaction_date(self, snapshot, grid):
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
-        filters = request.get('Filters') if isinstance(request, dict) else None
-        if not isinstance(filters, list) or any(not isinstance(rule, dict) for rule in filters):
-            return False
-        dates = [rule for rule in filters if rule.get('PropertyName') == 'TransactionDate']
-        if len(dates) != 1:
-            return False
-        date = dates[0]
-        value = date.get('Value')
-        remaining = [rule for rule in filters if rule is not date]
-        if (not set(date).issubset({'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'})
-                or date.get('MatchMode') != 'between'
-                or date.get('CaseSensitive', True) is not True
-                or date.get('AsString', False) is not False
-                or not isinstance(value, list) or len(value) != 2
-                or any(type(part) is not str for part in value)
-                or self._unfiltered_reason({'request': {'Filters': remaining}}) is not None):
+        if not mpn_preparation_date_query(request, inventory_scope=self._inventory_scope()):
             return False
         self._owned()
         calendar = grid.locator('p-calendar#filterTransactionDate')
@@ -552,6 +677,106 @@ class AccountingUI:
         self._owned()
         return True
 
+    def _reset_initial_pagination(self, snapshot):
+        # Never edit browser storage or synthesize DOM rows. Only one positively
+        # owned first-page action; its original response must prove offset zero.
+        request = snapshot['request']
+        if (not snapshot.get('stale_preparation') or request['First'] <= 0
+                or not mpn_parent_filters_match(request, inventory_scope=self._inventory_scope())):
+            raise MpnSafetyError('MPN pagination reset anchor is unproved')
+        self.diagnostic_stage = 'pagination_reset'
+        self._owned()
+        paginator = self.list_owner.locator('.p-paginator')
+        if paginator.count() != 1:
+            raise MpnUnsupported('MPN unique pagination reset owner unavailable')
+        first = paginator.locator('button.p-paginator-first')
+        if first.count() > 1:
+            raise MpnUnsupported('MPN first-page control ambiguous')
+        if first.count() == 0:
+            first = paginator.locator('button.p-paginator-page').filter(has_text=re.compile(r'^\s*1\s*$'))
+        if (first.count() != 1 or not first.is_visible() or not first.is_enabled()
+                or first.get_attribute('aria-disabled') == 'true'
+                or 'p-disabled' in (first.get_attribute('class') or '').split()):
+            raise MpnUnsupported('MPN actionable first-page control unavailable')
+        marker = self.observer.sequence
+        action = self._click_ready(first, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline - time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        self._owned()
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query(request)):
+            raise MpnSafetyError('MPN first-page reset response is unproved')
+        diagnostics.record('mpn.pagination_reset_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=result['request']['Rows'])
+
+    def _wait_page_size_label(self, paginator, snapshot, size):
+        # The original response may be accepted before the renderer remounts
+        # the dropdown. Re-read the owned label; never repeat the selection.
+        deadline = self.preparation_deadline
+        while time.monotonic() < deadline:
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            label = self._ready_one(paginator.locator('.p-dropdown-label'), deadline=deadline)
+            remaining = max(1, int((deadline - time.monotonic()) * 1000))
+            try:
+                observed = self._observer_call(label.inner_text, timeout=min(1000, remaining)).strip()
+            except PlaywrightTimeoutError:
+                observed = None
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            if observed == str(size):
+                return
+            self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+        raise MpnUnsupported('MPN page-size label readiness deadline exceeded')
+
+    def _select_initial_page_size(self, snapshot, size):
+        # Keep the actual DOM list bootstrap and observed detail contract.
+        # Only the owned pager may change size; no rewriting a source request.
+        original = snapshot['request']
+        self.diagnostic_stage = 'page_size'
+        self._owned()
+        paginator = self._ready_one(self.list_owner.locator('.p-paginator'))
+        self._wait_page_size_label(paginator, snapshot, original['Rows'])
+        panel = self.page.locator('.p-dropdown-panel:visible')
+        if panel.count():
+            raise MpnUnsupported('MPN unexpected page-size panel')
+        trigger = self._ready_one(paginator.locator('.p-dropdown-trigger'))
+        self._click_ready(trigger, actual_timeout_ms=5000)
+        option = self._ready_one(panel.get_by_role('option', name=str(size), exact=True))
+        marker = self.observer.sequence
+        action = self._click_ready(option, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline-time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        while panel.count():
+            self._owned()
+            if panel.count() != 1 or time.monotonic() >= self.preparation_deadline:
+                raise MpnUnsupported('MPN page-size panel did not close')
+            self.page.wait_for_timeout(100)
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or result['request']['Rows'] != size
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query({**original,'Rows':size})):
+            raise MpnSafetyError('MPN page-size selection response is unproved')
+        self._wait_page_size_label(paginator, result, size)
+        self._owned()
+        diagnostics.record('mpn.direct_page_size_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=size)
+        return result
+
     def open(self):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -573,20 +798,29 @@ class AccountingUI:
         if environment.get('language') != 'id-ID' or environment.get('timezone') != 'Asia/Jakarta':
             raise MpnUnsupported('MPN display environment is unsupported')
         self.diagnostic_stage = 'source'
-        if (set(self.pins) != set(SOURCE_PINS)
+        if (self.pins not in self._source_pin_pairs()
                 or set(url for url in environment.get('scripts', []) if re.match(
                     re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url))
-                    != {ORIGIN + path for path in SOURCE_PINS}):
+                    != {ORIGIN + path for path in self.pins}):
             raise MpnUnsupported('MPN reviewed loaded script providers are unavailable')
         self.diagnostic_stage = 'dropdowns'
-        self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowZeroValue', 'Yes')
-        self._dropdown('acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction', 'No')
+        scope = self._inventory_scope()
+        self._dropdown(ZERO_DROPDOWN, 'No' if scope == DEBIT_NONZERO_INVENTORY else 'Yes')
+        self._dropdown(CANCELLED_DROPDOWN, 'No')
+        if scope in DEBIT_SCOPES:
+            label = self._ready_one('acc-balance-sheet-light form label[for="IsDebitIsCredit"]')
+            if self._observer_call(label.inner_text, timeout=1000).strip() != 'Menampilkan Debit/Kredit':
+                raise MpnUnsupported('MPN inspected Debit filter changed')
+            self._dropdown(DEBIT_DROPDOWN, 'Debit')
         self.diagnostic_stage = 'search'
         search = self._ready_one('acc-balance-sheet-light form button#submit')
         if search.inner_text(timeout=1000).strip() != 'Cari':
             raise MpnUnsupported('MPN inspected search control changed')
         # The first submit may still add its initial default date interval.
-        for search_index in range(2):
+        date_cleared = reset_done = False
+        stale_binding = None
+        for search_index in range(4):
+            self.diagnostic_stage = 'search'
             self._stop()
             marker = self.observer.sequence
             # A successful actionability probe may precede >1s browser scheduling.
@@ -598,20 +832,55 @@ class AccountingUI:
             finally:
                 self.observer.end_action(action)
             self._stop()
+            if getattr(self.observer, 'experimental_baseline', None) is not None:
+                if (not snapshot.get('experimental_anchor') or not snapshot.get('diagnostic_only')
+                        or not mpn_experimental_anchor_matches(snapshot['request'], self.observer.experimental_baseline)
+                        or self.observer.latest.get('list') is not snapshot):
+                    raise MpnSafetyError('MPN experimental Search anchor is unproved')
+                # This grid can retain stale DOM pagination. Its response is
+                # diagnostic only; no DOM rows or original inventory admitted.
+                self.list_snapshot = snapshot
+                break
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if self._unfiltered(snapshot):
+            request = snapshot['request']
+            if snapshot.get('stale_preparation'):
+                if reset_done:
+                    raise MpnUnsupported('MPN Search retained stale offset after reset')
+                if stale_binding is None:
+                    stale_binding = {**request, 'First': 0,
+                                     'Filters': [rule for rule in request['Filters']
+                                                 if rule['PropertyName'] != 'TransactionDate']}
+                elif (not mpn_experimental_anchor_matches(request, stale_binding)
+                      or request['Rows'] != stale_binding['Rows']):
+                    raise MpnSafetyError('MPN stale Search query changed')
+                if self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
+                    self._reset_initial_pagination(snapshot)
+                    reset_done = True
+                    continue
+            if (not snapshot.get('preparation_only') and not snapshot.get('diagnostic_only')
+                    and self._unfiltered(snapshot, inventory_scope=self._inventory_scope())):
+                if request['First'] != 0:
+                    raise MpnSafetyError('MPN initial Search offset is not zero')
+                if stale_binding is not None and normalized_mpn_query(request) != normalized_mpn_query(stale_binding):
+                    raise MpnSafetyError('MPN reset Search query changed')
+                requested = getattr(self, 'direct_list_size', None)
+                if requested is not None and request['Rows'] != int(requested):
+                    snapshot = self._select_initial_page_size(snapshot, int(requested))
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
-            refusal = self._unfiltered_reason(snapshot)
+            refusal = self._unfiltered_reason(snapshot, inventory_scope=self._inventory_scope())
             # The reviewed list owner is p-table inside its single ui-grid.
             # A PrimeNG header filter can be a sibling of p-table; searching
             # only the table silently misses an eligible owned clear control.
             grid = self.list_owner.locator('xpath=ancestor::ui-grid[1]')
             if grid.count() != 1 or grid.locator('p-table').count() != 1:
                 raise MpnUnsupported('MPN period clear grid owner is unproved')
-            if search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+            if not date_cleared and search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+                date_cleared = True
                 continue
+            if snapshot.get('preparation_only'):
+                raise MpnUnsupported('MPN date-filtered short preparation page cannot certify inventory')
             # A unique clear icon inside two identical widget IDs does not
             # prove which period filter owns that action. Do not click either.
             widget_count = grid.locator('#filterPeriodCode').count()
@@ -631,6 +900,8 @@ class AccountingUI:
                 raise MpnUnsupported('MPN period clear owner/control is ambiguous')
             if clear_state == 'present':
                 self._click_ready(clear)
+            if search_index >= 1:
+                break
         if self.list_snapshot is None:
             raise MpnUnsupported('MPN unfiltered non-cancelled inventory is unproved')
         # Retain the already verified initial page size. Its optional picker is
@@ -680,9 +951,13 @@ class AccountingUI:
                 raise MpnSafetyError('MPN reference acquisition ownership changed')
             self._stop()
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
-                    or self.pins != SOURCE_PINS or self.source_pending):
+                    or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            if (not self._unfiltered(snapshot)
+            experimental_anchor = (
+                snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
+                and mpn_experimental_anchor_matches(snapshot['request'],
+                                                    getattr(self.observer, 'experimental_baseline', None)))
+            if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
@@ -701,7 +976,7 @@ class AccountingUI:
             raise MpnSafetyError('MPN reference acquisition Document changed')
         providers = {url for url in state.get('scripts', []) if type(url) is str and re.match(
             re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
-        if providers != {ORIGIN + path for path in SOURCE_PINS}:
+        if providers != {ORIGIN + path for path in self.pins}:
             raise MpnSafetyError('MPN reference acquisition providers changed')
 
     def _acquire_reference(self, snapshot):
@@ -782,14 +1057,22 @@ class AccountingUI:
                         and self.catalog_codes.get(references[i][0]) is None for i in differing)):
             self._acquire_reference(snapshot)
 
+    def _inventory_scope(self):
+        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope')
+
     @staticmethod
-    def _unfiltered_reason(snapshot):
+    def _unfiltered_reason(snapshot, *, inventory_scope=None):
         # Categorize only the original owned request's structure, not its
         # contents. A diagnostic category must never authorize inventory.
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
         filters = request.get('Filters') if isinstance(request, dict) else None
         if not isinstance(filters, list) or any(not isinstance(f, dict) for f in filters):
             return 'request_shape'
+        for spec in mpn_scope_filters(inventory_scope):
+            matching = [rule for rule in filters if rule.get('PropertyName') == spec[0]]
+            if len(matching) != 1 or not mpn_filter_matches(matching[0], *spec):
+                return 'additional_filter'
+            filters = [rule for rule in filters if rule is not matching[0]]
         if len(filters) != 1:
             if any(f.get('PropertyName') in ('TransactionDate', 'PeriodCode')
                    for f in filters):
@@ -798,18 +1081,13 @@ class AccountingUI:
         rule = filters[0]
         if rule.get('PropertyName') != 'IsCancelled':
             return 'cancelled_filter_missing'
-        if (set(rule).issubset({'PropertyName', 'Value', 'MatchMode',
-                                'CaseSensitive', 'AsString'})
-                and rule.get('Value') == '0'
-                and rule.get('MatchMode') == 'equals'
-                and rule.get('CaseSensitive', True) is True
-                and rule.get('AsString', False) is False):
+        if mpn_filter_matches(rule, 'IsCancelled', '0', 'equals'):
             return None
         return 'cancelled_filter_modified'
 
     @staticmethod
-    def _unfiltered(snapshot):
-        return AccountingUI._unfiltered_reason(snapshot) is None
+    def _unfiltered(snapshot, *, inventory_scope=None):
+        return AccountingUI._unfiltered_reason(snapshot, inventory_scope=inventory_scope) is None
 
     _PAGINATOR_FIELDS = (('TaxpayerAggregateIdentifier', 'taxpayer'),
                          ('RecordId', 'record_id'), ('Rows', 'rows'),
@@ -873,27 +1151,91 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False):
+        """Read one positively bound Accounting page from the retained document."""
+        self._owned()
+        observer = self.observer
+        if period_probe and (terminal_probe or kind != 'list' or not getattr(self, 'period_probe_enabled', False)
+                             or type(query.get('First')) is not int or query['First'] < 0
+                             or query['First'] % 50
+                             or query != {**self.period_probe_query, 'First': query['First']}):
+            raise MpnSafetyError('MPN experimental period probe query is unproved')
+        if previous is not None and previous.get('experimental_anchor') and not (
+                period_probe and query['First'] == 0 and previous.get('diagnostic_only')
+                and mpn_experimental_anchor_matches(previous['request'], observer.experimental_baseline)):
+            raise MpnSafetyError('MPN experimental reset lacks its verified first query')
+        if (observer.latest.get('list') is not self.list_snapshot
+                or observer.latest.get(kind) is not previous):
+            raise MpnSafetyError('MPN grid changed before direct dispatch')
+        if (self.pins not in self._source_pin_pairs() or not self.catalog_frozen
+                or self.source_pending or observer.pending or observer.direct_action is not None
+                or getattr(self.page.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
+            raise MpnUnsupported('MPN direct source readiness is unproved')
+        script = (
+            'async (owned, spec) => {'
+            'const current = () => owned === document && location.href === spec.ledger;'
+            'if (!current()) return null;'
+            'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+            'return current() ? reply : null;'
+            '}'
+        )
+        marker, source_marker = observer.sequence, self.source_sequence
+        document = observer._document
+        observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
+                                  'terminal_probe': terminal_probe, 'period_probe': period_probe}
+        deadline = time.monotonic() + 15
+        try:
+            try:
+                reply = self._observer_call(document.evaluate, script, {
+                    'origin': ORIGIN, 'ledger': self.url,
+                    'path': LIST_PATH if kind == 'list' else DETAIL_PATH,
+                    'method': 'POST', 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'body': query, 'rawResponse': True, 'maxChars': MAX_BODY, 'timeoutMs': 15000,
+                })
+            except PlaywrightError:
+                self._owned()
+                raise MpnUnsupported('MPN direct grid transport failed') from None
+            self._owned()
+            if (not isinstance(reply, dict) or type(reply.get('raw')) is not str
+                    or time.monotonic() >= deadline):
+                raise MpnUnsupported('MPN direct grid response is unavailable')
+            result = self._wait(marker, kind, timeout=max(.001, deadline - time.monotonic()))
+            if (self.source_pending or self.source_sequence != source_marker or observer.pending
+                    or time.monotonic() >= deadline):
+                raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
+            expected_origin = ('period-probe-diagnostic-v1' if period_probe else
+                               TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
+            if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
+                    or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
+                raise MpnSafetyError('MPN direct grid response differs from its owned dispatch')
+            return result
+        finally:
+            observer.direct_action = None
+
     def _pages(self, kind, owner, initial, max_pages):
+        if not isinstance(initial, dict) or initial.get('preparation_only') or initial.get('diagnostic_only'):
+            raise MpnUnsupported('MPN preparation receipt cannot enter pagination')
         snapshot = initial
         binding = normalized_mpn_query(snapshot['request'])
         payload = decode_mpn(initial['raw'])['Payload']
-        mode = ('frontier-v1' if payload.get('Index', False) is None
-                and initial['total'] == initial['page_size'] + 1
-                and len(initial['rows']) == initial['page_size'] else 'fixed-v1')
+        mode = ('frontier-v1' if initial.get('terminal_role') == 'rounded-tail-v1'
+                or (payload.get('Index', False) is None
+                    and initial['total'] == initial['page_size'] + 1
+                    and len(initial['rows']) == initial['page_size']) else 'fixed-v1')
         expected_first, total = 0, None
         for page_index in range(max_pages):
             self._stop()
             self._state()
             if snapshot['first'] != expected_first:
                 reason = 'first_mismatch'
-            elif kind == 'list' and not self._unfiltered(snapshot):
+            elif kind == 'list' and not self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
                 reason = 'filter_changed'
             elif normalized_mpn_query(snapshot['request']) != binding:
                 reason = 'binding_changed'
             else:
                 reason = None
             if reason is not None:
-                fields = {}
+                fields = (mpn_reviewed_filter_shape(snapshot['request']) if kind == 'list' else {})
                 if reason == 'binding_changed':
                     fields['mpn_paginator_field'] = self._paginator_field(
                         binding, snapshot['request'])
@@ -906,8 +1248,21 @@ class AccountingUI:
                                    mpn_paginator_reason=reason,
                                    pages=page_index + 1, **fields)
                 raise MpnSafetyError('MPN paginator query/total/offset changed')
-            total = validate_page_total(decode_mpn(snapshot['raw'])['Payload'], expected_first,
-                                        snapshot['page_size'], total, mode=mode)
+            payload = decode_mpn(snapshot['raw'])['Payload']
+            rounded = snapshot.get('terminal_role') == 'rounded-tail-v1'
+            if rounded and (kind != 'list' or mode != 'frontier-v1'):
+                raise MpnSafetyError('MPN rounded terminal mode changed')
+            total = (rounded_terminal_total(payload, expected_first, snapshot['page_size'], total)
+                     if rounded else validate_page_total(payload, expected_first, snapshot['page_size'], total, mode=mode))
+            if kind == 'list':
+                diagnostics.record('mpn.inventory_page_cardinality', mpn_paginator_kind=kind,
+                    mpn_request_first=expected_first, mpn_request_rows=snapshot['page_size'],
+                    mpn_response_total=total, mpn_actual_rows=len(snapshot['rows']),
+                    mpn_expected_rows=min(snapshot['page_size'], total - expected_first),
+                    mpn_response_index_shape=('missing' if 'Index' not in payload else
+                                              'null' if payload['Index'] is None else 'present'),
+                    mpn_inventory_total_mode=mode, pages=page_index + 1,
+                    **mpn_reviewed_filter_shape(snapshot['request']))
             if snapshot['total'] != total:
                 raise MpnSafetyError('MPN paginator total differs from its original response')
             snapshot['total_mode'] = mode
@@ -918,24 +1273,54 @@ class AccountingUI:
             if self.observer.latest.get(kind, {}).get('sequence') != snapshot['sequence']:
                 raise MpnSafetyError('MPN grid refreshed outside its owned paginator action')
             expected_first += len(snapshot['rows'])
-            next_button = owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
+            if rounded:
+                if page_index + 1 == max_pages:
+                    raise MpnUnsupported('MPN terminal probe page cap reached')
+                # Legacy also uses exactly one read-only probe, not direct
+                # inventory acquisition; no disabled DOM control is forced.
+                self._freeze_catalog()
+                query = {**initial['request'], 'First': total}
+                probe = self._direct_page('list', query, snapshot, terminal_probe=True)
+                if probe.get('terminal_role') != 'empty-probe-v1':
+                    raise MpnSafetyError('MPN terminal probe role changed')
+                validate_terminal_probe(decode_mpn(probe['raw'])['Payload'], total,
+                                        snapshot['page_size'], expected_first)
+                probe['total_mode'] = mode
+                diagnostics.record('mpn.terminal_probe_verified', mpn_paginator_kind='list',
+                                   mpn_request_first=total, mpn_request_rows=snapshot['page_size'],
+                                   mpn_response_total=probe['total'], mpn_actual_rows=0,
+                                   mpn_expected_rows=0, pages=page_index + 2)
+                yield probe
+                return
+            direct = snapshot.get('origin') == DIRECT_POST_ORIGIN
+            next_button = None if direct else owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
             if expected_first == total:
-                if next_button.count():
+                if next_button is not None and next_button.count():
                     raise MpnSafetyError('MPN paginator exceeds its captured total')
                 return
-            if next_button.count() != 1 or not next_button.is_visible():
+            if next_button is not None and (next_button.count() != 1 or not next_button.is_visible()):
                 raise MpnUnsupported('MPN next page control is unavailable')
             if page_index + 1 == max_pages:
                 raise MpnUnsupported('MPN owned paginator page cap reached')
+            if direct or (kind == 'list' and getattr(self, '_direct_detail_query', None) is not None):
+                query = {**initial['request'], 'First': expected_first}
+                snapshot = self._direct_page(kind, query, snapshot)
+                continue
             marker = self.observer.sequence
             self._owned()
-            next_button.click(timeout=1000)
+            if kind == 'list':
+                # Visibility is not actionability. Allow the same bounded
+                # dispatch time as Search, without replaying an uncertain click.
+                self._observer_call(next_button.click, timeout=5000)
+            else:
+                next_button.click(timeout=1000)
             snapshot = self._wait(marker, kind)
         raise MpnUnsupported('MPN owned paginator page cap reached')
 
     def list_pages(self, max_pages):
         for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
-            self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
+            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+                self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
             yield snapshot
 
     @staticmethod
@@ -1104,6 +1489,26 @@ class AccountingUI:
         return rows
 
     def detail_pages(self, header, max_pages):
+        direct_query = getattr(self, '_direct_detail_query', None)
+        if direct_query is not None:
+            self._owned()
+            snapshot = self.list_snapshot
+            parent_id = header['RecordId']
+            if (snapshot is None or self.observer.latest.get('list') is not snapshot
+                    or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
+                    or header.get('TaxpayerTIN') != self.run['npwp'] or header.get('IsCancelled') is not False
+                    or not mpn_parent_matches_scope(header, self._inventory_scope())
+                    or period_code_year(header.get('PeriodCode')) not in (None, self.run['year'])
+                    or not any(row['RecordId'] == parent_id and _digest(row) == _digest(header)
+                               for row in snapshot['rows'])):
+                raise MpnSafetyError('MPN direct detail parent lacks owned list evidence')
+            if self.observer.pending:
+                raise MpnUnsupported('MPN direct detail has unsettled grid traffic')
+            self._observer_call(self.observer.begin_detail, parent_id)
+            initial = self._direct_page('detail', {**direct_query, 'RecordId': parent_id}, None)
+            for page in self._pages('detail', None, initial, max_pages):
+                yield page, None
+            return
         self._prepare_header_catalog(header)
         button = self._bind_header(header)
         host = self._one('p-dialog#isShowDetail')
@@ -1145,6 +1550,8 @@ class AccountingUI:
             self._owned()
             self._observer_call(close.click, timeout=5000, no_wait_after=True)
             self._observer_call(dialog.wait_for, state='hidden', timeout=5000)
+        if getattr(self, 'direct_api', False):
+            self._direct_detail_query = initial['request']
 
     def finish(self):
         pending = bool(self.observer.pending or self.source_pending)
@@ -1171,5 +1578,5 @@ class AccountingUI:
             raise MpnUnsupported('MPN received late owned traffic during final provider validation')
         actual = {url for url in providers if re.match(
             re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
-        if actual != {ORIGIN + path for path in SOURCE_PINS}:
+        if actual != {ORIGIN + path for path in self.pins}:
             raise MpnSafetyError('MPN script providers changed during capture')

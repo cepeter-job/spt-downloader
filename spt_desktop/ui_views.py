@@ -8,7 +8,7 @@ from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
 _STAGE_INDEX = {'authentication': 0, 'inventory': 1, 'selection': 1,
-                'details': 2, 'mpn': 2, 'faktur': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
+                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
 _TITLES = {
     'preparing': copy_text('view.state.title.menyiapkan.aplikasi'), 'authenticating': copy_text('view.state.title.memeriksa.akses.ke.coretax'),
     'login_required': copy_text('view.state.title.selesaikan.login.di.browser'), 'inventory': copy_text('view.state.title.membaca.daftar.spt'),
@@ -16,6 +16,7 @@ _TITLES = {
     'capturing': copy_text('view.state.title.mengambil.rincian.spt'), 'exported': copy_text('download.exported.title'),
     'capturing_mpn': copy_text('tools.mpn.progress'),
     'capturing_faktur': copy_text('tools.faktur.progress'),
+    'capturing_kkp_ews': copy_text('tools.kkp_ews.progress'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),

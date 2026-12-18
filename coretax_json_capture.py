@@ -2026,6 +2026,8 @@ class DetailJsonCapture:
         Never change a paginator or invent a query. The same existing projection
         and checkpoint contracts consume the original observed packets.
         """
+        from playwright.sync_api import Error as PlaywrightError
+
         from coretax_corporate_projection import (_reviewed_unfiltered_grid_query,
             _active_grid_payload, _L11A_OWNERS)
         from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
@@ -2169,6 +2171,12 @@ class DetailJsonCapture:
             return True
         except _UnsupportedMetadata:
             self._cancel(check_cancel)
+            return False
+        except PlaywrightError:
+            # No retry and no direct binding on driver failure. If the
+            # selected page changed or Stop fired, keep the fatal refusal.
+            self._cancel(check_cancel)
+            self._verify_binding()
             return False
         finally:
             if owner is not None:

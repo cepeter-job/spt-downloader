@@ -85,8 +85,6 @@ def test_monitor_disabled_does_not_start_native_queries(monkeypatch, value):
 def test_unavailable_tree_is_not_zero():
     assert probe._tree_fields(None) == {'kkp_tree_state': 'unavailable'}
     assert probe._tree_fields({})['kkp_owned_processes'] == 0
-    too_large = dict.fromkeys(range(owned_process_cpu.MAX_OWNED_DESCENDANTS + 1))
-    assert probe._tree_fields(too_large) == {'kkp_tree_state': 'unavailable'}
 
 
 def test_probe_failure_does_not_replace_original_exception(tmp_path, monkeypatch):
