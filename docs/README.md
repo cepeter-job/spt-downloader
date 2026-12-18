@@ -7,8 +7,7 @@ Gate yang dipelihara: [typing dan keamanan yang dipin](audits/2026-10-29-quality
 Tindak lanjut issue134: [kebijakan metadata, impor dan triase lint](audits/2026-11-01-issue134-hygiene.md).
 
 Untuk memakai aplikasi atau memulihkan checkpoint, baca [README utama](../README.md).
-Kontributor mulai dari panduan di bawah dan [AGENTS.md](../AGENTS.md). Instruksi akses,
-privasi dan lingkungan eksekusi di AGENTS tetap berlaku; dokumentasi tidak memperluas izin.
+Kontributor mulai dari [AGENTS.md](../AGENTS.md), lalu gunakan [indeks kontrak pengembangan](contracts/README.md) untuk membaca hanya topik yang diubah. Instruksi akses, privasi dan lingkungan eksekusi di AGENTS tetap berlaku; dokumentasi tidak memperluas izin.
 
 Status integrasi, penerimaan dan backlog pada 10 Desember 2026: [snapshot proyek](status-2026-12-10.md). Gunakan [PR terbuka](https://github.com/cepeter-job/spt-downloader/pulls) dan [issue terbuka](https://github.com/cepeter-job/spt-downloader/issues) untuk status setelah tanggal tersebut.
 

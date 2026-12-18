@@ -1,0 +1,285 @@
+# MPN capture and workbook proof
+
+[Contract index](README.md) · [Repository rules](../../AGENTS.md)
+
+## Scope, catalog acquisition and output verification
+
+Full live CLI jobs require a separate owned Accounting MPN capture after SPT
+details and before browser cleanup, including valid empty SPT inventories. The
+desktop starts MPN only from Tools and reuses the inspected exact taxpayer
+selection and unique submitted link to bind Accounting. It does not enumerate
+SPT pages or open details for an MPN job. Desktop SPT, inventory-only CLI, and
+offline legacy exports do not acquire new MPN scope.
+The inspected same-taxpayer list/listdetail UI reads remain separate from SPT
+native admission. Enumerate the unfiltered non-cancelled parents, including zero
+amounts and other parent years, then capture details only for parents whose
+header PeriodCode year equals the SPT scope year. The header PeriodCode is the
+canonical scope: an out-of-year parent keeps its list evidence but its detail
+dialog is never opened, and held custody must re-prove that same header year
+before it accepts completeness; a malformed header code is captured, never
+skipped. Row qualification then requires strictly negative original detail
+Amounts by the header's literal tax period/year; a divergent detail period can
+neither rescue an out-of-year header nor condemn an in-year one, but its code
+must still be well-formed. Never substitute payment date for the header year.
+Same-year ranges need the exact captured PERIOD meaning;
+cross-year/malformed/missing meanings remain unresolved. Only original same-
+attempt id-ID reference bytes with unique codes and explicit null ValidTo supply
+labels; no cache clock/version selection is admitted. The operator-approved
+exception permits one adapter-owned GET of the exact four-type id-ID reference
+route when missing catalogs explain all parent reference mismatches. It requires
+the owned Service-Worker-blocked context, both loaded source pins, retained
+Document/attempt/literal ledger, original selected-scope unfiltered list and no
+pending admitted source. Keep one five-second transaction, eight MiB body,
+zero redirects/retries, Stop and sticky source/identity failures. Never fetch for
+empty inventories, already sufficient raw-code bindings or known contradictions.
+Acquire before strict parent comparison; do not demote MpnSafetyError. Preserve
+original bytes privately with observed-get-v1 versus adapter-get-v1 origins;
+legacy missing origin remains readable and unknown explicit origins are refused.
+This grants no cache access, token extraction, alternate route/locale, POST,
+Detail authorization or capture/publication completion by itself.
+Keep loaded Accounting main/vendor pins, committed request-object ownership,
+owned pagination, Stop, terminal failures, source/privacy budgets and final drain.
+DOM needs complete ordered visible binding and exact decimal validation of all
+three amounts/rate; otherwise replace the whole detail with verified JSON.
+
+MPN_<year>.xlsx has its own physical scope/ordered-row proof and Audit; it never
+enters SPT workbook_groups, tax-type counts or model grouping. Keep original
+numeric lexemes in proof and unsafe Excel numbers literal with a presentation
+audit. Required MPN partial/failure keeps the full job PARTIAL. Publish the
+verified workbook and resume link/status under existing consent, collision,
+rollback and process-death recovery; preserve unselected existing workbooks.
+Original Accounting JSON stays under private mpn/<attempt>/ only, outside public
+SPT JSON namespaces. Bind every page to its exact query and scope, reconcile
+qualified rows against original held bytes, pin ordinary directories and deny
+write/delete sharing during publication. Bounds are 4096 responses, 20MiB per
+body, 256MiB raw evidence and 10000/10MiB canonical rows; a reached capture cap
+stays PARTIAL. New MPN/resume modules and the sanitized resource belong only to
+the explicit worker allowlist; GUI dependencies and native SPT gates are intact.
+
+MPN physical verification reads the fixed header and bounded ordered body in
+one worksheet stream and the fixed Audit scope in one bounded stream, including
+read-only workbooks. Keep exact dimensions, every value/literal type, empty
+normalization, precision, scope, provenance, evidence and status checks. Refuse
+missing/extra iterator rows. Do not return to per-cell read-only XML rescans or
+treat streaming as new capture, completion or publication permission.
+
+## Owned Accounting preparation and response custody
+
+Accounting source admission requires post-commit main-frame GET script requests
+for the exact reviewed providers, or GET xhr/fetch requests for the exact reviewed
+reference route. Nonqualifying asset/catalog observations establish no proof and
+do not enter source-response custody. Retain admitted URL and resource kind and
+reject later ownership changes before reading bytes. Safety refusals are sticky;
+later unsupported traffic cannot clear them. Record only the first source refusal
+as `mpn.source_rejected`, with a fixed `mpn_source_stage` and sanitized error frames;
+never retain an exception, traceback, URL, header or body for deferred logging.
+A COMPLETE empty MPN capture requires its owned original zero-row inventory
+response and final drain. An iterator yielding no pages remains PARTIAL, and a
+capture attempt cannot omit original inventory evidence even when headers are zero.
+These rules grant no new source pins, requests, locale or native admission.
+
+Accounting first completes a separate bounded session-preparation navigation
+before constructing any capture observer. Only the literal selected ledger,
+query-free origin root and `/accounting/id-ID/` root, and exact same-origin
+`/accounting/id-ID/auth-callback` path are admitted during preparation; every
+fragment, foreign route/origin or selected-identity contradiction stays fatal
+after returning. Never read or retain callback queries, tokens or browser
+storage. Recheck Stop, refusal, literal ledger and the original 60-second
+deadline after readiness reads, and remove the listener on every exit. Begin a
+fresh literal navigation and request custody afterward; preparation bytes,
+scripts, catalogs and grid responses grant no capture proof or completion.
+This is session initialization, never a retry/reset of a rejected capture.
+
+Owned Accounting capture retains the first committed actual Document through a
+value-free handle and attempt token. Same-literal-route router notifications
+require that identical Document; new main-frame Document requests, temporary
+route/query/fragment changes, unreadable identity and late acquisition remain
+fatal. Pending identity may only hold bounded request objects inside the
+existing deadline; defer source reads until identity is proved. Reset/close
+invalidates late callbacks and releases handles. Sticky observer failures stop
+UI preparation before another action. The shared 45-second UI-preparation
+deadline covers owned component/control/grid readiness and searches. Wait for
+zero matching controls to become unique/visible, reject duplicates, and retry
+only value-free actionability probes; each actual inspected click occurs once.
+The real list grid is created by the first Cari, so bind it only after that
+owned original response. Retain at most the existing second Cari to remove
+default dates/period filters and require the exact unfiltered non-cancelled
+query. Source pins, genuine-empty inventory, Stop, budgets and final drain
+remain independent completion gates.
+
+After selecting either inspected Accounting preparation dropdown option, wait
+for its visible panel to close before the next action. Use value-free structure
+and the same shared 45-second deadline, with retained Document, Stop and sticky
+source/observer checks before and after each bounded RPC. Multiple panels stay
+unsupported; a stuck panel stays PARTIAL. Never repeat an option click, add a
+fixed settling sleep, read a selected value or extend preparation's deadline.
+
+For the pinned Accounting initial TransactionDate/between rule alongside only
+the supported IsCancelled rule, preparation may clear its inspected calendar
+once between the first and second Search. Require one owned ui-grid/p-table,
+one p-calendar#filterTransactionDate in its table header with input#TransactionDate,
+the direct ui-input-date/div.input-date-container.p-inputgroup ancestry and one
+visible enabled button[type=button][aria-label="Clear date"].p-button-secondary
+with its sole pi-times icon. Read no input values. Ambiguous or changed present
+structure remains unsupported; absent calendar retains the legacy period path.
+Drain the original clear response before taking the second Search marker: that
+reply can still contain the initial date filter and grants no inventory proof.
+Never repeat the clear action or clear after the final Search. Keep the shared
+45-second preparation deadline, maximum two Searches, retained Document/Stop/
+sticky failures and the unchanged final unfiltered non-cancelled predicate.
+Preparation Search/date-Clear waits bind one private token armed immediately
+before the actual click to the first newly admitted original list request.
+Pre-action pending responses cannot satisfy it; keep its validated snapshot
+separate from latest, without changing evidence/output fields. Release request
+references on response/failure and invalidate tokens on rejection/reset/close;
+old cleanup cannot clear a newer token. Require the calendar in the held
+p-table's sole actual table header and grid-wide uniqueness. Refuse an absent
+direct container before attribute reads; cap auto-waiting metadata reads at
+1000ms and the remaining shared deadline. Reconcile Stop and sticky fatal state
+on both successful and exceptional trial/actual click RPC exits. Only trial
+actionability timeouts may retry; an actual click still occurs once.
+
+Accounting grid requests preserve either reviewed literal `en-US` or `id-ID`
+LanguageId. Bind one language throughout the owned attempt and held original
+query reconciliation; a change between known languages is fatal, unknown codes
+remain unsupported. The reference GET stays strictly id-ID. Retain the already
+verified initial page size and owned pagination instead of changing its optional
+picker. The pinned read-only detail action may use the exact source-named
+`button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain the
+legacy exact Detail Transaksi title branch and reject contradictory action
+metadata. Bind the selected row first, and require the unique visible Detail
+Transaksi dialog/title/grid within one five-second readiness deadline.
+
+The original admitted reference response may finish before the first parent
+binding, including after initial UI preparation. Wait at most five seconds for
+already owned pending sources before freezing that binding. Only the separately
+approved bounded adapter GET above may acquire a missing catalog before the
+strict parent comparison; never use browser cache. Retain its original bytes once in private
+evidence even if they were unavailable at open. Changed snapshots stay fatal;
+first catalogs arriving after binding stay unsupported. Preserve the earlier
+pending-reply latch at final sampling, including valid empty inventories.
+Sticky source/observer safety failures outrank transport failures and deadlines.
+Recoverable grid failures preserve Document custody for classification but admit
+no more evidence/actions. After the final Document RPC, recheck local Stop/source/
+observer state before every actual action; no callback-pumped refusal may be
+masked as a successful click or a new identity contradiction.
+
+## Parent and detail binding, pagination and safety refusals
+
+The same fatal-state reconciliation applies when observer RPCs/waits raise;
+never demote a callback-pumped source safety refusal to recoverable PARTIAL.
+After final provider reads and retained-Document validation, recheck local flags,
+original pending latch, current pending objects and both sampling sequences.
+Freeze admitted catalogs before reading the parent DOM snapshot used for
+identity. Parent binding includes the observed accounting type/detail captions
+from those same original catalogs (literal codes remain a bound fallback), plus
+the existing currency/KAP/KJS/period/transaction columns. Repeated projections
+may use the additional Referensi caption only through the pinned helper's
+present-string ReferenceType branch with populated classification codes. Start
+from literal ReferenceNumber, apply its exact reviewed tax-type/Replacement
+caption and TaxNotice/Adjustment-AIP overrides; never copy the raw Reference
+link field, follow that link or guess another source alias. Require every
+matching peer's caption and a unique selected-record match. Still-identical or
+unproved captions remain unsupported; original source fields stay unchanged.
+
+The ordinary Accounting parent detail-caption column may bind blank for a
+nonempty literal AccountingTypeDetailCode only when the complete same-attempt
+original ACCOUNTING_TYPE_DETAIL code inventory proves that code absent. Retain
+all original codes separately from eligible null-ValidTo labels; malformed or
+non-string code entries leave absence unproved, and present ineligible codes
+never become absent. Default catalog readers remain unchanged. Recompute every
+peer's projected caption before uniqueness/reference/numeric binding, so missing
+codes that both display blank cannot manufacture identity. Other columns and
+fallbacks retain their boundaries; preserve raw metadata/bytes, source/catalog
+custody, Document, Stop and all independent completion/publication gates.
+
+The inspected detail dialog may render below a direct body-level
+`.p-dialog-mask.p-component-overlay` wrapper. Require the unique selected
+`p-dialog#isShowDetail` host, no visible role=dialog before clicking, the owned
+selected-parent response, exactly one new visible dialog, the exact Detail
+Transaksi host/title with matching aria-labelledby/title id, and its unique
+grid. Keep the legacy descendant dialog branch. No pre-existing/ambiguous
+overlay, foreign caption or absent title binding authorizes a detail action.
+
+Accounting detail open/close clicks each occur once within a five-second
+action bound and no implicit driver navigation wait. Explicit owned-response,
+retained Document/route, five-second dialog readiness and hidden-dialog checks
+remain required; the single hidden-dialog wait has a five-second bound. Reconcile
+Stop and callback-pumped source/observer refusals
+after both clicks and the hidden wait, including RPC exceptions. Never retry a
+completed or uncertain click or admit a new main-frame Document through this
+wait policy.
+
+If the existing seven-column parent identity and supported original Referensi
+caption still repeat, the five inspected list number cells may supply a final
+bounded identity. Bind CurrencyAmount/CurrencyAmountLeft/ExchangeRate/Amount/
+AmountLeft at cells7..11 for every matching peer in the same ordered snapshot.
+Require original numeric literals, exact finite integers within fifteen digits
+and exact strict id-ID DOM equality. Missing, fractional, unsafe or malformed
+proof stays unsupported; known differing values/row order remain fatal. One
+RecordId alone must have the selected numeric tuple; equivalent lexemes and
+signed zero never manufacture uniqueness. This grants only the already
+inspected detail action, adds no source/request or output metadata, and retains
+Document/Stop/final-action fences and independent completion/publication gates.
+Validate every participating peer's original taxpayer/cancellation ownership
+before caption or numeric fallback. Latch unsupported numeric fields/peers while
+still checking every independently supported value and visible binding; an
+earlier unsupported field/peer cannot hide a later known contradiction.
+
+Accounting original null-Index/full-page totals may declare the bounded
+`frontier-v1` continuation contract: the first total must be Rows+1 and every
+continuation total First+Rows+1. Bind identical queries, page sizes and languages,
+contiguous offsets and previous frontier=next First+1. Query identity fills the
+reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for comparison
+only, so a Search request that omits those optional keys and a paginator request
+that writes them explicitly are the same query; non-default explicit values and
+every other field remain exact, and stored raw requests are never rewritten. Only an original nonempty
+terminal page with total=First+row count closes it, including a full terminal
+page. A promised continuation followed by an empty page contradicts that proof.
+Missing/non-null Index, arbitrary total changes, gaps, changed identities/content,
+pending replies and reached caps remain refused/PARTIAL. Derive each list or
+parent-detail mode from its first original response; persist literal totals and
+an explicit per-page descriptor, never a fabricated final count. Missing mode
+retains legacy `fixed-v1` exact-total semantics. Held readers independently
+reconcile eligibility, mode consistency, every transition and terminal counts;
+unknown/mixed descriptors are fatal. These rules admit no extra route or request
+and do not relax selected taxpayer, source pins, privacy or publication gates.
+
+MPN source ownership refusals additionally report only the first failed fixed
+`mpn_ownership_reason`: navigation, frame, method, page_route, request_url or
+resource_kind, in the existing short-circuit order. Keep the original first
+refusal event and sticky fatal escalation. Other source stages omit the reason;
+never log the compared values or infer a live repair from the new diagnostic.
+
+## Qualified-row occurrence and partial coverage
+
+MPN published proof also retains qualified-row original response hashes and
+page-local indices, including duplicate occurrences, without private paths or
+raw bodies. Reconcile those bindings against held original pages. COMPLETE
+requires exact occurrence/coverage reconciliation; PARTIAL may retain only a
+proved processed prefix when a capture budget stops processing. Audit reports
+requested mode, qualified DOM/JSON rows, excluded/unresolved/duplicate detail
+counts separately, plus held details not yet processed at a partial budget.
+Preserve absent legacy counters as blank rather than guessing.
+Accounting's route owner may mount after DOMContentLoaded: wait inside one
+45-second Stop-aware deadline before requiring uniqueness/visibility. Unsupported
+detail DOM shape/readiness uses the complete owned JSON detail inventory; dialog,
+paginator, source and identity contradictions retain their independent gates.
+
+## Scoped period clear
+
+Issue #156 (1 Nov 2026): for the owned MPN Accounting period clear
+action, count the `#filterPeriodCode` widgets inside the uniquely bound
+`ui-grid` before even considering its clear icon. Two period widgets
+with one clear button are ambiguous; refuse the action and keep MPN
+PARTIAL. Record only fixed `mpn_period_widget_state` categories,
+never controls' labels, values or paths. This cannot authorize a
+different widget, a filter bypass or unreviewed reference GET.
+
+## Date clear dispatch bound
+
+The source-proven MPN transaction-date Clear date uses the same5000ms maximum
+actual dispatch timeout as Search, always within preparation's original45s
+deadline. Trial-only readiness retries remain separate from the single actual
+click. Preserve final ownership/Stop/sticky-failure checks, exact clear-response
+custody and the second Search's independent unfiltered-query proof.
