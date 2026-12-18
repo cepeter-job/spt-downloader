@@ -156,9 +156,10 @@ jobs:
           retention-days: 14
       - name: Check undefined Python names with pinned Ruff
         id: lint
-        run: |
-          .venv/bin/python -m ruff check --output-format github .
-          .venv/bin/python -m ruff check --output-format github --select F811,F841 coretax_browser.py coretax_json_capture.py
+        run: .venv/bin/python -m ruff check --output-format github .
+      - name: Check Coretax origin and exception-binding lint
+        id: lint-coretax
+        run: .venv/bin/python -m ruff check --output-format github --select F811,F841 coretax_browser.py coretax_json_capture.py
       - name: Run portable synthetic tests serially
         id: tests
         env:

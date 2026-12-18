@@ -460,7 +460,13 @@ def validate_production(document):
     lint_i, lint = _one(portable_steps, lambda s: s.get('id') == 'lint')
     _success_only(lint)
     assert _single_command(lint) == ['-m', 'ruff', 'check', '--output-format', 'github', '.']
-    assert lock_i < lint_i < portable_i
+    focus_i, focus = _one(portable_steps, lambda s: s.get('id') == 'lint-coretax')
+    _success_only(focus)
+    assert _single_command(focus) == [
+        '-m', 'ruff', 'check', '--output-format', 'github', '--select', 'F811,F841',
+        'coretax_browser.py', 'coretax_json_capture.py',
+    ]
+    assert lock_i < lint_i < focus_i < portable_i
     for step in windows['steps']:
         if _action(step, 'actions/upload-artifact'):
             if step.get('id') == 'coverage-upload':
