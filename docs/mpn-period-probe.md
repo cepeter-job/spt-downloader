@@ -16,7 +16,10 @@ the original response bytes and receipts are separate from publication
 evidence. MATCH means original IDs and typed parent contents match for this
 baseline only. The experiment does not change the MPN workbook or production
 scope. The CLI exit code still describes the original capture, not the
-experiment. Check the summary separately; NOT_PROVEN is not success.
+experiment. Check the summary separately; NOT_PROVEN is not success. If
+the experimental directory cannot be created or its summary cannot be
+written, the probe reports NOT_PROVEN in the console without overwriting a
+previous receipt or changing the original capture status.
 
 The catalog may include many ranges and malformed legacy codes; derive
 candidate codes from the original PERIOD inventory, not a fixed list of

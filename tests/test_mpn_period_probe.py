@@ -554,6 +554,32 @@ def test_probe_refuses_partial_baseline_and_preserves_existing_receipt(tmp_path)
     }
     receipt = tmp_path / 'mpn-period-probe' / 'summary.json'
     original = receipt.read_bytes()
-    with pytest.raises(FileExistsError):
-        period_probe.run_period_probe(None, run, tmp_path, max_pages=1)
+    repeated = period_probe.run_period_probe(None, run, tmp_path, max_pages=1)
+    assert repeated['status'] == 'NOT_PROVEN'
+    assert repeated['failed_phase'] == 'output_setup'
+    assert repeated['failure_type'] == 'FileExistsError'
     assert receipt.read_bytes() == original
+
+
+def test_probe_summary_write_error_preserves_complete_capture(tmp_path, monkeypatch, capsys):
+    import coretax_browser
+
+    run = {'complete': True, 'mpn': {'status': 'COMPLETE'}}
+    original = deepcopy(run)
+
+    def missing_baseline(*args):
+        raise MpnUnsupported('synthetic baseline refusal')
+
+    def fail_write(path, report):
+        assert path == tmp_path / 'mpn-period-probe' / 'summary.json'
+        raise PermissionError('private-path-placeholder')
+
+    monkeypatch.setattr(period_probe, 'baseline', missing_baseline)
+    monkeypatch.setattr(coretax_browser, '_atomic_checkpoint', fail_write)
+    report = period_probe.run_period_probe(None, run, tmp_path, max_pages=1)
+    assert report['status'] == 'NOT_PROVEN'
+    assert report['failed_phase'] == 'summary'
+    assert report['failure_type'] == 'PermissionError'
+    assert run == original
+    assert 'private-path-placeholder' not in capsys.readouterr().out
+    assert not (tmp_path / 'mpn-period-probe' / 'summary.json').exists()

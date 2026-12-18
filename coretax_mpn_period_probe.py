@@ -271,11 +271,18 @@ def run_period_probe(page, run, folder, *, max_pages):
     from coretax_mpn_ui import AccountingUI
     from coretax_browser import _atomic_checkpoint
     root = Path(folder) / 'mpn-period-probe'
+    report = {'format': 'mpn-period-probe-v1', 'production_scope_changed': False}
     with DirectoryGuard() as guard:
-        guard.include(_mpn_directories(root.parent))
-        root.mkdir(exist_ok=False)
-        guard.include(_mpn_directories(root))
-        report = {'format': 'mpn-period-probe-v1', 'production_scope_changed': False}
+        try:
+            guard.include(_mpn_directories(root.parent))
+            root.mkdir(exist_ok=False)
+            guard.include(_mpn_directories(root))
+        except OSError as error:
+            # Never publish into a directory this probe did not create and pin.
+            report.update(status='NOT_PROVEN', failed_phase='output_setup',
+                          failure_type=type(error).__name__)
+            print('MPN period/page-size experiment:', json.dumps(report, ensure_ascii=False))
+            return report
         phase = 'baseline'
         try:
             plan, all_parents, wanted, missing, first_query = baseline(run, folder)
@@ -363,7 +370,10 @@ def run_period_probe(page, run, folder, *, max_pages):
                 report['production_scope_changed'] = False
         except (MpnUnsupported, MpnSafetyError, PlaywrightError, OSError) as error:
             report.update(status='NOT_PROVEN', failed_phase=phase, failure_type=type(error).__name__)
-        _atomic_checkpoint(root / 'summary.json', report)
+        try:
+            _atomic_checkpoint(root / 'summary.json', report)
+        except OSError as error:
+            report.update(status='NOT_PROVEN', failed_phase='summary', failure_type=type(error).__name__)
     print('MPN period/page-size experiment:', json.dumps(report, ensure_ascii=False))
     return report
 

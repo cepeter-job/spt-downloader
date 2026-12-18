@@ -411,6 +411,8 @@ and terminal proof. The original all-years detail provenance remains
 unchanged. If any in-scope/malformed parent lacks a catalog candidate, any
 native query fails, or original evidence contradicts, never certify COMPLETE.
 Keep PARTIAL and private diagnostics; --mpn-all-years is explicit rollback.
+If scoped evidence storage fails after the all-years capture, retain the
+all-years originals and PARTIAL checkpoint without a native scope proof.
 During export/replay, hold original native pages in the private attempt
 year-scope directory and re-prove the query, catalog, owner, fingerprints,
 coverage, hashes and terminal status against held all-years originals;

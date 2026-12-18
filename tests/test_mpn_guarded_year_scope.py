@@ -4,6 +4,7 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -115,7 +116,7 @@ def test_scope_proof_rejects_path_escape(tmp_path):
         period_probe.validate_year_scope_proof(run['mpn']['year_scope_proof'])
 
 
-@pytest.mark.parametrize('case',['match','missing','catalog_drift'])
+@pytest.mark.parametrize('case', ['match', 'missing', 'catalog_drift', 'scope_mkdir', 'scope_write'])
 def test_guarded_production_capture_keeps_workbook_and_refuses_bad_scope(browser,tmp_path,monkeypatch,case):
     from coretax_mpn_browser import collect_mpn
     from coretax_mpn_export import export_mpn_workbook
@@ -150,6 +151,24 @@ def test_guarded_production_capture_keeps_workbook_and_refuses_bad_scope(browser
                 kwargs['catalog_sha256']='b'*64
                 return original(*args,**kwargs)
             monkeypatch.setattr(period_probe,'scan',drift)
+        if case == 'scope_mkdir':
+            mkdir = Path.mkdir
+
+            def deny_scope_dir(path, *args, **kwargs):
+                if path.name == 'year-scope':
+                    raise PermissionError('private-path-placeholder')
+                return mkdir(path, *args, **kwargs)
+
+            monkeypatch.setattr(Path, 'mkdir', deny_scope_dir)
+        elif case == 'scope_write':
+            open_file = Path.open
+
+            def deny_scope_original(path, *args, **kwargs):
+                if path.parent.name == 'year-scope' and path.name == '000001.json':
+                    raise OSError('private-path-placeholder')
+                return open_file(path, *args, **kwargs)
+
+            monkeypatch.setattr(Path, 'open', deny_scope_original)
         run=scope_run()
         if case=='catalog_drift':
             with pytest.raises(MpnSafetyError):
@@ -185,7 +204,13 @@ def test_guarded_production_capture_keeps_workbook_and_refuses_bad_scope(browser
             assert value['status']=='PARTIAL'
             assert not value['inventory_complete']
             assert len(value['rows'])==2
-            assert scoped_queries==([0,50] if case=='missing' else [])
+            expected_offsets = {'missing': [0, 50], 'scope_write': [0]}
+            assert scoped_queries == expected_offsets.get(case, [])
+            if case in {'scope_mkdir', 'scope_write'}:
+                assert value['evidence']
+                assert 'private-path-placeholder' not in json.dumps(value['audit'])
+                with mpn_custody(run, root):
+                    pass
 
 
 @pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],

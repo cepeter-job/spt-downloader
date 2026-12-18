@@ -986,7 +986,12 @@ No partial DOM page is combined with another source. Raw pages stay private.
             # all-years original details are not discarded or rewritten.
             capture_stage = 'year_scope'
             from coretax_mpn_period_probe import guarded_year_scope
-            proof = guarded_year_scope(page, run, folder, max_pages=max_pages, check_cancel=check_cancel)
+            try:
+                proof = guarded_year_scope(page, run, folder, max_pages=max_pages, check_cancel=check_cancel)
+            except OSError:
+                # A required original could not be retained; use the normal
+                # PARTIAL path without recording private filesystem paths.
+                raise MpnUnsupported('MPN guarded scope evidence storage failed') from None
             from coretax_mpn import mpn_custody
             candidate = {**run, 'complete': True, 'mpn': {**value, 'status': 'COMPLETE',
                                                         'year_scope_proof': proof}}
