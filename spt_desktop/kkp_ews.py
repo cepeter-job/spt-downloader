@@ -358,16 +358,132 @@ _EWS_SCOPE = r"""({caseUrl}) => {
     const text = document.body?.innerText || '';
     if (text.length > 262144) return {error: 'metadata'};
     const fields = {periods: [], npwps: [], names: []};
-    // Match whole labelled lines, including table cells separated by tabs,
-    // explicit colons and label/value blocks separated by blank lines.
-    // A new known label cannot be consumed as the previous field's value.
+    // Existing labelled rendered text, plus the Informasi Penugasan
+    // readonly/disabled input layout. Input values are not in innerText.
     const labels = /^(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))(?:(?:[ \t]*:[ \t]*|[ \t]+)(.*))?$/i;
+    const exactLabel = /^(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))[ \t]*:?$/i;
+    const fieldKey = label => label.toLowerCase() === 'periode' ? 'periods'
+        : label.toLowerCase().startsWith('npwp') ? 'npwps' : 'names';
+    const visible = node => {
+        if (!node || !node.getClientRects().length) return false;
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        return node.checkVisibility
+            ? node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+            : getComputedStyle(node).visibility === 'visible';
+    };
+    const exact = node => exactLabel.exec((node?.textContent || '').trim());
+    const inputs = node => node.matches('input') ? [node] : Array.from(node.querySelectorAll('input'));
+    // Prefer a semantic HTML label association. Otherwise only inspect the
+    // immediately adjacent control-only sibling of an exact label wrapper.
+    // Never use a row's arbitrary input order or search the rest of the page.
+    const associated = node => {
+        if (node instanceof HTMLLabelElement && (node.htmlFor || node.control)) {
+            return [node.control];
+        }
+        let owner = node;
+        for (let depth = 0; owner && depth < 3 && exact(owner); depth++, owner = owner.parentElement) {
+            const inside = inputs(owner);
+            if (inside.length) return inside;
+            const sibling = owner.nextElementSibling;
+            if (sibling && !(sibling.innerText || '').trim()) {
+                const nearby = inputs(sibling);
+                if (nearby.length) return nearby;
+            }
+        }
+        return [];
+    };
+    const bindingMatches = (control, key) => {
+        const matchesKey = text => {
+            const match = exactLabel.exec((text || '').trim());
+            return match && fieldKey(match[1]) === key;
+        };
+        if (control.id && document.querySelectorAll('#' + CSS.escape(control.id)).length !== 1) return false;
+        if (Array.from(control.labels || []).some(label => !visible(label) || !matchesKey(label.innerText))) return false;
+        const ariaLabel = control.getAttribute('aria-label');
+        if (ariaLabel !== null && !matchesKey(ariaLabel)) return false;
+        const labelledBy = control.getAttribute('aria-labelledby');
+        if (labelledBy !== null) {
+            const ids = labelledBy.trim().split(/\s+/);
+            if (!labelledBy.trim() || ids.length > 4 || ids.some(id => {
+                const label = document.getElementById(id);
+                return !label || document.querySelectorAll('#' + CSS.escape(id)).length !== 1 ||
+                    !visible(label) || !matchesKey(label.innerText);
+            })) return false;
+        }
+        return true;
+    };
+    const candidates = document.querySelectorAll('label,div,span,p,dt,th,td,strong,b');
+    if (candidates.length > 16384) return {error: 'metadata'};
+    const formLabels = new Set();
+    const formKeys = new Set();
+    const owners = new Map();
+    for (const node of candidates) {
+        const label = exact(node);
+        if (!label || !visible(node) || !exactLabel.test((node.innerText || '').trim())) continue;
+        // Process the innermost exact label, except a semantic label that
+        // owns its input and happens to wrap a styled text element.
+        if (!(node instanceof HTMLLabelElement) &&
+            Array.from(node.children).some(child => exact(child) && visible(child))) continue;
+        if (Array.from(formLabels).some(parent => parent.contains(node))) continue;
+        const controls = associated(node);
+        if (!controls.length) continue;
+        const key = fieldKey(label[1]);
+        formLabels.add(node);
+        formKeys.add(key);
+        const control = controls.length === 1 ? controls[0] : null;
+        let value = '';
+        if (control instanceof HTMLInputElement && visible(control) && bindingMatches(control, key) &&
+            (control.type === 'text' || (key === 'npwps' && control.type === 'tel')) &&
+            (control.readOnly || control.matches(':disabled'))) {
+            const previous = owners.get(control);
+            if (previous && previous !== key) {
+                fields[previous].push('');
+            } else {
+                owners.set(control, key);
+                value = control.value.trim();
+            }
+        }
+        if (fields[key].length >= 64 || value.length > 256) return {error: 'metadata'};
+        fields[key].push(value);
+    }
+    const formIdentity = formKeys.has('npwps') || formKeys.has('names');
+    // If either identity is represented by an input, require both to come
+    // from independently bound controls. Do not combine unrelated body text
+    // with one verified field to create a taxpayer destination.
+    if (formIdentity) {
+        formKeys.add('npwps');
+        formKeys.add('names');
+    }
+    // A second visible text label outside the bound controls is unresolved.
+    // Do not silently discard competing rendered evidence when using controls.
+    if (formKeys.size) {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let count = 0;
+        let node;
+        while ((node = walker.nextNode())) {
+            if (++count > 32768) return {error: 'metadata'};
+            const element = node.parentElement;
+            if (!element || !visible(element) ||
+                Array.from(formLabels).some(label => label.contains(node))) continue;
+            for (const line of node.textContent.split(/\r?\n/)) {
+                const match = labels.exec(line.trim());
+                if (!match) continue;
+                const key = fieldKey(match[1]);
+                if (formKeys.has(key)) {
+                    if (fields[key].length >= 64) return {error: 'metadata'};
+                    fields[key].push('');
+                }
+            }
+        }
+    }
     const lines = text.split(/\r?\n/).map(line => line.trim());
     for (let i = 0; i < lines.length; i++) {
         const match = labels.exec(lines[i]);
         if (!match) continue;
-        const key = match[1].toLowerCase();
-        const values = key === 'periode' ? fields.periods : key.startsWith('npwp') ? fields.npwps : fields.names;
+        const key = fieldKey(match[1]);
+        if (formKeys.has(key)) continue;
+        const values = fields[key];
         let value = (match[2] || '').trim();
         if (!value) {
             let j = i + 1;
@@ -377,17 +493,35 @@ _EWS_SCOPE = r"""({caseUrl}) => {
         if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
         values.push(value);
     }
-    return fields;
+    return {...fields, source: formKeys.size ? 'form_controls' : 'labels'};
 }"""
 
 
-def _unique_metadata(values, parser, reason):
-    if not isinstance(values, list) or not values or len(values) > 64:
-        raise EwsRefused(reason)
-    parsed = {parser(value) for value in values}
-    if len(parsed) != 1:
-        raise EwsRefused(reason)
-    return next(iter(parsed))
+def _metadata_field(values, parser):
+    """Classify a bounded field without retaining diagnostics containing its value."""
+    if values is None or values == []:
+        return 'missing', None
+    if (not isinstance(values, list) or len(values) > 64
+            or any(not isinstance(value, str) or len(value) > 256 for value in values)):
+        return 'malformed', None
+    if any(not value.strip() for value in values):
+        return 'empty', None
+    try:
+        parsed = {parser(value) for value in values}
+    except EwsRefused:
+        if parser is _case_npwp:
+            if all(re.fullmatch(r'[0-9]{15}', value.strip()) for value in values):
+                return 'legacy_15_digits', None
+            if all(re.fullmatch(r'[0-9. \-]+', value.strip())
+                   and len(re.sub(r'[^0-9]', '', value)) == 16
+                   and not re.fullmatch(r'[0-9]{16}', value.strip()) for value in values):
+                return 'formatted_16_digits', None
+        return 'invalid_format', None
+    # Distinct names may sanitize to the same Windows folder component.
+    # That collision is not proof of a unique taxpayer identity.
+    if len(parsed) != 1 or (parser is _case_name and len({value.strip() for value in values}) != 1):
+        return 'ambiguous', None
+    return 'verified', next(iter(parsed))
 
 
 def _case_npwp(value):
@@ -409,20 +543,33 @@ def _case_name(value):
         raise EwsRefused('taxpayer') from None
 
 
-def case_output_scope(downloads, metadata):
-    npwp = _unique_metadata(metadata.get('npwps'), _case_npwp, 'taxpayer')
-    name = _unique_metadata(metadata.get('names'), _case_name, 'taxpayer')
-    period = _unique_metadata(metadata.get('periods'), parse_ews_period, 'period')
+def _metadata_fields(metadata):
+    return (_metadata_field(metadata.get('npwps'), _case_npwp),
+            _metadata_field(metadata.get('names'), _case_name),
+            _metadata_field(metadata.get('periods'), parse_ews_period))
+
+
+def _scope_from_fields(downloads, fields):
+    (npwp_state, npwp), (name_state, name), (period_state, period) = fields
+    if npwp_state != 'verified' or name_state != 'verified':
+        raise EwsRefused('taxpayer')
+    if period_state != 'verified':
+        raise EwsRefused('period')
     return downloads / f'{npwp} - {name}' / str(period[0][0])
+
+
+def case_output_scope(downloads, metadata):
+    return _scope_from_fields(downloads, _metadata_fields(metadata))
 
 
 class EwsReader:
     """Use only the case inventory GET and original file GET in the EWS tab."""
 
-    def __init__(self, page, case, check_cancel):
+    def __init__(self, page, case, check_cancel, *, job_id=None):
         self.page = page
         self.case = case
         self.check_cancel = check_cancel
+        self.job_id = job_id
 
     def _get(self, path, filename, byte_limit):
         self.check_cancel()
@@ -442,25 +589,37 @@ class EwsReader:
             raise EwsRefused(reason if reason in ('response', 'transport', 'size') else 'response')
         return reply
 
+    def _record_metadata(self, shape, fields=None):
+        states = tuple(field[0] for field in fields) if fields else ('unavailable',) * 3
+        diagnostics.record('kkp_ews.metadata', job_id=self.job_id, operation='kkp_ews',
+                           kkp_ews_metadata_shape=shape, kkp_ews_npwp_state=states[0],
+                           kkp_ews_name_state=states[1], kkp_ews_period_state=states[2])
+
     def case_scope(self, downloads):
         deadline = time.monotonic() + 10
         while True:
             self.check_cancel()
             reply = self.page.evaluate(_EWS_SCOPE, {'caseUrl': self.case.url})
             self.check_cancel()
-            if self.page.url != self.case.url or not isinstance(reply, dict):
+            if self.page.url != self.case.url:
+                self._record_metadata('case_binding')
+                raise EwsRefused('case_binding')
+            if not isinstance(reply, dict):
+                self._record_metadata('invalid_reply')
                 raise EwsRefused('case_binding')
             if reply.get('error') == 'case_binding':
+                self._record_metadata('case_binding')
                 raise EwsRefused('case_binding')
             if 'error' in reply:
+                self._record_metadata('metadata_limit' if reply['error'] == 'metadata' else 'invalid_reply')
                 raise EwsRefused('metadata')
-            if all(isinstance(reply.get(key), list) and reply[key] and all(reply[key])
-                   for key in ('periods', 'npwps', 'names')):
-                return case_output_scope(downloads, reply)
-            if time.monotonic() >= deadline:
-                if not reply.get('periods') or not all(reply['periods']):
+            fields = _metadata_fields(reply)
+            ready = all(state not in ('missing', 'empty', 'malformed') for state, _ in fields)
+            if ready or time.monotonic() >= deadline:
+                self._record_metadata('form_controls' if reply.get('source') == 'form_controls' else 'labels', fields)
+                if not ready and fields[2][0] in ('missing', 'empty'):
                     raise EwsRefused('period')
-                raise EwsRefused('taxpayer')
+                return _scope_from_fields(downloads, fields)
             self.page.wait_for_timeout(250)
 
     def inventory(self):
@@ -706,7 +865,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 open_ews_case(page, case, '', login_required, check_cancel,
                               wait_seconds=20, allow_manual=False)
             boundary_event('verified')
-            reader = EwsReader(page, case, check_cancel)
+            reader = EwsReader(page, case, check_cancel, job_id=job_id)
             boundary = 'inventory'
             inventory = reader.inventory()
             boundary_event('verified')

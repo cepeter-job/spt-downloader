@@ -62,7 +62,7 @@ EVENTS = frozenset({
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
-    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary',
+    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -146,6 +146,13 @@ ENUMS = {
     'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
                                    'publication'}),
     'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),
+    'kkp_ews_metadata_shape': frozenset({'labels', 'form_controls', 'invalid_reply', 'metadata_limit', 'case_binding'}),
+    'kkp_ews_npwp_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'legacy_15_digits', 'formatted_16_digits', 'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_name_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_period_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
     'runtime_resource': _RUNTIME_RESOURCE_NAMES,
     'runtime_resource_stage': frozenset({'source_check', 'source_read', 'destination_mkdir',
         'destination_check', 'destination_read', 'destination_write', 'destination_remove',

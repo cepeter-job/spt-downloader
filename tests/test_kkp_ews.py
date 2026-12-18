@@ -707,3 +707,190 @@ def test_inventory_case_identity_is_checked_before_metadata():
     reader._get = lambda *_: {'result': {'caseID': 'unrelated'}}
     with pytest.raises(EwsRefused, match='case_binding'):
         reader.inventory()
+
+
+@pytest.mark.parametrize('reply,expected_fields,reason', [
+    ({'npwps': [], 'names': ['Synthetic WP'], 'periods': ['01122025']},
+     ('missing', 'verified', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001'], 'names': [''], 'periods': ['01122025']},
+     ('verified', 'empty', 'verified'), 'taxpayer'),
+    ({'npwps': ['000000000000001'], 'names': ['Synthetic WP'], 'periods': ['01122025']},
+     ('legacy_15_digits', 'verified', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000.0000.0000.0001'], 'names': ['Synthetic WP'], 'periods': ['01122025']},
+     ('formatted_16_digits', 'verified', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001', '0000000000000002'],
+      'names': ['Synthetic WP'], 'periods': ['01122025']},
+     ('ambiguous', 'verified', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001'], 'names': ['Synthetic / WP', 'Synthetic ? WP'],
+      'periods': ['01122025']}, ('verified', 'ambiguous', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001'], 'names': ['@@@'], 'periods': ['01122025']},
+     ('verified', 'invalid_format', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001'], 'names': 'Synthetic WP', 'periods': ['01122025']},
+     ('verified', 'malformed', 'verified'), 'taxpayer'),
+    ({'npwps': ['0000000000000001'], 'names': ['Synthetic WP'], 'periods': ['2025']},
+     ('verified', 'verified', 'invalid_format'), 'period'),
+])
+def test_ews_metadata_refusal_diagnoses_fields_without_identity(tmp_path, monkeypatch, reply,
+                                                               expected_fields, reason):
+    # External browser evaluation is replaced by a complete synthetic response.
+    # The real resolver, diagnostic allowlist, refusal and filesystem stay active.
+    records = []
+    monkeypatch.setattr(kkp_ews.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))))
+    clock = iter((0, 11))
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    page = SimpleNamespace(url=URL, evaluate=lambda *_: reply)
+    with pytest.raises(EwsRefused, match=reason):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path)
+    assert records == [('kkp_ews.metadata', {
+        'operation': 'kkp_ews', 'kkp_ews_metadata_shape': 'labels',
+        'kkp_ews_npwp_state': expected_fields[0],
+        'kkp_ews_name_state': expected_fields[1],
+        'kkp_ews_period_state': expected_fields[2],
+    })]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('reply,shape', [
+    (None, 'invalid_reply'), ({'error': 'metadata'}, 'metadata_limit'),
+    ({'error': 'case_binding'}, 'case_binding'),
+])
+def test_ews_metadata_diagnostic_distinguishes_source_shape(tmp_path, monkeypatch, reply, shape):
+    records = []
+    monkeypatch.setattr(kkp_ews.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))))
+    page = SimpleNamespace(url=URL, evaluate=lambda *_: reply)
+    with pytest.raises(EwsRefused):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path)
+    assert records == [('kkp_ews.metadata', {
+        'operation': 'kkp_ews', 'kkp_ews_metadata_shape': shape,
+        'kkp_ews_npwp_state': 'unavailable', 'kkp_ews_name_state': 'unavailable',
+        'kkp_ews_period_state': 'unavailable',
+    })]
+    assert not list(tmp_path.iterdir())
+
+
+def test_ews_metadata_success_diagnoses_only_verified_states(tmp_path, monkeypatch):
+    records = []
+    monkeypatch.setattr(kkp_ews.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))))
+    reply = {'npwps': ['0000000000000001'], 'names': ['Synthetic WP'], 'periods': ['01122025']}
+    page = SimpleNamespace(url=URL, evaluate=lambda *_: reply)
+    assert EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path) == (
+        tmp_path / '0000000000000001 - Synthetic WP' / '2025')
+    assert records == [('kkp_ews.metadata', {
+        'operation': 'kkp_ews', 'kkp_ews_metadata_shape': 'labels',
+        'kkp_ews_npwp_state': 'verified', 'kkp_ews_name_state': 'verified',
+        'kkp_ews_period_state': 'verified',
+    })]
+
+
+
+@pytest.mark.parametrize('body', [
+    # Sanitized reconstruction of the EWS Informasi Penugasan two-column layout.
+    '''<h2>INFORMASI PENUGASAN</h2><div style="display:flex">
+       <div><label>NPWP</label></div><div><input disabled value="0000000000000001"></div>
+       <div><label>NAMA WAJIB PAJAK</label></div><div><input readonly value="Synthetic WP"></div>
+       </div><div>Periode:01122025</div>''',
+    '''<label for="tax-id">NPWP</label><input id="tax-id" readonly value="0000000000000001">
+       <label for="tax-name">NAMA WAJIB PAJAK</label><input id="tax-name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<div><label>NPWP<input readonly value="0000000000000001"></label></div>
+       <div><label>NAMA WAJIB PAJAK<input disabled value="Synthetic WP"></label></div>
+       <div>Periode:01122025</div>''',
+])
+def test_ews_scope_reads_explicit_visible_readonly_case_controls(context, tmp_path, monkeypatch, body):
+    clock = iter((0, 11))
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    page = context.new_page()
+    page.route(URL, lambda route: route.fulfill(body=body, content_type='text/html'))
+    page.goto(URL)
+    assert EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path) == (
+        tmp_path / '0000000000000001 - Synthetic WP' / '2025')
+
+
+@pytest.mark.parametrize('body', [
+    # The other taxpayer must not be chosen just because one input is valid.
+    '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+       <label for="id2">NPWP</label><input id="id2" readonly value="0000000000000002">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+       <div>NPWP:0000000000000002</div>
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+       <div>NPWP</div><div>0000000000000002</div>
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" hidden readonly value="0000000000000001">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" value="0000000000000001">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <label for="other">NAMA WAJIB PAJAK</label><input id="other" value="Other WP">
+       <div>Periode:01122025</div>''',
+])
+def test_ews_scope_refuses_unverified_or_conflicting_form_identity(context, tmp_path, monkeypatch, body):
+    clock = iter((0, 11))
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    page = context.new_page()
+    page.route(URL, lambda route: route.fulfill(body=body, content_type='text/html'))
+    page.goto(URL)
+    with pytest.raises(EwsRefused, match='taxpayer'):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+@pytest.mark.parametrize('body', [
+    '''<div><span>NPWP</span></div><div><input id="case" readonly value="0000000000000001"></div>
+       <label for="case">NOMOR KASUS</label>
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label>NPWP</label><input readonly aria-label="NOMOR KASUS" value="0000000000000001">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+    '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+       <input id="id1" readonly value="0000000000000002">
+       <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+       <div>Periode:01122025</div>''',
+])
+def test_ews_scope_refuses_controls_with_competing_binding(context, tmp_path, monkeypatch, body):
+    clock = iter((0, 11))
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    page = context.new_page()
+    page.route(URL, lambda route: route.fulfill(body=body, content_type='text/html'))
+    page.goto(URL)
+    with pytest.raises(EwsRefused, match='taxpayer'):
+        EwsReader(page, EwsCase.parse(URL), lambda: None).case_scope(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+def test_ews_form_metadata_persists_only_safe_classifications(context, tmp_path):
+    page = context.new_page()
+    body = '''<label for="id1">NPWP</label><input id="id1" readonly value="0000000000000001">
+              <label for="name">NAMA WAJIB PAJAK</label><input id="name" disabled value="Synthetic WP">
+              <div>Periode:01122025</div>'''
+    page.route(URL, lambda route: route.fulfill(body=body, content_type='text/html'))
+    page.goto(URL)
+    root = tmp_path / 'diagnostics'
+    job = 'a' * 32
+    with kkp_ews.diagnostics.session(root, 'worker') as session:
+        reader = EwsReader(page, EwsCase.parse(URL), lambda: None, job_id=job)
+        assert reader.case_scope(tmp_path / 'output') == (
+            tmp_path / 'output' / '0000000000000001 - Synthetic WP' / '2025')
+        kkp_ews.diagnostics.record('kkp_ews.metadata', job_id=job,
+                                   kkp_ews_npwp_state='0000000000000001',
+                                   kkp_ews_name_state='Synthetic WP',
+                                   kkp_ews_period_state='01122025',
+                                   kkp_ews_metadata_shape=URL)
+        assert session.flush()
+    raw = '\n'.join(file.read_text(encoding='utf-8') for file in (root / 'logs').glob('diag-*.jsonl'))
+    assert all(private not in raw for private in (URL, '0000000000000001', 'Synthetic WP', '01122025', job))
+    rows = [json.loads(line) for line in raw.splitlines() if line]
+    first, second = [row for row in rows if row['event'] == 'kkp_ews.metadata']
+    assert first['kkp_ews_metadata_shape'] == 'form_controls'
+    assert first['kkp_ews_npwp_state'] == first['kkp_ews_name_state'] == first['kkp_ews_period_state'] == 'verified'
+    assert first['job_ref'] == second['job_ref']
+    assert not any(key.startswith('kkp_ews_') for key in second)
