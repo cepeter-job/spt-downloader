@@ -1511,6 +1511,12 @@ class AccountingUI:
                 raise MpnSafetyError('MPN direct detail parent lacks owned list evidence')
             if self.observer.pending:
                 raise MpnUnsupported('MPN direct detail has unsettled grid traffic')
+            if getattr(self, '_direct_detail_query', None) is None and self.reference_raw is None:
+                # The observed-dialog path prepares reference labels before
+                # projection. On a list-first API page there is no rendered
+                # detail bootstrap: get the same reviewed catalog once, bound
+                # to this exact owned list page, before any detail can qualify.
+                self._acquire_reference(snapshot)
             self._observer_call(self.observer.begin_detail, parent_id)
             initial = self._direct_page('detail', {**direct_query, 'RecordId': parent_id}, None)
             for page in self._pages('detail', None, initial, max_pages):

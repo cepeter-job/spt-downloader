@@ -87,6 +87,9 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
                 else snapshot([] if empty else parents)['raw'])
     if rounded_terminal:
         list_raw = list_raw.replace(b'"Payload":{', b'"Payload":{"Index":null,', 1)
+    if direct_case == 'later_year_parent':
+        # The first API-only detail needs an original caption for this range.
+        detail['PeriodCode'] = '01032025'
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
     main = r'''
     let searches=0;
@@ -275,8 +278,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         else:
             monkeypatch.setattr(ui, 'CURRENT_SOURCE_PINS', pins)
             if direct_case == 'later_year_parent':
-                import coretax_mpn as model
-                monkeypatch.setattr(model, 'CURRENT_SOURCE_PINS', pins)
+                monkeypatch.setattr('coretax_mpn.CURRENT_SOURCE_PINS', pins)
     else:
         monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
     html = '''<!doctype html><html lang="id-ID"><head>
@@ -518,14 +520,41 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
         else:
             assert not run['complete'] and run['mpn']['status'] == 'PARTIAL'
 
-def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_path, monkeypatch):
+@pytest.mark.parametrize('provider',['current','old','missing_catalog'])
+def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_path, monkeypatch, provider):
+    from types import SimpleNamespace
     from coretax_mpn import DIRECT_API_TRANSPORT, MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
+    from coretax_mpn_ui import REFERENCE_PATH
+    from test_mpn_reference_acquisition import catalog_bytes
 
     with portal(browser, monkeypatch, direct_case='later_year_parent') as (page, metrics):
+        if provider == 'old':
+            from coretax_mpn_ui import CURRENT_SOURCE_PINS
+            monkeypatch.setattr('coretax_mpn_ui.SOURCE_PINS', CURRENT_SOURCE_PINS)
+            monkeypatch.setattr('coretax_mpn_ui.CURRENT_SOURCE_PINS', {'synthetic-other': '0'*64})
+        catalog = json.loads(catalog_bytes())
+        period = next(group for group in catalog['Payload'] if group['ReferenceDataType'] == 'PERIOD')
+        period['Details'].append({**period['Details'][0], 'Code': '01032025',
+                                  'CodeDescription': 'Januari - Maret 2025'})
+        calls = []
+        def get(url, **kwargs):
+            calls.append(url)
+            return SimpleNamespace(status=503 if provider=='missing_catalog' else 200,
+                                   url=url, body=lambda: json.dumps(catalog).encode(), dispose=lambda:None)
+        monkeypatch.setattr(page.context.request,'get',get)
         run = scope_run()
         collect_mpn(page, run, tmp_path, direct_api=True)
         capture = run['mpn']
+        assert not page.evaluate('Boolean(window.syntheticNext)')
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10]
+        assert calls == ([] if provider=='old' else [ORIGIN + REFERENCE_PATH])
+        if provider != 'current':
+            assert not run['complete'] and capture['status']=='PARTIAL'
+            assert metrics['detail']==[]
+            return
+        assert capture['rows'][0]['period_label']=='Januari - Maret 2025'
+        assert any(b.get('origin')=='adapter-get-v1' for b in capture['bindings'])
         assert run['complete'] and capture['status'] == 'COMPLETE'
         assert capture['headers'] == 11
         assert [row['source'] for row in capture['rows']] == ['json']
@@ -540,6 +569,13 @@ def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_
             with mpn_custody(run, tmp_path):
                 pass
         detail['request']['Rows'] = 10
+        pins = capture['source_pins']
+        capture['source_pins'] = {path: ('1' if digest[0]!='1' else '2')+digest[1:]
+                                  for path,digest in pins.items()}
+        with pytest.raises(MpnSafetyError, match='reviewed provider pair'):
+            with mpn_custody(run, tmp_path):
+                pass
+        capture['source_pins'] = pins
         capture['capture_transport'] = DIRECT_API_TRANSPORT
         with pytest.raises(MpnSafetyError, match='completed observed bootstrap'):
             with mpn_custody(run, tmp_path):

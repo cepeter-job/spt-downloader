@@ -74,9 +74,13 @@ is on a later API page, the reviewed current provider pair alone permits a fixed
 language and validated parent. Unsupported provider pairs stay PARTIAL there. Retain the reviewed loaded Accounting pins, exact
 taxpayer and document, nonzero non-cancelled Debit list query, page size, ordering, locale,
 period scope and final drain. Direct list requests change only the reviewed
-offset. Direct detail requests use the observed empty-filter detail query and
-change only the offset or the parent identifier from the current validated
-list page. Keep credentials in the browser using the existing in-page
+offset. Direct detail requests use the completed observed empty-filter query
+when available, otherwise the fixed reviewed list-first query, and change
+only the offset or the parent identifier from the current validated list page.
+If no original reference catalog is held when the first eligible detail is
+on a direct list page, use the existing bounded, owned reference GET once
+before requesting details. Retain its original bytes; a missing or refused
+catalog cannot authorize unproved multi-month period labels. Keep credentials in the browser using the existing in-page
 transport. Each exact same-origin grid POST uses one bounded 15-second
 transaction with no redirect or retry. Bind its single observed browser
 request and original response to the dispatch. Unavailable evidence stays
