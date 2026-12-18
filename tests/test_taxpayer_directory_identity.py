@@ -21,8 +21,7 @@ def _receipt(folder, **changes):
 
 def _attachment(downloads, name, kind='faktur', year=2025):
     return output._attachment_scope_folder(
-        {**SCOPE, 'taxpayer_name': name, 'year': year}, downloads, '',
-        'a' * 32, lambda: None, suffix=kind)
+        {**SCOPE, 'taxpayer_name': name, 'year': year}, downloads, lambda: None, suffix=kind)
 
 
 @pytest.mark.parametrize('first,second', [

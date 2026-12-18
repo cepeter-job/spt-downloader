@@ -65,6 +65,9 @@ MESSAGES = {
     "kkp_ews.existing_output": MessageSpec(
         "worker.kkp_ews.existing_output", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.', (), False),
+    "kkp_ews.existing_unverified": MessageSpec(
+        "worker.kkp_ews.existing_unverified", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.', (), False),
     "kkp_ews.catalog": MessageSpec(
         "worker.kkp_ews.catalog", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.', (), False),

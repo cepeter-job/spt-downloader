@@ -177,7 +177,11 @@ def _matching_scope_receipt(folder, run, *, read_receipt=_scope_receipt):
 
 
 def _authoritative_root(root, npwp, *, read_receipt=_scope_receipt):
-    """A matching SPT receipt can establish the official display label."""
+    """Resolve a root-wide display label across years using matching SPT receipts.
+
+    Contradictory receipts in another year can still disqualify this root.
+    The requested year's publication scope is checked separately.
+    """
     authoritative = False
     for folder in root.iterdir():
         if not re.fullmatch(r'[0-9]{4}', folder.name) or not 1900 <= int(folder.name) <= 2100:
@@ -657,7 +661,7 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-def _attachment_scope_folder(run, downloads, stamp, job_id, check_cancel, *, suffix, read_receipt=_scope_receipt):
+def _attachment_scope_folder(run, downloads, check_cancel, *, suffix, read_receipt=_scope_receipt):
     """Resolve the same SPT destination for independently published attachments."""
     if suffix not in ('faktur', 'kkp-ews'):
         raise ValueError('Invalid attachment output type')
@@ -675,7 +679,7 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
     source, downloads = _safe_path(source), _safe_path(downloads)
-    home, resume, audit_only = _attachment_scope_folder(scope, downloads, '', job_id, check_cancel, suffix='faktur')
+    home, resume, audit_only = _attachment_scope_folder(scope, downloads, check_cancel, suffix='faktur')
     _case_component(home, FAKTUR_OUTPUT_FOLDER)
     parent = home
     final = _safe_path(home / FAKTUR_OUTPUT_FOLDER)

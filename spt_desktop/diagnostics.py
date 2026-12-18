@@ -62,7 +62,7 @@ EVENTS = frozenset({
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
-    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
+    'kkp_ews.file_failed', 'kkp_ews.download_retry', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -143,7 +143,7 @@ ENUMS = {
     'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
         'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
         'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog',
-        'unblock', 'transient_response', 'scope_locked', 'scope_changed', 'existing_output'}),
+        'unblock', 'transient_response', 'scope_locked', 'scope_changed', 'existing_output', 'existing_unverified'}),
     'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
                                    'publication'}),
     'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),

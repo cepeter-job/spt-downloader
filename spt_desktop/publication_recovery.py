@@ -128,8 +128,10 @@ def _recover_one(source, downloads, notice):
         raise ValueError('Publication recovery scope or path changed')
     run = _read(source / 'run.json')
     target = output._safe_path(saved['target'])
-    # Recovery must use the literal source-derived path even while resume.xlsx
-    # is displaced; it cannot require a currently readable resume to resolve.
+    # The canonical label may differ from the source name and resume.xlsx
+    # may be displaced. Recover the exact journaled target, whose directory
+    # identity and saved scope are checked below. Resolve the legacy layout
+    # using the literal source name used when its target was created.
     from .paths import safe_taxpayer_name
     parent = output._safe_path(downloads / f"{run['npwp']} - {safe_taxpayer_name(run['taxpayer_name'])}" / str(run['year']))
     canonical = (unified_year_folder(target) and target.parent.parent == downloads

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import io
 from pathlib import Path
 import re
+import stat
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -928,7 +929,10 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
         for workbook in workbooks:
             check_cancel()
             key = (folder.name, workbook.name)
-            if key not in planned or not 0 < _safe_path(workbook).lstat().st_size <= _MAX_WORKBOOK_BYTES:
+            info = workbook.lstat()
+            if (key not in planned or not stat.S_ISREG(info.st_mode)
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not 0 < info.st_size <= _MAX_WORKBOOK_BYTES):
                 raise EwsRefused('existing_output')
             existing[_ews_relative_path(planned[key])] = _fingerprint(workbook)
 
@@ -1048,7 +1052,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
         return _scope_receipt(path, receipt_npwp, receipt_year, reader=_open_workbook)
 
     def resolve_scope():
-        return _attachment_scope_folder(expected, downloads, '', job_id, check_cancel,
+        return _attachment_scope_folder(expected, downloads, check_cancel,
                                         suffix='kkp-ews', read_receipt=read_scope_receipt)
 
     home, resume, _ = _retry_scope_read(resolve_scope, check_cancel)
@@ -1114,11 +1118,13 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                                                                            'download', 'workbook', 'transport', 'size')
                                        else 'unknown')
                     if relative in existing:
-                        raise EwsRefused('existing_output') from error
+                        raise EwsRefused('existing_unverified') from error
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
                     diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
                                        kkp_ews_failure='session')
+                    if reverified != existing.keys():
+                        raise
                     break
                 else:
                     check_cancel()
@@ -1157,7 +1163,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 progress(index, total, len(saved))
             check_cancel()
             if reverified != existing.keys():
-                raise EwsRefused('existing_output')
+                raise EwsRefused('existing_unverified')
             refresh = (not resumed or monitor_state is None or
                        [(row.filename, row.tax, row.period) for row in saved] != recorded)
             if refresh:
@@ -1304,6 +1310,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             'scope_locked': 'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.',
             'scope_changed': 'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.',
             'existing_output': 'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.',
+            'existing_unverified': 'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.',
             'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
             'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
             'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',

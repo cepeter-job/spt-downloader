@@ -1011,7 +1011,12 @@ def test_partial_retry_verifies_and_keeps_original_workbook(tmp_path):
         assert sheet.col_values(1) == ['file name', BADAN, PPH21]
 
 
-def test_partial_retry_refuses_changed_original_and_preserves_result(tmp_path):
+@pytest.mark.parametrize('kind, reason', [
+    ('changed_bytes', 'existing_output'),
+    ('source_unavailable', 'existing_unverified'),
+    ('reparse', 'existing_output'),
+])
+def test_partial_retry_refuses_unverifiable_original_and_preserves_result(tmp_path, monkeypatch, kind, reason):
     inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
     body = _book()
 
@@ -1024,14 +1029,37 @@ def test_partial_retry_refuses_changed_original_and_preserves_result(tmp_path):
     result, _, _ = collect_ews(EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
                                lambda: None, lambda *args: None, scope=scope)
     original = result / 'SPT Badan' / BADAN
-    modified = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-                              '<sheets><sheet name="Edited" sheetId="1"/></sheets></workbook>')
-    original.write_bytes(modified)
+    if kind == 'changed_bytes':
+        original.write_bytes(_book(
+            workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                     '<sheets><sheet name="Edited" sheetId="1"/></sheets></workbook>',
+        ))
+    workbook_before = original.read_bytes()
     monitor_before = (result / 'monitor.xls').read_bytes()
-    with pytest.raises(EwsRefused, match='existing_output'):
-        collect_ews(EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
-                    tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope)
-    assert original.read_bytes() == modified
+
+    def recheck(name, path):
+        if kind == 'source_unavailable':
+            raise EwsRefused('transport')
+        if kind == 'reparse':
+            pytest.fail('Must refuse a reparse point before downloading')
+        path.write_bytes(body)
+
+    with monkeypatch.context() as patch:
+        if kind == 'reparse':
+            lstat = Path.lstat
+
+            def reparse(candidate, *args, **kwargs):
+                actual = lstat(candidate, *args, **kwargs)
+                if candidate == original:
+                    return SimpleNamespace(st_mode=actual.st_mode, st_size=actual.st_size,
+                                           st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return actual
+
+            patch.setattr(Path, 'lstat', reparse)
+        with pytest.raises(EwsRefused, match=reason):
+            collect_ews(EwsCase.parse(URL), inventory, recheck, tmp_path, 'b' * 32,
+                        lambda: None, lambda *args: None, scope=scope)
+    assert original.read_bytes() == workbook_before
     assert (result / 'monitor.xls').read_bytes() == monitor_before
     assert not (result / 'SPT PPh 21').exists()
 
@@ -1117,12 +1145,20 @@ def test_transient_original_response_retries_once_and_preserves_exact_name(tmp_p
             raise EwsRefused('transient_response')
         path.write_bytes(_book())
 
-    _, saved, total = collect_ews(
-        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), save,
-        tmp_path, 'a' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
-    )
+    log_root = tmp_path / 'diagnostics'
+    job = 'a' * 32
+    with kkp_ews.diagnostics.session(log_root, 'worker', level='INFO') as session:
+        _, saved, total = collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), save,
+            tmp_path, job, lambda: None, lambda *args: None, scope=_scope(tmp_path),
+        )
+        assert session.flush()
     assert (saved, total) == (1, 1)
     assert requests == [BADAN, BADAN]
+    raw = '\n'.join(path.read_text(encoding='utf-8') for path in (log_root / 'logs').glob('diag-*.jsonl'))
+    retries = [json.loads(line) for line in raw.splitlines() if 'kkp_ews.download_retry' in line]
+    assert [(row['ordinal'], row['kkp_ews_failure']) for row in retries] == [(1, 'transient_response')]
+    assert URL not in raw and BADAN not in raw and job not in raw
 
 
 @pytest.mark.parametrize('wrong', [

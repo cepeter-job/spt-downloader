@@ -40,7 +40,10 @@ workbooks keep their bytes, file identity and Mark of the Web. Add missing
 workbooks with no-replace moves, then refresh only the derived monitor. A Stop
 or failure during additive publication may leave verified additions beside the
 previous monitor. A retry verifies those files again and reconciles the
-monitor. A completed destination still requires a separate replacement
+monitor. If the worker stops after displacing the previous monitor, its
+`.previous-monitor.xls` backup can remain in the original staging folder.
+Later retries reconcile the canonical output independently and retain that
+backup. A completed destination still requires a separate replacement
 workflow. Historical timestamped EWS results remain readable.
 
 Use the current user's Downloads permissions. Local reads, directory guards,
