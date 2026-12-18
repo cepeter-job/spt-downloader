@@ -22,7 +22,7 @@ from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
 from .kkp_catalog import load_catalog, load_bundled_catalog
-from .kkp_plan import MONTHS, TAXES
+from .kkp_plan import TAXES, format_period_label
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
                     reject_windows_device_component)
@@ -171,6 +171,8 @@ class EwsWorkbook:
     folder: str
     tax: str
     period: str = field(default='', repr=False)
+    saved_name: str = field(default='', repr=False)
+    period_parsed: bool = field(default=False, repr=False)
 
 
 def _filename(value):
@@ -195,6 +197,33 @@ def _verified_inventory_rows(case, packet):
     if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
         raise EwsRefused('case_inventory')
     return rows
+
+
+def _assign_saved_names(rows):
+    """Derive Windows-safe on-disk filenames from parsed Masa Pajak labels."""
+    used = {}
+    groups = {}
+    for index, row in enumerate(rows):
+        if row.period_parsed:
+            groups.setdefault((row.folder, row.period.casefold()), []).append(index)
+        else:
+            used.setdefault(row.folder, set()).add(row.filename.upper())
+    assigned = [row.filename for row in rows]
+    for (folder, _), indices in groups.items():
+        folder_used = used.setdefault(folder, set())
+        distinct_taxes = len({rows[i].tax for i in indices}) > 1
+        for index in indices:
+            row = rows[index]
+            stem = f'{row.period} - {row.tax}' if distinct_taxes else row.period
+            candidate = f'{stem}.xlsm'
+            suffix = 2
+            while candidate.upper() in folder_used:
+                candidate = f'{stem} ({suffix}).xlsm'
+                suffix += 1
+            assigned[index] = _filename(candidate)
+            folder_used.add(candidate.upper())
+    return [EwsWorkbook(row.filename, row.folder, row.tax, row.period, name, row.period_parsed)
+            for row, name in zip(rows, assigned)]
 
 
 def plan_ews_downloads(case, packet, *, catalog=None):
@@ -227,8 +256,9 @@ def plan_ews_downloads(case, packet, *, catalog=None):
         if originals[filename.casefold()] != 1 or key in destinations:
             raise EwsRefused('filename_collision')
         destinations.add(key)
-        planned.append(EwsWorkbook(filename, folder, tax_label, format_ews_period(row.get('taxPeriodCode'))))
-    return planned, pending
+        period, parsed = _parse_row_period(row.get('taxPeriodCode'))
+        planned.append(EwsWorkbook(filename, folder, tax_label, period, filename, parsed))
+    return _assign_saved_names(planned), pending
 
 
 class EwsManualLoginRequired(AuthBlocked):
@@ -372,23 +402,24 @@ def parse_ews_period(value):
     return (first_year, first_month), (last_year, last_month)
 
 
-def format_ews_period(value):
-    """Format a bound EWS row taxPeriodCode as an Indonesian period label."""
+def _parse_row_period(value):
+    """Parse a bound EWS row taxPeriodCode into (label, parsed_flag)."""
     if not isinstance(value, str):
-        return ''
+        return '', False
     text = value.strip()
     if (not text or len(text) > 64
             or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in text)):
-        return ''
+        return '', False
     try:
         (first_year, first_month), (last_year, last_month) = parse_ews_period(text)
     except EwsRefused:
-        return text
-    if (first_year, first_month) == (last_year, last_month):
-        return f'{MONTHS[first_month - 1]} {first_year}'
-    if first_year == last_year:
-        return f'{MONTHS[first_month - 1]} - {MONTHS[last_month - 1]} {first_year}'
-    return f'{MONTHS[first_month - 1]} {first_year} - {MONTHS[last_month - 1]} {last_year}'
+        return text, False
+    return format_period_label(first_year, first_month, last_year, last_month), True
+
+
+def format_ews_period(value):
+    """Format a bound EWS row taxPeriodCode as an Indonesian period label."""
+    return _parse_row_period(value)[0]
 
 
 # Extract only bounded labelled case metadata inside the owned page. Never
@@ -798,12 +829,14 @@ def _write_monitor(path, rows):
     body_style.alignment = body_align
     body_style.borders = borders
 
+    # BIFF8 column widths are in 1/256th of a character; floors match the
+    # approved Monitor layout (4, 112, 23 and 15 characters).
     headers = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
     widths = (
-        max(841, (max(len(str(len(rows))), len(headers[0])) + 2) * 256),
-        min(65535, max(28635, (max((len(file.filename) for file in rows), default=len(headers[1])) + 4) * 256)),
-        min(65535, max(5668, (max((len(file.tax) for file in rows), default=len(headers[2])) + 3) * 256)),
-        min(65535, max(3766, (max((len(file.period) for file in rows), default=len(headers[3])) + 3) * 256)),
+        min(65535, max(4, len(str(len(rows))) + 2) * 256),
+        min(65535, max(112, max((len(file.filename) for file in rows), default=0) + 4) * 256),
+        min(65535, max(23, max((len(file.tax) for file in rows), default=0) + 3) * 256),
+        min(65535, max(15, max((len(file.period) for file in rows), default=0) + 3) * 256),
     )
     for column, width in enumerate(widths):
         sheet.col(column).width = width
@@ -831,7 +864,8 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     inventory_count = len(inventory['result']['excelfiles']['ewsfiles'])
     diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
                        eligible=len(rows), pending=pending,
-                       unsupported=inventory_count - total)
+                       unsupported=inventory_count - total,
+                       period_unparsed=sum(not row.period_parsed for row in rows))
     downloads = _safe_path(downloads)
     scope = kkp_ews_scope(downloads, scope, allow_missing=True)
     npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
@@ -869,7 +903,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
-                destination = staging / row.folder / row.filename
+                destination = staging / row.folder / (row.saved_name or row.filename)
                 temporary = staging / 'workbook.tmp'
                 try:
                     save_download(row.filename, temporary)

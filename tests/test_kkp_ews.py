@@ -76,17 +76,41 @@ def test_case_link_binds_only_the_reviewed_host_and_path():
 
 def test_inventory_preserves_literal_names_and_expected_tax_folders():
     rows, missing = plan_ews_downloads(EwsCase.parse(URL), _case([
-        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
-        _row('PPh Pasal 21', PPH21), _row('PPN', 'PPN.xlsm'),
-        _row('PPh Pasal 23', 'PPh23.xlsm'), _row('PPh Pasal 4 Ayat (2)', 'Final.xlsm'),
+        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN, period='01122025'),
+        _row('PPh Pasal 21', PPH21, period='01012025'), _row('PPN', 'PPN.xlsm', period='02022025'),
+        _row('PPh Pasal 23', 'PPh23.xlsm', period='012024-012025'), _row('PPh Pasal 4 Ayat (2)', 'Final.xlsm'),
         _row('Unrelated tax', 'Unrelated.xlsm'), _row('PPh Pasal 21', None),
     ]))
-    assert [(row.filename, row.folder, row.tax) for row in rows] == [
-        (BADAN, 'SPT Badan', 'PPh Badan'), (PPH21, 'SPT PPh 21', 'PPh Pasal 21'),
-        ('PPN.xlsm', 'SPT PPN', 'PPN'), ('PPh23.xlsm', 'SPT PPh 23', 'PPh Pasal 23'),
-        ('Final.xlsm', 'SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2 Final'),
+    assert [(row.filename, row.folder, row.tax, row.period, row.saved_name, row.period_parsed) for row in rows] == [
+        (BADAN, 'SPT Badan', 'PPh Badan', 'Januari - Desember 2025', 'Januari - Desember 2025.xlsm', True),
+        (PPH21, 'SPT PPh 21', 'PPh Pasal 21', 'Januari 2025', 'Januari 2025.xlsm', True),
+        ('PPN.xlsm', 'SPT PPN', 'PPN', 'Februari 2025', 'Februari 2025.xlsm', True),
+        ('PPh23.xlsm', 'SPT PPh 23', 'PPh Pasal 23', '012024-012025', 'PPh23.xlsm', False),
+        ('Final.xlsm', 'SPT PPh 4 ayat 2', 'PPh Pasal 4 ayat 2 Final', '', 'Final.xlsm', False),
     ]
     assert missing == 1
+
+
+def test_renamed_filenames_disambiguate_same_folder_periods_without_overwriting():
+    rows, missing = plan_ews_downloads(EwsCase.parse(URL), _case([
+        _row('PPh Pasal 21', 'a.xlsm', period='01012025'),
+        _row('PPh Pasal 21 Final', 'b.xlsm', period='01012025'),
+        _row('PPh Pasal 21 Final', 'c.xlsm', period='01012025'),
+        _row('PPN', 'd.xlsm', period='01012025'),
+        _row('PPN', 'e.xlsm', period='01012025'),
+        _row('PPh Pasal 23', 'Januari 2025.xlsm'),
+        _row('PPh Pasal 23', 'f.xlsm', period='01012025'),
+    ]))
+    assert missing == 0
+    assert [(row.filename, row.folder, row.saved_name) for row in rows] == [
+        ('a.xlsm', 'SPT PPh 21', 'Januari 2025 - PPh Pasal 21.xlsm'),
+        ('b.xlsm', 'SPT PPh 21', 'Januari 2025 - PPh Pasal 21 Final.xlsm'),
+        ('c.xlsm', 'SPT PPh 21', 'Januari 2025 - PPh Pasal 21 Final (2).xlsm'),
+        ('d.xlsm', 'SPT PPN', 'Januari 2025.xlsm'),
+        ('e.xlsm', 'SPT PPN', 'Januari 2025 (2).xlsm'),
+        ('Januari 2025.xlsm', 'SPT PPh 23', 'Januari 2025.xlsm'),
+        ('f.xlsm', 'SPT PPh 23', 'Januari 2025 (2).xlsm'),
+    ]
 
 
 @pytest.mark.parametrize('bad', ['../escape.xlsm', 'NUL.xlsm', 'asset.xlsm:stream',
@@ -142,33 +166,35 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     assert isinstance(folder, Path)
     assert (saved, total) == (1, 2)
     assert valid_kkp_ews_output(folder, tmp_path, 'a' * 32, _scope(tmp_path).parent)
-    assert (folder / 'SPT Badan' / BADAN).read_bytes() == original
+    assert (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == original
+    assert not (folder / 'SPT Badan' / BADAN).exists()
     assert not (folder / 'SPT PPh 21').exists()
     assert {entry.name for entry in folder.iterdir()} == {'monitor.xls', 'SPT Badan'}
-    monitor = xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True)
-    assert monitor.biff_version == 80
-    sheet = monitor.sheet_by_index(0)
-    assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
-        ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
-        [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
-    ]
-    assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
-    assert sheet.cell(1, 3).ctype == xlrd.XL_CELL_TEXT
-    for col in range(4):
-        header_xf = monitor.xf_list[sheet.cell_xf_index(0, col)]
-        header_font = monitor.font_list[header_xf.font_index]
-        assert header_font.name == 'Arial' and header_font.height == 200 and header_font.bold == 1
-        assert header_xf.alignment.hor_align == 2 and header_xf.alignment.vert_align == 1
-        assert (header_xf.border.left_line_style, header_xf.border.right_line_style,
-                header_xf.border.top_line_style, header_xf.border.bottom_line_style) == (1, 1, 1, 1)
-        body_xf = monitor.xf_list[sheet.cell_xf_index(1, col)]
-        body_font = monitor.font_list[body_xf.font_index]
-        assert body_font.name == 'Arial' and body_font.height == 200 and body_font.bold == 0
-        assert (body_xf.border.left_line_style, body_xf.border.right_line_style,
-                body_xf.border.top_line_style, body_xf.border.bottom_line_style) == (1, 1, 1, 1)
-    assert sheet.colinfo_map[1].width >= 28635
-    assert sheet.colinfo_map[2].width >= 5668
-    assert sheet.colinfo_map[3].width >= 3766
+    with xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True) as monitor:
+        assert monitor.biff_version == 80
+        sheet = monitor.sheet_by_index(0)
+        assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
+            ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
+            [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
+        ]
+        assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
+        assert sheet.cell(1, 3).ctype == xlrd.XL_CELL_TEXT
+        for col in range(4):
+            header_xf = monitor.xf_list[sheet.cell_xf_index(0, col)]
+            header_font = monitor.font_list[header_xf.font_index]
+            assert header_font.name == 'Arial' and header_font.height == 200 and header_font.bold == 1
+            assert header_xf.alignment.hor_align == 2 and header_xf.alignment.vert_align == 1
+            assert (header_xf.border.left_line_style, header_xf.border.right_line_style,
+                    header_xf.border.top_line_style, header_xf.border.bottom_line_style) == (1, 1, 1, 1)
+            body_xf = monitor.xf_list[sheet.cell_xf_index(1, col)]
+            body_font = monitor.font_list[body_xf.font_index]
+            assert body_font.name == 'Arial' and body_font.height == 200 and body_font.bold == 0
+            assert (body_xf.border.left_line_style, body_xf.border.right_line_style,
+                    body_xf.border.top_line_style, body_xf.border.bottom_line_style) == (1, 1, 1, 1)
+        assert sheet.colinfo_map[0].width >= 4 * 256
+        assert sheet.colinfo_map[1].width >= 112 * 256
+        assert sheet.colinfo_map[2].width >= 23 * 256
+        assert sheet.colinfo_map[3].width >= 15 * 256
 
 
 @pytest.mark.parametrize('second_forbidden', [False, True])
@@ -221,12 +247,12 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     assert launches == [headless]
     assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
     assert location.parents[2] == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
-    assert (location / 'SPT Badan' / BADAN).read_bytes() == book
+    assert (location / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
     expected_rows = [
         ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
         [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
     ]
-    pph21 = location / 'SPT PPh 21' / PPH21
+    pph21 = location / 'SPT PPh 21' / 'Januari 2025.xlsm'
     if second_forbidden:
         assert not (location / 'SPT PPh 21').exists()
         assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan'}
@@ -567,7 +593,8 @@ def test_file_failure_diagnostics_only_record_fixed_category(tmp_path, monkeypat
     )
     assert (saved, total) == (0, 1)
     assert records == [
-        ('kkp_ews.inventory', {'job_id': '3' * 32, 'total': 1, 'eligible': 1, 'pending': 0, 'unsupported': 0}),
+        ('kkp_ews.inventory', {'job_id': '3' * 32, 'total': 1, 'eligible': 1, 'pending': 0,
+                               'unsupported': 0, 'period_unparsed': 1}),
         ('kkp_ews.file_failed', {'job_id': '3' * 32, 'ordinal': 1, 'kkp_ews_failure': reason}),
     ]
     assert kkp_ews.diagnostics._safe_fields({'ordinal': 1, 'kkp_ews_failure': reason}) == {
@@ -584,7 +611,8 @@ def test_inventory_diagnostics_separate_eligible_pending_and_unsupported(tmp_pat
     _, saved, total = collect_ews(
         EwsCase.parse(URL),
         _case([
-            _row('PPh Badan', BADAN),
+            _row('PPh Badan', BADAN, period='01122025'),
+            _row('PPh Pasal 23', 'unparsed.xlsm', period='012024-012025'),
             _row('PPh Pasal 21', None),
             _row('PPN', ''),
             _row('Unrelated tax', 'ignored.xlsm'),
@@ -592,9 +620,9 @@ def test_inventory_diagnostics_separate_eligible_pending_and_unsupported(tmp_pat
         lambda name, path: path.write_bytes(_book()),
         tmp_path, 'a' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
-    assert (saved, total) == (1, 3)
+    assert (saved, total) == (2, 4)
     assert records == [
-        ('kkp_ews.inventory', {'total': 4, 'eligible': 1, 'pending': 2, 'unsupported': 1}),
+        ('kkp_ews.inventory', {'total': 5, 'eligible': 2, 'pending': 2, 'unsupported': 1, 'period_unparsed': 1}),
     ]
 
 
@@ -792,6 +820,7 @@ def test_period_start_year(period, year):
     ('01122025', 'Januari - Desember 2025'),
     ('012025-062025', 'Januari - Juni 2025'),
     ('102024-092025', 'Oktober 2024 - September 2025'),
+    ('012024-012025', '012024-012025'),
     (' 03032025 ', 'Maret 2025'),
     ('=SUM(A1)', '=SUM(A1)'),
     (None, ''),
@@ -817,6 +846,9 @@ def test_monitor_preserves_literal_period_and_blank_cell_borders(tmp_path):
         tmp_path, 'd' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (3, 3)
+    assert (folder / 'SPT Badan' / 'Oktober 2024 - September 2025.xlsm').is_file()
+    assert (folder / 'SPT PPh 21' / 'literal.xlsm').is_file()
+    assert (folder / 'SPT PPN' / 'missing-period.xlsm').is_file()
     with xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
