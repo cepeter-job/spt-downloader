@@ -140,7 +140,8 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     assert (saved, total) == (1, 2)
     assert valid_kkp_ews_output(folder, tmp_path, 'a' * 32, _scope(tmp_path).parent)
     assert (folder / 'SPT Badan' / BADAN).read_bytes() == original
-    assert list((folder / 'SPT PPh 21').iterdir()) == []
+    assert not (folder / 'SPT PPh 21').exists()
+    assert {entry.name for entry in folder.iterdir()} == {'monitor.xls', 'SPT Badan'}
     monitor = xlrd.open_workbook(str(folder / 'monitor.xls'))
     assert monitor.biff_version == 80
     sheet = monitor.sheet_by_index(0)
@@ -204,9 +205,11 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
     pph21 = location / 'SPT PPh 21' / PPH21
     if second_forbidden:
-        assert not pph21.exists()
+        assert not (location / 'SPT PPh 21').exists()
+        assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan'}
     else:
         assert pph21.read_bytes() == book
+        assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan', 'SPT PPh 21'}
         expected_rows.append([2, PPH21, 'PPh Pasal 21'])
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
@@ -335,6 +338,8 @@ def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path
         tmp_path, 'e' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (0, 1)
+    assert valid_kkp_ews_output(location, tmp_path, 'e' * 32, _scope(tmp_path).parent)
+    assert {entry.name for entry in location.iterdir()} == {'monitor.xls'}
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert sheet.nrows == 1
@@ -386,8 +391,8 @@ def test_session_loss_after_inventory_publishes_only_the_monitor(tmp_path):
         'f' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
     )
     assert (saved, total) == (0, 1)
-    assert (location / 'monitor.xls').is_file()
-    assert list((location / 'SPT Badan').iterdir()) == []
+    assert valid_kkp_ews_output(location, tmp_path, 'f' * 32, _scope(tmp_path).parent)
+    assert {entry.name for entry in location.iterdir()} == {'monitor.xls'}
 
 
 def test_stop_during_browser_teardown_aborts_publication(tmp_path):
@@ -417,23 +422,56 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
     scope = _scope(tmp_path)
     output = kkp_ews_output(scope, job)
     badan = output / 'SPT Badan'
-    for name in KKP_EWS_FOLDERS:
-        (output / name).mkdir(parents=True)
+    badan.mkdir(parents=True)
+    workbook = badan / BADAN
+    workbook.touch()
     (output / 'monitor.xls').touch()
     assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
     actual_lstat = Path.lstat
 
-    def redirected(path, *args, **kwargs):
-        attributes = actual_lstat(path, *args, **kwargs)
-        if path == badan:
-            return SimpleNamespace(st_mode=attributes.st_mode,
-                                   st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
-        return attributes
+    for target in (badan, workbook):
+        def redirected(path, *args, _target=target, **kwargs):
+            attributes = actual_lstat(path, *args, **kwargs)
+            if path == _target:
+                return SimpleNamespace(st_mode=attributes.st_mode,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return attributes
 
-    monkeypatch.setattr(Path, 'lstat', redirected)
+        monkeypatch.setattr(Path, 'lstat', redirected)
+        assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+
+
+def test_controller_output_layout_rejects_empty_or_unexpected_entries(tmp_path):
+    job = '1' * 32
+    scope = _scope(tmp_path)
+    output = kkp_ews_output(scope, job)
+    output.mkdir(parents=True)
+    (output / 'monitor.xls').touch()
+    assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+
+    empty = output / 'SPT PPh 21'
+    empty.mkdir()
     assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+    empty.rmdir()
 
+    unexpected = output / 'Other'
+    unexpected.mkdir()
+    assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+    unexpected.rmdir()
+
+    file_as_folder = output / 'SPT Badan'
+    file_as_folder.touch()
+    assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+    file_as_folder.unlink()
+
+    badan = output / 'SPT Badan'
+    badan.mkdir()
+    (badan / 'notes.txt').touch()
+    assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
+    (badan / 'notes.txt').unlink()
+    (badan / BADAN).touch()
+    assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
 
 def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, monkeypatch):
@@ -447,8 +485,9 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     controller.process = SimpleNamespace(poll=lambda: 0, returncode=0, stdin=None, stdout=None, stderr=None)
     monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
     output = kkp_ews_output(_scope(tmp_path), controller.job_id)
-    for name in KKP_EWS_FOLDERS:
-        (output / name).mkdir(parents=True)
+    badan = output / 'SPT Badan'
+    badan.mkdir(parents=True)
+    (badan / BADAN).touch()
     (output / 'monitor.xls').touch()
     controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                          'percent': 100, 'output': str(output)})
@@ -558,23 +597,26 @@ def test_scope_refuses_unrelated_or_non_year_directories(tmp_path):
 
 
 def test_all_five_types_publish_originals_and_monitor(tmp_path):
-    rows = [_row(tax, f'original-{i}.xlsm') for i, tax in enumerate((
-        'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 Ayat (2)', 'PPN'))]
+    rows = [
+        *[_row(tax, f'original-{i}.xlsm') for i, tax in enumerate((
+            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 Ayat (2)', 'PPN'))],
+        _row('PPh Pasal 21', 'original-5.xlsm'),
+    ]
     scope = _scope(tmp_path)
     output, saved, total = collect_ews(
         EwsCase.parse(URL), _case(rows), lambda name, path: path.write_bytes(_book()),
         tmp_path, '4' * 32, lambda: None, lambda *args: None, scope=scope,
     )
-    assert (saved, total) == (5, 5)
+    assert (saved, total) == (6, 6)
     assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope.parent)
     assert SPT_EXPORT_FOLDER.fullmatch(output.parents[1].name) is None
     assert output.name == '4' * 32
-    populated = {'SPT Badan', 'SPT PPh 21', 'SPT PPh 23', 'SPT PPh 4 ayat 2', 'SPT PPN'}
-    assert {name: len(list((output / name).glob('*.xlsm'))) for name in KKP_EWS_FOLDERS} == {
-        name: int(name in populated) for name in KKP_EWS_FOLDERS}
+    populated = {'SPT Badan': 1, 'SPT PPh 21': 2, 'SPT PPh 23': 1, 'SPT PPh 4 ayat 2': 1, 'SPT PPN': 1}
+    assert {entry.name for entry in output.iterdir()} == set(populated) | {'monitor.xls'}
+    assert {name: len(list((output / name).glob('*.xlsm'))) for name in populated} == populated
     with xlrd.open_workbook(str(output / 'monitor.xls')) as monitor:
         assert monitor.sheet_by_index(0).col_values(2)[1:] == [
-            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2 Final', 'PPN']
+            'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2 Final', 'PPN', 'PPh Pasal 21']
 
 
 def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp_path, monkeypatch):

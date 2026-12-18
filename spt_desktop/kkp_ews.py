@@ -24,7 +24,7 @@ from .credentials import LOGIN_ORIGIN
 from .kkp_catalog import load_catalog, load_bundled_catalog
 from .kkp_plan import TAXES
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
-                    downloads_folder, kkp_ews_output, kkp_ews_scope, KKP_EWS_FOLDERS, safe_taxpayer_name,
+                    downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
                     reject_windows_device_component)
 
 
@@ -811,11 +811,9 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
         staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=scope))
         ident = _identity(staging.lstat())
         try:
-            for folder in KKP_EWS_FOLDERS:
-                tax_folder = staging / folder
-                tax_folder.mkdir()
-                _include_directories(directories, tax_folder)
+            _include_directories(directories, staging)
             guard.include(directories)
+            created_folders = set()
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
@@ -837,6 +835,12 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     break
                 else:
                     check_cancel()
+                    if row.folder not in created_folders:
+                        tax_folder = staging / row.folder
+                        tax_folder.mkdir()
+                        _include_directories(directories, tax_folder)
+                        guard.include(directories)
+                        created_folders.add(row.folder)
                     move_no_replace(temporary, destination)
                     saved.append(row)
                 progress(index, total, len(saved))

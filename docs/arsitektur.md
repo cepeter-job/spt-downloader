@@ -141,7 +141,8 @@ NPWP 16 digit dan nama WP diambil dari halaman kasus EWS. Tata letak Informasi P
 Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan `102024-092025` berarti 2024. Jika label Periode kasus tidak ada, gunakan `taxYear` dari `result.excelfiles.ewsfiles` yang terikat pada kasus yang sama. Daftar harus terisi dan setiap baris, termasuk baris tanpa file atau baris dengan jenis pajak yang tidak didukung, harus memiliki tahun bilangan bulat 1900–2100 yang sama. Label Periode kosong, tidak valid, atau bertentangan tetap memblokir pekerjaan. Periode di tabel Kertas Kerja berlaku untuk masing-masing baris.
 
 Seperti Detail Faktur, gunakan folder hasil SPT terbaru setelah validasi NPWP, tahun dan dasar tahun dari resume.xlsx. Jika belum ada, buat run mandiri berakhiran -kkp-ews. Hasil setiap job diterbitkan di `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>/` tanpa menimpa hasil terdahulu. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
-Folder pajak dan monitor BIFF8 `monitor.xls` hanya mencatat file asli `.xlsm`
+Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
+diverifikasi (tidak membuat folder SPT kosong), dan monitor BIFF8 `monitor.xls` hanya mencatat file asli `.xlsm`
 yang berhasil diverifikasi. Perubahan dan unggahan KKP tetap dilakukan oleh
 operator di portal.
 

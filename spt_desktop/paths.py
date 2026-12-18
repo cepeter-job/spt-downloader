@@ -110,10 +110,30 @@ def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Pat
         files = (path / KKP_EWS_MONITOR, resume)
     else:
         return False
-    for entry in (home, path.parent, path, *(path / name for name in KKP_EWS_FOLDERS), *files):
+    allowed_folders = frozenset(KKP_EWS_FOLDERS)
+    for entry in (home, path.parent, path, *files):
         info = entry.lstat()
         matches_type = stat.S_ISREG(info.st_mode) if entry in files else stat.S_ISDIR(info.st_mode)
         if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+    for child in path.iterdir():
+        if child.name == KKP_EWS_MONITOR:
+            continue
+        if child.name not in allowed_folders:
+            return False
+        info = child.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return False
+        has_workbook = False
+        for item in child.iterdir():
+            item_info = item.lstat()
+            if (not stat.S_ISREG(item_info.st_mode)
+                    or getattr(item_info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not item.name.lower().endswith('.xlsm')):
+                return False
+            has_workbook = True
+        if not has_workbook:
             return False
     return True
 
