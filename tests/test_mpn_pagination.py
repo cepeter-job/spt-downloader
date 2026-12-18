@@ -97,7 +97,7 @@ def source_rows(count, *, parent=None):
     return values
 
 
-def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False):
+def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False,slow_next=False,fail_next=False):
     """Drive actual observer requests/responses and actual AccountingUI._pages."""
     from test_mpn_browser import Request,Response
     if parent:
@@ -124,9 +124,17 @@ def owned_pages(ui,packets,*,kind='list',parent=None,cap=100,terminal_next=False
             return True
         def click(self,*,timeout):
             self.clicks+=1
+            if fail_next or (slow_next and timeout <= 1000):
+                from playwright.sync_api import TimeoutError
+                raise TimeoutError('Synthetic slow Next')
             self.index+=1
             respond(packets[self.index])
     owner=Owner()
+    if fail_next:
+        from playwright.sync_api import TimeoutError
+        with pytest.raises(TimeoutError, match='Synthetic slow Next'):
+            list(ui._pages(kind,owner,respond(packets[0]),cap))
+        return [],owner
     return list(ui._pages(kind,owner,respond(packets[0]),cap)),owner
 
 
@@ -141,6 +149,19 @@ def test_actual_pages_derives_frontier_and_owns_paginator_until_terminal(tmp_pat
     assert [page['total'] for page in pages]==[11,21,23]
     assert [page['total_mode'] for page in pages]==['frontier-v1']*3
     assert owner.clicks==2
+    ui.observer.close()
+
+
+@pytest.mark.parametrize('fail_next', [False, True])
+def test_parent_next_waits_without_replaying_click(tmp_path, monkeypatch, fail_next):
+    from test_mpn_source_custody import source_ui
+    ui, _, _ = source_ui(tmp_path, monkeypatch)
+    rows = source_rows(11)
+    packets = [frontier_snapshot(rows[:10], 0, 11), frontier_snapshot(rows[10:], 10, 11)]
+    pages, owner = owned_pages(ui, packets, slow_next=True, fail_next=fail_next)
+    assert [page['first'] for page in pages] == ([] if fail_next else [0, 10])
+    assert owner.clicks == 1
+    assert ui.observer._action is None
     ui.observer.close()
 
 

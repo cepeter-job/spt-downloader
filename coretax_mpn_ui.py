@@ -1285,7 +1285,12 @@ class AccountingUI:
                 continue
             marker = self.observer.sequence
             self._owned()
-            next_button.click(timeout=1000)
+            if kind == 'list':
+                # Visibility is not actionability. Allow the same bounded
+                # dispatch time as Search, without replaying an uncertain click.
+                self._observer_call(next_button.click, timeout=5000)
+            else:
+                next_button.click(timeout=1000)
             snapshot = self._wait(marker, kind)
         raise MpnUnsupported('MPN owned paginator page cap reached')
 
