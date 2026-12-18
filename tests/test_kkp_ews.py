@@ -199,19 +199,22 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
         assert sheet.colinfo_map[3].width >= 15 * 256
 
 
-@pytest.mark.parametrize('second_forbidden', [False, True])
+@pytest.mark.parametrize('second_status', [200, 403, 503])
 @pytest.mark.parametrize('headless', [False, True])
-def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden, headless):
+def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_status, headless):
     expected_document = _case([
         _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN, period='01122025'),
         _row('PPh Pasal 21', PPH21, period='01012025'),
     ])
     book = _book()
     requests = []
+    second_forbidden = second_status == 403
+    second_attempts = 0
     token = 'Bearer synthetic-test-session'
     context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': quote(token), 'url': URL}])
 
     def serve(route):
+        nonlocal second_attempts
         request = route.request
         if request.url == URL:
             route.fulfill(body='<div>NPWP:0000000000000001</div><div>Nama WP:Synthetic WP</div><div>Periode:102024-092025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
@@ -224,10 +227,12 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
             route.fulfill(body=json.dumps(expected_document), content_type='application/json')
         elif (parts.path == '/api/v1/download-file'
               and query.get('filename', [None])[0] in (BADAN, PPH21)):
-            if second_forbidden and query['filename'] == [PPH21]:
-                route.fulfill(status=403)
-            else:
-                route.fulfill(body=book, content_type='application/octet-stream')
+            if query['filename'] == [PPH21]:
+                second_attempts += 1
+                if second_attempts == 1 and second_status != 200:
+                    route.fulfill(status=second_status)
+                    return
+            route.fulfill(body=book, content_type='application/octet-stream')
         else:
             route.abort()
 
@@ -269,10 +274,11 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert [sheet.row_values(i) for i in range(sheet.nrows)] == expected_rows
+    second_request = ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token)
     assert requests == [
         ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
         ('GET', '/api/v1/download-file', {'filename': [BADAN], 'typeField': ['ORIGINAL']}, token),
-        ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token),
+        *([second_request] * (2 if second_status == 503 else 1)),
     ]
 
 

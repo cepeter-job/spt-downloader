@@ -176,7 +176,7 @@ def _matching_scope_receipt(folder, run, *, read_receipt=_scope_receipt):
     raise ValueError('Existing SPT workbook scope differs from requested scope')
 
 
-def _authoritative_root(root, npwp, *, read_receipt):
+def _authoritative_root(root, npwp, *, read_receipt=_scope_receipt):
     """A matching SPT receipt can establish the official display label."""
     authoritative = False
     for folder in root.iterdir():

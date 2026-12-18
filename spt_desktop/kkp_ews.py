@@ -922,10 +922,13 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
             raise EwsRefused('existing_output')
         _include_directories(directories, folder)
         guard.include(directories)
-        for workbook in folder.iterdir():
+        workbooks = tuple(folder.iterdir())
+        if not workbooks:
+            raise EwsRefused('existing_output')
+        for workbook in workbooks:
             check_cancel()
             key = (folder.name, workbook.name)
-            if key not in planned:
+            if key not in planned or not 0 < _safe_path(workbook).lstat().st_size <= _MAX_WORKBOOK_BYTES:
                 raise EwsRefused('existing_output')
             existing[_ews_relative_path(planned[key])] = _fingerprint(workbook)
 
@@ -942,10 +945,11 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
             raise EwsRefused('existing_output')
         try:
             with open_workbook(file_contents=stream.read(_MAX_MONITOR_BYTES + 1)) as book:
-                if book.sheet_names() != ['Monitor']:
+                if book.biff_version != 80 or book.sheet_names() != ['Monitor']:
                     raise EwsRefused('existing_output')
                 sheet = book.sheet_by_index(0)
-                if not 1 <= sheet.nrows <= _MAX_CASE_ROWS + 1 or tuple(sheet.row_values(0)) != _MONITOR_HEADERS:
+                if (not 1 <= sheet.nrows <= _MAX_CASE_ROWS + 1 or sheet.ncols != len(_MONITOR_HEADERS)
+                        or tuple(sheet.row_values(0)) != _MONITOR_HEADERS):
                     raise EwsRefused('existing_output')
                 recorded = []
                 for index in range(1, sheet.nrows):
