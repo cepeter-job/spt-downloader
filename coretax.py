@@ -28,7 +28,7 @@ from coretax_exporter import (validate_scope, validate_export_run, export_split_
                              workbook_proof, read_workbook_proof, workbook_sheet_titles,
                              export_workbook)
 from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
-                             collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
+                             bind_mpn_taxpayer, collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
 from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
@@ -705,6 +705,10 @@ def parser():
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
                      help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+    cli.add_argument('--mpn-only', action='store_true',
+                     help='Fresh owned-browser capture of MPN only by parent tax period; skip SPT inventory and details')
+    cli.add_argument('--mpn-direct-api', action='store_true',
+                     help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--l3b-api-first', action='store_true',
@@ -851,8 +855,10 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
     if run is not None:
         try:
             run['complete'] = False
-            run.setdefault('errors', []).append({'object': 'Run', 'phase': 'details',
-                'message': ('Interrupted. Resume this output folder to retry incomplete returns.'
+            run.setdefault('errors', []).append({'object': 'Run', 'phase': 'mpn' if run.get('cli_detail_scope') == 'mpn-only' else 'details',
+                'message': (('Interrupted. Start a fresh MPN-only capture; checkpoints retained.'
+                             if run.get('cli_detail_scope') == 'mpn-only' else
+                             'Interrupted. Resume this output folder to retry incomplete returns.')
                             if interrupted else 'Portal access blocked; checkpoints retained.'
                             if portal_blocked else 'Coretax session language unverified; checkpoints retained.'
                             if language_mismatch else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
@@ -885,6 +891,13 @@ def _main(argv=None):
     args = cli.parse_args(argv)
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
+    if args.mpn_only and (
+            args.year_basis != 'period' or args.inventory_only or args.spt_badan_only
+            or args.detail_limit is not None or args.detail_source == 'json-only'
+            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins
+            or args.pilot_direct_pagination or args.direct_pagination_baseline
+            or args.pilot_l3b_direct_api or args.diag_l11a_catalog_timing or args.diag_l4_catalog_timing):
+        cli.error('--mpn-only requires a fresh owned-browser MPN run by tax period, without SPT options')
     if args.spt_badan_only and (args.from_json or args.inventory_only):
         cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
@@ -895,6 +908,10 @@ def _main(argv=None):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if args.mpn_direct_api and (
+            args.inventory_only or args.spt_badan_only or args.from_json
+            or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--mpn-direct-api requires a fresh live run including MPN with an owned browser')
     if args.pilot_l3b_direct_api and (
             args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -959,6 +976,11 @@ def _main(argv=None):
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         folder = (args.output or BASE / 'output' / f'{npwp}_{year}_{stamp}').resolve()
         run = None
+        if args.mpn_only:
+            try:
+                folder.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                cli.error('--mpn-only requires a new output directory')
     print(f'Scope: NPWP {npwp} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
     print('READ-ONLY: no submission, cancellation, PDF-generation or email actions.')
     if args.reuse_browser:
@@ -1001,7 +1023,16 @@ def _main(argv=None):
                 work_page.set_viewport_size({'width': 1600, 'height': 1000})
             with _cli_startup_phase('authentication'):
                 authenticate(work_page, args.non_interactive)
-            if run is None:
+            if args.mpn_only:
+                scope = bind_mpn_taxpayer(work_page, npwp, year)
+                run = {**scope, 'records': [], 'complete': True,
+                       'cli_detail_scope': 'mpn-only',
+                       'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan. SPT tidak diambil.',
+                       'started_at': datetime.now().astimezone().isoformat()}
+                mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
+                collect_mpn(work_page, run, folder, max_pages=args.max_pages,
+                            detail_source=args.detail_source, **mpn_options)
+            elif run is None:
                 pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
                 if args.direct_pagination_baseline:
                     pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
@@ -1012,26 +1043,28 @@ def _main(argv=None):
                     # type. Only the selected Corporate IDs can reach View.
                     run = _select_corporate_cli_scope(
                         run, folder, detail_source=args.detail_source)
-            run['started_at'] = run.get('started_at') or datetime.now().astimezone().isoformat()
-            run['complete'] = False
-            if args.inventory_only:
-                run['errors'].append({'object': 'Scope', 'message': 'Inventory-only run. Return-detail content not captured.'})
-            else:
-                if not args.spt_badan_only:
-                    require_mpn(run, args.detail_source)
-                def progress(current_run, ordinal):
-                    if ordinal % 5 == 0:
-                        current_run['complete'] = False
-                        save_output(current_run, folder)
-                detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
-                if args.l3b_api_first:
-                    detail_options['l3b_api_first'] = True
-                collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
-                                on_progress=progress, detail_source=args.detail_source, on_view=on_view,
-                                **detail_options)
-                if not args.spt_badan_only:
-                    collect_mpn(work_page, run, folder, max_pages=args.max_pages,
-                                detail_source=args.detail_source)
+            if not args.mpn_only:
+                run['started_at'] = run.get('started_at') or datetime.now().astimezone().isoformat()
+                run['complete'] = False
+                if args.inventory_only:
+                    run['errors'].append({'object': 'Scope', 'message': 'Inventory-only run. Return-detail content not captured.'})
+                else:
+                    if not args.spt_badan_only:
+                        require_mpn(run, args.detail_source)
+                    def progress(current_run, ordinal):
+                        if ordinal % 5 == 0:
+                            current_run['complete'] = False
+                            save_output(current_run, folder)
+                    detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
+                    if args.l3b_api_first:
+                        detail_options['l3b_api_first'] = True
+                    collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
+                                    on_progress=progress, detail_source=args.detail_source, on_view=on_view,
+                                    **detail_options)
+                    if not args.spt_badan_only:
+                        mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
+                        collect_mpn(work_page, run, folder, max_pages=args.max_pages,
+                                    detail_source=args.detail_source, **mpn_options)
             run['finished_at'] = datetime.now().astimezone().isoformat()
             run['duration_seconds'] = round(time.monotonic() - start, 2)
             output_path = save_output(run, folder)
@@ -1048,9 +1081,14 @@ def _main(argv=None):
         diagnostics.record('operation.failed', error=error, level='ERROR', status='ERROR')
         return _failed_cli_run(run, folder)
     count = sum(r.get('capture_complete', False) for r in run['records'])
-    print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {count}/{len(run['records'])} return details verified")
+    if args.mpn_only:
+        print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {run['mpn']['headers']} MPN parents, "
+              f"{len(run['mpn']['rows'])} payment rows verified; SPT not requested")
+    else:
+        print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {count}/{len(run['records'])} return details verified")
     print(f'Resume Excel: {output_path.resolve()}')
-    print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
+    print(('MPN files: ' if args.mpn_only else 'SPT files: ')
+          + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
     print(f'Checkpoints: {folder}')
     print(f"Duration: {run['duration_seconds']} seconds")
     return 0 if run['complete'] else 2

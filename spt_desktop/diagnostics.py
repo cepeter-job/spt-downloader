@@ -37,8 +37,8 @@ EVENTS = frozenset({
     'worker.forced_stop', 'worker.stop', 'worker.stop_received', 'worker.stop_observed',
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
     'pdf.source_rejected', 'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
-    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
-    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.grid_wait_timeout',
+    'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.filter_actionability', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
+    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.preparation_short_page', 'mpn.inventory_page_cardinality', 'mpn.terminal_probe_verified', 'mpn.terminal_probe_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
@@ -245,6 +245,7 @@ ENUMS = {
         'reset_overlay_wait', 'advance_probe', 'advance_click', 'advance_marker_wait',
         'advance_overlay_wait', 'other', 'total'}),
     'mpn_catalog_variant_kind': frozenset({'not_observed', 'query_variant', 'path_variant'}),
+    'mpn_catalog_period_present': frozenset({'yes', 'no'}),
     'table_page_stage': frozenset({'initial', 'advanced'}),
     'table_initial_stage': frozenset({'size_idle_timeout', 'first_idle_timeout',
         'first_idle_complete', 'size_complete'}),
@@ -262,6 +263,11 @@ ENUMS = {
     'mpn_catalog_state': frozenset({'accepted', 'observed_unbound', 'not_observed'}),
     'mpn_readiness_state': frozenset({'unobserved', 'missing', 'hidden', 'visible', 'ambiguous'}),
     'mpn_readiness_reason': frozenset({'deadline', 'ambiguous'}),
+    'mpn_filter_control': frozenset({'zero_value', 'cancelled', 'debit_credit'}),
+    'mpn_filter_step': frozenset({'selection', 'trigger', 'option', 'close'}),
+    'mpn_filter_action_state': frozenset({'already_selected', 'selected', 'ready', 'disabled',
+        'loading_overlay', 'intercepted', 'outside_viewport', 'hidden', 'probe_timeout',
+        'renderer_delay_suspected', 'trial_timeout', 'refused'}),
     'corporate_l3_extra_layout': frozenset({'reviewed_pair_hidden_extra',
         'reviewed_pair_visible_extra', 'reviewed_pair_unproved'}),
     'corporate_l3_extra_owner': frozenset({'reviewed_pair_unproved',
@@ -346,6 +352,10 @@ ENUMS = {
     'mpn_capture_stage': frozenset({'session', 'open', 'parent_inventory',
         'parent_detail', 'final_drain'}),
     'mpn_paginator_kind': frozenset({'list', 'detail'}),
+    'mpn_rejected_retention': frozenset({'saved', 'already_saved', 'not_configured', 'identity_unproved', 'storage_failed'}),
+    'mpn_inventory_total_mode': frozenset({'fixed-v1', 'frontier-v1'}),
+    'mpn_response_action': frozenset({'direct', 'preparation', 'passive'}),
+    'mpn_response_index_shape': frozenset({'missing', 'null', 'present'}),
     'mpn_observer_reason': frozenset({
         'request_shape', 'request_handler', 'request_transport', 'response_request',
         'response_status', 'response_content_type', 'response_body',
@@ -357,6 +367,7 @@ ENUMS = {
         'filter_changed'}),
     'mpn_paginator_field': frozenset({'taxpayer', 'record_id', 'rows',
         'sort_field', 'sort_order', 'language', 'filters', 'other'}),
+    'mpn_filter_order': frozenset({'acd', 'adc', 'cad', 'cda', 'dac', 'dca'}),
     'mpn_paginator_filter_shape': frozenset({'none', 'case_sensitive_added',
         'case_sensitive_removed', 'as_string_added', 'as_string_removed',
         'both_added', 'both_removed', 'mixed'}),
@@ -522,6 +533,7 @@ ENUMS = {
         'run_metadata_budget'}),
 }
 COUNTERS = frozenset({
+    'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
     'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
     'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed', 'l3b_native_offset', 'l9_pagination_offset',
@@ -627,6 +639,17 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 10_000_000:
             result[name] = value
+    for name in ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
+                 'mpn_expected_rows', 'mpn_actual_rows'):
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= 999_999_999:
+            result[name] = value
+    filter_mask = fields.get('mpn_filter_default_mask')
+    if type(filter_mask) is int and 0 <= filter_mask <= 63:
+        result['mpn_filter_default_mask'] = filter_mask
+    catalog_mask = fields.get('mpn_catalog_type_mask')
+    if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
+        result['mpn_catalog_type_mask'] = catalog_mask
     for name in ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
                  'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes', 'kkp_chromium_private_bytes'):
         value = fields.get(name)
@@ -680,7 +703,8 @@ def _safe_fields(fields):
                  'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
                  'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
                  'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
-                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms'):
+                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms',
+                 'mpn_filter_renderer_ms', 'mpn_filter_residual_ms'):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)

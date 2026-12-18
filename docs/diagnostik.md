@@ -1064,7 +1064,12 @@ kunci opsional `CaseSensitive`/`AsString` yang absen diisi dengan
 default yang direview (`true`/`false`), sehingga serialisasi
 Search yang menghilangkan kunci dan serialisasi paginator yang
 menulis default secara eksplisit dianggap query yang sama.
-Nilai eksplisit non-default tetap berbeda, dan semua bidang lain
+Hanya tiga predikat Debit nonzero yang sudah lolos pemeriksaan nama, tipe,
+nilai, operator, dan default boleh dibandingkan tanpa urutan. Log halaman
+inventory menyimpan kode urutan a/c/d (Amount/IsCancelled/TransactionType) dan
+mask keberadaan CaseSensitive/AsString (dua bit per predikat dalam urutan a,c,d).
+Request asli dan dispatch direct tidak berubah. Nilai eksplisit non-default
+tetap berbeda, dan semua bidang lain
 tetap dibandingkan persis. Normalisasi hanya untuk perbandingan;
 request mentah dan bukti yang disimpan tidak ditulis ulang. Khusus
 `binding_changed`, `mpn_paginator_field` mencatat bidang binding
@@ -1719,6 +1724,43 @@ allowlisted. Tidak ada live replay otomatis. Issue #156 tetap OPEN
 hingga sumber/owner asli terbukti dan ada acceptance build-matched.
 
 ### Kesiapan dialog detail MPN (3 November 2026)
+
+`mpn.preparation_short_page` mencatat respons persiapan bertanggal dengan
+kontrak observasi 17 Desember 2026 (First=0, Rows=10, TotalRecords=10,
+Index=null, Data lebih pendek). Respons harus terikat pada aksi dan identitas
+wajib pajak; hanya mengizinkan aksi clear tanggal yang sudah diverifikasi.
+Bukti privat `preparation-cardinality` tidak masuk inventory maupun replay.
+Search kedua tanpa filter tanggal dan seluruh halaman inventory wajib memenuhi
+kontrak jumlah asli; `mpn.inventory_page_cardinality` mencatat halaman yang
+lulus beserta mode total fixed/frontier. Respons persiapan bukan bukti bahwa
+TotalRecords selalu merupakan batas halaman atau jumlah pasti.
+
+Terminal frontier bulat: pada list Debit nonzero dengan ukuran 10, halaman
+pendek yang didahului frontier First+1 dapat memiliki TotalRecords=First+10
+dan Index=null. Simpan nilai asli dengan peran rounded-tail-v1. Setelah detail,
+lakukan tepat satu request baca dengan query awal dan offset halaman berikutnya
+sebagai empty-probe-v1 (origin terminal-probe-v1), juga pada mode legacy.
+Data harus kosong dan metadata harus sesuai batas kontrak; `mpn.terminal_probe_verified`
+atau `mpn.terminal_probe_refused` mencatat hasil. Tanpa bukti kosong, hasil
+tetap PARTIAL. Capture, custody dan replay memeriksa identitas, duplikasi,
+kontiguitas dan bukti terminal; tidak menulis ulang TotalRecords.
+
+Penolakan cardinality MPN mencatat First, Rows, TotalRecords yang valid,
+jumlah baris yang diharapkan/aktual, bentuk Index, dan status penyimpanan
+diagnostik. Respons yang tidak lolos tetap PARTIAL. Maksimal satu respons
+asli yang aman dan beridentitas sesuai disimpan di direktori privat percobaan
+`rejected-cardinality` bersama receipt SHA-256 dan request ternormalisasi.
+Bukti ini tidak menjadi evidence tervalidasi atau bagian workbook/Downloads.
+Varian reference catalog hanya dicatat sebagai jumlah jenis, jumlah dikenal,
+jumlah tak dikenal, dan keberadaan PERIOD; bukan izin menerima jalur baru.
+
+`mpn.filter_actionability` mencatat kontrol tetap (zero_value, cancelled,
+debit_credit), tahap selection/trigger/option/close, dan kategori kesiapan.
+Label yang sudah sesuai tidak diklik ulang. Kontrol disabled, overlay loading,
+intersepsi klik, timeout dan dugaan keterlambatan renderer/RPC dilaporkan tanpa
+teks DOM, selector, identitas, token, atau isi respons. Selisih durasi RPC dan
+evaluasi hanya indikasi keterlambatan, bukan bukti renderer macet. Batas waktu
+persiapan dan validasi query asli tetap berlaku.
 
 `mpn.detail_readiness_failed` mencatat satu penolakan pada pemeriksaan kesiapan
 yang sudah ada. `mpn_ui_stage` membedakan `detail_dialog`, `detail_title`, dan

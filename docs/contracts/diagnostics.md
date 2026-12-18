@@ -225,7 +225,7 @@ when row-count reconciliation also disagrees. This is not a hard interrupt
 for an in-flight browser action or a reason to increase other timeouts.
 
 Issue #143 follow-up logging preserves the original MPN unfiltered
-non-cancelled source-query predicate. On failed preparation, record only
+nonzero non-cancelled Debit source-query predicates. On failed preparation, record only
 finite source-request filter categories and the inspected period-clear
 control's presence class. Do not log filter names/values, claim that the
 clear action succeeded, invent a control, accept a filtered list or
@@ -300,7 +300,7 @@ Issue #143 round 5: the MPN period-clear lookup is scoped to exactly one
 ui-grid that owns the single proven list p-table; its clear control may be
 a table sibling but never a document-wide query. A clear click is never
 proof of unfiltered source: observe the next same-owner POST and require
-the original exact non-cancelled-only query before any detail. Reject
+the original exact nonzero non-cancelled Debit query before any detail. Reject
 missing/ambiguous controls. Corporate table cell text uses a read-only
 TreeWalker instead of deep-cloning each cell; the old extraction semantics
 must be tested on synthetic browser fixtures, including controls and hidden
