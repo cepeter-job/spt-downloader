@@ -34,6 +34,8 @@ def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_comple
     def mpn(page, data, folder, **kwargs):
         assert not state.get('browser_closed') and not state.get('driver_closed')
         assert not data['records']
+        assert kwargs['direct_api'] is True
+        assert kwargs['detail_source'] == 'dom'
         kwargs['check_cancel']()
         kwargs['on_progress'](0, 0, 0)
         return capture_result(data, complete=mpn_complete)
