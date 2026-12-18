@@ -23,6 +23,11 @@ DEBIT_INVENTORY = 'debit-v1'
 DEBIT_NONZERO_INVENTORY = 'debit-nonzero-v1'
 DEBIT_SCOPES = (DEBIT_INVENTORY, DEBIT_NONZERO_INVENTORY)
 DIRECT_API_TRANSPORT = 'direct-api-v1'
+DIRECT_LIST_FIRST_TRANSPORT = 'direct-list-first-v1'
+CURRENT_SOURCE_PINS = {
+    '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
+    '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
+}
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
@@ -570,6 +575,13 @@ def mpn_filename(run):
     return f"MPN_{run['year']}.xlsx"
 
 
+def mpn_list_first_detail_query(parent_id, language):
+    """Fixed detail request verified for the reviewed Accounting providers."""
+    return {'RecordId': parent_id, 'First': 0, 'Rows': 10,
+            'SortField': 'TransactionDate', 'SortOrder': -1,
+            'LanguageId': language, 'Filters': []}
+
+
 def validate_mpn(run):
     """Validate optional MPN declarations and refuse contradictory completion.
 
@@ -651,7 +663,7 @@ def validate_mpn(run):
         validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
     if 'inventory_scope' in value and value['inventory_scope'] not in DEBIT_SCOPES:
         raise MpnSafetyError('MPN inventory scope is unsupported')
-    direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
+    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
         raise MpnSafetyError('MPN capture transport is unsupported')
     scope_mode = value.get('year_scope_mode')
@@ -724,9 +736,11 @@ def _reconcile_held(run, readers):
     list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}
     request_language = None
     seen_paths = set()
-    direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
+    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     inventory_scope = value.get('inventory_scope')
     original_list_query = None
+    list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+    direct_list_started = False
     direct_detail_parents = set()
     direct_started = False
     observed_detail_parent = None
@@ -807,17 +821,28 @@ def _reconcile_held(run, readers):
             direct = binding.get('origin') == DIRECT_POST_ORIGIN
             if direct:
                 observed_progress = detail_offsets.get(observed_detail_parent)
-                if (observed_progress is None or observed_progress[0] != observed_progress[1]
-                        or kind == 'list' and request['First'] == 0):
+                if (kind == 'list' and (original_list_query is None or request['First'] == 0)
+                        or not list_first_transport and (observed_progress is None
+                            or observed_progress[0] != observed_progress[1])):
                     raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
                 if kind == 'list' and request != {**original_list_query, 'First': request['First']}:
                     raise MpnSafetyError('MPN direct list query changed from its observed bootstrap')
-                if kind == 'detail':
-                    observed_query = detail_queries[observed_detail_parent]
-                    if (request[identity] == observed_detail_parent
-                            or any(query[key] != expected for key, expected in observed_query.items()
-                                   if key != identity)):
-                        raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
+                if kind == 'list':
+                    direct_list_started = True
+                else:
+                    if observed_detail_parent is None and list_first_transport and direct_list_started:
+                        if value.get('source_pins') != CURRENT_SOURCE_PINS:
+                            raise MpnSafetyError('MPN direct detail query lacks its reviewed provider pair')
+                        expected = mpn_list_first_detail_query(request[identity], original_list_query['LanguageId'])
+                        if request != {**expected, 'First': request['First']}:
+                            raise MpnSafetyError('MPN direct detail query changed from its fixed bootstrap')
+                    else:
+                        if (observed_progress is None or observed_progress[0] != observed_progress[1]
+                                or request[identity] == observed_detail_parent
+                                or any(query[key] != expected
+                                       for key, expected in detail_queries[observed_detail_parent].items()
+                                       if key != identity)):
+                            raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
                     direct_detail_parents.add(request[identity])
                 direct_started = True
             elif direct_started or (kind == 'list' and observed_detail_parent is not None

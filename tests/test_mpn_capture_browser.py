@@ -77,6 +77,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             parent['PeriodCode'] = header['PeriodCode'] if ordinal == (50 if size50 else 10) and not rounded_terminal else '01012024'
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
+    if direct_case == 'later_year_parent':
+        header['PeriodCode'] = '01012024'
     if direct_case == 'credit_row':
         parents[10]['TransactionType'] = 'Credit'
     if direct_case == 'zero_row':
@@ -264,7 +266,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     vendor = b'/* Synthetic vendor only; no portal source or taxpayer data. */'
     pins = {'/accounting/id-ID/main.synthetic.js': hashlib.sha256(main).hexdigest(),
             '/accounting/id-ID/vendor.synthetic.js': hashlib.sha256(vendor).hexdigest()}
-    if direct_case in ('success', 'mixed_providers'):
+    if direct_case in ('success', 'later_year_parent', 'mixed_providers'):
         if direct_case == 'mixed_providers':
             paths = list(pins)
             monkeypatch.setattr(ui, 'SOURCE_PINS', {paths[0]: pins[paths[0]], 'synthetic-old-vendor': 'a' * 64})
@@ -272,6 +274,9 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
                                 {'synthetic-new-main': 'b' * 64, paths[1]: pins[paths[1]]})
         else:
             monkeypatch.setattr(ui, 'CURRENT_SOURCE_PINS', pins)
+            if direct_case == 'later_year_parent':
+                import coretax_mpn as model
+                monkeypatch.setattr(model, 'CURRENT_SOURCE_PINS', pins)
     else:
         monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
     html = '''<!doctype html><html lang="id-ID"><head>
@@ -512,6 +517,34 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
                     pass
         else:
             assert not run['complete'] and run['mpn']['status'] == 'PARTIAL'
+
+def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_path, monkeypatch):
+    from coretax_mpn import DIRECT_API_TRANSPORT, MpnSafetyError, mpn_custody
+    from coretax_mpn_browser import collect_mpn
+
+    with portal(browser, monkeypatch, direct_case='later_year_parent') as (page, metrics):
+        run = scope_run()
+        collect_mpn(page, run, tmp_path, direct_api=True)
+        capture = run['mpn']
+        assert run['complete'] and capture['status'] == 'COMPLETE'
+        assert capture['headers'] == 11
+        assert [row['source'] for row in capture['rows']] == ['json']
+        assert not page.evaluate('Boolean(window.syntheticNext)')
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10]
+        assert len(metrics['detail']) == 1
+        with mpn_custody(run, tmp_path):
+            pass
+        detail = next(b for b in capture['bindings'] if b['kind'] == 'detail')
+        detail['request']['Rows'] = 25
+        with pytest.raises(MpnSafetyError, match='direct detail query'):
+            with mpn_custody(run, tmp_path):
+                pass
+        detail['request']['Rows'] = 10
+        capture['capture_transport'] = DIRECT_API_TRANSPORT
+        with pytest.raises(MpnSafetyError, match='completed observed bootstrap'):
+            with mpn_custody(run, tmp_path):
+                pass
+
 
 def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(browser, tmp_path, monkeypatch):
     from types import SimpleNamespace

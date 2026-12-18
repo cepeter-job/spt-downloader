@@ -13,7 +13,8 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          mpn_reviewed_filter_shape, mpn_parent_filters_match,
                          DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
-                         rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches)
+                         rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches,
+                         mpn_list_first_detail_query, CURRENT_SOURCE_PINS)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -21,10 +22,6 @@ from spt_desktop import diagnostics
 SOURCE_PINS = {
     '/accounting/id-ID/main.fedea3c4d025195e.js': '7a76f131ac13b124087c4c968154d0f73c26a92069dc8d6dd59791f908d4bdf1',
     '/accounting/id-ID/vendor.5900c4ddec796b87.js': 'b876e4421e8d8caa81b98928f23e672e5da7069fa7ab30ab14318b5f3726af5c',
-}
-CURRENT_SOURCE_PINS = {
-    '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
-    '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
 REFERENCE_PATH = ('/referencedata/api/currentreferencedata/id-ID/'
                   'ACCOUNTING_TYPE,ACCOUNTING_TYPE_DETAIL,REVENUE_CHART_OF_ACCOUNTS_6_DIGITS_SEGMENT,PERIOD')
@@ -1293,7 +1290,8 @@ class AccountingUI:
                 yield probe
                 return
             direct = snapshot.get('origin') == DIRECT_POST_ORIGIN
-            next_button = None if direct else owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
+            direct_list = kind == 'list' and getattr(self, 'direct_api', False)
+            next_button = None if direct or direct_list else owner.locator('.p-paginator-next:not([disabled]):not(.p-disabled)')
             if expected_first == total:
                 if next_button is not None and next_button.count():
                     raise MpnSafetyError('MPN paginator exceeds its captured total')
@@ -1302,7 +1300,9 @@ class AccountingUI:
                 raise MpnUnsupported('MPN next page control is unavailable')
             if page_index + 1 == max_pages:
                 raise MpnUnsupported('MPN owned paginator page cap reached')
-            if direct or (kind == 'list' and getattr(self, '_direct_detail_query', None) is not None):
+            if direct or direct_list:
+                if direct_list:
+                    self._freeze_catalog()
                 query = {**initial['request'], 'First': expected_first}
                 snapshot = self._direct_page(kind, query, snapshot)
                 continue
@@ -1490,9 +1490,16 @@ class AccountingUI:
 
     def detail_pages(self, header, max_pages):
         direct_query = getattr(self, '_direct_detail_query', None)
+        snapshot = self.list_snapshot
+        if (direct_query is None and getattr(self, 'direct_api', False) and snapshot is not None
+                and snapshot.get('origin') == DIRECT_POST_ORIGIN):
+            # A direct list page has no rendered row to open. Only the pinned
+            # Accounting source may use the separately verified detail shape.
+            if self.pins != CURRENT_SOURCE_PINS:
+                raise MpnUnsupported('MPN list-first detail bootstrap provider is unproved')
+            direct_query = mpn_list_first_detail_query(header['RecordId'], snapshot['request']['LanguageId'])
         if direct_query is not None:
             self._owned()
-            snapshot = self.list_snapshot
             parent_id = header['RecordId']
             if (snapshot is None or self.observer.latest.get('list') is not snapshot
                     or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
