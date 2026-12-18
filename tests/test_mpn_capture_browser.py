@@ -18,7 +18,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            pending_catalog=False, delayed_mount=False, unrelated_sources=False,
            router_notification=False, grid_after_search=False, delayed_options=False,
            session_redirect=False, withheld_fresh_sources=False, request_language='en-US',
-           delayed_page_size=False, tooltip_action=False, delayed_dialog=False,
+           delayed_page_size=False, page_size_label_delay=0, tooltip_action=False, delayed_dialog=False,
            body_dialog=False, existing_dialog=False, duplicate_parent=None, reference_type='Payment',
            parent_amounts=None, contradictory_parent=None, pending_child_navigation=None,
            dropdown_close_delay=0, catalog_response=None, parent_detail_codes=None,
@@ -178,6 +178,11 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             "option.setAttribute('role','option');option.textContent=String(size);"
             "option.onclick=()=>{selectedSize=size;document.querySelector('.p-paginator .p-dropdown-label').textContent=String(size);panel.remove();loadList();};"
             "panel.append(option);}setTimeout(()=>document.body.append(panel),250);};")
+        if page_size_label_delay:
+            main = main.replace(
+                "document.querySelector('.p-paginator .p-dropdown-label').textContent=String(size);",
+                "setTimeout(()=>document.querySelector('.p-paginator .p-dropdown-label').textContent=String(size),"
+                + str(page_size_label_delay) + ");")
     if grid_after_search:
         main = main.replace('async function loadList(){searches++;',
             "async function loadList(){if(!document.querySelector('acc-balance-sheet-light-grid')){"
@@ -1293,7 +1298,8 @@ def test_production_direct_page_size_selection_and_rollback(browser,tmp_path,mon
     from coretax_mpn import mpn_custody
     from coretax_mpn_browser import collect_mpn
     with portal(browser,monkeypatch,direct_case='success',delayed_page_size=True,
-                size50=configuration=='default') as (page,metrics):
+                size50=configuration=='default',
+                page_size_label_delay=1250 if configuration=='default' else 0) as (page,metrics):
         if configuration=='default':
             monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
         elif configuration=='invalid':

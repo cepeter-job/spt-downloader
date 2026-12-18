@@ -714,6 +714,31 @@ class AccountingUI:
         diagnostics.record('mpn.pagination_reset_verified', mpn_paginator_kind='list',
                            mpn_request_first=0, mpn_request_rows=result['request']['Rows'])
 
+    def _wait_page_size_label(self, paginator, snapshot, size):
+        # The original response may be accepted before the renderer remounts
+        # the dropdown. Re-read the owned label; never repeat the selection.
+        deadline = self.preparation_deadline
+        while time.monotonic() < deadline:
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            label = self._ready_one(paginator.locator('.p-dropdown-label'), deadline=deadline)
+            remaining = max(1, int((deadline - time.monotonic()) * 1000))
+            try:
+                observed = self._observer_call(label.inner_text, timeout=min(1000, remaining)).strip()
+            except PlaywrightTimeoutError:
+                observed = None
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            if observed == str(size):
+                return
+            self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+        raise MpnUnsupported('MPN page-size label readiness deadline exceeded')
+
     def _select_initial_page_size(self, snapshot, size):
         # Keep the actual DOM list bootstrap and observed detail contract.
         # Only the owned pager may change size; no rewriting a source request.
@@ -721,9 +746,7 @@ class AccountingUI:
         self.diagnostic_stage = 'page_size'
         self._owned()
         paginator = self._ready_one(self.list_owner.locator('.p-paginator'))
-        label = self._ready_one(paginator.locator('.p-dropdown-label'))
-        if label.inner_text(timeout=1000).strip() != str(original['Rows']):
-            raise MpnSafetyError('MPN page-size label disagrees with original Search')
+        self._wait_page_size_label(paginator, snapshot, original['Rows'])
         panel = self.page.locator('.p-dropdown-panel:visible')
         if panel.count():
             raise MpnUnsupported('MPN unexpected page-size panel')
@@ -746,9 +769,9 @@ class AccountingUI:
                 or result['request']['First'] != 0
                 or result['request']['Rows'] != size
                 or not self._unfiltered(result, inventory_scope=self._inventory_scope())
-                or normalized_mpn_query(result['request']) != normalized_mpn_query({**original,'Rows':size})
-                or label.inner_text(timeout=1000).strip() != str(size)):
+                or normalized_mpn_query(result['request']) != normalized_mpn_query({**original,'Rows':size})):
             raise MpnSafetyError('MPN page-size selection response is unproved')
+        self._wait_page_size_label(paginator, result, size)
         self._owned()
         diagnostics.record('mpn.direct_page_size_verified', mpn_paginator_kind='list',
                            mpn_request_first=0, mpn_request_rows=size)

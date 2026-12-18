@@ -219,7 +219,10 @@ SPT_MPN_DIRECT_PAGE_SIZE=10; other values refuse). If the original Search uses
 a different size, select the exact numeric option from the single owned
 paginator, within the shared preparation deadline, and require its original
 offset-zero unfiltered response, unchanged normalized query except Rows,
-and matching label. Never force clicks or silently fall back. Keep the
+and matching label. Allow the label to settle within the original shared
+preparation deadline without repeating the selection. A missing/late label
+keeps the run PARTIAL; a changed original query remains fatal. Never force
+clicks or silently fall back. Keep the
 ordinary observed list and completed observed detail bootstrap before direct
 reads; the chosen size must stay fixed in capture and held custody. Detail
 grid size is not deliberately changed. The live 50-row API contract matched
