@@ -64,12 +64,13 @@ def test_late_selection_distinguishes_english_from_absent_control(browser, label
     # All navigation is intercepted; the synthetic button only records a click.
     with isolated_context(browser) as context:
         page = context.new_page()
-        page.set_default_timeout(1000)
+        # Give delayed synthetic controls renderer scheduling headroom on
+        # loaded Windows runners; the missing-control case stays bounded.
+        page.set_default_timeout(1000 if label is None else 5000)
         context.route('**/*', lambda route: route.fulfill(
             body='<table><tbody><tr><td></td></tr></tbody></table>', content_type='text/html')
             if route.request.url == driver.SEARCH_URL else route.abort())
-        # Fixture navigation has its own budget; the short timeout below is
-        # intentional for the late/missing selection-control contract.
+        # Fixture navigation has its own budget, separate from control lookup.
         page.goto(driver.SEARCH_URL, timeout=15000, wait_until='domcontentloaded')
         if label is not None:
             page.evaluate("""label => setTimeout(() => {

@@ -9,6 +9,7 @@ import uuid
 from playwright.sync_api import Error as PlaywrightError
 
 from coretax_browser import list_taxpayer_id
+from spt_desktop.json_policy import strict_object_pairs
 from spt_desktop import diagnostics
 
 _NONCE = 'x-spt-financial-nonce'
@@ -139,12 +140,7 @@ def _text(value, limit):
 
 
 def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Financial body contains duplicate keys')
-        result[key] = value
-    return result
+    return strict_object_pairs(pairs, lambda: ValueError('Financial body contains duplicate keys'))
 
 
 def _selected_corporate_detail(url, record):

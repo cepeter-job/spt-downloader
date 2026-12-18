@@ -229,7 +229,7 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
 def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defect):
     """Fast protocol doubles cover refusal boundaries not driven by browser fixtures."""
     from playwright.sync_api import Error as PlaywrightError
-    import coretax_json_capture as capture_module
+    from time import monotonic
     from types import SimpleNamespace
     from coretax_l3b_pilot import _reviewed_url
     from test_corporate_l10a_projection import selected, request as seed_request
@@ -244,7 +244,9 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     endpoint=GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
     clock=[0.]
     if defect=='between-pages':
-        monkeypatch.setattr(capture_module,'time', SimpleNamespace(monotonic=lambda:clock[0]))
+        def monotonic():
+            return clock[0]
+        monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=monotonic))
     def wire(first):
         payload={'Data': None if total==0 else [{}]*max(0,min(50,total-first)),
                  'TotalRecords':total,'Index':None}
@@ -297,7 +299,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     table=SimpleNamespace(page=page,element_handle=lambda **kw:None if defect=='no-owner' else SimpleNamespace(dispose=dispose))
     def acquire():
         return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,endpoint,1000,None,
-            capture_module.time.monotonic()+(-1 if defect=='deadline' else 30))
+            monotonic()+(-1 if defect=='deadline' else 30))
     if defect=='driver-stop':
         with pytest.raises(KeyboardInterrupt):
             acquire()
