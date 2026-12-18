@@ -148,6 +148,52 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
 
 
+@pytest.mark.parametrize(('approve', 'code', 'status'), [(True, 0, 'COMPLETE'), (False, 4, 'CANCELLED')])
+def test_invoice_worker_asks_operator_before_replacing_complete_output(
+        tmp_path, monkeypatch, owned_browser, approve, code, status):
+    root, downloads = tmp_path / 'workspace', tmp_path / 'Redirected Downloads'
+    reports = [b'Tahun,Masa,Status\r\n2025,01,LENGKAP\r\n',
+               b'Tahun,Masa,Status\r\n2025,01,LENGKAP\r\n2025,02,LENGKAP\r\n']
+    current = [reports[0]]
+
+    def open_portal(page, login_required, check_cancel, **options):
+        check_cancel()
+
+    def capture(page, destination, npwp, year, on_progress, check_cancel):
+        files = {AUDIT: current[0], INVOICE: INVOICE_BYTES}
+        for name, content in files.items():
+            (destination / name).write_bytes(content)
+        on_progress(24, 24)
+        return True, {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}, 'SYNTHETIC'
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    monkeypatch.setattr(worker, 'capture_faktur', capture)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    events = []
+    assert worker.run_faktur(NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False) == 0
+    published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
+    prior = {path.name: path.read_bytes() for path in published.iterdir()}
+    assert prior[AUDIT] == reports[0]
+
+    asked = []
+
+    class Channel:
+        def request(self, kind, payload, percent):
+            asked.append((kind, payload, percent))
+            return {'overwrite': approve}
+
+    events.clear()
+    current[0] = reports[1]
+    assert worker.run_faktur(NPWP, '2025', root, 'b' * 32, 'msedge', events.append, lambda: False,
+                             requests=Channel()) == code
+    assert len(asked) == 1
+    kind, payload, percent = asked[0]
+    assert (kind, payload['folder'], set(payload['files'])) == ('overwrite', str(published), set(prior))
+    assert type(percent) is int and 0 <= percent < 100
+    assert (published / AUDIT).read_bytes() == (reports[1] if approve else reports[0])
+    assert events[-1]['status'] == status
+
+
 def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_path):
     files = {
         '2025-01-Penjual-Faktur.csv': 'TAX_INVOICE_NUMBER|AMOUNT\n0007|100\n8|180\n8|181\n |190\n',
@@ -439,9 +485,10 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
             release_stdin.wait(5)
             return ''
 
-    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless):
+    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless, requests):
         assert not cancelled()
         assert not headless
+        assert requests is not None
         assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
         worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
         return 3
@@ -696,10 +743,17 @@ def test_invoice_controller_exposes_only_matching_published_job(
     assert (finished['percent'] == 100) == (status == 'COMPLETE')
 
 
-@pytest.mark.parametrize('kind', ['selection_required', 'overwrite_required'])
+@pytest.mark.parametrize('kind', ['selection_required', 'kkp_required'])
 def test_invoice_protocol_refuses_coretax_consent(kind):
     event = json.dumps({'job_id': JOB, 'type': kind, 'percent': 20, 'request_id': 'b' * 32})
     assert controller.parse_event(event, JOB, operation='faktur') is None
+
+
+@pytest.mark.parametrize('operation', ['faktur', 'kkp_ews'])
+def test_replacement_consent_is_accepted_for_tool_results(operation):
+    event = {'job_id': JOB, 'type': 'overwrite_required', 'percent': 20, 'request_id': 'b' * 32}
+    assert controller.parse_event(json.dumps(event), JOB, operation=operation) == event
+    assert controller.parse_event(json.dumps(event), JOB, operation='kkp') is None
 
 
 def test_legacy_detail_csv_keeps_original_bytes_and_exports_text(tmp_path):

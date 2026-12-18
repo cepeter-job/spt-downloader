@@ -1539,6 +1539,57 @@ def test_download_body_read_uses_separate_timeout_from_request_headers(
         assert not destination.exists()
 
 
+def test_worker_ews_replacement_consent_uses_the_private_channel(tmp_path, monkeypatch):
+    asked = []
+
+    class Channel:
+        def request(self, kind, payload, percent):
+            asked.append((kind, payload, percent))
+            return {'overwrite': True}
+
+    class Reader:
+        def __init__(self, page, case, check_cancel, job_id=None):
+            pass
+
+        def inventory(self):
+            return []
+
+        def case_scope(self, downloads, inventory=None):
+            return {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+                    'taxpayer_name': 'Synthetic WP'}
+
+        def save(self, name, destination):
+            raise AssertionError('collect_ews is stubbed')
+
+    def collect(case, inventory, save, downloads, job_id, check_cancel, progress, *, scope,
+                before_publish, catalog, unblock, on_unblock_failed, confirm_replacement):
+        assert confirm_replacement is not None
+        assert confirm_replacement(downloads / 'SPT Badan', ['SPT Badan/Januari - Desember 2025.xlsm']) is True
+        return downloads / 'SPT Badan', 1, 1
+
+    page = SimpleNamespace()
+    context = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+    monkeypatch.setattr(kkp_ews, 'temporary_profile', lambda root, name: nullcontext(tmp_path))
+    monkeypatch.setattr(kkp_ews, 'system_ca_manager', lambda playwright: playwright)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *a, **kw: None)
+    monkeypatch.setattr(kkp_ews, 'EwsReader', Reader)
+    monkeypatch.setattr(kkp_ews, 'load_catalog', lambda root: {})
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
+    events = []
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=Channel()) == 0
+    assert len(asked) == 1
+    kind, payload, percent = asked[0]
+    assert (kind, payload) == ('overwrite', {'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
+                                             'folder': str(tmp_path / 'SPT Badan')})
+    assert type(percent) is int and 0 <= percent < 100
+    assert events[-1]['status'] == 'COMPLETE'
+
+
 @pytest.mark.parametrize('payload', [
     {'url': URL, 'account': '', 'unblock': 'true'},
     {'url': URL, 'account': '', 'unblock': 1},

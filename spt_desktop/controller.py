@@ -53,7 +53,7 @@ def parse_event(line,job_id,operation='export'):
     interaction = kind.endswith('_required') and interaction_kind in REQUEST_OPERATIONS
     if not interaction and kind not in ('progress','login_required','terminal'):return None
     if interaction:
-        if operation!=REQUEST_OPERATIONS[interaction_kind] or not isinstance(event.get('request_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',event['request_id']):return None
+        if operation not in REQUEST_OPERATIONS[interaction_kind] or not isinstance(event.get('request_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',event['request_id']):return None
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
@@ -291,7 +291,7 @@ class JobController:
             except (OSError,ValueError):pass
 
     def _request_active(self,job_id,kind,request_id):
-        return (self.active and self.operation==REQUEST_OPERATIONS.get(kind) and job_id==self.job_id
+        return (self.active and self.operation in REQUEST_OPERATIONS.get(kind, ()) and job_id==self.job_id
                 and not self._cancel.is_set() and self._terminal is None
                 and self._pending_request==(job_id,kind,request_id)
                 and self.process is not None and self.process.poll() is None)
@@ -377,7 +377,7 @@ class JobController:
                 if self._cancel.is_set() or self._terminal is not None:continue
                 event_kind = event['type'].removesuffix('_required')
                 if event['type'].endswith('_required') and event_kind in REQUEST_OPERATIONS:
-                    if (not self.active or self.operation!=REQUEST_OPERATIONS[event_kind] or self.process is None
+                    if (not self.active or self.operation not in REQUEST_OPERATIONS[event_kind] or self.process is None
                             or self.process.poll() is not None):continue
                     request_id=event['request_id']
                     if request_id in self._seen_requests:continue

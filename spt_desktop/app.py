@@ -1309,7 +1309,7 @@ class App:
             self._on_kkp_event(event)
             return
         if kind in ('selection_required', 'overwrite_required'):
-            if (not self._export_job_active(job_id)
+            if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
                 return
         state = reduce_export(self._ui_state, event, controller_active=self.controller.active)
@@ -1446,14 +1446,20 @@ class App:
         if self._result and self._result.is_dir():os.startfile(str(self._result))  # nosec B606 - Open an inspected existing output/log folder, not a generated command.
         else:messagebox.showerror(copy_text('main.dialog.title.hasil.tidak.ditemukan'),copy_text('main.dialog.body.folder.hasil.tidak.lagi.tersedia'),parent=self.root)
 
-    def _export_job_active(self,job_id):
-        return (isinstance(job_id,str) and bool(job_id) and not self._closing
-                and self.controller.active and getattr(self.controller,'operation','export')=='export'
-                and job_id==getattr(self.controller,'job_id',None) and job_id!=self._interaction_stopped_job)
+    def _consent_job_active(self, job_id, kind):
+        operation = getattr(self.controller, 'operation', 'export')
+        allowed = ('export',) if kind == 'selection' else ('export', 'faktur', 'kkp_ews')
+        return (isinstance(job_id, str) and bool(job_id) and not self._closing
+                and self.controller.active and operation in allowed
+                and job_id == getattr(self.controller, 'job_id', None)
+                and job_id != self._interaction_stopped_job)
+
+    def _export_job_active(self, job_id):
+        return self._consent_job_active(job_id, 'selection')
 
     def _read_interaction(self,event,kind):
         job_id=event.get('job_id');request_id=event.get('request_id')
-        if (not self._export_job_active(job_id) or event.get('type')!=kind+'_required'
+        if (not self._consent_job_active(job_id, kind) or event.get('type')!=kind+'_required'
                 or not isinstance(request_id,str) or len(request_id)!=32
                 or any(character not in '0123456789abcdef' for character in request_id)):
             return None
@@ -1488,7 +1494,8 @@ class App:
         return interaction
 
     def _interaction_current(self,interaction):
-        return (self._interaction is interaction and self._export_job_active(interaction['key'][0])
+        return (self._interaction is interaction
+                and self._consent_job_active(interaction['key'][0], interaction['key'][1])
                 and interaction['dialog'].winfo_exists())
 
     def _close_interaction(self,interaction=None):
@@ -1539,7 +1546,7 @@ class App:
         return 'break'
 
     def _interaction_error(self,job_id,message):
-        if self._export_job_active(job_id):
+        if self._consent_job_active(job_id, 'overwrite'):
             self.stop()
             self.status.set(format_text('main.status.value1.menghentikan.unduhan', value1=message))
 
@@ -1552,7 +1559,7 @@ class App:
             # A stale response may arrive during terminal cleanup. Do not turn
             # that dismissal into a new cancellation of the worker's result.
             if not self.controller.respond(kind,request_id,payload):return 'break'
-            if self._export_job_active(job_id):
+            if self._consent_job_active(job_id, kind):
                 self._ui_state = record_reply(self._ui_state, job_id=job_id, kind=kind,
                     request_id=request_id,
                     selected_count=len(payload['selected_ids']) if kind == 'selection' else None,
@@ -1942,7 +1949,7 @@ class App:
             self._interaction_error(key[0], copy_text('overwrite.context_missing'))
             return
         # The active job can change while the private request is being read.
-        if not self._export_job_active(key[0]):
+        if not self._consent_job_active(key[0], 'overwrite'):
             return
         interaction = self._new_interaction(key, copy_text('overwrite.title'))
         dialog = interaction['dialog']

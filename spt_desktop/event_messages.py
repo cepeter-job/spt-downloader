@@ -134,6 +134,12 @@ MESSAGES = {
     "consent.overwrite": MessageSpec(
         "worker.consent.overwrite", "overwrite_required", "overwrite", None, "export", "none",
         "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
+    "consent.overwrite.faktur": MessageSpec(
+        "worker.consent.overwrite", "overwrite_required", "overwrite", None, "faktur", "none",
+        "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
+    "consent.overwrite.kkp_ews": MessageSpec(
+        "worker.consent.overwrite", "overwrite_required", "overwrite", None, "kkp_ews", "none",
+        "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
     "terminal.complete": MessageSpec(
         "worker.terminal.complete", "terminal", "finished", "COMPLETE", "*", "present",
         "Selesai; hasil terverifikasi.", (), False),

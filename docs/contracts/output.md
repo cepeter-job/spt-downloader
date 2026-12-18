@@ -60,7 +60,12 @@ consent and recovery workflow, and refuse a conflicting canonical scope.
 Detail Faktur and KKP EWS publish into their respective stable subfolders
 using no-replace moves. KKP EWS can continue a verified PARTIAL result by
 adding missing files and refreshing only its derived monitor. Replacing a
-completed tool result still requires a separate replacement workflow.
+completed tool result requires the operator's explicit consent through the
+overwrite dialog: the worker snapshots the existing folder, asks with the
+folder path and file names, re-verifies the snapshot after consent, moves
+the previous folder to a private sibling backup, installs the new result and
+restores the backup on any failure. Declined or changed output keeps the
+previous files untouched; a partial result never replaces a complete one.
 
 ## Financial PDF source and action bindings
 

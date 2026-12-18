@@ -20,6 +20,7 @@ from coretax_transport import system_ca_manager
 
 from . import diagnostics
 from .events import Progress
+from .interaction import replacement_consent
 from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
@@ -1259,7 +1260,8 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     return final, len(saved), total
 
 
-def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory):
+def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
+                requests=None):
     progress = Progress(job_id, emit)
     boundary = 'input'
 
@@ -1345,7 +1347,9 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             output, saved, total = collect_ews(
                 case, inventory, reader.save, downloads_folder(), job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
-                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed)
+                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed,
+                confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
+                                     if requests is not None else None))
             boundary_event('verified')
         if saved == total:
             if not total:

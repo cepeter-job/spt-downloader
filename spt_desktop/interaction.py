@@ -21,12 +21,25 @@ class ConsentTimeout(TimeoutError):
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
-REQUEST_OPERATIONS = {'selection': 'export', 'overwrite': 'export', 'kkp': 'kkp'}
+REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
+                      'kkp': ('kkp',)}
 _REQUEST_MESSAGES = {
     'selection': 'Pilih SPT yang akan disedot.',
     'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
     'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
 }
+
+
+def replacement_consent(requests, percent):
+    """Ask the operator to approve replacing an existing complete tool result."""
+    def confirm(folder, files):
+        reply = requests.request('overwrite', {'files': [str(name) for name in files],
+                                               'folder': str(folder)}, percent())
+        if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
+                or type(reply['overwrite']) is not bool):
+            raise ValueError('Invalid overwrite response')
+        return reply['overwrite']
+    return confirm
 
 
 def select_records(run, selected_ids):

@@ -43,8 +43,10 @@ previous monitor. A retry verifies those files again and reconciles the
 monitor. If the worker stops after displacing the previous monitor, its
 `.previous-monitor.xls` backup can remain in the original staging folder.
 Later retries reconcile the canonical output independently and retain that
-backup. A completed destination still requires a separate replacement
-workflow. Historical timestamped EWS results remain readable.
+backup. A completed destination is replaced only with the operator's explicit
+consent through the overwrite dialog (folder and file list, then a snapshot
+re-check and rollback on failure); a partial download never replaces it.
+Historical timestamped EWS results remain readable.
 
 Use the current user's Downloads permissions. Local reads, directory guards,
 and same-volume publication require ordinary access to that directory.
