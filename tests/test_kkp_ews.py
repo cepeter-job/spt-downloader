@@ -1068,6 +1068,34 @@ def test_repeat_complete_ews_replaces_only_after_consent_and_restores_on_failure
     assert tuple(scope.iterdir()) == (path,)
 
 
+def test_repeat_complete_ews_refuses_output_changed_after_consent(tmp_path):
+    case = EwsCase.parse(URL)
+    inventory = _case([_row('PPh Badan', BADAN)])
+    scope = _scope(tmp_path)
+    old = _book()
+    new = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                         '<sheets><sheet name="Changed" sheetId="1"/></sheets></workbook>')
+    path, saved, total = collect_ews(
+        case, inventory, lambda name, target: target.write_bytes(old),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 1)
+    workbook = path / 'SPT Badan' / BADAN
+
+    def confirm(folder, files):
+        assert folder == path
+        workbook.write_bytes(old + b'external edit')
+        return True
+
+    with pytest.raises(EwsRefused):
+        collect_ews(case, inventory, lambda name, target: target.write_bytes(new),
+                    tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope,
+                    confirm_replacement=confirm)
+
+    assert workbook.read_bytes() == old + b'external edit'
+    assert tuple(scope.iterdir()) == (path,)
+
+
 @pytest.mark.parametrize('kind, reason', [
     ('changed_bytes', 'existing_output'),
     ('source_unavailable', 'existing_unverified'),

@@ -673,7 +673,58 @@ def _attachment_scope_folder(run, downloads, check_cancel, *, suffix, read_recei
     return year_folder, resume, audit_only and resume is None
 
 
-def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False):
+def _folder_snapshot(folder, guard, directories):
+    """Bind a flat existing output folder to the exact files approved for replacement."""
+    _include_directories(directories, folder)
+    guard.include(directories)
+    snapshot = {}
+    for child in sorted(folder.iterdir()):
+        info = child.lstat()
+        if (not stat.S_ISREG(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError('Existing output folder contains an unsupported entry')
+        snapshot[child.name] = _fingerprint(child)
+    return snapshot
+
+
+def _replace_faktur_output(staging, final, prior, states, guard, directories, check_cancel, confirm):
+    """Replace a consented Detail Faktur folder and restore it on any failure."""
+    from coretax_browser import CaptureCancelled
+
+    if not confirm(final, sorted(prior)):
+        raise CaptureCancelled('Existing Detail Faktur output was kept by user choice')
+    check_cancel()
+    if _folder_snapshot(final, guard, directories) != prior:
+        raise ValueError('Output changed since consent')
+    identity = _identity(staging.lstat())
+    backup = final.parent / f'.spt-previous-faktur-{uuid.uuid4().hex}'
+    _release_tree(final, guard, directories)
+    _move_no_replace(final, backup)
+    backup_identity = _identity(backup.lstat())
+    _include_directories(directories, backup)
+    guard.include(directories)
+    _release_tree(staging, guard, directories)
+    try:
+        _move_no_replace(staging, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        check_cancel()
+        if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(states)
+                or any(_fingerprint(final / name) != state for name, state in states.items())):
+            raise ValueError('Invoice output set changed during publication')
+    except BaseException:
+        if final.exists():
+            _remove_owned(final, identity, guard, directories)
+        _release_tree(backup, guard, directories)
+        _move_no_replace(backup, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        raise
+    _remove_owned(backup, backup_identity, guard, directories)
+
+
+def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False,
+                   confirm_replacement=None):
     """Publish the checked workbook and audit, retaining CSV exports for partial jobs."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
@@ -683,7 +734,8 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
     _case_component(home, FAKTUR_OUTPUT_FOLDER)
     parent = home
     final = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
-    if final.exists():
+    replacing = final.exists()
+    if replacing and confirm_replacement is None:
         raise FileExistsError('Existing Detail Faktur output requires explicit replacement consent')
     directories = _directories(source)
     _include_directories(directories, parent)
@@ -705,6 +757,7 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
             raise ValueError('Unexpected invoice output set')
         if audit_only:
             files = [FAKTUR_AUDIT_NAME]
+        prior = _folder_snapshot(final, guard, directories) if replacing else None
         staging = Path(tempfile.mkdtemp(prefix='.spt-faktur-', dir=parent))
         identity = _identity(staging.lstat())
         states = {}
@@ -745,6 +798,10 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
                                 del states[name]
             check_cancel()
             _check_directories(directories)
+            if replacing:
+                _replace_faktur_output(staging, final, prior, states, guard, directories,
+                                       check_cancel, confirm_replacement)
+                return final, audit_only
             _release_tree(staging, guard, directories)
             _move_no_replace(staging, final)
             verified = False

@@ -8,6 +8,7 @@ import re
 import stat
 import tempfile
 import time
+import uuid
 from urllib.parse import urlsplit
 # The package reader bounds the UTF-8 XML and rejects declarations before parsing.
 import xml.etree.ElementTree as ElementTree  # nosec B405
@@ -968,9 +969,62 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
     known = {(row.filename, row.tax, row.period) for row in rows if _ews_relative_path(row) in existing}
     if len(recorded) != len(set(recorded)) or not set(recorded) <= known:
         raise EwsRefused('existing_output')
-    if len(recorded) == total:
-        raise FileExistsError('Existing KKP EWS output requires explicit replacement consent')
     return existing, monitor_state, recorded
+
+
+def _ews_folder_snapshot(final, guard, directories):
+    """Bind every existing EWS output file to the exact bytes approved for replacement."""
+    from .output import _fingerprint, _include_directories
+
+    _include_directories(directories, final)
+    guard.include(directories)
+    snapshot = {}
+    for path in sorted(final.rglob('*')):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if (not stat.S_ISREG(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise EwsRefused('existing_output')
+        snapshot[path.relative_to(final)] = _fingerprint(path)
+    return snapshot
+
+
+def _replace_ews_output(staging, final, snapshot, guard, directories, check_cancel, confirm):
+    """Replace a consented complete EWS folder and restore it on any failure."""
+    from .output import _identity, _include_directories, _move_no_replace, _remove_owned, _release_tree
+
+    check_cancel()
+    if not confirm(final, sorted(snapshot)):
+        raise CaptureCancelled('Existing KKP EWS output was kept by user choice')
+    check_cancel()
+    if _ews_folder_snapshot(final, guard, directories) != snapshot:
+        raise EwsRefused('existing_output')
+    identity = _identity(staging.lstat())
+    staged = _ews_folder_snapshot(staging, guard, directories)
+    backup = final.parent / f'.spt-previous-ews-{uuid.uuid4().hex}'
+    _release_tree(final, guard, directories)
+    _move_no_replace(final, backup)
+    backup_identity = _identity(backup.lstat())
+    _include_directories(directories, backup)
+    guard.include(directories)
+    _release_tree(staging, guard, directories)
+    try:
+        _move_no_replace(staging, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        check_cancel()
+        if _ews_folder_snapshot(final, guard, directories) != staged:
+            raise EwsRefused('existing_output')
+    except BaseException:
+        if final.exists():
+            _remove_owned(final, identity, guard, directories)
+        _release_tree(backup, guard, directories)
+        _move_no_replace(backup, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        raise
+    _remove_owned(backup, backup_identity, guard, directories)
 
 
 def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, directories, check_cancel):
@@ -1027,7 +1081,8 @@ def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, 
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None):
+                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None,
+                confirm_replacement=None):
     """Publish verified EWS workbooks into the shared taxpayer-year directory."""
     from .output import (_directories, _fingerprint, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path, _prepare_directory, _case_component,
@@ -1072,8 +1127,15 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 raise EwsRefused('scope_changed')
         resumed = final.exists()
         existing, monitor_state, recorded = {}, None, []
+        replacing, snapshot = False, None
         if resumed:
             existing, monitor_state, recorded = _resume_ews_output(final, rows, total, guard, directories, check_cancel)
+            if len(recorded) == total:
+                if confirm_replacement is None:
+                    raise FileExistsError('Existing KKP EWS output requires explicit replacement consent')
+                replacing = True
+                snapshot = _ews_folder_snapshot(final, guard, directories)
+                existing, monitor_state, recorded = {}, None, []
         check_cancel()
         _case_component(downloads, scope.parent.name)
         _prepare_directory(scope.parent, guard, directories)
@@ -1119,11 +1181,14 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                                        else 'unknown')
                     if relative in existing:
                         raise EwsRefused('existing_unverified') from error
+                    if replacing:
+                        # A complete result is never replaced by a partial download.
+                        raise
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
                     diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
                                        kkp_ews_failure='session')
-                    if reverified != existing.keys():
+                    if reverified != existing.keys() or replacing:
                         raise
                     break
                 else:
@@ -1177,7 +1242,10 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             if resume is not None and _retry_scope_read(lambda: _fingerprint(resume), check_cancel) != receipt_state:
                 raise EwsRefused('scope_changed')
             _case_component(scope, final.name)
-            if resumed:
+            if replacing:
+                _replace_ews_output(staging, final, snapshot, guard, directories, check_cancel,
+                                    confirm_replacement)
+            elif resumed:
                 if refresh:
                     _publish_ews_additions(staging, final, existing, new, monitor_state,
                                            guard, directories, check_cancel)

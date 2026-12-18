@@ -563,6 +563,23 @@ def test_repeat_complete_invoice_requires_snapshot_consent_and_rolls_back(tmp_pa
     assert set(path.parent.iterdir()) == {path, related}
 
 
+def test_repeat_complete_invoice_refuses_unexpected_existing_entry(tmp_path):
+    source = tmp_path / 'capture'
+    source.mkdir()
+    report = b'new synthetic audit\r\n'
+    (source / AUDIT).write_bytes(report)
+    downloads = tmp_path / 'Downloads'
+    published = standalone_folder(downloads, source)
+    (published / 'nested').mkdir(parents=True)
+
+    with pytest.raises(ValueError, match='unsupported entry'):
+        publish_faktur(source, downloads, JOB, {AUDIT: hashlib.sha256(report).hexdigest()},
+                       lambda: None, scope=SCOPE, complete=True,
+                       confirm_replacement=lambda folder, files: pytest.fail('Unsupported entry must refuse first'))
+
+    assert list(published.iterdir()) == [published / 'nested']
+
+
 def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()
