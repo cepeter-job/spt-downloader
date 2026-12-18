@@ -803,6 +803,44 @@ def test_native_take_packet_requires_unique_finished_bounded_original(tmp_path, 
                 assert context.ticks >= 1
 
 
+@pytest.mark.parametrize('mode', ['identical', 'changed', 'late'])
+def test_l3b_catalog_preserves_original_responses(tmp_path, monkeypatch, mode):
+    from coretax_json import CORPORATE_L3_REFERENCE_URLS
+
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    clock(module, context, monkeypatch)
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Badan'
+    selected['source_fields'] = {'TaxTypeCode': 'ICT_RCIT', 'ReturnSheetTypeCode': 'ICT_RCITR'}
+    url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
+    original = b'{"IsSuccessful":true,"Payload":{"Details":[]}}'
+    with module.DetailJsonCapture(context, page, selected, SCOPE, tmp_path,
+                                  ordinal=7, l3b_api_first=True) as capture:
+        capture.bind_detail_page(page)
+        first = exchange(context, page, url=url, method='GET', raw=original)
+        if mode == 'late':
+            first.on_read = lambda: exchange(context, page, url=url, method='GET', raw=original)
+        else:
+            # Equal decoded JSON with different bytes is a changed snapshot.
+            second = original + b'\n' if mode == 'changed' else original
+            exchange(context, page, url=url, method='GET', raw=second)
+
+        if mode == 'changed':
+            with pytest.raises(module.JsonSafetyError, match='catalog snapshot changed'):
+                capture._l3b_take_catalog(1, None)
+        else:
+            assert capture._l3b_take_catalog(1, None) == (None if mode == 'late' else original)
+
+        manifest = capture.drain()
+        assert manifest['complete'] is True
+        responses = sorted(manifest['responses'], key=lambda item: item['sequence'])
+        assert [item['sequence'] for item in responses] == [1, 2]
+        assert [(tmp_path / item['relative_path']).read_bytes() for item in responses] == [
+            original, original + b'\n' if mode == 'changed' else original]
+
+
 def test_native_take_packet_rejects_missing_response_metadata(tmp_path, monkeypatch):
     module = capture_module()
     context = Context()
