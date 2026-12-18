@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 import io
+from itertools import count
 import json
 import stat
 import struct
@@ -215,6 +216,75 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
         ('GET', '/api/v1/download-file', {'filename': [BADAN], 'typeField': ['ORIGINAL']}, token),
         ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token),
     ]
+
+
+@pytest.mark.parametrize('case_period,rows,year', [
+    ('', [dict(_row('PPh Badan', BADAN), taxYear=2026),
+          dict(_row('Unsupported tax', None), taxYear=2026)], 2026),
+    ('', [dict(_row('PPh Badan', BADAN), taxYear=2026), _row('Unsupported tax', None)], None),
+    ('', [dict(_row('PPh Badan', BADAN), taxYear=2026),
+          dict(_row('PPh Pasal 21', None), taxYear=2025)], None),
+    *[('', [dict(_row('PPh Badan', BADAN), taxYear=value)], None)
+      for value in (None, '2026', 2026.0, 2026.5, True, 1899, 2101)],
+    ('', [], None),
+    ('<div>Periode:invalid</div>', [dict(_row('PPh Badan', BADAN), taxYear=2026)], None),
+    ('<div>Periode:</div>', [dict(_row('PPh Badan', BADAN), taxYear=2026)], None),
+    ('<div>Info Kasus <span>Periode:</span></div>', [dict(_row('PPh Badan', BADAN), taxYear=2026)], None),
+    ('<div>Periode:102024-092025</div><div>Info Kasus <span>Periode:invalid</span></div>',
+     [dict(_row('PPh Badan', BADAN), taxYear=2026)], None),
+    ('<div>Periode:102024-092025</div>', [_row('PPh Badan', BADAN)], 2024),
+])
+def test_worker_resolves_year_before_download(context, tmp_path, monkeypatch, case_period, rows, year):
+    body = f'''<div><label>NPWP</label><input readonly value="0000000000000001"></div>
+               <div><label>NAMA WAJIB PAJAK</label><input readonly value="Synthetic WP"></div>
+               {case_period}
+               <button id="workbook-tab">Kertas Kerja</button>
+               <section role="tabpanel" aria-labelledby="workbook-tab">
+                 <table><thead><tr><th>Informasi Kertas Kerja</th></tr></thead>
+                   <tbody><tr><td><div><span>Periode</span></div><div>: <span>01012026</span></div></td></tr></tbody>
+                 </table>
+               </section>'''
+    case = EwsCase.parse(URL)
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': 'synthetic', 'url': URL}])
+    requests = []
+
+    def serve(route):
+        request = route.request
+        if request.url == URL:
+            route.fulfill(body=body, content_type='text/html')
+            return
+        path = urlsplit(request.url).path
+        requests.append((request.method, path))
+        if path == case.detail_path:
+            route.fulfill(body=json.dumps(_case(rows)), content_type='application/json')
+        elif path == '/api/v1/download-file':
+            route.fulfill(body=_book(), content_type='application/octet-stream')
+        else:
+            route.abort()
+
+    context.route('**/*', serve)
+    clock = count(step=11)
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: downloads)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context))
+    events = []
+    status = kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        events.append, lambda: None, headless=False, playwright_factory=lambda: nullcontext(engine),
+    )
+    if year is None:
+        assert status == 3
+        assert events[-1]['status'] == 'BLOCKED'
+        assert events[-1]['output'] is None
+        assert requests == [('GET', case.detail_path)]
+        assert not list(downloads.iterdir())
+    else:
+        assert status == 0
+        assert events[-1]['status'] == 'COMPLETE'
+        assert Path(events[-1]['output']).parents[2] == downloads / '0000000000000001 - Synthetic WP' / str(year)
+        assert requests == [('GET', case.detail_path), ('GET', '/api/v1/download-file')]
 
 
 
@@ -512,7 +582,7 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
 
     monkeypatch.setattr(kkp_ews, 'open_ews_case', open_case)
     monkeypatch.setattr(EwsReader, 'inventory', inventory)
-    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads: scope)
+    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
     monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     assert kkp_ews.run_kkp_ews(

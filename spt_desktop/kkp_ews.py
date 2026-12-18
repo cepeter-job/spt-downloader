@@ -183,7 +183,7 @@ def _filename(value):
     return value
 
 
-def plan_ews_downloads(case, packet, *, catalog=None):
+def _verified_inventory_rows(case, packet):
     result = packet.get('result') if isinstance(packet, dict) else None
     case_uuid = result.get('caseID') if isinstance(result, dict) else None
     if not isinstance(case_uuid, str) or case_uuid.casefold() != case.case_uuid.casefold():
@@ -192,6 +192,11 @@ def plan_ews_downloads(case, packet, *, catalog=None):
     rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
     if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
         raise EwsRefused('case_inventory')
+    return rows
+
+
+def plan_ews_downloads(case, packet, *, catalog=None):
+    rows = _verified_inventory_rows(case, packet)
     # The EWS request identifies a file by filename alone, so rows
     # outside the requested tax groups also count towards ambiguity.
     originals = Counter(row['originFile'].casefold() for row in rows
@@ -305,11 +310,17 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
         if (!total || location.href !== caseUrl) return {error: 'response'};
         const data = new Blob(chunks);
         if (filename === null) {
-            const {result} = JSON.parse(await data.text());
+            const {result} = JSON.parse(await data.text(), (key, value, context) => {
+                if (key !== 'taxYear') return value;
+                // Require the original integer token, before binary64 rounding can hide a fraction.
+                return /^[0-9]{4}$/.test(context?.source || '') && value >= 1900 && value <= 2100
+                    ? value : null;
+            });
             const files = result?.excelfiles?.ewsfiles;
             return {result: {caseID: result?.caseID, excelfiles: {ewsfiles:
                 Array.isArray(files) && files.length <= 2000
-                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile}))
+                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile,
+                        taxYear: file?.taxYear ?? null}))
                     : null}}};
         }
         const href = URL.createObjectURL(data);
@@ -372,6 +383,25 @@ _EWS_SCOPE = r"""({caseUrl}) => {
             ? node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
             : getComputedStyle(node).visibility === 'visible';
     };
+    // Keep working-paper row periods out of the case-period candidates. Other
+    // tables can still carry case metadata, and identity parsing keeps its full scope.
+    const workbookTables = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+        .filter(panel => {
+            const label = panel.getAttribute('aria-label') ||
+                document.getElementById(panel.getAttribute('aria-labelledby') || '')?.innerText || '';
+            return label.trim() === 'Kertas Kerja' && visible(panel);
+        }).flatMap(panel => Array.from(panel.querySelectorAll('table')).filter(table =>
+            visible(table) && Array.from(table.querySelectorAll('thead th,thead td')).some(cell =>
+                visible(cell) && (cell.innerText || '').trim() === 'Informasi Kertas Kerja')));
+    const inWorkbookTable = element => workbookTables.some(table => table.contains(element));
+    let caseText = text;
+    for (const table of workbookTables) {
+        const tableText = (table.innerText || '').trim();
+        const start = tableText ? caseText.indexOf(tableText) : -1;
+        if (start < 0 || caseText.lastIndexOf(tableText) !== start) return {error: 'metadata'};
+        // Leave a gap beyond the four-line label lookahead.
+        caseText = caseText.slice(0, start) + '\n\n\n\n\n' + caseText.slice(start + tableText.length);
+    }
     const exact = node => exactLabel.exec((node?.textContent || '').trim());
     const inputs = node => node.matches('input') ? [node] : Array.from(node.querySelectorAll('input'));
     // Prefer a semantic HTML label association. Otherwise only inspect the
@@ -426,9 +456,10 @@ _EWS_SCOPE = r"""({caseUrl}) => {
         if (!(node instanceof HTMLLabelElement) &&
             Array.from(node.children).some(child => exact(child) && visible(child))) continue;
         if (Array.from(formLabels).some(parent => parent.contains(node))) continue;
+        const key = fieldKey(label[1]);
+        if (key === 'periods' && inWorkbookTable(node)) continue;
         const controls = associated(node);
         if (!controls.length) continue;
-        const key = fieldKey(label[1]);
         formLabels.add(node);
         formKeys.add(key);
         const control = controls.length === 1 ? controls[0] : null;
@@ -456,43 +487,49 @@ _EWS_SCOPE = r"""({caseUrl}) => {
         formKeys.add('names');
     }
     // A second visible text label outside the bound controls is unresolved.
-    // Do not silently discard competing rendered evidence when using controls.
-    if (formKeys.size) {
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let count = 0;
-        let node;
-        while ((node = walker.nextNode())) {
-            if (++count > 32768) return {error: 'metadata'};
-            const element = node.parentElement;
-            if (!element || !visible(element) ||
-                Array.from(formLabels).some(label => label.contains(node))) continue;
-            for (const line of node.textContent.split(/\r?\n/)) {
-                const match = labels.exec(line.trim());
-                if (!match) continue;
-                const key = fieldKey(match[1]);
-                if (formKeys.has(key)) {
-                    if (fields[key].length >= 64) return {error: 'metadata'};
-                    fields[key].push('');
-                }
+    // Count unbound period labels too, so inline layout cannot hide a present label.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    let periodTextLabels = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+        if (++count > 32768) return {error: 'metadata'};
+        const element = node.parentElement;
+        if (!element || !visible(element) ||
+            Array.from(formLabels).some(label => label.contains(node))) continue;
+        for (const line of node.textContent.split(/\r?\n/)) {
+            const match = labels.exec(line.trim());
+            if (!match) continue;
+            const key = fieldKey(match[1]);
+            if (key === 'periods') {
+                if (inWorkbookTable(element)) continue;
+                if (++periodTextLabels > 64) return {error: 'metadata'};
+            }
+            if (formKeys.has(key)) {
+                if (fields[key].length >= 64) return {error: 'metadata'};
+                fields[key].push('');
             }
         }
     }
-    const lines = text.split(/\r?\n/).map(line => line.trim());
-    for (let i = 0; i < lines.length; i++) {
-        const match = labels.exec(lines[i]);
-        if (!match) continue;
-        const key = fieldKey(match[1]);
-        if (formKeys.has(key)) continue;
-        const values = fields[key];
-        let value = (match[2] || '').trim();
-        if (!value) {
-            let j = i + 1;
-            while (j < lines.length && j <= i + 4 && !lines[j]) j++;
-            if (j < lines.length && j <= i + 4 && !labels.test(lines[j])) value = lines[j];
+    for (const [periodOnly, rendered] of [[false, text], [true, caseText]]) {
+        const lines = rendered.split(/\r?\n/).map(line => line.trim());
+        for (let i = 0; i < lines.length; i++) {
+            const match = labels.exec(lines[i]);
+            if (!match) continue;
+            const key = fieldKey(match[1]);
+            if ((key === 'periods') !== periodOnly || formKeys.has(key)) continue;
+            const values = fields[key];
+            let value = (match[2] || '').trim();
+            if (!value) {
+                let j = i + 1;
+                while (j < lines.length && j <= i + 4 && !lines[j]) j++;
+                if (j < lines.length && j <= i + 4 && !labels.test(lines[j])) value = lines[j];
+            }
+            if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
+            values.push(value);
         }
-        if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
-        values.push(value);
     }
+    if (!formKeys.has('periods') && periodTextLabels > fields.periods.length) fields.periods.push('');
     return {...fields, source: formKeys.size ? 'form_controls' : 'labels'};
 }"""
 
@@ -549,13 +586,29 @@ def _metadata_fields(metadata):
             _metadata_field(metadata.get('periods'), parse_ews_period))
 
 
-def _scope_from_fields(downloads, fields):
+def _workbook_tax_year(rows):
+    years = set()
+    for row in rows:
+        year = row.get('taxYear') if isinstance(row, dict) else None
+        if type(year) is not int or not 1900 <= year <= 2100:
+            raise EwsRefused('period')
+        years.add(year)
+    if len(years) != 1:
+        raise EwsRefused('period')
+    return years.pop()
+
+
+def _scope_from_fields(downloads, fields, *, workbook_rows=None):
     (npwp_state, npwp), (name_state, name), (period_state, period) = fields
     if npwp_state != 'verified' or name_state != 'verified':
         raise EwsRefused('taxpayer')
-    if period_state != 'verified':
+    if period_state == 'verified':
+        year = period[0][0]
+    elif period_state == 'missing' and workbook_rows is not None:
+        year = _workbook_tax_year(workbook_rows)
+    else:
         raise EwsRefused('period')
-    return downloads / f'{npwp} - {name}' / str(period[0][0])
+    return downloads / f'{npwp} - {name}' / str(year)
 
 
 def case_output_scope(downloads, metadata):
@@ -595,7 +648,7 @@ class EwsReader:
                            kkp_ews_metadata_shape=shape, kkp_ews_npwp_state=states[0],
                            kkp_ews_name_state=states[1], kkp_ews_period_state=states[2])
 
-    def case_scope(self, downloads):
+    def case_scope(self, downloads, *, inventory=None):
         deadline = time.monotonic() + 10
         while True:
             self.check_cancel()
@@ -617,20 +670,15 @@ class EwsReader:
             ready = all(state not in ('missing', 'empty', 'malformed') for state, _ in fields)
             if ready or time.monotonic() >= deadline:
                 self._record_metadata('form_controls' if reply.get('source') == 'form_controls' else 'labels', fields)
-                if not ready and fields[2][0] in ('missing', 'empty'):
-                    raise EwsRefused('period')
-                return _scope_from_fields(downloads, fields)
+                workbook_rows = None
+                if fields[2][0] == 'missing' and inventory is not None:
+                    workbook_rows = _verified_inventory_rows(self.case, inventory)
+                return _scope_from_fields(downloads, fields, workbook_rows=workbook_rows)
             self.page.wait_for_timeout(250)
 
     def inventory(self):
         packet = self._get(self.case.detail_path, None, 8 * 1024 * 1024)
-        result = packet.get('result')
-        if not isinstance(result, dict) or not isinstance(result.get('caseID'), str) or result['caseID'].casefold() != self.case.case_uuid.casefold():
-            raise EwsRefused('case_binding')
-        excel = result.get('excelfiles')
-        rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
-        if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
-            raise EwsRefused('case_inventory')
+        _verified_inventory_rows(self.case, packet)
         return packet
 
     def save(self, filename, destination):
@@ -870,7 +918,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             inventory = reader.inventory()
             boundary_event('verified')
             boundary = 'metadata'
-            scope = reader.case_scope(downloads_folder())
+            scope = reader.case_scope(downloads_folder(), inventory=inventory)
             boundary_event('verified')
             boundary = 'publication'
             output, saved, total = collect_ews(
