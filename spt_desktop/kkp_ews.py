@@ -32,6 +32,8 @@ _MAX_CASE_ROWS = 2000
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
 _WORKBOOK_READ_TIMEOUT_MS = 300_000
+_TRANSIENT_WINDOWS_ERRORS = (5, 32)
+_LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 0.5)
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -849,6 +851,20 @@ def _write_monitor(path, rows):
         book.save(stream)
 
 
+def _retry_transient_lock(action, check_cancel, *, winerrors=_TRANSIENT_WINDOWS_ERRORS):
+    """Retry local Windows file/directory actions briefly on transient AV/Explorer locks."""
+    for delay in _LOCK_RETRY_DELAYS:
+        check_cancel()
+        try:
+            return action()
+        except OSError as error:
+            if getattr(error, 'winerror', None) not in winerrors:
+                raise
+            time.sleep(delay)
+    check_cancel()
+    return action()
+
+
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
                 scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None):
     """Publish originals into a unique job under the verified SPT or standalone folder."""
@@ -923,7 +939,10 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     check_cancel()
                     if unblock:
                         try:
-                            remove_zone_identifier(temporary)
+                            _retry_transient_lock(
+                                lambda: remove_zone_identifier(temporary),
+                                check_cancel, winerrors=(32,),
+                            )
                         except OSError:
                             diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
                                                kkp_ews_failure='unblock')
@@ -935,7 +954,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                         _include_directories(directories, tax_folder)
                         guard.include(directories)
                         created_folders.add(row.folder)
-                    move_no_replace(temporary, destination)
+                    _retry_transient_lock(lambda: move_no_replace(temporary, destination), check_cancel)
                     saved.append(row)
                 progress(index, total, len(saved))
             check_cancel()
@@ -950,7 +969,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             _case_component(final.parent, job_id)
             _release_tree(staging, guard, directories)
             check_cancel()
-            move_no_replace(staging, final)
+            _retry_transient_lock(lambda: move_no_replace(staging, final), check_cancel)
         finally:
             if staging.exists():
                 _remove_owned(staging, ident, guard, directories)

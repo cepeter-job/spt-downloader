@@ -1479,3 +1479,128 @@ def test_remove_zone_identifier_handles_streams_and_guards(tmp_path, monkeypatch
     monkeypatch.undo()
     assert len(closed) == 1
     assert output_windows.remove_zone_identifier(target) is True
+
+
+def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+    from spt_desktop import output_windows
+
+    def win_error(code):
+        error = PermissionError(13, 'Access is denied') if code in (5, 32) else FileExistsError(17, 'Already exists')
+        error.winerror = code
+        return error
+
+    book = _book()
+    sleeps = []
+    monkeypatch.setattr(kkp_ews.time, 'sleep', sleeps.append)
+    real_move = output_windows.move_no_replace
+
+    # Transient WinError 32 on file move and WinError 5 on directory move recover cleanly.
+    file_attempts = 0
+    dir_attempts = 0
+
+    def flaky_move(source, target):
+        nonlocal file_attempts, dir_attempts
+        if source.is_dir():
+            dir_attempts += 1
+            if dir_attempts <= 2:
+                raise win_error(5)
+        else:
+            file_attempts += 1
+            if file_attempts == 1:
+                raise win_error(32)
+        return real_move(source, target)
+
+    monkeypatch.setattr(output_windows, 'move_no_replace', flaky_move)
+    folder, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+        lambda name, path: path.write_bytes(book), tmp_path, '1' * 32,
+        lambda: None, lambda *args: None, scope=_scope(tmp_path),
+    )
+    assert (saved, total) == (1, 1)
+    assert (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
+    assert (file_attempts, dir_attempts) == (2, 3)
+    assert sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0], kkp_ews._LOCK_RETRY_DELAYS[0], kkp_ews._LOCK_RETRY_DELAYS[1]]
+
+    # Non-transient WinError 183 (target already exists) fails immediately without retrying.
+    sleeps.clear()
+    attempts = 0
+
+    def exists_error():
+        nonlocal attempts
+        attempts += 1
+        raise win_error(183)
+
+    with pytest.raises(FileExistsError):
+        kkp_ews._retry_transient_lock(exists_error, lambda: None)
+    assert attempts == 1 and not sleeps
+
+    # Exhausting all transient lock retries propagates the original PermissionError.
+    attempts = 0
+
+    def persistent_lock():
+        nonlocal attempts
+        attempts += 1
+        raise win_error(5)
+
+    with pytest.raises(PermissionError) as exhausted:
+        kkp_ews._retry_transient_lock(persistent_lock, lambda: None)
+    assert exhausted.value.winerror == 5
+    assert attempts == len(kkp_ews._LOCK_RETRY_DELAYS) + 1
+    assert sleeps == list(kkp_ews._LOCK_RETRY_DELAYS)
+
+    # Stop between retries aborts immediately before the next attempt.
+    sleeps.clear()
+    attempts = 0
+
+    def stop_on_second():
+        if attempts >= 1:
+            raise CaptureCancelled('stop during retry')
+
+    with pytest.raises(CaptureCancelled):
+        kkp_ews._retry_transient_lock(persistent_lock, stop_on_second)
+    assert attempts == 1 and sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0]]
+
+    # Unblock retries only WinError 32, never permanent WinError 5 EDR denials.
+    sleeps.clear()
+    unblock_attempts = 0
+
+    def denied_unblock(path):
+        nonlocal unblock_attempts
+        unblock_attempts += 1
+        raise win_error(5)
+
+    monkeypatch.setattr(output_windows, 'move_no_replace', real_move)
+    monkeypatch.setattr(output_windows, 'remove_zone_identifier', denied_unblock)
+    folder, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+        lambda name, path: path.write_bytes(book), tmp_path, '2' * 32,
+        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
+    )
+    assert (saved, total) == (1, 1)
+    assert unblock_attempts == 1 and not sleeps
+
+
+def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monkeypatch):
+    from spt_desktop import output_windows
+
+    def denied_move(source, target):
+        error = PermissionError(13, 'private-path-must-never-appear')
+        error.winerror = 5
+        raise error
+
+    monkeypatch.setattr(output_windows, 'move_no_replace', denied_move)
+    monkeypatch.setattr(kkp_ews, '_LOCK_RETRY_DELAYS', ())
+    with pytest.raises(PermissionError) as failed:
+        collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+            lambda name, path: path.write_bytes(_book()), tmp_path, '3' * 32,
+            lambda: None, lambda *args: None, scope=_scope(tmp_path),
+        )
+    summary = kkp_ews.diagnostics._error_summary(failed.value)
+    assert summary['type'] == 'PermissionError'
+    assert summary['winerror'] == 5
+    assert 'private-path-must-never-appear' not in json.dumps(summary)
+    assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == 'collect_ews'
+               for frame in summary['frames'])
+    assert kkp_ews.diagnostics._error_summary(EwsRefused('taxpayer'))['type'] == 'EwsRefused'
