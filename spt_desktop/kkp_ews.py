@@ -3,6 +3,7 @@ from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
+import io
 from pathlib import Path
 import re
 import tempfile
@@ -34,6 +35,8 @@ _REQUEST_TIMEOUT_MS = 60_000
 _WORKBOOK_READ_TIMEOUT_MS = 300_000
 _TRANSIENT_WINDOWS_ERRORS = (5, 32)
 _LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 0.5)
+_UNBLOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5)
+_MAX_UNBLOCK_RETRY_FAILURES = 3
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -800,7 +803,7 @@ def _verify_macro_workbook(path):
         raise EwsRefused('workbook') from None
 
 
-def _write_monitor(path, rows):
+def _write_monitor(path, rows, check_cancel):
     from xlwt import Alignment, Borders, Font, Workbook, XFStyle
 
     book = Workbook(encoding='utf-8')
@@ -847,13 +850,24 @@ def _write_monitor(path, rows):
     for index, file in enumerate(rows, 1):
         for column, value in enumerate((index, file.filename, file.tax, file.period)):
             sheet.write(index, column, value, body_style)
-    with path.open('xb') as stream:
-        book.save(stream)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    payload = buffer.getvalue()
+
+    def write_once():
+        with path.open('xb') as stream:
+            stream.write(payload)
+
+    _retry_transient_lock(write_once, check_cancel)
 
 
-def _retry_transient_lock(action, check_cancel, *, winerrors=_TRANSIENT_WINDOWS_ERRORS):
+def _retry_transient_lock(action, check_cancel, *, winerrors=None, delays=None):
     """Retry local Windows file/directory actions briefly on transient AV/Explorer locks."""
-    for delay in _LOCK_RETRY_DELAYS:
+    if winerrors is None:
+        winerrors = _TRANSIENT_WINDOWS_ERRORS
+    if delays is None:
+        delays = _LOCK_RETRY_DELAYS
+    for delay in delays:
         check_cancel()
         try:
             return action()
@@ -916,6 +930,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             _include_directories(directories, staging)
             guard.include(directories)
             created_folders = set()
+            unblock_failures = 0
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
@@ -938,19 +953,22 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 else:
                     check_cancel()
                     if unblock:
+                        unblock_delays = (_UNBLOCK_RETRY_DELAYS
+                                          if unblock_failures < _MAX_UNBLOCK_RETRY_FAILURES else ())
                         try:
                             _retry_transient_lock(
                                 lambda: remove_zone_identifier(temporary),
-                                check_cancel, winerrors=(32,),
+                                check_cancel, winerrors=(32,), delays=unblock_delays,
                             )
                         except OSError:
+                            unblock_failures += 1
                             diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
                                                kkp_ews_failure='unblock')
                             if on_unblock_failed is not None:
                                 on_unblock_failed()
                     if row.folder not in created_folders:
                         tax_folder = staging / row.folder
-                        tax_folder.mkdir()
+                        _retry_transient_lock(tax_folder.mkdir, check_cancel)
                         _include_directories(directories, tax_folder)
                         guard.include(directories)
                         created_folders.add(row.folder)
@@ -958,7 +976,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     saved.append(row)
                 progress(index, total, len(saved))
             check_cancel()
-            _write_monitor(staging / KKP_EWS_MONITOR, saved)
+            _write_monitor(staging / KKP_EWS_MONITOR, saved, check_cancel)
             if before_publish is not None:
                 before_publish()
             check_cancel()
@@ -1074,7 +1092,12 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 message = 'Unduhan KKP EWS selesai.'
             progress.finished(True, output, message=message)
             return 0
-        progress.finished(False, output, message='Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.')
+        if unblock_failed:
+            message = ('Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
+                       'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.')
+        else:
+            message = 'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.'
+        progress.finished(False, output, message=message)
         return 2
     except CaptureCancelled:
         progress.finished(False, None, status='CANCELLED', message='Unduhan KKP EWS dihentikan.')

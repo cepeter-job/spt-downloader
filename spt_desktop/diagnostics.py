@@ -575,7 +575,9 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'validate_export_run', 'export_workbook', 'export_split_workbooks',
     'publish_workbooks', '_replace_selected', '_rollback', '_fingerprint', '_inspect',
     'pdf_custody', '_verify_stream', 'locked_file', 'move_no_replace', 'remove_zone_identifier',
-    'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'include', 'self_test'})
+    'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
+    'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
+    'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})
 _active = None

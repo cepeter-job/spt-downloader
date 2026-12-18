@@ -1321,7 +1321,7 @@ def test_browser_opt_in_unblock_removes_zone_identifier_preserving_bytes(context
     assert saved.read_bytes() == book
     if sys.platform == 'win32':
         with pytest.raises(FileNotFoundError):
-            open(str(saved) + ':Zone.Identifier', encoding='utf-8')
+            os.stat(str(saved) + ':Zone.Identifier')
 
 
 def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_path, monkeypatch):
@@ -1369,6 +1369,25 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
     assert annotate_message(terminal, 'kkp_ews')['message_code'] == 'kkp_ews.complete_unblock_failed'
     assert (Path(terminal['output']) / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
 
+    # PARTIAL runs also disclose unblock failures instead of silently dropping the warning.
+    events.clear()
+    monkeypatch.setattr(
+        EwsReader, 'inventory',
+        lambda reader: _case([
+            _row('PPh Badan', BADAN, period='01122025'),
+            _row('PPh Pasal 21', None, period='01012025'),
+        ]),
+    )
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'f' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+    ) == 2
+    partial = events[-1]
+    assert partial['status'] == 'PARTIAL'
+    assert partial['message'] == MESSAGES['kkp_ews.partial_unblock_failed'].fallback
+    assert annotate_message(partial, 'kkp_ews')['message_code'] == 'kkp_ews.partial_unblock_failed'
+    assert (Path(partial['output']) / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
+
 
 def test_remove_zone_identifier_handles_streams_and_guards(tmp_path, monkeypatch):
     from spt_desktop import output_windows
@@ -1405,7 +1424,7 @@ def test_remove_zone_identifier_handles_streams_and_guards(tmp_path, monkeypatch
     assert output_windows.remove_zone_identifier(target) is True
     assert target.read_bytes() == payload
     with pytest.raises(FileNotFoundError):
-        open(ads, encoding='utf-8')
+        os.stat(ads)
 
     # Non-ENOENT CreateFileW errors propagate as OSError.
     invalid_handle = ctypes.c_void_p(-1).value
@@ -1580,6 +1599,117 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
     assert (saved, total) == (1, 1)
     assert unblock_attempts == 1 and not sleeps
 
+    # Transient WinError 32 on unblock retries and succeeds cleanly.
+    sleeps.clear()
+    unblock_attempts = 0
+
+    def flaky_unblock(path):
+        nonlocal unblock_attempts
+        unblock_attempts += 1
+        if unblock_attempts == 1:
+            raise win_error(32)
+        return True
+
+    monkeypatch.setattr(output_windows, 'remove_zone_identifier', flaky_unblock)
+    folder, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+        lambda name, path: path.write_bytes(book), tmp_path, '4' * 32,
+        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
+    )
+    assert (saved, total) == (1, 1)
+    assert unblock_attempts == 2 and sleeps == [kkp_ews._UNBLOCK_RETRY_DELAYS[0]]
+
+    # Persistent WinError 32 on unblock is bounded per job: after 3 failures, subsequent files try once with no sleep.
+    sleeps.clear()
+    unblock_attempts = 0
+
+    def locked_unblock(path):
+        nonlocal unblock_attempts
+        unblock_attempts += 1
+        raise win_error(32)
+
+    four_rows = [_row('PPh Pasal 21', f'pph21-{m:02d}.xlsm', period=f'{m:02d}{m:02d}2025') for m in range(1, 5)]
+    monkeypatch.setattr(output_windows, 'remove_zone_identifier', locked_unblock)
+    folder, saved, total = collect_ews(
+        EwsCase.parse(URL), _case(four_rows),
+        lambda name, path: path.write_bytes(book), tmp_path, '5' * 32,
+        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
+    )
+    assert (saved, total) == (4, 4)
+    expected_retries = kkp_ews._MAX_UNBLOCK_RETRY_FAILURES
+    assert unblock_attempts == expected_retries * (len(kkp_ews._UNBLOCK_RETRY_DELAYS) + 1) + 1
+    assert sleeps == list(kkp_ews._UNBLOCK_RETRY_DELAYS) * expected_retries
+
+    # Transient WinError 5 on tax_folder.mkdir and monitor.xls creation recovers cleanly.
+    sleeps.clear()
+    mkdir_attempts = 0
+    monitor_attempts = 0
+    real_mkdir = Path.mkdir
+    real_open = Path.open
+
+    def flaky_mkdir(self, *args, **kwargs):
+        nonlocal mkdir_attempts
+        if self.name == 'SPT Badan' and self.parent.name.startswith('.spt-kkp-ews-'):
+            mkdir_attempts += 1
+            if mkdir_attempts == 1:
+                raise win_error(5)
+        return real_mkdir(self, *args, **kwargs)
+
+    def flaky_open(self, mode='r', *args, **kwargs):
+        nonlocal monitor_attempts
+        if self.name == 'monitor.xls' and mode == 'xb':
+            monitor_attempts += 1
+            if monitor_attempts == 1:
+                raise win_error(5)
+        return real_open(self, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'mkdir', flaky_mkdir)
+        patch.setattr(Path, 'open', flaky_open)
+        folder, saved, total = collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+            lambda name, path: path.write_bytes(book), tmp_path, '6' * 32,
+            lambda: None, lambda *args: None, scope=_scope(tmp_path),
+        )
+    assert (saved, total) == (1, 1)
+    assert (mkdir_attempts, monitor_attempts) == (2, 2)
+    assert sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0], kkp_ews._LOCK_RETRY_DELAYS[0]]
+
+    # Stop raised during the final staging -> final directory move cancels cleanly and removes staging.
+    sleeps.clear()
+    final_dir_attempts = 0
+
+    def lock_final_move(source, target):
+        nonlocal final_dir_attempts
+        if source.is_dir():
+            final_dir_attempts += 1
+            raise win_error(5)
+        return real_move(source, target)
+
+    def cancel_during_final_move():
+        if final_dir_attempts >= 1:
+            raise CaptureCancelled('stop during final publish move')
+
+    monkeypatch.setattr(output_windows, 'move_no_replace', lock_final_move)
+    scope_cancel = _scope(tmp_path / 'cancel-final')
+    with pytest.raises(CaptureCancelled):
+        collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+            lambda name, path: path.write_bytes(book), tmp_path / 'cancel-final', '7' * 32,
+            cancel_during_final_move, lambda *args: None, scope=scope_cancel,
+        )
+    assert final_dir_attempts == 1
+    assert sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0]]
+    assert not list(scope_cancel.glob('.spt-kkp-ews-*'))
+    assert not list(scope_cancel.rglob('7' * 32))
+
+    # Module constant _TRANSIENT_WINDOWS_ERRORS is resolved dynamically per call.
+    sleeps.clear()
+    monkeypatch.setattr(kkp_ews, '_TRANSIENT_WINDOWS_ERRORS', ())
+    with pytest.raises(PermissionError):
+        kkp_ews._retry_transient_lock(lambda: (_ for _ in ()).throw(win_error(5)), lambda: None)
+    assert not sleeps
+
 
 def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monkeypatch):
     from spt_desktop import output_windows
@@ -1604,3 +1734,18 @@ def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monke
     assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == 'collect_ews'
                for frame in summary['frames'])
     assert kkp_ews.diagnostics._error_summary(EwsRefused('taxpayer'))['type'] == 'EwsRefused'
+
+    with pytest.raises(EwsRefused) as bad_plan:
+        plan_ews_downloads(EwsCase.parse(URL), {'result': {'caseID': 'other', 'excelfiles': {'ewsfiles': []}}})
+    plan_summary = kkp_ews.diagnostics._error_summary(bad_plan.value)
+    assert plan_summary['type'] == 'EwsRefused'
+    assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == 'plan_ews_downloads'
+               for frame in plan_summary['frames'])
+
+    existing = tmp_path / 'existing-monitor.xls'
+    existing.write_bytes(b'existing')
+    with pytest.raises(FileExistsError) as monitor_exists:
+        kkp_ews._write_monitor(existing, [], lambda: None)
+    monitor_summary = kkp_ews.diagnostics._error_summary(monitor_exists.value)
+    assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == '_write_monitor'
+               for frame in monitor_summary['frames'])
