@@ -14,6 +14,7 @@ import math
 import re
 import sys
 from urllib.parse import urlsplit
+from spt_desktop.json_policy import strict_object_pairs
 from openpyxl import Workbook
 from coretax_pph21 import template_workbook, render_template_form
 from coretax_template_cells import _unmapped_identities
@@ -558,12 +559,7 @@ def workbook_proof(run, *, presentation=True):
 
 
 def _unique_proof_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Duplicate workbook proof key')
-        result[key] = value
-    return result
+    return strict_object_pairs(pairs, lambda: ValueError('Duplicate workbook proof key'))
 
 
 def read_workbook_proof(workbook):

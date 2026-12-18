@@ -8,6 +8,7 @@ import json
 import re
 from urllib import error, request
 
+from .json_policy import strict_object_pairs
 from .build_info import is_valid_build_info
 
 # This is the exact user-authorized public Cloudflare Worker. Its response
@@ -41,12 +42,7 @@ def validate_url(url):
 
 
 def _strict_pairs(pairs):
-    result = {}
-    for name, value in pairs:
-        if name in result:
-            raise ValueError('duplicate key')
-        result[name] = value
-    return result
+    return strict_object_pairs(pairs, lambda: ValueError('duplicate key'))
 
 
 def parse_manifest(raw):

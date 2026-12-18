@@ -113,6 +113,13 @@ PPh21 memakai `coretax_pph21_*`, sedangkan observasi Badan ada pada
 [`coretax_corporate.py`](../coretax_corporate.py). Ketiganya tidak boleh
 digabungkan menjadi tebakan alias JSON berdasarkan kemiripan nama.
 
+Kebijakan dasar JSON bersama ada di [json_policy](../spt_desktop/json_policy.py):
+loop penolakan kunci duplikat tidak mengubah jenis atau pesan penolakan
+tiap konsumen. Daftar kunci dan pola teks rahasia umum punya satu sumber;
+Accounting tetap memakai cakupan penolakan kunci yang lebih sempit.
+[Uji keselarasan](../tests/test_shared_audit_contracts.py) menjaga daftar
+diagnostik yang ditinjau terpisah serta kosakata tampilan lintas modul.
+
 ### Desktop, diagnostik, dan CI
 
 | Perubahan | Fungsi/modul yang dibaca | Tes awal yang relevan |
