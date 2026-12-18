@@ -65,3 +65,13 @@ def test_presentation_vocabularies_stay_aligned():
     assert _L10C_CONTROL_HEADERS == L10C_HEADERS
     assert _INVENTORY_MONTHS == _MONTHS == _SELECTION_MONTHS == MONTHS
     assert TAXES.keys() == _GROUP_ROUTES.keys()
+
+
+def test_coretax_clients_use_the_same_reviewed_origin():
+    import coretax_browser
+    import coretax_json
+    import coretax_mpn
+    from coretax_portal_request import CORETAX_ORIGIN
+
+    assert coretax_browser.ORIGIN is coretax_json.ORIGIN is coretax_mpn.ORIGIN is CORETAX_ORIGIN
+    assert CORETAX_ORIGIN == 'https://coretax.intranet.pajak.go.id'

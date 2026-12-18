@@ -31,12 +31,13 @@ from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
-from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_ENDPOINT,
+from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
                           adapt_inventory_page, read_inventory_page, validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -1243,7 +1244,7 @@ def _dispose_table_handle(handle):
         return None
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1265,7 +1266,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     # Diagnostics ON and OFF use the same inspected, read-only owner path.
     # Both handles are registered exactly once with the owned ExitStack.
     container_handle = handle.evaluate_handle(
@@ -1273,7 +1274,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, container_handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     observer = _InitialLoadingDiagnostics(page, ordinal) if diagnostics.active() else None
     if observer is not None:
         resources.callback(observer.close)
@@ -1288,7 +1289,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         raise
     except _DeadlineExpired:
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     finally:
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
@@ -1477,7 +1478,18 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     preparation_expired = preparation_expired or time.monotonic() >= pre_read_deadline
     if preparation_expired or time.monotonic() >= capture_ceiling:
         _record_preparation_overrun(preparation_started)
+        return None
+    return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+            pilot_absence_proved, pilot_selected)
+
+
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+    prepared = _prepare_table_capture(
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+    if prepared is None:
         return _empty_partial_table(ordinal)
+    (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+     pilot_absence_proved, pilot_selected) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     first_read_started = _diagnostic_clock()
@@ -2702,7 +2714,6 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
             'errors': errors, 'attachments': attachments}
 
 
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
 
 

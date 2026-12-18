@@ -134,9 +134,9 @@ jobs:
           from pathlib import Path
           root = Path(os.environ['RUNNER_TEMP'])
           typed = root / 'quality_negative_type.py'
-          typed.write_text('def example(value: int) -> int:\n    return "wrong"\n', encoding='utf-8')
+          typed.write_text('from spt_desktop.event_messages import valid_message_code\nvalid_message_code([], "export")\n', encoding='utf-8')
           result = subprocess.run(['.quality/bin/python', '-m', 'mypy', '--strict', '--no-incremental', str(typed)], capture_output=True, text=True)
-          assert result.returncode == 1 and '[return-value]' in result.stdout, 'Typing regression was not rejected'
+          assert result.returncode == 1 and 'quality_negative_type.py:2:' in result.stdout and '[arg-type]' in result.stdout, 'Invalid event boundary was not rejected'
           unsafe = root / 'quality_negative_security.py'
           unsafe.write_text('import pickle\npickle.loads(b"synthetic")\n', encoding='utf-8')
           result = subprocess.run(['.quality/bin/python', '-m', 'bandit', '-f', 'json', str(unsafe)], capture_output=True, text=True)
@@ -156,7 +156,9 @@ jobs:
           retention-days: 14
       - name: Check undefined Python names with pinned Ruff
         id: lint
-        run: .venv/bin/python -m ruff check --output-format github .
+        run: |
+          .venv/bin/python -m ruff check --output-format github .
+          .venv/bin/python -m ruff check --output-format github --select F811,F841 coretax_browser.py coretax_json_capture.py
       - name: Run portable synthetic tests serially
         id: tests
         env:
