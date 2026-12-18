@@ -635,3 +635,52 @@ def test_l3_optional_refund_preserves_all_three_original_destinations(missing):
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     entries[-1]['type'] = 'null' if missing else 'missing'
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+
+@pytest.mark.parametrize('defect', ['none', 'row', 'total', 'binding', 'sequence'])
+def test_l3_initialization_packet_is_reconciled_not_published(defect):
+    # Reproduce the observed old 500/4500 request plus the complete new
+    # native request partition. Use smaller fixtures for negative variants.
+    total = 4654 if defect == 'none' else 12
+    offset = 4500 if defect == 'none' else 0
+    row = inputs()[1][0]['data'][0]
+    rows = [{**row, 'RecordId': f'fixture-{i}', 'WithholdingSlipsNumber': f'SLIP-{i}'}
+            for i in range(total)]
+    old_query = {**request(offset), 'Rows': 500}
+    old_rows = deepcopy(rows[offset:offset+500])
+    if defect == 'row':
+        old_rows[0]['IncomeTax'] = 999
+    initial = packet({'IsSuccessful': True, 'Payload': {
+        'TotalRecords': total + (defect == 'total'), 'Data': old_rows, 'Index': None}},
+        3 if defect != 'sequence' else 1000, GRID, old_query)
+    raw = [fresh_packet(envelope()), packet({'IsSuccessful': True, 'Payload': inputs()[2]},
+        2, FOOTER, {'ReturnSheetRecordId': corpus.RECORD_ID}), initial]
+    queries = [request(i) for i in range(0, total, 10)]
+    raw.extend(packet({'IsSuccessful': True, 'Payload': {
+        'TotalRecords': total, 'Data': rows[q['First']:q['First']+10], 'Index': None}},
+        i+4, GRID, q) for i,q in enumerate(queries))
+    first_reference = len(raw)+1
+    raw.extend(packet({'IsSuccessful': True, 'Payload': catalog(kind)}, first_reference+i,
+        url, None, method='GET') for i,(kind,url) in enumerate(REFERENCES.items()))
+    forms = contract_bindings()
+    forms[1]['responses'][0]['requests'] = sorted(queries+[old_query], key=lambda q:q['First'])
+    for i, ref in enumerate(forms[1]['projection']['references']):
+        ref['sequences'] = [first_reference+i]
+    if defect != 'binding':
+        forms[1]['projection']['pagination_initialization'] = [old_query]
+    result = adapt_corporate_detail(iter(raw), selected(), corpus.SCOPE, forms)
+    if defect != 'none':
+        assert not result['eligible']
+        return
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    contract = result['provenance']['field_contracts']['L3']
+    assert len(contract['pages']) == 466
+    assert contract['pagination_initialization'][0]['sequence'] == 3
+    b = next(s for s in result['sections'] if s['name'] == 'L3')['tables'][1]
+    assert b['body_row_count'] == 4654
+    assert b['rows'][4500][6] == 'SLIP-4500'
+    assert b['rows'][4653][6] == 'SLIP-4653'
+    contract['pagination_initialization'][0]['sequence'] = 4
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

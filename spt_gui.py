@@ -126,7 +126,7 @@ def self_test(report=None):
                     "desktop tools window")
             tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
             require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                                          copy_text('tools.kkp'), copy_text('tools.close')},
+                                          copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')},
                     "desktop tool choices")
             tool_buttons[copy_text('tools.kkp')].invoke()
             root.update_idletasks()

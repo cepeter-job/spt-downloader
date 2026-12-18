@@ -711,6 +711,8 @@ def parser():
                      help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
+    cli.add_argument('--l3b-api-first', action='store_true',
+                     help='Experimental native L3-B direct page acquisition with whole-return verified DOM fallback')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',
@@ -914,6 +916,10 @@ def _main(argv=None):
             args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--pilot-l3b-direct-api requires fresh --spt-badan-only --detail-source dom with an owned browser')
+    if args.l3b_api_first and (
+            args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
+            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--l3b-api-first requires fresh --spt-badan-only --detail-source json-first with an owned browser')
     catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
     if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
@@ -1050,6 +1056,8 @@ def _main(argv=None):
                             current_run['complete'] = False
                             save_output(current_run, folder)
                     detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
+                    if args.l3b_api_first:
+                        detail_options['l3b_api_first'] = True
                     collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
                                     on_progress=progress, detail_source=args.detail_source, on_view=on_view,
                                     **detail_options)

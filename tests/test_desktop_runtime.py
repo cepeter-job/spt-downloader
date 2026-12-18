@@ -476,6 +476,7 @@ def test_cancelled_setup_never_starts_installation(setup):
 def test_source_payload_is_explicit_and_excludes_outputs_profiles_and_gui():
     runtime = runtime_module()
     assert 'coretax.py' in runtime.WORKER_FILES
+    assert 'coretax_l9_pagination.py' in runtime.WORKER_FILES
     assert 'requirements.txt' in runtime.WORKER_FILES
     assert 'locks/runtime.txt' in runtime.WORKER_FILES
     assert 'spt_desktop/run_metadata.py' in runtime.WORKER_FILES
@@ -659,6 +660,15 @@ def test_kkp_combined_write_exact_worker_override(monkeypatch, tmp_path, value):
         monkeypatch.setenv('SPT_KKP_COMBINED_WRITE_RPC', value)
     assert worker_environment().get('SPT_KKP_COMBINED_WRITE_RPC') == (value if value in ('0', '1') else None)
     assert 'SPT_KKP_COMBINED_WRITE_RPC' not in bootstrap_environment(tmp_path)
+
+
+@pytest.mark.parametrize('value', ['0', '1', 'true', ''])
+def test_kkp_runtime_probe_only_passes_explicit_worker_flag(tmp_path, monkeypatch, value):
+    runtime = runtime_module()
+    monkeypatch.setenv('SPT_DIAG_KKP_RUNTIME', value)
+    assert runtime.worker_environment().get('SPT_DIAG_KKP_RUNTIME') == ('1' if value == '1' else None)
+    assert 'SPT_DIAG_KKP_RUNTIME' not in runtime.bootstrap_environment(tmp_path)
+    assert 'SPT_DIAG_KKP_RUNTIME' not in runtime._OS_ENV_ALLOWLIST
 
 
 def test_runtime_resource_diagnostic_allowlist_matches_packaged_files():
@@ -1058,3 +1068,25 @@ def test_ready_marker_permanent_access_failure_does_not_authorize_reuse(setup, m
     assert waits == [0.05, 0.10, 0.20, 0.40]
     assert ready.read_bytes() == fingerprint
     assert not any(call[1:3] == ['pip', 'sync'] for call in commands.calls)
+
+
+def test_isolated_worker_can_import_l9_pagination(tmp_path):
+    import shutil
+
+    runtime = runtime_module()
+    app = tmp_path / 'app'
+    for name in runtime.WORKER_FILES:
+        dest = app / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(runtime.resource_root() / name, dest)
+    # Run from the explicit resource payload, not the development checkout.
+    probe = (
+        'import sys; from pathlib import Path; '
+        'sys.path.insert(0, str(Path.cwd())); '
+        'import coretax_l9_pagination as l9; '
+        'assert Path(l9.__file__).resolve() == Path.cwd() / "coretax_l9_pagination.py"; '
+        'from coretax_l9_pagination import valid_query, page_shape, plan'
+    )
+    result = subprocess.run([sys.executable, '-I', '-c', probe], cwd=app,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

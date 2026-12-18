@@ -69,6 +69,67 @@ def _payload(raw):
     return envelope['Payload']
 
 
+# The existing replayable native contract is corporate-l3-v1, which binds
+# Rows=10. Do not widen historical native evidence based on a DOM-only pilot.
+_NATIVE_PAGE_SIZE = 10
+_NATIVE_MAX_PAGES = 500
+_NATIVE_CAPTURE_SECONDS = 180
+_NATIVE_REQUEST_MS = 8000
+
+
+def native_l3b_plan(query, total, return_id, period_year, max_pages):
+    """Derive only First from a uniquely observed native first-page request."""
+    if (not _grid_request(query, return_id, period_year)
+            or query['First'] != 0 or query['Rows'] != _NATIVE_PAGE_SIZE
+            or type(total) is not int or not 0 <= total <= 100000
+            or type(max_pages) is not int or max_pages <= 0):
+        return None
+    offsets = range(0, max(total, 1), _NATIVE_PAGE_SIZE)
+    if len(offsets) > min(max_pages, _NATIVE_MAX_PAGES):
+        return None
+    return [{**query, 'First': offset} for offset in offsets]
+
+
+def native_l3b_rows(raw, query, total, labels, seen, last_date):
+    """Validate a page without mutating the caller's accepted identity set."""
+    payload = _payload(raw)
+    if not _active_grid_payload(payload) or _l3_integer(payload['TotalRecords']) != total:
+        raise _UnsupportedMetadata('native_l3b_page_total')
+    rows = payload['Data']
+    if rows is None and total == 0:
+        rows = []
+    if not isinstance(rows, list) or len(rows) != min(query['Rows'], total - query['First']):
+        raise _UnsupportedMetadata('native_l3b_page_count')
+    projected, keys = [], set()
+    for i, row in enumerate(rows, query['First'] + 1):
+        values, _ = project_l3_domestic_row(row, i, labels)
+        key = row['RecordId']
+        date = tuple(reversed(values[7].split('-')))
+        if not isinstance(key, str) or not key or key in seen or key in keys or (
+                last_date is not None and date < last_date):
+            raise _UnsupportedMetadata('native_l3b_page_identity_or_order')
+        keys.add(key)
+        last_date = date
+        projected.append(values)
+    return projected, keys, last_date
+
+
+def native_l3b_first_page_matches(display, rows, captured, labels):
+    """Use the exact independently reviewed DOM display rules for the seed."""
+    if not isinstance(captured, list) or len(captured) != len(display):
+        return False
+    for value, row, expected in zip(display, rows, captured, strict=True):
+        value = value.copy()
+        value[1] = _project_dom_name(value[1])
+        if (row['TaxType'] == 'ARTICLE23' and labels.get('ARTICLE23') == 'PPh Pasal 23'
+                and value[3] == 'PPh Pasal 23' and isinstance(expected, list)
+                and len(expected) == 8 and expected[3] == 'ARTICLE23'):
+            value[3] = 'ARTICLE23'
+        if value != expected:
+            return False
+    return True
+
+
 def _direct_payload(fetch, endpoint, request):
     reply = fetch(endpoint, request)
     if (not isinstance(reply, dict) or type(reply.get('status')) is not int

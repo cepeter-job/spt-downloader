@@ -57,13 +57,14 @@ def marker(pins=None):
         'visibility_binding': 'current-induk-enabled-v1'}
 
 
-def packets(rows=None, value=None, *, page_offsets=None):
+def packets(rows=None, value=None, *, page_offsets=None, page_size=10):
     rows = [row(), row()] if rows is None else rows
     if page_offsets is None:
-        page_offsets = range(0, max(1, len(rows)), 10)
+        page_offsets = range(0, max(1, len(rows)), page_size)
     first, *remaining = page_offsets
     raw = [owned(corpus.packet(envelope() if value is None else value)),
-           grid_packet(rows[first:first + 10], sequence=2, total=len(rows), query=request(first))]
+           grid_packet(rows[first:first + page_size], sequence=2, total=len(rows),
+                       query={**request(first), 'Rows': page_size})]
     for index, kind in enumerate(KINDS, 3):
         item = owned(corpus.packet({'IsSuccessful': True, 'Payload': catalog(kind)}, index,
                                   endpoint=URLS[kind]))
@@ -71,8 +72,8 @@ def packets(rows=None, value=None, *, page_offsets=None):
         raw.append(item)
     next_sequence = raw[-1]['context']['sequence'] + 1
     for sequence, offset in enumerate(remaining, start=next_sequence):
-        raw.append(grid_packet(rows[offset:offset + 10], sequence,
-                               total=len(rows), query=request(offset)))
+        raw.append(grid_packet(rows[offset:offset + page_size], sequence,
+                               total=len(rows), query={**request(offset), 'Rows': page_size}))
     provider = {'kind': 'corporate-reference-providers-v1', 'attempt': corpus.ATTEMPT,
         'record_id': corpus.RECORD_ID, 'source_url': corpus.LIST_URL, 'detail_url': FRAME,
         'builds': dict(projection.L10A_BUILD_DIGESTS)}
@@ -255,7 +256,7 @@ def test_known_packet_contradiction_remains_fatal_before_populated_semantics(def
 
 
 class Fixture(BaseFixture):
-    def __init__(self, browser, monkeypatch, *, defect=None, literal_string=False):
+    def __init__(self, browser, monkeypatch, *, defect=None, literal_string=False, page_size=10):
         self.reference_raw = {URLS[kind]: corpus.wire({'IsSuccessful': True, 'Payload': catalog(kind)})
                               for kind in KINDS}
         values = [corpus.Number('1234.56'), None, corpus.Number('-0'), corpus.Number('-0.25'),
@@ -264,6 +265,9 @@ class Fixture(BaseFixture):
         self.rows = [row(TransactionValue=value) for value in values]
         self.rows += [deepcopy(self.rows[0]), row(Country=None, RelationshipCode=None,
             TypeOfTransaction=None, PricingMethod=None, TransactionValue=None)]
+        self.page_size = page_size
+        if page_size == 50:
+            self.rows = [row(Name=f'SYNTHETIC {i}') for i in range(31)]
         for source_row in self.rows:
             source_row['Index'] = 0
         super().__init__(browser, monkeypatch, defect=defect)
@@ -291,10 +295,11 @@ class Fixture(BaseFixture):
         if req.url == GRID:
             self.requests.append((req.url, req.method))
             query = req.post_data_json
-            assert query in (request(), request(10))
+            assert query == {**request(query['First']), 'Rows': self.page_size}
+            assert query['First'] in range(0, len(self.rows), self.page_size)
             first = query['First']
             return route.fulfill(content_type='application/json', body=corpus.wire({
-                'IsSuccessful': True, 'Payload': {'Data': self.rows[first:first + 10],
+                'IsSuccessful': True, 'Payload': {'Data': self.rows[first:first + self.page_size],
                     'TotalRecords': len(self.rows), 'Index': None}}))
         return super().route(route)
 
@@ -310,6 +315,9 @@ class Fixture(BaseFixture):
         form += ('<div class="p-paginator"><button class="p-paginator-prev" disabled onclick="moveA(0)">Previous</button>'
             '<span class="p-paginator-current">1 of 2</span><button class="p-paginator-next" onclick="moveA(10)">Next</button>'
             '</div></p-table></ui-grid></' + OWNER + '></rshshr-citr-l10a-form>')
+        if self.page_size == 50:
+            form = form.replace('1 of 2', '1 of 1').replace(
+                'class="p-paginator-next" onclick=', 'class="p-paginator-next" disabled onclick=')
         if self.defect == 'header': form = form.replace('NPWP/TIN', 'SYNTHETIC WRONG HEADER')
         if self.defect == 'header-control': form = form.replace('formcontrolname="CollectorTin"', 'formcontrolname="SYNTHETIC"')
         if self.defect == 'owner': form = form.replace('<ui-grid>', '<synthetic-foreign-grid>').replace('</ui-grid>', '</synthetic-foreign-grid>')
@@ -341,11 +349,14 @@ class Fixture(BaseFixture):
         script = ('<script>let startedA=false;const oldShowA=window.show;window.show=function(i){oldShowA(i);'
             'if(i===1&&!startedA){startedA=true;moveA(0);' + json.dumps(refs)
             + '.forEach(url=>fetch(url).then(r=>r.json()));}};function moveA(first){const q='
-            + json.dumps(request()) + ';q.First=first;return fetch(' + json.dumps(GRID)
+            + json.dumps({**request(), 'Rows': self.page_size}) + ';q.First=first;return fetch(' + json.dumps(GRID)
             + ',{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)})'
             '.then(r=>r.json()).then(()=>{const g=document.querySelector("' + OWNER + '");'
             'g.querySelector(".p-paginator-current").textContent=first===0?"1 of 2":"2 of 2";'
             'g.querySelector(".p-paginator-prev").disabled=first===0;g.querySelector(".p-paginator-next").disabled=first!==0;});}</script>')
+        if self.page_size == 50:
+            script = script.replace('first===0?"1 of 2":"2 of 2"', '"1 of 1"').replace(
+                'disabled=first!==0;', 'disabled=true;')
         if self.defect == 'catalog-stop':
             script += ('<script>window.l10aCatalogPending=false;window.l10aCatalogAborted=false;'
                 'const l10aFetch=window.fetch;window.fetch=(url,options)=>url==='
@@ -793,3 +804,88 @@ def test_l10a_contract_preserves_nonidentical_row_order():
     table = next(s for s in result['sections'] if s['name'] == 'L10-A')['tables'][0]
     table['rows'].reverse()
     assert not _table_contract_complete(result, forms)
+
+
+
+@pytest.mark.parametrize('total,size', [(0, 50), (31, 50), (63, 50), (31, 10)])
+def test_l10a_observed_page_size_original_packets_and_final_contract(total, size):
+    raw = packets([row(Name=f'SYNTHETIC {i}', Index=0) for i in range(total)], page_size=size)
+    forms = observed_grid_packets(raw)
+    before = deepcopy(raw)
+    result = adapt(list(reversed(raw)), forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert _table_contract_complete(result, forms)
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    assert [r[0] for r in section['tables'][0]['rows']] == [f'SYNTHETIC {i}' for i in range(total)]
+    pages = result['provenance']['field_contracts']['L10-A']['pages']
+    assert [p['query']['Rows'] for p in pages] == [size] * len(pages)
+    assert [p['rows'] for p in pages] == [min(size, total-offset) for offset in range(0,max(1,total),size)]
+    assert raw == before
+    replay = adapt(raw, forms)
+    assert replay['sections'] == result['sections']
+    assert replay['provenance']['field_contracts'] == result['provenance']['field_contracts']
+    assert sorted(replay['provenance']['events'], key=lambda e:e['sequence']) == sorted(
+        result['provenance']['events'], key=lambda e:e['sequence'])
+    forms[-1]['grids'][0]['pages'][0]['request_json']['Rows'] = 10 if size == 50 else 50
+    assert not _table_contract_complete(result, forms)
+
+
+@pytest.mark.parametrize('change', [{'Rows': 20}, {'Rows': 500}, {'Rows': True},
+    {'Rows': 50.0}, {'SortField': 'Name'}, {'SortOrder': -1}, {'Filters': [{'field': 'Name'}]},
+    {'LanguageId': 'en-US'}])
+def test_l10a_page_size_does_not_authorize_other_query_changes(change):
+    raw = packets([row()] * 31, page_size=50)
+    raw[1]['context']['request_json'].update(change)
+    result = adapt(raw, observed_grid_packets(raw))
+    assert not result['eligible']
+
+
+def test_l10a_mixed_page_sizes_refused_even_when_total_coverage_is_complete():
+    raw = packets([row()] * 60, page_size=50)
+    raw[-1]['context']['request_json']['Rows'] = 10
+    result = adapt(raw, observed_grid_packets(raw))
+    assert not result['eligible']
+
+
+
+def test_observed_50_row_browser_custody_replay_and_workbook(browser, tmp_path, monkeypatch):
+    fixture = Fixture(browser, monkeypatch, page_size=50)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            binding = next(f for f in forms if f['name'] == 'L10-A')
+            assert binding['grids'][0]['pages'] == [
+                {'offset': 0, 'request_json': {**request(), 'Rows': 50}}]
+            manifest = capture.drain()
+            assert manifest['complete']
+            original = list(capture.iter_bodies())
+            result = adapter.adapt_corporate_detail(original, fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and _table_contract_complete(result, forms), result['reason']
+            fixture.record['detail_url'] = FRAME
+            held = checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE)
+            assert held == original
+            replay = adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms)
+            assert replay == result and _table_contract_complete(replay, forms)
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            assert fixture.requests.count((GRID, 'POST')) == 1
+        fixture.record.update(capture_complete=True, sections=result['sections'])
+        run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
+               'complete': True, 'errors': [], 'records': [fixture.record]}
+        coretax.save_output(run, tmp_path / 'export')
+        coretax.verify_outputs(run, tmp_path / 'export')
+        name, = [n for n in run['output_files'] if n != 'resume.xlsx']
+        book = load_workbook(tmp_path / 'export' / name)
+        try:
+            sheet = book['L10-A']
+            assert [sheet.cell(i, 1).value for i in range(5, 36)] == [f'SYNTHETIC {i}' for i in range(31)]
+        finally:
+            book.close()
+        event = next(e for e in result['provenance']['events'] if e['url'] == GRID)
+        event['request_json']['Rows'] = 10
+        assert not _table_contract_complete(result, forms)
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()

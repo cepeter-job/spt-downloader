@@ -37,6 +37,8 @@ Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
 
+- **Download KKP EWS** meminta tautan kasus dari **My Cases** di EWS. Selesaikan login Satu Kemenkeu jika diminta, lalu buka hasil dari aplikasi. NPWP 16 digit dan nama WP dibaca dari halaman kasus EWS. Tahun pajak memakai tahun awal Periode kasus. Jika label Periode kasus tidak ada, semua baris daftar KKP terverifikasi harus memiliki tahun pajak yang valid dan sama. Tidak perlu memilih folder. Seperti Detail Faktur, KKP EWS memakai folder hasil SPT terbaru yang NPWP, tahun dan dasar tahunnya terverifikasi melalui resume.xlsx, atau membuat run mandiri berakhiran -kkp-ews jika belum tersedia. Setiap unduhan terpisah di `KKP EWS/<job-id>/`. File asli `.xlsm` berada di folder objek pajak sesuai katalog KKP Generator (Badan, PPh 21/26, Unifikasi, PPN/PPnBM) dan dinamai sesuai Masa Pajak (`<Masa Pajak>.xlsm`), sementara riwayat nama asli EWS (`file name`), `Jenis Pajak`, dan `Masa Pajak` dicatat di `monitor.xls`. Secara default penanda Windows Mark of the Web (`Zone.Identifier`) tetap dipertahankan; centang opsi `trust file KKP macro agar bisa dipakai langsung` di dialog tautan EWS bila ingin menghapus blokir file `.xlsm` terverifikasi secara otomatis setelah diunduh. Mode browser mengikuti Pengaturan; login manual dapat membuka browser terlihat sementara. Jika ada unduhan yang belum berhasil, statusnya `PARTIAL`.
+
 Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuat folder hasil bertanggal di `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
 
 Setelah unduhan, `Faktur Gabungan.xlsx` memuat tab **Faktur Pembelian** dan **Faktur Penjualan**. Masing-masing mencocokkan `TAX_INVOICE_NUMBER` dan `NO_FAKTUR` secara persis untuk tahun dan masa yang sama. Setiap baris detail yang cocok membawa kolom faktur dan nama kedua CSV sumber. Baris tanpa pasangan atau dengan nomor ambigu tetap terlihat melalui kolom **Status pencocokan**. Kolom nominal yang didukung memakai angka Excel dengan tampilan akuntansi tanpa desimal. Tanggal detail dan tanggal faktur pembelian memakai tanggal Excel jika format sumbernya valid. Nomor faktur, NPWP, tanggal faktur penjualan, dan nilai dengan format atau presisi yang tidak didukung tetap berupa teks.
@@ -205,14 +207,80 @@ ulang harus dimulai sebagai job baru, bukan `--resume`.
 `--from-json` tetap tersedia untuk membangun ulang workbook secara offline
 dengan bukti asli yang tersimpan.
 
-
 Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
 live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
 Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
 lanjutan dan detail berikutnya melalui API Accounting. Ketiga filter Buku
-Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber
-Accounting belum lolos verifikasi. Mode ini memerlukan provider Accounting yang
-sudah ditinjau dan tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
+Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber Accounting belum lolos
+verifikasi. Mode ini memerlukan provider Accounting yang sudah ditinjau dan
+tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
+
+### Eksperimen API-first L3-B
+
+Gunakan `--spt-badan-only --detail-source json-first --l3b-api-first`
+untuk capture CLI baru dengan browser milik aplikasi. Mode opt-in ini
+memverifikasi halaman pertama L3-B dan footer DOM terhadap respons asli,
+kemudian mengambil halaman berikutnya langsung melalui API tanpa klik
+paginator. Request harus berasal dari dokumen, identitas, dan query yang
+terverifikasi; hanya offset First yang boleh berubah. Respons asli tetap
+disimpan oleh observer untuk proyeksi native dan replay checkpoint.
+
+Jika profil browser menyimpan ukuran atau posisi halaman sebelumnya,
+aplikasi memeriksa query awal dan kontrol paginator pada tabel yang sama.
+Aplikasi memilih ukuran 10 melalui kontrol UI, lalu menekan First bila
+masih diperlukan, dengan batas reset 30 detik dalam anggaran akuisisi.
+Setiap tindakan wajib menghasilkan respons baru yang terikat pada dokumen
+dan identitas SPT. Paket awal berukuran lain tetap disimpan sebagai bukti
+inisialisasi; jumlah dan seluruh nilai baris pada posisinya harus cocok
+dengan paket native. Paket tersebut tidak dihitung sebagai baris tambahan.
+Kegagalan reset atau rekonsiliasi menolak jalur native. Log
+corporate.l3b_native_pagination mencatat ukuran, offset, dan total;
+corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
+
+Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
+maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
+akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
+body 4 MiB. Pilot DOM 500 baris tidak memperluas kontrak native ini.
+Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
+dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
+seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
+privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
+
+Periksa detail_source.used dan corporate.l3b_native_acquisition pada
+checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
+tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
+diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
+atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
+query asli kelompok itu digunakan; semua parameter lain dipertahankan.
+Halaman lama yang valid diambil ulang setelah reset dan harus identik
+hingga byte asli. Respons kosong di luar total tetap disimpan sebagai
+dependency inisialisasi (bukan halaman cakupan), harus mendahului halaman
+nol yang baru, dan jumlahnya harus sama dengan total kelompok. Tidak ada
+penambahan endpoint atau pengurangan validasi identitas, otorisasi,
+katalog, coverage, proyeksi, dan replay. Anggaran L9 120 detik untuk
+semua kelompok, maksimal 8 detik per request dan batas respons 4 MiB.
+L9 mode default tidak berubah.
+
+L10-A menerima ukuran halaman asli 10 atau 50 yang terverifikasi,
+dengan ukuran konsisten, offset berurutan dari nol, jumlah baris dan
+total yang tepat. Semua query dan respons asli tetap terikat pada
+dokumen, katalog, dan registry; validasi akhir dan replay menggunakan
+kontrak yang sama. Tidak ada perubahan parameter request aktif L10-A.
+
+L11-A juga menggunakan ukuran halaman asli 10 atau 50, konsisten per
+endpoint, dan memverifikasi cakupan mulai offset nol serta duplikat asli.
+Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
+yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
+Jika berbeda, program mencoba satu reset paginator yang terinspeksi
+(First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
+Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
+dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
+ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
+pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
+menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
+
+Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
 ### Pilot API tabel L3-B
 
