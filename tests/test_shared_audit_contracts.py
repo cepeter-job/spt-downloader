@@ -5,7 +5,7 @@ import pytest
 
 from coretax_exporter import _unique_proof_keys
 from coretax_financial_post import _unique_object
-from coretax_json import JsonSafetyError, _object_pairs
+from coretax_json import JsonSafetyError, _CIT_SECRET_KEYS, _CIT_SECRET_TEXT, _object_pairs
 from coretax_mpn_export import _unique
 from spt_desktop.json_policy import MPN_SENSITIVE_KEYS, SECRET_KEYS, SECRET_TEXT
 from spt_desktop.update_notice import _strict_pairs
@@ -27,7 +27,6 @@ def test_strict_json_hook_keeps_exact_refusal(hook, expected_error, message):
 
 
 def test_shared_secret_policy_preserves_accounting_scope():
-    from coretax_json import _CIT_SECRET_KEYS, _CIT_SECRET_TEXT
     from coretax_json_capture import _SECRET_KEYS, _SECRET_TEXT
     from coretax_mpn import SENSITIVE_KEYS
 

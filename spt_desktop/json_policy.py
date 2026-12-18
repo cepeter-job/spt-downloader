@@ -2,13 +2,15 @@
 import re
 
 
-SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
-                              'setcookie', 'token', 'accesstoken', 'refreshtoken',
-                              'idtoken', 'apikey', 'clientsecret', 'secret', 'sessionid'})
+SECRET_KEYS = frozenset({
+    'password', 'passwd', 'pwd', 'authorization', 'cookie', 'setcookie',
+    'token', 'accesstoken', 'refreshtoken', 'idtoken', 'apikey', 'clientsecret',
+    'secret', 'sessionid',
+})
 SECRET_TEXT = re.compile(r'\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', re.I)
 
 
-# Preserve Accounting's narrower key contract. This is not a redaction pass:
+# Preserve MPN's narrower key contract. This is not a redaction pass:
 # the Accounting decoder refuses an entire response containing a blocked key.
 MPN_SENSITIVE_KEYS = SECRET_KEYS - {'apikey', 'passwd', 'pwd', 'secret', 'sessionid', 'token'}
 
