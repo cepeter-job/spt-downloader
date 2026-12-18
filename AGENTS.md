@@ -10,6 +10,11 @@ This repository is the development home for the read-only Coretax SPT downloader
 and the explicitly confirmed Coretax KKP Generator. Keep changes small,
 explicit and covered by behavior tests.
 
+When a failure involves portal behavior, rendered copy, selectors or build
+fingerprints, check the live page first — the owned browser, the real DOM and
+the served JS bytes — and base the change on what it shows. Do not guess at page
+structure, labels or runtime state, and never present a guess as a finding.
+
 Panduan kontributor bahasa Indonesia: mulai dari [docs/README.md](docs/README.md), lalu baca [setup dan pengujian](docs/pengembangan.md), [kontrak arsitektur](docs/arsitektur.md), dan [CI/rilis](docs/ci-dan-rilis.md). CLI dan desktop dikembangkan bersama pada `main` melalui PR.
 
 Navigasi kontrak pada berkas ini: [perubahan/merge](#change-and-merge-discipline),
