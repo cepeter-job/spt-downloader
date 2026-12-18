@@ -784,14 +784,21 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
         assert not dialog.preview.selection()
         assert not dialog.select_all_kkp.instate(['selected'])
         assert dialog.advance.instate(['disabled'])
-        dialog.preview.selection_set('1', '2')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
         root.update()
-        assert dialog.select_all_kkp.instate(['selected'])
-        dialog.preview.selection_remove('1')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
-        root.update()
-        assert not dialog.select_all_kkp.instate(['selected'])
+        for timestamp, row, expected in ((1000, '1', {'1'}), (2000, '2', {'1', '2'}),
+                                         (3000, '1', {'2'}), (4000, '2', set())):
+            dialog.preview.see(row)
+            root.update()
+            x, y, width, height = dialog.preview.bbox(row, '#1')
+            dialog.preview.event_generate('<ButtonPress-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp)
+            dialog.preview.event_generate('<ButtonRelease-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp + 30)
+            root.update()
+            assert set(dialog.preview.selection()) == expected
+            assert dialog.select_all_kkp.instate(['selected']) == (len(expected) == 2)
+            assert dialog.advance.instate(['disabled']) == (not expected)
+            assert not replies and not confirmation
         dialog.select_all_kkp.invoke()
         assert set(dialog.preview.selection()) == {'1', '2'}
         assert not replies
@@ -1139,6 +1146,36 @@ def test_kkp_inventory_lists_read_only_without_write_confirmation(window, monkey
     dialog.url.set('')
     root.update()
     assert not dialog.preview.get_children() and dialog._url_placeholder.winfo_ismapped()
+
+
+def test_kkp_corporate_currency_tabs_are_exclusive_and_generator_maximizes(window):
+    root, app, controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    root.update()
+    assert not dialog.transient()
+    assert dialog.resizable() == (1, 1)
+    dialog.state('zoomed')
+    root.update()
+    assert dialog.state() == 'zoomed'
+    dialog.state('normal')
+    root.update()
+    assert dialog.state() == 'normal'
+    dialog.taxes['ppn'].set(True)
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'text') == 'Badan Rupiah'
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    dialog.taxes['dolar'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'text') == 'Badan Dollar'
+    assert dialog.taxes['dolar'].get() and not dialog.taxes['rupiah'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'state') == 'hidden'
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'state') == 'hidden'
+    assert dialog.taxes['ppn'].get() and not controller.active
 
 
 def test_kkp_selected_tax_highlight_tracks_notebook(window):

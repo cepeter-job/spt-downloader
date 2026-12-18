@@ -1722,6 +1722,13 @@ Show the selected draft and ask for separate, job-bound consent. A decline
 ends the worker as CANCELLED before any further API call.
 Re-read case eligibility and reconcile the complete inventory before dispatch,
 including an in-memory digest of each original record to detect edited drafts.
+The existing opted-in pre-dispatch inventory reads may repeat the same bound
+list request once after timeout or transport failure (one shared retry budget
+per eligible read, not per job). Each attempt has a nominal 30-second request
+timeout (up to 60 seconds for two attempts, excluding guard and other overhead).
+Malformed responses are intentionally not retried. Keep case, frame, token,
+Stop and exact inventory checks; do not extend this permission to initial reads,
+post-dispatch reconciliation or any write.
 Send the delete once, and require an affirmative API response and the complete
 inventory to differ by exactly that removed row. Preserve Stop, fail closed on
 changed inventory and treat uncertain outcomes as PARTIAL. When only the
