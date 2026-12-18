@@ -2,6 +2,16 @@
 
 CORETAX_SESSION_PREFIX = 'cats-angular-clientuser:'
 
+
+def dispose_owned_document(document):
+    """Best-effort cleanup, without logging private browser exception material."""
+    if document is not None:
+        try:
+            document.dispose()
+        except Exception:  # nosec B110 - Owned cleanup must preserve the original outcome.
+            pass
+
+
 # Mirrors the Coretax browser transport. Callers own the exact route, method,
 # document and operation-specific authorization and response validation.
 CORETAX_BROWSER_REQUEST = r"""async (request) => {

@@ -475,7 +475,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
         ]
 
     @contextmanager
-    def ui(page, candidate, directory):
+    def ui(page, candidate, directory, *, check_cancel=None):
         assert candidate is not run
         assert candidate['mpn'] == {'inventory_scope': period_probe.DEBIT_NONZERO_INVENTORY}
         assert directory.is_dir()
@@ -567,7 +567,7 @@ def test_probe_summary_write_error_preserves_complete_capture(tmp_path, monkeypa
     run = {'complete': True, 'mpn': {'status': 'COMPLETE'}}
     original = deepcopy(run)
 
-    def missing_baseline(*args):
+    def missing_baseline(*args, **kwargs):
         raise MpnUnsupported('synthetic baseline refusal')
 
     def fail_write(path, report):
@@ -583,3 +583,28 @@ def test_probe_summary_write_error_preserves_complete_capture(tmp_path, monkeypa
     assert run == original
     assert 'private-path-placeholder' not in capsys.readouterr().out
     assert not (tmp_path / 'mpn-period-probe' / 'summary.json').exists()
+
+
+def test_stopped_probe_does_not_open_browser_or_create_receipt(tmp_path):
+    def stopped():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        period_probe.run_period_probe(None, {}, tmp_path, max_pages=1, check_cancel=stopped)
+    assert not (tmp_path / 'mpn-period-probe').exists()
+
+
+def test_stopped_probe_scan_does_not_open_accounting(tmp_path):
+    def stopped():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        period_probe.scan(None, {}, {}, tmp_path, scoped=False, max_pages=1, check_cancel=stopped)
+
+
+@pytest.mark.parametrize('year', [1899, 2101, True, '2025'])
+def test_catalog_and_suffix_refuse_same_out_of_bounds_year(year):
+    with pytest.raises(MpnUnsupported, match='probe year'):
+        period_probe.period_plan(b'invalid', year)
+    with pytest.raises(MpnUnsupported, match='suffix year'):
+        period_probe.alternative_rule('suffix', [], year)
