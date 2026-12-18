@@ -1,9 +1,12 @@
+import ctypes
 from contextlib import nullcontext
 import io
 from itertools import count
 import json
+import os
 import stat
 import struct
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlsplit
@@ -247,7 +250,11 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     assert launches == [headless]
     assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
     assert location.parents[2] == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
-    assert (location / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
+    saved_badan = location / 'SPT Badan' / 'Januari - Desember 2025.xlsm'
+    assert saved_badan.read_bytes() == book
+    if sys.platform == 'win32':
+        with open(str(saved_badan) + ':Zone.Identifier', encoding='utf-8') as stream:
+            assert 'ZoneId=' in stream.read()
     expected_rows = [
         ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
         [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
@@ -411,9 +418,13 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
     assert not starts
     assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
     assert starts == [(['--kkp-ews'], 'msedge', True, 'kkp_ews',
-                      {'url': URL, 'account': 'synthetic-account'})]
-    assert controller.start_kkp_ews(URL, headless=False) == 'synthetic-job'
+                      {'url': URL, 'account': 'synthetic-account', 'unblock': False})]
+    assert controller.start_kkp_ews(URL, headless=False, unblock=True) == 'synthetic-job'
     assert starts[-1][2] is False
+    assert starts[-1][4]['unblock'] is True
+    for bad_unblock in (1, 0, 'true', None):
+        with pytest.raises(ValueError):
+            controller.start_kkp_ews(URL, unblock=bad_unblock)
 
 
 
@@ -1249,3 +1260,222 @@ def test_download_body_read_uses_separate_timeout_from_request_headers(
         with pytest.raises(EwsRefused, match='transport'):
             reader.save(BADAN, destination)
         assert not destination.exists()
+
+
+@pytest.mark.parametrize('payload', [
+    {'url': URL, 'account': '', 'unblock': 'true'},
+    {'url': URL, 'account': '', 'unblock': 1},
+    {'url': URL, 'account': '', 'unblock': None},
+    {'url': URL, 'account': '', 'unblock': True, 'extra': 1},
+])
+def test_worker_rejects_invalid_unblock_payload(tmp_path, payload):
+    events = []
+    assert kkp_ews.run_kkp_ews(
+        payload, tmp_path / 'workspace', 'u' * 32, 'msedge',
+        events.append, lambda: None, headless=True,
+        playwright_factory=lambda: pytest.fail('must refuse invalid payload before browser launch'),
+    ) == 3
+    assert events[-1]['status'] == 'BLOCKED'
+
+
+def test_browser_opt_in_unblock_removes_zone_identifier_preserving_bytes(context, tmp_path, monkeypatch):
+    book = _book()
+    token = 'Bearer synthetic-ews-token'
+    expected_document = _case([_row('PPh Badan', BADAN, period='01122025')])
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': quote(token), 'url': URL}])
+
+    def serve(route):
+        request = route.request
+        if request.url == URL:
+            route.fulfill(
+                body='<div>NPWP:0000000000000001</div><div>Nama WP:Synthetic WP</div>'
+                     '<div>Periode:01122025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
+                content_type='text/html',
+            )
+            return
+        parts = urlsplit(request.url)
+        query = parse_qs(parts.query)
+        if parts.path == f'/api/v1/detail-assignment/{CASE_ID}':
+            route.fulfill(body=json.dumps(expected_document), content_type='application/json')
+        elif parts.path == '/api/v1/download-file' and query.get('filename') == [BADAN]:
+            route.fulfill(body=book, content_type='application/octet-stream')
+        else:
+            route.abort()
+
+    context.route('**/*', serve)
+    events, records = [], []
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    monkeypatch.setattr(
+        kkp_ews.diagnostics, 'record',
+        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))),
+    )
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'c' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+    ) == 0
+    terminal = events[-1]
+    assert terminal['status'] == 'COMPLETE'
+    assert ('operation.started', {'operation': 'kkp_ews', 'headless': True, 'kkp_ews_unblock': True}) in records
+    saved = Path(terminal['output']) / 'SPT Badan' / 'Januari - Desember 2025.xlsm'
+    assert saved.read_bytes() == book
+    if sys.platform == 'win32':
+        with pytest.raises(FileNotFoundError):
+            open(str(saved) + ':Zone.Identifier', encoding='utf-8')
+
+
+def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_path, monkeypatch):
+    from spt_desktop import output_windows
+    from spt_desktop.event_messages import MESSAGES, annotate_message
+
+    book = _book()
+    records = []
+    monkeypatch.setattr(
+        kkp_ews.diagnostics, 'record',
+        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))),
+    )
+
+    def denied(path):
+        raise PermissionError('blocked by policy')
+
+    monkeypatch.setattr(output_windows, 'remove_zone_identifier', denied)
+    folder, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
+        lambda name, path: path.write_bytes(book), tmp_path, 'd' * 32,
+        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
+    )
+    assert (saved, total) == (1, 1)
+    assert (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
+    assert ('kkp_ews.file_failed', {'ordinal': 1, 'kkp_ews_failure': 'unblock'}) in records
+
+    events = []
+    records.clear()
+    scope = _scope(tmp_path / 'worker-out')
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path / 'worker-out')
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _case([_row('PPh Badan', BADAN, period='01122025')]))
+    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
+    monkeypatch.setattr(EwsReader, 'save', lambda reader, name, destination: destination.write_bytes(book))
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context_stub))
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+    ) == 0
+    terminal = events[-1]
+    assert terminal['status'] == 'COMPLETE'
+    assert terminal['message'] == MESSAGES['kkp_ews.complete_unblock_failed'].fallback
+    assert annotate_message(terminal, 'kkp_ews')['message_code'] == 'kkp_ews.complete_unblock_failed'
+    assert (Path(terminal['output']) / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
+
+
+def test_remove_zone_identifier_handles_streams_and_guards(tmp_path, monkeypatch):
+    from spt_desktop import output_windows
+
+    target = tmp_path / 'sample.xlsm'
+    payload = _book()
+    target.write_bytes(payload)
+
+    # Portable non-Windows platforms report no stream removed without altering the file.
+    monkeypatch.setattr(output_windows, 'sys', SimpleNamespace(platform='linux'))
+    assert output_windows.remove_zone_identifier(target) is False
+    monkeypatch.undo()
+
+    # Shared hard-linked files are refused before opening any stream.
+    hardlink = tmp_path / 'hardlink.xlsm'
+    os.link(target, hardlink)
+    try:
+        with pytest.raises(ValueError, match='Shared output file'):
+            output_windows.remove_zone_identifier(target)
+    finally:
+        hardlink.unlink()
+
+    if sys.platform != 'win32':
+        return
+
+    # Plain file with no :Zone.Identifier stream returns False cleanly.
+    assert output_windows.remove_zone_identifier(target) is False
+    assert target.read_bytes() == payload
+
+    # File carrying :Zone.Identifier removes only that ADS and preserves exact bytes.
+    ads = str(target) + ':Zone.Identifier'
+    with open(ads, 'w', encoding='utf-8') as stream:
+        stream.write('[ZoneTransfer]\nZoneId=3\nHostUrl=https://ews.intranet.pajak.go.id/\n')
+    assert output_windows.remove_zone_identifier(target) is True
+    assert target.read_bytes() == payload
+    with pytest.raises(FileNotFoundError):
+        open(ads, encoding='utf-8')
+
+    # Non-ENOENT CreateFileW errors propagate as OSError.
+    invalid_handle = ctypes.c_void_p(-1).value
+    real_kernel = output_windows._kernel()
+
+    class DeniedKernel:
+        def CreateFileW(self, *args):
+            ctypes.set_last_error(5)
+            return invalid_handle
+
+    monkeypatch.setattr(output_windows, '_kernel', lambda: DeniedKernel())
+    with pytest.raises(PermissionError):
+        output_windows.remove_zone_identifier(target)
+    monkeypatch.undo()
+
+    # File changing while CreateFileW reports missing stream is refused.
+    class ChangedOnMissingKernel:
+        def CreateFileW(self, *args):
+            target.write_bytes(payload + b'0')
+            ctypes.set_last_error(output_windows._ERROR_FILE_NOT_FOUND)
+            return invalid_handle
+
+    monkeypatch.setattr(output_windows, '_kernel', lambda: ChangedOnMissingKernel())
+    with pytest.raises(ValueError, match='changed while checking'):
+        output_windows.remove_zone_identifier(target)
+    monkeypatch.undo()
+    target.write_bytes(payload)
+
+    # File changing after opening :Zone.Identifier is refused and closes its handle.
+    with open(ads, 'w', encoding='utf-8') as stream:
+        stream.write('[ZoneTransfer]\nZoneId=3\n')
+    closed = []
+
+    class ChangedAfterOpenKernel:
+        def CreateFileW(self, *args):
+            handle = real_kernel.CreateFileW(*args)
+            target.write_bytes(payload + b'1')
+            return handle
+
+        def CloseHandle(self, handle):
+            closed.append(handle)
+            return real_kernel.CloseHandle(handle)
+
+    monkeypatch.setattr(output_windows, '_kernel', lambda: ChangedAfterOpenKernel())
+    with pytest.raises(ValueError, match='changed before removing'):
+        output_windows.remove_zone_identifier(target)
+    monkeypatch.undo()
+    assert len(closed) == 1
+    target.write_bytes(payload)
+
+    # Failed SetFileInformationByHandle propagates WinError and still closes the handle.
+    with open(ads, 'w', encoding='utf-8') as stream:
+        stream.write('[ZoneTransfer]\nZoneId=3\n')
+    closed.clear()
+
+    class FailedDispositionKernel:
+        def CreateFileW(self, *args):
+            return real_kernel.CreateFileW(*args)
+
+        def SetFileInformationByHandle(self, *args):
+            ctypes.set_last_error(5)
+            return 0
+
+        def CloseHandle(self, handle):
+            closed.append(handle)
+            return real_kernel.CloseHandle(handle)
+
+    monkeypatch.setattr(output_windows, '_kernel', lambda: FailedDispositionKernel())
+    with pytest.raises(PermissionError):
+        output_windows.remove_zone_identifier(target)
+    monkeypatch.undo()
+    assert len(closed) == 1
+    assert output_windows.remove_zone_identifier(target) is True

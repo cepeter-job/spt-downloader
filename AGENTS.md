@@ -1602,7 +1602,7 @@ Use the start year of the explicit case-level Periode (`MMMMYYYY` or `MMYYYY-MMY
 
 Reuse the latest SPT folder after verifying resume.xlsx scope exactly as for Detail Faktur; otherwise use the shared standalone naming convention with suffix -kkp-ews. Publish every EWS job without replacement under `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>`. Create an SPT tax subfolder only when it contains at least one verified `.xlsm` workbook; never create empty SPT folders. Generate
 a BIFF8 `monitor.xls` with `no`, `file name`, `Jenis Pajak` and `Masa Pajak` (derived from each verified row's `taxPeriodCode` as an Indonesian period label, with Arial 10pt bold centered headers and thin cell borders) for verified
-files only. An unavailable or failed eligible file makes the run PARTIAL.
+files only. An unavailable or failed eligible file makes the run PARTIAL. Preserve Windows Mark of the Web (`:Zone.Identifier`) on downloaded `.xlsm` files by default; only when the operator explicitly opts in per job via the Download KKP EWS checkbox (`unblock=True`), remove the `:Zone.Identifier` alternate stream via a handle-bound `SetFileInformationByHandle(FileDispositionInfo)` call after workbook verification on non-reparse, single-link staging files without altering main file bytes. If Windows/AV refuses removing `:Zone.Identifier`, keep the verified workbook, record `kkp_ews_failure=unblock`, and report the unblock failure clearly at completion.
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation
 batch from Tools in its own worker using the configured Satu Kemenkeu login

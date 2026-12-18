@@ -850,12 +850,12 @@ def _write_monitor(path, rows):
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                scope, before_publish=None, catalog=None):
+                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None):
     """Publish originals into a unique job under the verified SPT or standalone folder."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path, _prepare_directory, _case_component,
                          _attachment_scope_folder)
-    from .output_windows import DirectoryGuard, locked_file, move_no_replace
+    from .output_windows import DirectoryGuard, locked_file, move_no_replace, remove_zone_identifier
     from coretax import load_workbook, summary_scope
 
     check_cancel()
@@ -921,6 +921,14 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     break
                 else:
                     check_cancel()
+                    if unblock:
+                        try:
+                            remove_zone_identifier(temporary)
+                        except OSError:
+                            diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
+                                               kkp_ews_failure='unblock')
+                            if on_unblock_failed is not None:
+                                on_unblock_failed()
                     if row.folder not in created_folders:
                         tax_folder = staging / row.folder
                         tax_folder.mkdir()
@@ -967,15 +975,17 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
 
     try:
         check_cancel()
-        if not isinstance(payload, dict) or set(payload) != {'url', 'account'}:
+        if not isinstance(payload, dict) or not {'url', 'account'} <= set(payload) <= {'url', 'account', 'unblock'}:
             raise EwsRefused('input')
         case = EwsCase.parse(payload['url'])
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise EwsRefused('account')
-        if type(headless) is not bool:
+        unblock = payload.get('unblock', False)
+        if type(headless) is not bool or type(unblock) is not bool:
             raise EwsRefused('input')
-        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=headless)
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews',
+                           headless=headless, kkp_ews_unblock=unblock)
         boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
             profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
@@ -1024,13 +1034,25 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             scope = reader.case_scope(downloads_folder(), inventory=inventory)
             boundary_event('verified')
             boundary = 'publication'
+            unblock_failed = 0
+
+            def note_unblock_failed():
+                nonlocal unblock_failed
+                unblock_failed += 1
+
             output, saved, total = collect_ews(
                 case, inventory, reader.save, downloads_folder(), job_id,
-                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close, catalog=load_catalog(root))
+                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
+                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed)
             boundary_event('verified')
         if saved == total:
-            message = ('Unduhan KKP EWS selesai.' if total
-                       else 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.')
+            if not total:
+                message = 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.'
+            elif unblock_failed:
+                message = ('Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. '
+                           'Buka Properties lalu centang Unblock secara manual.')
+            else:
+                message = 'Unduhan KKP EWS selesai.'
             progress.finished(True, output, message=message)
             return 0
         progress.finished(False, output, message='Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.')

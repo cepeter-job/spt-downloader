@@ -1099,8 +1099,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
             '?caseId=0123456789abcdef01234567')
     started = []
 
-    def start(url, browser, headless, *, account):
-        started.append((url, browser, headless, account))
+    def start(url, browser, headless, *, account, unblock=False):
+        started.append((url, browser, headless, account, unblock))
         controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
         return controller.job_id
 
@@ -1110,6 +1110,13 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
+    checks = [widget for widget in dialog.winfo_children()[0].winfo_children()
+              if widget.winfo_class() == 'TCheckbutton']
+    assert len(checks) == 1
+    trust_check = checks[0]
+    assert str(trust_check.cget('text')) == copy_text('tools.kkp_ews.trust_macro')
+    assert not trust_check.instate(['selected'])
+    assert trust_check.winfo_rooty() >= entry.winfo_rooty() + entry.winfo_height()
     hint, = entry.winfo_children()
     example = copy_text('tools.kkp_ews.case_hint')
     shown = str(hint.cget('text'))
@@ -1144,13 +1151,39 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     root.update()
     assert app._tool_scope_dialog is None
     assert started == [(case, app.preferences['browser'], app.preferences['headless'],
-                        app.preferences['identifier'])]
+                        app.preferences['identifier'], False)]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                   'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
     assert app._result == tmp_path
     assert app.open_button.instate(['!disabled'])
+
+    # Opt-in unblock applies only when explicitly checked and resets on reopen.
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    entry, = tool_scope_entries(dialog)
+    trust_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                    if widget.winfo_class() == 'TCheckbutton']
+    assert not trust_check.instate(['selected'])
+    trust_check.invoke()
+    assert trust_check.instate(['selected'])
+    entry.insert(0, case)
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
+                           app.preferences['identifier'], True)
+    controller.active = False
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    reopened_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                       if widget.winfo_class() == 'TCheckbutton']
+    assert not reopened_check.instate(['selected'])
+    tool_buttons(dialog)[copy_text('tools.close')].invoke()
 
 
 @pytest.mark.parametrize('rows', [[], [

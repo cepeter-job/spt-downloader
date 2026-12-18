@@ -143,7 +143,7 @@ Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan
 Seperti Detail Faktur, gunakan folder hasil SPT terbaru setelah validasi NPWP, tahun dan dasar tahun dari resume.xlsx. Jika belum ada, buat run mandiri berakhiran -kkp-ews. Hasil setiap job diterbitkan di `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>/` tanpa menimpa hasil terdahulu. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
 Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
 diverifikasi (tidak membuat folder SPT kosong). File yang disimpan dinamai sesuai label `Masa Pajak` dari `taxPeriodCode` (dengan pembeda jenis pajak/nomor urut bila dalam satu folder ada masa yang sama, atau mempertahankan `originFile` yang tervalidasi bila `taxPeriodCode` kosong/tidak terbaca), sedangkan monitor BIFF8 `monitor.xls` (`no`, `file name`, `Jenis Pajak`, `Masa Pajak`) tetap mencatat nama asli `originFile` untuk file asli `.xlsm`
-yang berhasil diverifikasi. Perubahan dan unggahan KKP tetap dilakukan oleh
+yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan dan unggahan KKP tetap dilakukan oleh
 operator di portal.
 
 ## Detail faktur Appportal

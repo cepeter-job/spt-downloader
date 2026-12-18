@@ -142,7 +142,8 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
 ENUMS = {
     'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
         'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
-        'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog'}),
+        'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog',
+        'unblock'}),
     'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
                                    'publication'}),
     'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),
@@ -696,7 +697,8 @@ def _safe_fields(fields):
             result[name] = value
     for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
-                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall'):
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
+                 'kkp_ews_unblock'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result

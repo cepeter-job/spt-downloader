@@ -164,7 +164,7 @@ class JobController:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
-    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account=''):
+    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account='', unblock=False):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         kkp_ews_case_parts(url)
@@ -172,8 +172,10 @@ class JobController:
             raise ValueError('Akun login tidak valid.')
         if type(headless) is not bool:
             raise ValueError('Mode browser tidak valid.')
+        if type(unblock) is not bool:
+            raise ValueError('Opsi unblock KKP tidak valid.')
         return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
-                                  start_payload={'url': url, 'account': account})
+                                  start_payload={'url': url, 'account': account, 'unblock': unblock})
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')

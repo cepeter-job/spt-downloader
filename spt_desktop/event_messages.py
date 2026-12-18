@@ -30,6 +30,10 @@ MESSAGES = {
     "kkp_ews.complete": MessageSpec(
         "worker.kkp_ews.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
         'Unduhan KKP EWS selesai.', (), False),
+    "kkp_ews.complete_unblock_failed": MessageSpec(
+        "worker.kkp_ews.complete_unblock_failed", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. Buka Properties lalu centang Unblock secara manual.',
+        (), False),
     "kkp_ews.empty": MessageSpec(
         "worker.kkp_ews.empty", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
         'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.', (), False),
