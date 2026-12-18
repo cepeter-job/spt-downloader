@@ -161,12 +161,15 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
 
 
 def rounded_terminal_total(payload, first, size, previous):
-    # Observed only for list pages of size ten. Keep the literal total.
-    if (type(first) is not int or first <= 0 or type(size) is not int or size != 10 or first % size
-            or type(previous) is not int or previous != first + 1 or not isinstance(payload, dict)
+    # The rounded bound is relative to the actual approved page size.
+    # A first-page short/empty candidate still needs an independent probe.
+    if (type(first) is not int or first < 0 or type(size) is not int or size not in (10, 25, 50)
+            or first % size or (previous is not None if first == 0 else
+                                type(previous) is not int or previous != first + 1)
+            or not isinstance(payload, dict)
             or 'Index' not in payload or payload['Index'] is not None
             or not isinstance(payload.get('Data'), list)
-            or not 0 < len(payload['Data']) < size
+            or not (0 if first == 0 else 1) <= len(payload['Data']) < size
             or source_integer(payload.get('TotalRecords')) != first + size):
         raise MpnSafetyError('MPN rounded terminal page is unproved')
     return first + size
@@ -175,8 +178,10 @@ def rounded_terminal_total(payload, first, size, previous):
 def validate_terminal_probe(payload, first, size, actual):
     # A single aligned next-page read, never a row-bearing continuation.
     # Metadata may be zero, exact, or rounded without a continuation bit.
-    if (type(first) is not int or type(size) is not int or size != 10 or first % size
-            or type(actual) is not int or not first - size < actual < first
+    if (type(first) is not int or type(size) is not int or size not in (10, 25, 50)
+            or first < size or first % size or type(actual) is not int
+            or not (first - size <= actual < first)
+            or actual == first - size and first != size
             or not isinstance(payload, dict) or 'Index' not in payload
             or payload['Index'] is not None or payload.get('Data') != []
             or source_integer(payload.get('TotalRecords')) not in (0, actual, first, first + size)):
@@ -224,6 +229,28 @@ def mpn_preparation_date_query(request, *, inventory_scope):
             and all(type(part) is str for part in value)
             and mpn_parent_filters_match({'Filters': [rule for rule in filters if rule is not date]},
                                          inventory_scope=inventory_scope))
+
+
+def mpn_experimental_anchor_matches(request, baseline):
+    # The held baseline is the only query allowed to seed the experiment.
+    # A UI Search can retain an offset and the reviewed default date interval;
+    # neither is accepted as inventory or copied into the experimental query.
+    scope = DEBIT_NONZERO_INVENTORY
+    if (not isinstance(request, dict) or not isinstance(baseline, dict)
+            or type(baseline.get('First')) is not int or baseline['First'] != 0
+            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in (10, 25, 50)
+            or type(request.get('First')) is not int or request['First'] < 0
+            or type(request.get('Rows')) is not int or request['Rows'] not in (10, 25, 50)
+            or request['First'] % request['Rows']
+            or not mpn_parent_filters_match(baseline, inventory_scope=scope)):
+        return False
+    if mpn_preparation_date_query(request, inventory_scope=scope):
+        request = {**request, 'Filters': [rule for rule in request['Filters']
+                                         if rule['PropertyName'] != 'TransactionDate']}
+    if not mpn_parent_filters_match(request, inventory_scope=scope):
+        return False
+    return normalized_mpn_query(request) == normalized_mpn_query(
+        {**baseline, 'Rows': request['Rows']})
 
 
 def mpn_parent_matches_scope(header, inventory_scope):
@@ -627,6 +654,19 @@ def validate_mpn(run):
     direct_api = value.get('capture_transport') == DIRECT_API_TRANSPORT
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
         raise MpnSafetyError('MPN capture transport is unsupported')
+    scope_mode = value.get('year_scope_mode')
+    scope_proof = value.get('year_scope_proof')
+    if scope_mode is not None or scope_proof is not None:
+        if scope_mode != 'guarded-in-v1' or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+            raise MpnSafetyError('MPN year scope declaration is unsupported')
+        if scope_proof is None:
+            if value['status'] == 'COMPLETE':
+                raise MpnSafetyError('MPN guarded year scope lacks original proof')
+        else:
+            if not value['evidence'] or 'attempt' not in value:
+                raise MpnSafetyError('MPN scoped proof lacks all-years witness')
+            from coretax_mpn_period_probe import validate_year_scope_proof
+            validate_year_scope_proof(scope_proof)
     for binding in value.get('bindings', []):
         if not isinstance(binding, dict) or 'origin' not in binding:
             continue
@@ -798,7 +838,7 @@ def _reconcile_held(run, readers):
                 original_list_query = request
             if role == 'rounded-tail-v1':
                 rounded_terminal_total(payload, request['First'], request['Rows'], list_total)
-                if list_mode != 'frontier-v1' or len(headers) != list_first:
+                if (list_mode != 'frontier-v1' and list_first != 0) or len(headers) != list_first:
                     raise MpnSafetyError('MPN rounded terminal prior inventory is not unique')
                 rounded_tail = total
             else:
@@ -948,8 +988,13 @@ def mpn_custody(run, folder, check_cancel=None):
             stream.seek(0)
             readers.append((item, stream))
         _reconcile_held(run, readers)
+        scoped_readers = []
+        proof = run.get('mpn', {}).get('year_scope_proof')
+        if proof is not None:
+            from coretax_mpn_period_probe import hold_year_scope_proof
+            scoped_readers = hold_year_scope_proof(run, root, readers, stack, guard, check_cancel)
         yield readers
-        for item, stream in readers:
+        for item, stream in readers + scoped_readers:
             if check_cancel:
                 check_cancel()
             stream.seek(0)

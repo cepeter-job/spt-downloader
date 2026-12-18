@@ -1,5 +1,6 @@
 """Owned Accounting navigation and opt-in read-only grid API transport."""
 import hashlib
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -10,9 +11,9 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          source_display_date as _date, validate_page_total,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
-                         mpn_reviewed_filter_shape,
+                         mpn_reviewed_filter_shape, mpn_parent_filters_match,
                          DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
-                         rounded_terminal_total, validate_terminal_probe)
+                         rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -190,6 +191,10 @@ class AccountingUI:
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
+        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
+                                 if direct_api else None)
+        if self.direct_list_size not in (None, '10', '50'):
+            raise MpnUnsupported('MPN direct page size configuration is unsupported')
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
         self.observer.preparation_scope = self._inventory_scope()
         self.observer.preparation_npwp = run.get('npwp')
@@ -672,6 +677,106 @@ class AccountingUI:
         self._owned()
         return True
 
+    def _reset_initial_pagination(self, snapshot):
+        # Never edit browser storage or synthesize DOM rows. Only one positively
+        # owned first-page action; its original response must prove offset zero.
+        request = snapshot['request']
+        if (not snapshot.get('stale_preparation') or request['First'] <= 0
+                or not mpn_parent_filters_match(request, inventory_scope=self._inventory_scope())):
+            raise MpnSafetyError('MPN pagination reset anchor is unproved')
+        self.diagnostic_stage = 'pagination_reset'
+        self._owned()
+        paginator = self.list_owner.locator('.p-paginator')
+        if paginator.count() != 1:
+            raise MpnUnsupported('MPN unique pagination reset owner unavailable')
+        first = paginator.locator('button.p-paginator-first')
+        if first.count() > 1:
+            raise MpnUnsupported('MPN first-page control ambiguous')
+        if first.count() == 0:
+            first = paginator.locator('button.p-paginator-page').filter(has_text=re.compile(r'^\s*1\s*$'))
+        if (first.count() != 1 or not first.is_visible() or not first.is_enabled()
+                or first.get_attribute('aria-disabled') == 'true'
+                or 'p-disabled' in (first.get_attribute('class') or '').split()):
+            raise MpnUnsupported('MPN actionable first-page control unavailable')
+        marker = self.observer.sequence
+        action = self._click_ready(first, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline - time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        self._owned()
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query(request)):
+            raise MpnSafetyError('MPN first-page reset response is unproved')
+        diagnostics.record('mpn.pagination_reset_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=result['request']['Rows'])
+
+    def _wait_page_size_label(self, paginator, snapshot, size):
+        # The original response may be accepted before the renderer remounts
+        # the dropdown. Re-read the owned label; never repeat the selection.
+        deadline = self.preparation_deadline
+        while time.monotonic() < deadline:
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            label = self._ready_one(paginator.locator('.p-dropdown-label'), deadline=deadline)
+            remaining = max(1, int((deadline - time.monotonic()) * 1000))
+            try:
+                observed = self._observer_call(label.inner_text, timeout=min(1000, remaining)).strip()
+            except PlaywrightTimeoutError:
+                observed = None
+            self._owned()
+            if self.observer.latest.get('list') is not snapshot or self.observer.pending:
+                raise MpnSafetyError('MPN grid changed while confirming page size')
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            if observed == str(size):
+                return
+            self._observer_call(self.page.wait_for_timeout, min(100, remaining))
+        raise MpnUnsupported('MPN page-size label readiness deadline exceeded')
+
+    def _select_initial_page_size(self, snapshot, size):
+        # Keep the actual DOM list bootstrap and observed detail contract.
+        # Only the owned pager may change size; no rewriting a source request.
+        original = snapshot['request']
+        self.diagnostic_stage = 'page_size'
+        self._owned()
+        paginator = self._ready_one(self.list_owner.locator('.p-paginator'))
+        self._wait_page_size_label(paginator, snapshot, original['Rows'])
+        panel = self.page.locator('.p-dropdown-panel:visible')
+        if panel.count():
+            raise MpnUnsupported('MPN unexpected page-size panel')
+        trigger = self._ready_one(paginator.locator('.p-dropdown-trigger'))
+        self._click_ready(trigger, actual_timeout_ms=5000)
+        option = self._ready_one(panel.get_by_role('option', name=str(size), exact=True))
+        marker = self.observer.sequence
+        action = self._click_ready(option, actual_timeout_ms=5000, capture_requests=True)
+        try:
+            result = self._wait(marker, 'list', action=action,
+                                timeout=max(.001, self.preparation_deadline-time.monotonic()))
+        finally:
+            self.observer.end_action(action)
+        while panel.count():
+            self._owned()
+            if panel.count() != 1 or time.monotonic() >= self.preparation_deadline:
+                raise MpnUnsupported('MPN page-size panel did not close')
+            self.page.wait_for_timeout(100)
+        if (result.get('preparation_only') or result.get('diagnostic_only')
+                or result['request']['First'] != 0
+                or result['request']['Rows'] != size
+                or not self._unfiltered(result, inventory_scope=self._inventory_scope())
+                or normalized_mpn_query(result['request']) != normalized_mpn_query({**original,'Rows':size})):
+            raise MpnSafetyError('MPN page-size selection response is unproved')
+        self._wait_page_size_label(paginator, result, size)
+        self._owned()
+        diagnostics.record('mpn.direct_page_size_verified', mpn_paginator_kind='list',
+                           mpn_request_first=0, mpn_request_rows=size)
+        return result
+
     def open(self):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -712,7 +817,10 @@ class AccountingUI:
         if search.inner_text(timeout=1000).strip() != 'Cari':
             raise MpnUnsupported('MPN inspected search control changed')
         # The first submit may still add its initial default date interval.
-        for search_index in range(2):
+        date_cleared = reset_done = False
+        stale_binding = None
+        for search_index in range(4):
+            self.diagnostic_stage = 'search'
             self._stop()
             marker = self.observer.sequence
             # A successful actionability probe may precede >1s browser scheduling.
@@ -724,9 +832,40 @@ class AccountingUI:
             finally:
                 self.observer.end_action(action)
             self._stop()
+            if getattr(self.observer, 'experimental_baseline', None) is not None:
+                if (not snapshot.get('experimental_anchor') or not snapshot.get('diagnostic_only')
+                        or not mpn_experimental_anchor_matches(snapshot['request'], self.observer.experimental_baseline)
+                        or self.observer.latest.get('list') is not snapshot):
+                    raise MpnSafetyError('MPN experimental Search anchor is unproved')
+                # This grid can retain stale DOM pagination. Its response is
+                # diagnostic only; no DOM rows or original inventory admitted.
+                self.list_snapshot = snapshot
+                break
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
-            if (not snapshot.get('preparation_only')
+            request = snapshot['request']
+            if snapshot.get('stale_preparation'):
+                if reset_done:
+                    raise MpnUnsupported('MPN Search retained stale offset after reset')
+                if stale_binding is None:
+                    stale_binding = {**request, 'First': 0,
+                                     'Filters': [rule for rule in request['Filters']
+                                                 if rule['PropertyName'] != 'TransactionDate']}
+                elif (not mpn_experimental_anchor_matches(request, stale_binding)
+                      or request['Rows'] != stale_binding['Rows']):
+                    raise MpnSafetyError('MPN stale Search query changed')
+                if self._unfiltered(snapshot, inventory_scope=self._inventory_scope()):
+                    self._reset_initial_pagination(snapshot)
+                    reset_done = True
+                    continue
+            if (not snapshot.get('preparation_only') and not snapshot.get('diagnostic_only')
                     and self._unfiltered(snapshot, inventory_scope=self._inventory_scope())):
+                if request['First'] != 0:
+                    raise MpnSafetyError('MPN initial Search offset is not zero')
+                if stale_binding is not None and normalized_mpn_query(request) != normalized_mpn_query(stale_binding):
+                    raise MpnSafetyError('MPN reset Search query changed')
+                requested = getattr(self, 'direct_list_size', None)
+                if requested is not None and request['Rows'] != int(requested):
+                    snapshot = self._select_initial_page_size(snapshot, int(requested))
                 self.list_snapshot = snapshot
                 break
             self.diagnostic_stage = 'period_clear'
@@ -737,7 +876,8 @@ class AccountingUI:
             grid = self.list_owner.locator('xpath=ancestor::ui-grid[1]')
             if grid.count() != 1 or grid.locator('p-table').count() != 1:
                 raise MpnUnsupported('MPN period clear grid owner is unproved')
-            if search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+            if not date_cleared and search_index == 0 and self._clear_initial_transaction_date(snapshot, grid):
+                date_cleared = True
                 continue
             if snapshot.get('preparation_only'):
                 raise MpnUnsupported('MPN date-filtered short preparation page cannot certify inventory')
@@ -760,6 +900,8 @@ class AccountingUI:
                 raise MpnUnsupported('MPN period clear owner/control is ambiguous')
             if clear_state == 'present':
                 self._click_ready(clear)
+            if search_index >= 1:
+                break
         if self.list_snapshot is None:
             raise MpnUnsupported('MPN unfiltered non-cancelled inventory is unproved')
         # Retain the already verified initial page size. Its optional picker is
@@ -811,7 +953,11 @@ class AccountingUI:
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                     or self.pins not in self._source_pin_pairs() or self.source_pending):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            if (not self._unfiltered(snapshot, inventory_scope=self._inventory_scope())
+            experimental_anchor = (
+                snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
+                and mpn_experimental_anchor_matches(snapshot['request'],
+                                                    getattr(self.observer, 'experimental_baseline', None)))
+            if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
                     or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
@@ -1005,10 +1151,19 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query, previous, *, terminal_probe=False):
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
+        if period_probe and (terminal_probe or kind != 'list' or not getattr(self, 'period_probe_enabled', False)
+                             or type(query.get('First')) is not int or query['First'] < 0
+                             or query['First'] % 50
+                             or query != {**self.period_probe_query, 'First': query['First']}):
+            raise MpnSafetyError('MPN experimental period probe query is unproved')
+        if previous is not None and previous.get('experimental_anchor') and not (
+                period_probe and query['First'] == 0 and previous.get('diagnostic_only')
+                and mpn_experimental_anchor_matches(previous['request'], observer.experimental_baseline)):
+            raise MpnSafetyError('MPN experimental reset lacks its verified first query')
         if (observer.latest.get('list') is not self.list_snapshot
                 or observer.latest.get(kind) is not previous):
             raise MpnSafetyError('MPN grid changed before direct dispatch')
@@ -1027,7 +1182,7 @@ class AccountingUI:
         marker, source_marker = observer.sequence, self.source_sequence
         document = observer._document
         observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
-                                  'terminal_probe': terminal_probe}
+                                  'terminal_probe': terminal_probe, 'period_probe': period_probe}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1048,7 +1203,8 @@ class AccountingUI:
             if (self.source_pending or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
-            expected_origin = TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN
+            expected_origin = ('period-probe-diagnostic-v1' if period_probe else
+                               TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
             if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
                 raise MpnSafetyError('MPN direct grid response differs from its owned dispatch')
@@ -1057,14 +1213,15 @@ class AccountingUI:
             observer.direct_action = None
 
     def _pages(self, kind, owner, initial, max_pages):
-        if not isinstance(initial, dict) or initial.get('preparation_only'):
+        if not isinstance(initial, dict) or initial.get('preparation_only') or initial.get('diagnostic_only'):
             raise MpnUnsupported('MPN preparation receipt cannot enter pagination')
         snapshot = initial
         binding = normalized_mpn_query(snapshot['request'])
         payload = decode_mpn(initial['raw'])['Payload']
-        mode = ('frontier-v1' if payload.get('Index', False) is None
-                and initial['total'] == initial['page_size'] + 1
-                and len(initial['rows']) == initial['page_size'] else 'fixed-v1')
+        mode = ('frontier-v1' if initial.get('terminal_role') == 'rounded-tail-v1'
+                or (payload.get('Index', False) is None
+                    and initial['total'] == initial['page_size'] + 1
+                    and len(initial['rows']) == initial['page_size']) else 'fixed-v1')
         expected_first, total = 0, None
         for page_index in range(max_pages):
             self._stop()
@@ -1151,7 +1308,12 @@ class AccountingUI:
                 continue
             marker = self.observer.sequence
             self._owned()
-            next_button.click(timeout=1000)
+            if kind == 'list':
+                # Visibility is not actionability. Allow the same bounded
+                # dispatch time as Search, without replaying an uncertain click.
+                self._observer_call(next_button.click, timeout=5000)
+            else:
+                next_button.click(timeout=1000)
             snapshot = self._wait(marker, kind)
         raise MpnUnsupported('MPN owned paginator page cap reached')
 

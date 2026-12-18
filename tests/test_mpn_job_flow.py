@@ -216,3 +216,14 @@ def test_cli_mpn_only_refuses_existing_output(tmp_path, monkeypatch):
                        '--output', str(tmp_path)])
     assert exc.value.code == 2
     assert sentinel.read_text() == 'unchanged'
+
+
+@pytest.mark.parametrize('flags', [[], ['--mpn-only'], ['--mpn-direct-api']])
+def test_mpn_period_probe_requires_explicit_owned_cli_scope(monkeypatch, flags):
+    import coretax
+    def never(*args, **kwargs):
+        pytest.fail('Invalid experimental scope opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-period-probe', *flags])
+    assert exc.value.code == 2
