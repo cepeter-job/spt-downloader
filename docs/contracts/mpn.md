@@ -64,20 +64,31 @@ and verified publication. Require a new output directory and owned browser;
 refuse resume, submission basis, SPT-only options and inventory-only mode.
 Offline workbook rebuilding retains the original evidence contract.
 Fresh full or MPN-only CLI runs may opt in to `--mpn-direct-api`. Require the existing
-owned Accounting Search and one complete inspected Detail Transaksi result,
-including its normal dialog close, before issuing direct list continuation
-or further detail reads. Retain the reviewed loaded Accounting pins, exact
+owned Accounting Search at offset zero before any direct list continuation.
+Page two and later use the verified list request with only the offset changed;
+no UI Next click or prior detail response is required. If an eligible parent is
+on the observed first page, retain the inspected detail dialog and use its
+completed original query as the detail template. If the first eligible parent
+is on a later API page, the reviewed current provider pair alone permits a fixed
+10-row, empty-filter TransactionDate-descending detail query under the same
+language and validated parent. Unsupported provider pairs stay PARTIAL there. Retain the reviewed loaded Accounting pins, exact
 taxpayer and document, nonzero non-cancelled Debit list query, page size, ordering, locale,
 period scope and final drain. Direct list requests change only the reviewed
-offset. Direct detail requests use the observed empty-filter detail query and
-change only the offset or the parent identifier from the current validated
-list page. Keep credentials in the browser using the existing in-page
+offset. Direct detail requests use the completed observed empty-filter query
+when available, otherwise the fixed reviewed list-first query, and change
+only the offset or the parent identifier from the current validated list page.
+If no original reference catalog is held when the first eligible detail is
+on a direct list page, use the existing bounded, owned reference GET once
+before requesting details. Retain its original bytes; a missing or refused
+catalog cannot authorize unproved multi-month period labels. Keep credentials in the browser using the existing in-page
 transport. Each exact same-origin grid POST uses one bounded 15-second
 transaction with no redirect or retry. Bind its single observed browser
 request and original response to the dispatch. Unavailable evidence stays
 PARTIAL and identity contradictions remain fatal. Store the private
-`direct-api-v1` transport and `direct-post-v1` evidence origin and re-prove
-the observed bootstrap and every direct query in held replay. Ordinary CLI
+versioned `direct-list-first-v1` transport and `direct-post-v1` evidence origin and re-prove
+the observed bootstrap and every direct query in held replay. Historical
+`direct-api-v1` checkpoints still require their completed observed detail before
+direct continuation. Ordinary CLI
 and desktop MPN continue with their existing UI transport and use the same
 three filters. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
 `vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
@@ -222,9 +233,8 @@ offset-zero unfiltered response, unchanged normalized query except Rows,
 and matching label. Allow the label to settle within the original shared
 preparation deadline without repeating the selection. A missing/late label
 keeps the run PARTIAL; a changed original query remains fatal. Never force
-clicks or silently fall back. Keep the
-ordinary observed list and completed observed detail bootstrap before direct
-reads; the chosen size must stay fixed in capture and held custody. Detail
+clicks or silently fall back. Keep the ordinary observed list before direct continuation;
+the chosen size must stay fixed in capture and held custody. Detail
 grid size is not deliberately changed. The live 50-row API contract matched
 903/903 original parent identities and content, with 20 list reads including
 terminal proof vs 92 for 10. The initial UI picker is a distinct live

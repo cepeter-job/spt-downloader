@@ -15,7 +15,7 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
-                         DIRECT_POST_ORIGIN, DIRECT_API_TRANSPORT, TERMINAL_PROBE_ORIGIN,
+                         DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches)
 
@@ -724,7 +724,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     if year_scoped:
         value['year_scope_mode'] = 'guarded-in-v1'
     if direct_api:
-        value['capture_transport'] = DIRECT_API_TRANSPORT
+        value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
     else:
         value.pop('capture_transport', None)
     folder = Path(folder)
