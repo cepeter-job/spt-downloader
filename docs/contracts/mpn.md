@@ -10,9 +10,14 @@ desktop starts MPN only from Tools and reuses the inspected exact taxpayer
 selection and unique submitted link to bind Accounting. It does not enumerate
 SPT pages or open details for an MPN job. Desktop SPT, inventory-only CLI, and
 offline legacy exports do not acquire new MPN scope.
-The inspected same-taxpayer list/listdetail UI reads remain separate from SPT
-native admission. Enumerate the unfiltered non-cancelled parents, including zero
-amounts and other parent years, then capture details only for parents whose
+The inspected same-taxpayer list/listdetail reads remain separate from SPT
+native admission. Select Debit in Menampilkan Debit/Kredit, No in Tampilkan
+Transaksi yang Dibatalkan, and No in Menampilkan transaksi dengan nilai 0.
+Every admitted list query must carry only the three exact predicates:
+IsCancelled equals string "0", TransactionType equals "Debit", and Amount
+notEquals numeric 0. Verify each original parent is non-cancelled, Debit, and
+has a nonzero numeric Amount. Include other parent years in the inventory,
+then capture details only for parents whose
 header PeriodCode year equals the SPT scope year. The header PeriodCode is the
 canonical scope: an out-of-year parent keeps its list evidence but its detail
 dialog is never opened, and held custody must re-prove that same header year
@@ -42,6 +47,48 @@ owned pagination, Stop, terminal failures, source/privacy budgets and final drai
 DOM needs complete ordered visible binding and exact decimal validation of all
 three amounts/rate; otherwise replace the whole detail with verified JSON.
 
+MPN bootstrap skips a uniquely owned visible filter label already equal to the
+required caption; this does not authorize capture without original Search
+predicates and parent-row verification. Otherwise use bounded trial readiness
+and one actual click per trigger/option, wait for panel closure, then verify the
+label again. Keep the original preparation deadline. Filter diagnostics use only
+fixed control/step/state categories and bounded renderer/RPC timing; residual
+delay suggests scheduling or transport contention, not proof of a renderer stall.
+No overlay dismissal, forced clicks, selector text or credential/payload logging.
+
+Fresh CLI runs may use `--mpn-only` to bind the exact taxpayer through the
+existing desktop MPN scope helper without collecting SPT inventory or details.
+The run records `cli_detail_scope=mpn-only`, zero SPT records, parent tax
+period basis and a distinct scope description; COMPLETE depends on MPN capture
+and verified publication. Require a new output directory and owned browser;
+refuse resume, submission basis, SPT-only options and inventory-only mode.
+Offline workbook rebuilding retains the original evidence contract.
+Fresh full or MPN-only CLI runs may opt in to `--mpn-direct-api`. Require the existing
+owned Accounting Search and one complete inspected Detail Transaksi result,
+including its normal dialog close, before issuing direct list continuation
+or further detail reads. Retain the reviewed loaded Accounting pins, exact
+taxpayer and document, nonzero non-cancelled Debit list query, page size, ordering, locale,
+period scope and final drain. Direct list requests change only the reviewed
+offset. Direct detail requests use the observed empty-filter detail query and
+change only the offset or the parent identifier from the current validated
+list page. Keep credentials in the browser using the existing in-page
+transport. Each exact same-origin grid POST uses one bounded 15-second
+transaction with no redirect or retry. Bind its single observed browser
+request and original response to the dispatch. Unavailable evidence stays
+PARTIAL and identity contradictions remain fatal. Store the private
+`direct-api-v1` transport and `direct-post-v1` evidence origin and re-prove
+the observed bootstrap and every direct query in held replay. Ordinary CLI
+and desktop MPN continue with their existing UI transport and use the same
+three filters. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
+`vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
+same owned document. Mixed pairs grant no capture. Live UI and static
+provider inspection do not establish direct capture acceptance.
+
+New MPN captures record `debit-nonzero-v1` in private evidence and the
+workbook's physical proof and Audit. Held reconciliation requires the same
+three predicates and original parent fields. Historical untagged and
+`debit-v1` captures and workbooks retain their original inventory contracts.
+
 MPN_<year>.xlsx has its own physical scope/ordered-row proof and Audit; it never
 enters SPT workbook_groups, tax-type counts or model grouping. Keep original
 numeric lexemes in proof and unsafe Excel numbers literal with a presentation
@@ -55,6 +102,29 @@ write/delete sharing during publication. Bounds are 4096 responses, 20MiB per
 body, 256MiB raw evidence and 10000/10MiB canonical rows; a reached capture cap
 stays PARTIAL. New MPN/resume modules and the sanitized resource belong only to
 the explicit worker allowlist; GUI dependencies and native SPT gates are intact.
+
+A narrowly scoped preparation-only short page may authorize the already reviewed
+TransactionDate clear action, never inventory: owned list Search/clear action,
+First=0, Rows=TotalRecords=10, null Index, 1..9 unique matching taxpayer Debit
+nonzero non-cancelled rows, exact ordinary predicates plus one reviewed
+TransactionDate between filter. Keep only a control-flow receipt on the action,
+not latest or evidence; retain the first diagnostic body separately under
+preparation-cardinality. Require one fresh unfiltered Search; never use a stale
+clear response as final inventory. The unfiltered Search and every subsequent
+page retain strict fixed/frontier count, identity, query and terminal gates.
+No new total interpretation is authorized by the dated 7/10 observation.
+Emit bounded cardinality for each successfully validated inventory page.
+
+Final inventory cardinality refusals remain terminal. Log only bounded numeric First, Rows,
+TotalRecords (valid original integer only), expected and actual row counts and
+Index shape. One rejected original body (max MAX_BODY) may be retained under the
+current private MPN attempt's rejected-cardinality directory with a digest and
+normalized request receipt; require owned request/document state and matching
+row owner, exclusive files and pinned ordinary directories. Never admit this
+diagnostic into evidence, replay, workbook or Downloads; storage failure cannot
+authorize capture. Alternate reference route diagnostics count known and unknown
+catalog types and PERIOD presence only; do not admit variants or infer a new
+contract without actual original observations.
 
 MPN physical verification reads the fixed header and bounded ordered body in
 one worksheet stream and the fixed Audit scope in one bounded stream, including
@@ -103,11 +173,11 @@ zero matching controls to become unique/visible, reject duplicates, and retry
 only value-free actionability probes; each actual inspected click occurs once.
 The real list grid is created by the first Cari, so bind it only after that
 owned original response. Retain at most the existing second Cari to remove
-default dates/period filters and require the exact unfiltered non-cancelled
+default dates/period filters and require the exact nonzero non-cancelled Debit
 query. Source pins, genuine-empty inventory, Stop, budgets and final drain
 remain independent completion gates.
 
-After selecting either inspected Accounting preparation dropdown option, wait
+After selecting an inspected Accounting preparation dropdown option, wait
 for its visible panel to close before the next action. Use value-free structure
 and the same shared 45-second deadline, with retained Document, Stop and sticky
 source/observer checks before and after each bounded RPC. Multiple panels stay
@@ -115,7 +185,7 @@ unsupported; a stuck panel stays PARTIAL. Never repeat an option click, add a
 fixed settling sleep, read a selected value or extend preparation's deadline.
 
 For the pinned Accounting initial TransactionDate/between rule alongside only
-the supported IsCancelled rule, preparation may clear its inspected calendar
+the supported IsCancelled, Amount, and Debit rules, preparation may clear its inspected calendar
 once between the first and second Search. Require one owned ui-grid/p-table,
 one p-calendar#filterTransactionDate in its table header with input#TransactionDate,
 the direct ui-input-date/div.input-date-container.p-inputgroup ancestry and one
@@ -126,7 +196,7 @@ Drain the original clear response before taking the second Search marker: that
 reply can still contain the initial date filter and grants no inventory proof.
 Never repeat the clear action or clear after the final Search. Keep the shared
 45-second preparation deadline, maximum two Searches, retained Document/Stop/
-sticky failures and the unchanged final unfiltered non-cancelled predicate.
+sticky failures and the exact final nonzero non-cancelled Debit predicates.
 Preparation Search/date-Clear waits bind one private token armed immediately
 before the actual click to the first newly admitted original list request.
 Pre-action pending responses cannot satisfy it; keep its validated snapshot
@@ -232,8 +302,16 @@ continuation total First+Rows+1. Bind identical queries, page sizes and language
 contiguous offsets and previous frontier=next First+1. Query identity fills the
 reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for comparison
 only, so a Search request that omits those optional keys and a paginator request
-that writes them explicitly are the same query; non-default explicit values and
-every other field remain exact, and stored raw requests are never rewritten. Only an original nonempty
+that writes them explicitly are the same query. For the exact reviewed three
+nonzero Debit list predicates only, canonicalize order after strict per-rule
+name/operator/value-type/default validation; other filter sets remain ordered.
+The observed 17 December page-two refusal identified Filters after both scopes
+passed, so order is the remaining semantic difference under existing comparison.
+Do not infer the exact second-page order from old logs; log the fixed acd/cad/etc
+order and six optional-key presence bits on new accepted pages. Direct dispatch
+and held direct-origin checks retain literal original order and parameters.
+Non-default explicit values and every other field remain exact, and stored raw
+requests are never rewritten. Only an original nonempty
 terminal page with total=First+row count closes it, including a full terminal
 page. A promised continuation followed by an empty page contradicts that proof.
 Missing/non-null Index, arbitrary total changes, gaps, changed identities/content,
@@ -244,6 +322,28 @@ retains legacy `fixed-v1` exact-total semantics. Held readers independently
 reconcile eligibility, mode consistency, every transition and terminal counts;
 unknown/mixed descriptors are fatal. These rules admit no extra route or request
 and do not relax selected taxpayer, source pins, privacy or publication gates.
+
+Rounded list frontier extension (17 December 2026 observation): only the
+reviewed debit-nonzero-v1 list with Rows=10, First>0 aligned, previous literal
+frontier=First+1, null Index, 1..9 rows and literal TotalRecords=First+10 may
+declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
+identities across the entire list, including the tail. Do not reinterpret
+detail grids or fixed totals. A tail never proves COMPLETE by itself.
+After its detail work, dispatch one same-owned-document read-only POST with
+the original list query and First=tail's literal total, under the existing
+provider/observer/response-byte and Stop fences. No retries or forced disabled
+UI controls. Both API and legacy use this isolated terminal proof, marked
+empty-probe-v1 and terminal-probe-v1 (not direct inventory acquisition).
+The original response must be successful, null Index and empty Data, with
+literal total zero, derived exact count, aligned probe offset, or probe
+offset+Rows (rounded, without continuation marker). Other totals, any rows,
+scope drift, gaps, duplicates, caps and missing proof refuse. The probe does
+not add rows or change any original response metadata. Held replay must check
+literal query, unique coverage, ordering, role, original bytes and probe
+before accepting the derived count. Do not permit additional evidence after
+the probe. Legacy fixed/frontier exact terminal contracts remain unchanged.
+The reviewed 10-row live observation returned an empty probe with a literal
+total of probe offset+Rows. The other admitted totals are bounded variants.
 
 MPN source ownership refusals additionally report only the first failed fixed
 `mpn_ownership_reason`: navigation, frame, method, page_route, request_url or

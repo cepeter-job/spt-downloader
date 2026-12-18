@@ -4,6 +4,7 @@ Exercise real owned list/detail request/response callbacks with invented
 identities. No Coretax network traffic or original taxpayer records.
 """
 
+import hashlib
 import json
 
 import pytest
@@ -87,6 +88,17 @@ def test_count_refusals_emit_exact_first_safe_predicate(tmp_path, kind, case, re
         assert PRIVATE not in public_text
         assert 'url' not in json.dumps(refused).lower()
         assert 'TotalRecords' not in public_text
+        event = refused[0]
+        assert event['mpn_request_first'] == (10 if case == 'offset_past_total' else 0)
+        assert event['mpn_request_rows'] == 10
+        assert event['mpn_actual_rows'] == len(payload['Data'])
+        if case in ('missing_total', 'string_total', 'negative_total', 'decimal_total', 'oversized_total'):
+            assert 'mpn_response_total' not in event
+        else:
+            assert event['mpn_response_total'] == payload['TotalRecords']
+        if case in ('missing_page_row', 'extra_page_row'):
+            assert event['mpn_expected_rows'] == payload['TotalRecords']
+            assert event['mpn_rejected_retention'] == 'not_configured'
     finally:
         capture.close()
 
@@ -121,3 +133,59 @@ def test_valid_exact_count_still_certifies_owned_grid(tmp_path, kind):
         assert not [x for x in records(root) if x['event'] == 'mpn.observer_refused']
     finally:
         capture.close()
+
+
+@pytest.mark.parametrize('kind', ['list', 'detail'])
+@pytest.mark.parametrize('foreign', [False, True])
+def test_rejected_body_is_private_exact_and_never_admitted(tmp_path, kind, foreign):
+    page, capture = observer(tmp_path)
+    private = tmp_path / 'private-attempt'
+    private.mkdir()
+    capture.diagnostic_directory = private
+    try:
+        capture.on_navigation(page.main_frame)
+        if kind == 'detail':
+            capture.begin_detail(PARENT)
+        request = Request(page, kind=kind)
+        key = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'HeaderRecordId'
+        owner = TAXPAYER if kind == 'list' else PARENT
+        row = {'RecordId': PARENT, key: 'foreign' if foreign else owner}
+        response = Response(request)
+        response._body = json.dumps({'IsSuccessful': True,
+            'Payload': {'TotalRecords': 7, 'Index': None, 'Data': [row]}}, indent=2).encode()
+        root = tmp_path / 'log'
+        with diagnostics.session(root, 'worker') as log:
+            capture.on_request(request)
+            capture.on_response(response)
+            assert log.flush()
+        rejected = private / 'rejected-cardinality'
+        event, = [e for e in records(root) if e['event'] == 'mpn.observer_refused']
+        assert event['mpn_expected_rows'] == 7 and event['mpn_actual_rows'] == 1
+        assert event['mpn_response_index_shape'] == 'null'
+        assert capture.failed and not capture.latest and capture.sequence == 0
+        if foreign:
+            assert event['mpn_rejected_retention'] == 'identity_unproved'
+            assert not rejected.exists()
+        else:
+            assert event['mpn_rejected_retention'] == 'saved'
+            assert (rejected / 'response.json').read_bytes() == response._body
+            receipt = json.loads((rejected / 'receipt.json').read_text(encoding='utf-8'))
+            assert receipt['sha256'] == hashlib.sha256(response._body).hexdigest()
+            assert receipt['bytes'] == len(response._body)
+            assert receipt['format'] == 'mpn-rejected-cardinality-v1'
+            assert receipt['counts']['mpn_expected_rows'] == 7
+            assert receipt['request']['First'] == 0
+        assert owner not in json.dumps(event)
+    finally:
+        capture.close()
+
+
+def test_cardinality_numeric_allowlist_rejects_nonintegers_and_unbounded_values(tmp_path):
+    with diagnostics.session(tmp_path, 'worker') as log:
+        diagnostics.record('mpn.observer_refused', mpn_request_first=True,
+                           mpn_request_rows='10', mpn_response_total=1_000_000_000,
+                           mpn_expected_rows=-1, mpn_actual_rows=7)
+        assert log.flush()
+    event, = [e for e in records(tmp_path) if e['event'] == 'mpn.observer_refused']
+    assert event['mpn_actual_rows'] == 7
+    assert not {'mpn_request_first', 'mpn_request_rows', 'mpn_response_total', 'mpn_expected_rows'} & event.keys()

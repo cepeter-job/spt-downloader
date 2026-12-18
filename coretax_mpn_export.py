@@ -11,7 +11,9 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.hyperlink import Hyperlink
 
-from coretax_mpn import validate_mpn, validate_provenance, mpn_filename, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES
+from coretax_mpn import (
+    DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES, mpn_filename, validate_mpn, validate_provenance,
+)
 from coretax_resume_layout import summary_scope
 
 COLUMNS = (
@@ -46,7 +48,8 @@ def _row_values(row):
 def _proof(run):
     validate_mpn(run)
     value = run['mpn']
-    return {'format': 'spt-downloader-mpn', 'version': 1,
+    scope = {'inventory_scope': value['inventory_scope']} if 'inventory_scope' in value else {}
+    return {'format': 'spt-downloader-mpn', 'version': 1, **scope,
             **{key: deepcopy(value[key]) for key in (
                 'scope', 'taxpayer_id', 'detail_source', 'status', 'inventory_complete',
                 'details_complete', 'headers', 'details', 'rows', 'audit')},
@@ -56,7 +59,7 @@ def _proof(run):
 
 def _audit_entries(proof):
     counts = proof.get('coverage') or {}
-    return [('NPWP', proof['scope'][0]), ('Tahun', proof['scope'][1]),
+    entries = [('NPWP', proof['scope'][0]), ('Tahun', proof['scope'][1]),
             ('Dasar Tahun', proof['scope'][2]), ('Status MPN', proof['status']),
             ('Induk dibaca', proof['headers']), ('Detail dibaca', proof['details']),
             ('Mode diminta', proof['detail_source']), ('Pembayaran dipilih', len(proof['rows'])),
@@ -66,6 +69,11 @@ def _audit_entries(proof):
             ('Detail duplikat', counts.get('duplicates')),
             ('Detail belum diproses', proof['details'] - len(proof['rows']) - sum(counts.values())
              if proof.get('coverage') is not None else None)]
+    if proof.get('inventory_scope') in DEBIT_SCOPES:
+        entries.append(('Filter transaksi induk', 'Debit'))
+    if proof.get('inventory_scope') == DEBIT_NONZERO_INVENTORY:
+        entries.append(('Transaksi bernilai nol', 'Dikecualikan'))
+    return entries
 
 
 def export_mpn_workbook(run, path):
@@ -76,7 +84,9 @@ def export_mpn_workbook(run, path):
     sheet.title = 'MPN'
     setup_sheet(sheet, [26, 16, 28, 28, 28, 28, 32, 14, 24, 24, 24, 36, 36, 16, 14], 'A5')
     band(sheet, 1, f"MPN | Masa/Tahun Pajak {run['year']}", len(COLUMNS))
-    put(sheet, 2, 1, f"NPWP {run['npwp']} | {proof['status']} | non-cancelled; Amount < 0")
+    transaction_type = 'Debit; ' if proof.get('inventory_scope') in DEBIT_SCOPES else ''
+    zero_scope = 'nonzero parent; ' if proof.get('inventory_scope') == DEBIT_NONZERO_INVENTORY else ''
+    put(sheet, 2, 1, f"NPWP {run['npwp']} | {proof['status']} | {transaction_type}non-cancelled; {zero_scope}Amount < 0")
     header(sheet, 4, [label for _, label in COLUMNS])
     audit = wb.create_sheet('Audit')
     entries = _audit_entries(proof)
@@ -143,6 +153,8 @@ def read_mpn_proof(workbook):
         required = {'format', 'version', 'scope', 'taxpayer_id', 'detail_source', 'status',
                     'inventory_complete', 'details_complete', 'headers', 'details', 'rows', 'audit', 'evidence',
                     'provenance', 'coverage'}
+        if isinstance(proof, dict) and 'inventory_scope' in proof:
+            required.add('inventory_scope')
         if (not isinstance(proof, dict) or set(proof) != required or type(proof['version']) is not int
                 or proof['version'] != 1 or not isinstance(proof['scope'], list) or len(proof['scope']) != 3):
             raise ValueError('MPN proof schema is unsupported')
@@ -182,8 +194,8 @@ def read_mpn_proof(workbook):
                         or isinstance(value, str) and value != '' and actual.data_type != 's'):
                     raise ValueError('MPN physical row differs from its original lexical proof')
         expected = _audit_entries(proof)
-        audit_rows = list(audit.iter_rows(min_row=2, max_row=1 + len(expected), max_col=2))
-        if ([tuple(cell.value for cell in row) for row in audit_rows] != expected
+        audit_rows = list(audit.iter_rows(min_row=2, max_row=2 + len(expected), max_col=2))
+        if ([tuple(cell.value for cell in row) for row in audit_rows] != [*expected, (None, None)]
                 or not audit_rows or audit_rows[0][1].data_type != 's'):
             raise ValueError('MPN physical audit scope differs from proof')
         return proof
