@@ -10,6 +10,7 @@ import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,messagebox
+from tkinter import font as tkfont
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
@@ -23,7 +24,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder
+from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
@@ -863,7 +864,7 @@ class App:
         self._tools_dialog = dialog
         dialog.title(copy_text('tools.title'))
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 460))
+        configure_dialog(dialog, self.root, size_dip=(600, 520))
 
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
@@ -875,6 +876,7 @@ class App:
             (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
             (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
+            (copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.help'), self.download_kkp_ews),
         )
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
@@ -911,6 +913,126 @@ class App:
 
     def start_mpn(self):
         self._show_tool_scope(faktur=False)
+
+    def download_kkp_ews(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None or self._kkp_dialog is not None
+                or self._kkp_catalog_dialog is not None):
+            return
+        self._close_tools()
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
+        title = copy_text('tools.kkp_ews')
+        dialog.title(title)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(600, 290))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=copy_text('tools.kkp_ews.case'), style='SPT.Caption.TLabel',
+                  wraplength=px(520)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        url_value = tk.StringVar(dialog)
+        entry = ttk.Entry(body, textvariable=url_value)
+        entry.grid(row=1, column=0, sticky='ew')
+        # Display the example independently of the actual entry value.
+        # Hide it while focused so the text caret remains visible.
+        hint = ttk.Label(entry, text=copy_text('tools.kkp_ews.case_hint'),
+                         foreground='SystemGrayText', background='SystemWindow',
+                         font=entry.cget('font'), anchor='w', cursor='xterm')
+
+        example = copy_text('tools.kkp_ews.case_hint')
+        hint_font = tkfont.Font(root=dialog, font=entry.cget('font'))
+
+        def refresh_hint(*_args):
+            if url_value.get() or dialog.focus_get() is entry:
+                hint.place_forget()
+                return
+            inset, vertical = px(8), px(2)
+            available = entry.winfo_width() - 2 * inset - px(4)
+            if available <= 0 or entry.winfo_height() <= 2 * vertical:
+                hint.place_forget()
+                return
+            shown = example
+            if hint_font.measure(shown) > available:
+                while shown and hint_font.measure(shown + '?') > available:
+                    shown = shown[:-1]
+                shown = shown + '?' if shown else ''
+            hint.configure(text=shown)
+            hint.place(x=inset, y=vertical, relwidth=1, width=-2 * inset,
+                       relheight=1, height=-2 * vertical)
+
+        def focus_entry(_event):
+            entry.focus_set()
+            entry.icursor(0)
+            hint.place_forget()
+            return 'break'
+
+        entry.bind('<FocusIn>', lambda _event: hint.place_forget(), add='+')
+        entry.bind('<FocusOut>', refresh_hint, add='+')
+        entry.bind('<Configure>', refresh_hint, add='+')
+        hint.bind('<Button-1>', focus_entry)
+        trace = url_value.trace_add('write', refresh_hint)
+        entry.bind('<Destroy>', lambda _event: url_value.trace_remove('write', trace), add='+')
+        refresh_hint()
+        unblock_value = tk.BooleanVar(dialog, value=False)
+        ttk.Checkbutton(
+            body, text=copy_text('tools.kkp_ews.trust_macro'),
+            variable=unblock_value,
+        ).grid(row=2, column=0, sticky='w', pady=(px(8), 0))
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=px(520)).grid(row=3, column=0, sticky='w', pady=(px(4), 0))
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=4, column=0, sticky='e', pady=(px(12), 0))
+
+        def submit():
+            if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                    or self._disposed or self._manual_prune_busy):
+                return
+            url = entry.get().strip()
+            try:
+                kkp_ews_case_parts(url)
+            except ValueError:
+                error.set(copy_text('tools.kkp_ews.invalid_case'))
+                entry.state(['invalid'])
+                entry.focus_set()
+                return
+            unblock = bool(unblock_value.get())
+            self._close_tool_scope_dialog()
+            self._start_kkp_ews(url, unblock=unblock)
+
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=title, style='SPT.Tools.Primary.TButton', command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        dialog.focus_set()
+
+    def _start_kkp_ews(self, url, *, unblock=False):
+        title = copy_text('tools.kkp_ews')
+        try:
+            job_id = self.controller.start_kkp_ews(
+                url, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], unblock=unblock)
+        except (RuntimeError, ValueError, OSError):
+            messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
+            return
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('tools.kkp_ews.preparing'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
 
     def show_kkp(self, *, catalog_refresh=False):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1148,7 +1270,9 @@ class App:
             self._close_interaction()
             return
         if getattr(self.controller, 'operation', '') == 'kkp':
-            self.controller.stop()
+            if self.controller.stop() is False:
+                self.stop_button.state(['disabled'])
+                return
             dialog = self._kkp_catalog_dialog or self._kkp_dialog
             catalog_refresh = (self._kkp_catalog_dialog is not None or
                                (dialog is not None and dialog._batch_config
@@ -1162,9 +1286,11 @@ class App:
             return
         if self._interaction_stopped_job == job_id:
             return
-        self._interaction_stopped_job = job_id
         self._close_interaction()
-        self.controller.stop()
+        if self.controller.stop() is False:
+            self.stop_button.state(['disabled'])
+            return
+        self._interaction_stopped_job = job_id
         self._ui_state = mark_stopping(self._ui_state)
         self.status.set(copy_text('main.status.menghentikan.unduhan.data.sementara.tetap'))
         self.view.render(self._ui_state, active=True)

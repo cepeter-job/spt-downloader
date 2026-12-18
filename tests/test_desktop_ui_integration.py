@@ -194,7 +194,7 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
     assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                            copy_text('tools.kkp'), copy_text('tools.close')}
+                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
                for button in (faktur, mpn))
@@ -227,7 +227,7 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
     settle(root)
     dialog = app._tools_dialog
     buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.close'):
+    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews', 'tools.close'):
         button = buttons[copy_text(key)]
         name = button.cget('style')
         expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
@@ -236,12 +236,12 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
         assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
             app.view.px(8), app.view.px(4))
     body = dialog.winfo_children()[0]
-    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 4
+    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 5
     labels = [w for parent in (body, *body.winfo_children())
               for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
     assert {w.cget('text') for w in labels} == {
         copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
-        copy_text('tools.kkp.help')}
+        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help')}
     for label in labels:
         assert label.cget('style') == 'SPT.Caption.TLabel'
         assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
@@ -1091,6 +1091,99 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
     getattr(dialog, button_name).invoke()
     assert dialog.status.get() == copy_text('kkp.error.route')
     assert not starts
+
+
+def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monkeypatch, tmp_path):
+    root, app, controller, _messages = window
+    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+            '?caseId=0123456789abcdef01234567')
+    started = []
+
+    def start(url, browser, headless, *, account, unblock=False):
+        started.append((url, browser, headless, account, unblock))
+        controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp_ews', start, raising=False)
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    entry, = tool_scope_entries(dialog)
+    checks = [widget for widget in dialog.winfo_children()[0].winfo_children()
+              if widget.winfo_class() == 'TCheckbutton']
+    assert len(checks) == 1
+    trust_check = checks[0]
+    assert str(trust_check.cget('text')) == copy_text('tools.kkp_ews.trust_macro')
+    assert not trust_check.instate(['selected'])
+    assert trust_check.winfo_rooty() >= entry.winfo_rooty() + entry.winfo_height()
+    hint, = entry.winfo_children()
+    example = copy_text('tools.kkp_ews.case_hint')
+    shown = str(hint.cget('text'))
+    assert shown == example or (shown.endswith('?') and example.startswith(shown[:-1]))
+    assert hint.winfo_x() >= 0 and hint.winfo_y() >= 0
+    assert hint.winfo_x() + hint.winfo_width() <= entry.winfo_width()
+    assert hint.winfo_y() + hint.winfo_height() <= entry.winfo_height()
+    assert str(hint.cget('foreground')) == 'SystemGrayText'
+    assert hint.winfo_ismapped() and entry.get() == ''
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    assert entry.instate(['invalid']) and not started
+    dialog.focus_set()
+    root.update()
+    hint.event_generate('<Button-1>')
+    root.update()
+    assert root.focus_get() is entry and not hint.winfo_ismapped()
+    entry.insert(0, 'https://ews.intranet.pajak.go.id/')
+    root.update()
+    assert not hint.winfo_ismapped()
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    assert entry.instate(['invalid']) and not started
+    entry.delete(0, 'end')
+    root.update()
+    assert not hint.winfo_ismapped() and entry.get() == ''
+    dialog.focus_set()
+    root.update()
+    assert hint.winfo_ismapped()
+    entry.insert(0, case)
+    root.update()
+    assert not hint.winfo_ismapped()
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert app._tool_scope_dialog is None
+    assert started == [(case, app.preferences['browser'], app.preferences['headless'],
+                        app.preferences['identifier'], False)]
+    assert app.stop_button.instate(['!disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
+    assert app._result == tmp_path
+    assert app.open_button.instate(['!disabled'])
+
+    # Opt-in unblock applies only when explicitly checked and resets on reopen.
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    entry, = tool_scope_entries(dialog)
+    trust_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                    if widget.winfo_class() == 'TCheckbutton']
+    assert not trust_check.instate(['selected'])
+    trust_check.invoke()
+    assert trust_check.instate(['selected'])
+    entry.insert(0, case)
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
+                           app.preferences['identifier'], True)
+    controller.active = False
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    reopened_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                       if widget.winfo_class() == 'TCheckbutton']
+    assert not reopened_check.instate(['selected'])
+    tool_buttons(dialog)[copy_text('tools.close')].invoke()
 
 
 @pytest.mark.parametrize('rows', [[], [

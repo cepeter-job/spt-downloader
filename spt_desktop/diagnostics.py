@@ -62,6 +62,7 @@ EVENTS = frozenset({
     'kkp.pagination_recovery', 'kkp.load_timing', 'kkp.api_call', 'kkp.api_result',
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
+    'kkp_ews.file_failed', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -126,7 +127,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
-    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py',
+    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
@@ -139,6 +140,20 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
+    'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
+        'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
+        'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog',
+        'unblock'}),
+    'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
+                                   'publication'}),
+    'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),
+    'kkp_ews_metadata_shape': frozenset({'labels', 'form_controls', 'invalid_reply', 'metadata_limit', 'case_binding'}),
+    'kkp_ews_npwp_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'legacy_15_digits', 'formatted_16_digits', 'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_name_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
+    'kkp_ews_period_state': frozenset({'missing', 'empty', 'malformed', 'invalid_format',
+        'ambiguous', 'verified', 'unavailable'}),
     'runtime_resource': _RUNTIME_RESOURCE_NAMES,
     'runtime_resource_stage': frozenset({'source_check', 'source_read', 'destination_mkdir',
         'destination_check', 'destination_read', 'destination_write', 'destination_remove',
@@ -473,9 +488,9 @@ ENUMS = {
                        'kkp_existing_inventory', 'kkp_pre_row_inventory',
                        'kkp_pre_dispatch_inventory', 'kkp_post_dispatch_inventory',
                        'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
-    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'export',
+    'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'kkp_ews', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
-    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp'}),
+    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp', 'kkp_ews'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'start', 'stop', 'kkp'}),
@@ -518,7 +533,7 @@ COUNTERS = frozenset({
     'faktur_result_rowspan', 'faktur_result_summary_self', 'faktur_result_detail_self',
     'faktur_result_summary_nested', 'faktur_result_detail_nested', 'faktur_result_token_controls',
     'faktur_result_title_controls', 'faktur_result_links', 'faktur_result_buttons',
-    'count', 'selected', 'removed', 'rejected', 'eligible', 'output_gone', 'no_seal',
+    'count', 'selected', 'removed', 'rejected', 'eligible', 'pending', 'unsupported', 'period_unparsed', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
     'l3b_mismatch_row', 'l3b_mismatch_column', 'l3b_identity_row', 'l3b_page_mismatch_rows', 'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',
@@ -530,13 +545,13 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
-    'FakturTransferInterrupted', 'KkpRefused'})
+    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
-        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api'))})
+        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
@@ -559,7 +574,10 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'save_output', 'verify_outputs', '_publish_output', '_check_output_scope',
     'validate_export_run', 'export_workbook', 'export_split_workbooks',
     'publish_workbooks', '_replace_selected', '_rollback', '_fingerprint', '_inspect',
-    'pdf_custody', '_verify_stream', 'locked_file', 'include', 'self_test'})
+    'pdf_custody', '_verify_stream', 'locked_file', 'move_no_replace', 'remove_zone_identifier',
+    'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
+    'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
+    'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})
 _active = None
@@ -682,7 +700,8 @@ def _safe_fields(fields):
             result[name] = value
     for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
-                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall'):
+                 'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
+                 'kkp_ews_unblock'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result
