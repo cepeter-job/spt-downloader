@@ -501,6 +501,68 @@ def test_invoice_publication_never_replaces_existing_job(tmp_path):
     assert (published / AUDIT).read_bytes() == b'existing synthetic audit\r\n'
 
 
+@pytest.mark.parametrize('decision', ['approve', 'decline', 'changed', 'install_failure', 'stop'])
+def test_repeat_complete_invoice_requires_snapshot_consent_and_rolls_back(tmp_path, monkeypatch, decision):
+    from spt_desktop import output
+
+    source = tmp_path / 'capture'
+    source.mkdir()
+    downloads = tmp_path / 'Downloads'
+
+    def publish(audit, **options):
+        files = {AUDIT: audit, INVOICE: INVOICE_BYTES}
+        for name, content in files.items():
+            (source / name).write_bytes(content)
+        return publish_faktur(source, downloads, JOB, {name: hashlib.sha256(data).hexdigest()
+                               for name, data in files.items()}, check_cancel, scope=SCOPE, complete=True, **options)
+
+    def check_cancel():
+        if decision == 'stop' and approved and path.exists() and (path / AUDIT).read_bytes() == b'new audit\n':
+            raise worker.CaptureCancelled('synthetic Stop')
+
+    approved = []
+    path, _ = publish(b'old audit\n')
+    prior = {file.name: (file.stat().st_ino, file.read_bytes()) for file in path.iterdir()}
+    assert set(prior) == {AUDIT, FAKTUR_WORKBOOK_NAME}
+    related = path.parent / 'resume.xlsx'
+    # Use a non-receipt sibling to ensure replacement stays inside Detail Faktur.
+    related = related.with_suffix('.txt')
+    related.write_bytes(b'other tool')
+
+    def confirm(folder, files):
+        assert folder == path
+        assert set(files) == set(prior)
+        assert (path / AUDIT).read_bytes() == b'old audit\n'
+        approved.append(True)
+        if decision == 'changed':
+            (path / AUDIT).write_bytes(b'external edit')
+        return decision != 'decline'
+
+    move = output._move_no_replace
+
+    def move_with_failure(source, destination):
+        if decision == 'install_failure' and destination == path and source.name.startswith('.spt-faktur-'):
+            raise OSError('synthetic publish failure')
+        move(source, destination)
+
+    monkeypatch.setattr(output, '_move_no_replace', move_with_failure)
+    if decision == 'approve':
+        result, _ = publish(b'new audit\n', confirm_replacement=confirm)
+        assert result == path
+        assert (path / AUDIT).read_bytes() == b'new audit\n'
+    else:
+        error = {'decline': worker.CaptureCancelled, 'changed': ValueError,
+                 'install_failure': OSError, 'stop': worker.CaptureCancelled}[decision]
+        with pytest.raises(error):
+            publish(b'new audit\n', confirm_replacement=confirm)
+        if decision == 'changed':
+            prior[AUDIT] = (prior[AUDIT][0], b'external edit')
+        assert {file.name: (file.stat().st_ino, file.read_bytes()) for file in path.iterdir()} == prior
+    assert approved == [True]
+    assert related.read_bytes() == b'other tool'
+    assert set(path.parent.iterdir()) == {path, related}
+
+
 def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()

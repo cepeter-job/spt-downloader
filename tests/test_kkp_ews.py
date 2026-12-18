@@ -1011,6 +1011,63 @@ def test_partial_retry_verifies_and_keeps_original_workbook(tmp_path):
         assert sheet.col_values(1) == ['file name', BADAN, PPH21]
 
 
+@pytest.mark.parametrize('decision', ['approve', 'decline', 'partial', 'install_failure'])
+def test_repeat_complete_ews_replaces_only_after_consent_and_restores_on_failure(tmp_path, monkeypatch, decision):
+    from coretax_browser import CaptureCancelled
+    from spt_desktop import output
+
+    case = EwsCase.parse(URL)
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    scope = _scope(tmp_path)
+    old = _book()
+    new = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                         '<sheets><sheet name="Changed" sheetId="1"/></sheets></workbook>')
+
+    def publish(save, **options):
+        return collect_ews(case, inventory, save, tmp_path, 'b' * 32, lambda: None,
+                           lambda *args: None, scope=scope, **options)
+
+    path, saved, total = publish(lambda name, target: target.write_bytes(old))
+    assert (saved, total) == (2, 2)
+    workbook = path / 'SPT Badan' / BADAN
+    previous = {file.relative_to(path): (file.stat().st_ino, file.read_bytes())
+                for file in path.rglob('*') if file.is_file()}
+    asked = []
+
+    def confirm(folder, files):
+        assert folder == path
+        assert {Path(name) for name in files} == previous.keys()
+        assert workbook.read_bytes() == old
+        asked.append(True)
+        return decision != 'decline'
+
+    def save(name, target):
+        if decision == 'partial' and name == PPH21:
+            raise EwsRefused('response')
+        target.write_bytes(new)
+
+    move = output._move_no_replace
+
+    def move_with_failure(source, destination):
+        if decision == 'install_failure' and destination == path and source.name.startswith('.spt-kkp-ews-'):
+            raise OSError('synthetic publish failure')
+        move(source, destination)
+
+    monkeypatch.setattr(output, '_move_no_replace', move_with_failure)
+    if decision == 'approve':
+        assert publish(save, confirm_replacement=confirm) == (path, 2, 2)
+        assert workbook.read_bytes() == new
+        assert (path / 'SPT PPh 21' / PPH21).read_bytes() == new
+    else:
+        error = {'decline': CaptureCancelled, 'partial': EwsRefused, 'install_failure': OSError}[decision]
+        with pytest.raises(error):
+            publish(save, confirm_replacement=confirm)
+        assert {file.relative_to(path): (file.stat().st_ino, file.read_bytes())
+                for file in path.rglob('*') if file.is_file()} == previous
+    assert asked == ([] if decision == 'partial' else [True])
+    assert tuple(scope.iterdir()) == (path,)
+
+
 @pytest.mark.parametrize('kind, reason', [
     ('changed_bytes', 'existing_output'),
     ('source_unavailable', 'existing_unverified'),
