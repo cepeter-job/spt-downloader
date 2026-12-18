@@ -22,6 +22,7 @@
   <string id="tools.kkp_ews.help">Unduh KKP asli sesuai daftar jenis SPT dan objek pajak KKP Generator dari kasus EWS.</string>
   <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Cases di EWS.</string>
   <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mycase/xxxxxxx?caseId=xxxxxxx</string>
+  <string id="tools.kkp_ews.trust_macro">trust file KKP macro agar bisa dipakai langsung</string>
   <string id="tools.kkp_ews.invalid_case">Tautan kasus My Cases EWS tidak valid.</string>
   <string id="tools.kkp_ews.start_failed">Unduhan KKP EWS belum dapat dimulai.</string>
   <string id="tools.kkp_ews.preparing">Menyiapkan unduhan KKP EWS…</string>
@@ -29,12 +30,15 @@
   <string id="worker.kkp_ews.auth">Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.</string>
   <string id="worker.kkp_ews.progress">KKP EWS terverifikasi {verified}/{total}.</string>
   <string id="worker.kkp_ews.complete">Unduhan KKP EWS selesai.</string>
+  <string id="worker.kkp_ews.complete_unblock_failed">Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. Buka Properties lalu centang Unblock secara manual.</string>
   <string id="worker.kkp_ews.empty">Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.</string>
   <string id="worker.kkp_ews.partial">Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.</string>
+  <string id="worker.kkp_ews.partial_unblock_failed">Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. Periksa monitor.xls lalu centang Unblock secara manual pada Properties.</string>
   <string id="worker.kkp_ews.cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.controller_cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews.invalid">Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews.catalog">Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.taxpayer">NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.</string>
   <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
@@ -109,8 +113,8 @@
   <string id="kkp.catalog.choose_objects">Pilih minimal satu objek pajak di tab {tax}.</string>
   <string id="kkp.catalog.start_error">Pembaruan daftar Jenis KKP SPT belum dapat dimulai.</string>
   <string id="kkp.catalog.multi.help">Klik untuk memilih satu, beberapa, atau semua objek pajak dalam jenis kertas kerja ini.</string>
-  <string id="kkp.tab.rupiah">Rupiah</string>
-  <string id="kkp.tab.dolar">Dolar</string>
+  <string id="kkp.tab.rupiah">Badan Rupiah</string>
+  <string id="kkp.tab.dolar">Badan Dollar</string>
   <string id="kkp.catalog.multi.invalid">Pilih minimal satu objek pajak yang tersedia pada jenis kertas kerja ini, tanpa duplikasi.</string>
   <string id="kkp.processing">Memproses pilihan Kertas Kerja…</string>
   <string id="kkp.stopping">Menghentikan batch. Periksa Coretax sebelum menjalankan ulang.</string>

@@ -2,6 +2,7 @@
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
+import io
 from pathlib import Path
 import re
 import tempfile
@@ -21,15 +22,20 @@ from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
 from .kkp_catalog import load_catalog, load_bundled_catalog
-from .kkp_plan import TAXES
+from .kkp_plan import TAXES, format_period_label
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
-                    downloads_folder, kkp_ews_output, kkp_ews_scope, KKP_EWS_FOLDERS, safe_taxpayer_name,
+                    downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
                     reject_windows_device_component)
 
 
 _MAX_CASE_ROWS = 2000
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
+_WORKBOOK_READ_TIMEOUT_MS = 300_000
+_TRANSIENT_WINDOWS_ERRORS = (5, 32)
+_LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 0.5)
+_UNBLOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5)
+_MAX_UNBLOCK_RETRY_FAILURES = 3
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -168,6 +174,9 @@ class EwsWorkbook:
     filename: str = field(repr=False)
     folder: str
     tax: str
+    period: str = field(default='', repr=False)
+    saved_name: str = field(default='', repr=False)
+    period_parsed: bool = field(default=False, repr=False)
 
 
 def _filename(value):
@@ -182,7 +191,7 @@ def _filename(value):
     return value
 
 
-def plan_ews_downloads(case, packet, *, catalog=None):
+def _verified_inventory_rows(case, packet):
     result = packet.get('result') if isinstance(packet, dict) else None
     case_uuid = result.get('caseID') if isinstance(result, dict) else None
     if not isinstance(case_uuid, str) or case_uuid.casefold() != case.case_uuid.casefold():
@@ -191,6 +200,38 @@ def plan_ews_downloads(case, packet, *, catalog=None):
     rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
     if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
         raise EwsRefused('case_inventory')
+    return rows
+
+
+def _assign_saved_names(rows):
+    """Derive Windows-safe on-disk filenames from parsed Masa Pajak labels."""
+    used = {}
+    groups = {}
+    for index, row in enumerate(rows):
+        if row.period_parsed:
+            groups.setdefault((row.folder, row.period.casefold()), []).append(index)
+        else:
+            used.setdefault(row.folder, set()).add(row.filename.upper())
+    assigned = [row.filename for row in rows]
+    for (folder, _), indices in groups.items():
+        folder_used = used.setdefault(folder, set())
+        distinct_taxes = len({rows[i].tax for i in indices}) > 1
+        for index in indices:
+            row = rows[index]
+            stem = f'{row.period} - {row.tax}' if distinct_taxes else row.period
+            candidate = f'{stem}.xlsm'
+            suffix = 2
+            while candidate.upper() in folder_used:
+                candidate = f'{stem} ({suffix}).xlsm'
+                suffix += 1
+            assigned[index] = _filename(candidate)
+            folder_used.add(candidate.upper())
+    return [EwsWorkbook(row.filename, row.folder, row.tax, row.period, name, row.period_parsed)
+            for row, name in zip(rows, assigned)]
+
+
+def plan_ews_downloads(case, packet, *, catalog=None):
+    rows = _verified_inventory_rows(case, packet)
     # The EWS request identifies a file by filename alone, so rows
     # outside the requested tax groups also count towards ambiguity.
     originals = Counter(row['originFile'].casefold() for row in rows
@@ -204,9 +245,11 @@ def plan_ews_downloads(case, packet, *, catalog=None):
         if not isinstance(caption, str) or not caption.strip():
             raise EwsRefused('case_inventory')
         caption = _caption(caption)
-        tax = routes.get(caption)
-        if tax is None:
+        if caption not in routes:
             continue
+        tax = routes[caption]
+        if tax is None:
+            raise EwsRefused('catalog')
         original = row.get('originFile')
         if original is None or original == '':
             pending += 1
@@ -217,8 +260,9 @@ def plan_ews_downloads(case, packet, *, catalog=None):
         if originals[filename.casefold()] != 1 or key in destinations:
             raise EwsRefused('filename_collision')
         destinations.add(key)
-        planned.append(EwsWorkbook(filename, folder, tax_label))
-    return planned, pending
+        period, parsed = _parse_row_period(row.get('taxPeriodCode'))
+        planned.append(EwsWorkbook(filename, folder, tax_label, period, filename, parsed))
+    return _assign_saved_names(planned), pending
 
 
 class EwsManualLoginRequired(AuthBlocked):
@@ -269,7 +313,7 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
 
 # The EWS client sends this cookie's decoded value in Authorization. The
 # token, raw case response and download bytes stay within the owned browser.
-_EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
+_EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}) => {
     if (location.href !== caseUrl) return {error: 'case_binding'};
     let token;
     try {
@@ -281,13 +325,16 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
     if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
     const url = new URL(path, location.origin);
     if (filename !== null) url.search = new URLSearchParams({filename, typeField: 'ORIGINAL'});
-    const timeoutSignal = AbortSignal.timeout(timeout);
+    const controller = new AbortController();
+    let timer = setTimeout(() => controller.abort(), timeout);
     try {
         const response = await fetch(url, {method: 'GET', redirect: 'error', credentials: 'same-origin',
-            cache: 'no-store', signal: timeoutSignal, headers: {Authorization: token,
+            cache: 'no-store', signal: controller.signal, headers: {Authorization: token,
                 Accept: filename === null ? 'application/json' : '*/*'}});
         if (response.status === 401 || response.status === 403) return {error: 'session'};
         if (response.status !== 200 || response.url !== url.href || !response.body) return {error: 'response'};
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), readTimeout);
         const reader = response.body.getReader();
         const chunks = [];
         let total = 0;
@@ -301,14 +348,21 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
             }
             chunks.push(value);
         }
+        if (controller.signal.aborted) return {error: 'transport'};
         if (!total || location.href !== caseUrl) return {error: 'response'};
         const data = new Blob(chunks);
         if (filename === null) {
-            const {result} = JSON.parse(await data.text());
+            const {result} = JSON.parse(await data.text(), (key, value, context) => {
+                if (key !== 'taxYear') return value;
+                // Require the original integer token, before binary64 rounding can hide a fraction.
+                return /^[0-9]{4}$/.test(context?.source || '') && value >= 1900 && value <= 2100
+                    ? value : null;
+            });
             const files = result?.excelfiles?.ewsfiles;
             return {result: {caseID: result?.caseID, excelfiles: {ewsfiles:
                 Array.isArray(files) && files.length <= 2000
-                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile}))
+                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile,
+                        taxYear: file?.taxYear ?? null, taxPeriodCode: file?.taxPeriodCode ?? null}))
                     : null}}};
         }
         const href = URL.createObjectURL(data);
@@ -323,6 +377,8 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
         return {download: href};
     } catch {
         return {error: 'transport'};
+    } finally {
+        clearTimeout(timer);
     }
 }"""
 
@@ -350,6 +406,26 @@ def parse_ews_period(value):
     return (first_year, first_month), (last_year, last_month)
 
 
+def _parse_row_period(value):
+    """Parse a bound EWS row taxPeriodCode into (label, parsed_flag)."""
+    if not isinstance(value, str):
+        return '', False
+    text = value.strip()
+    if (not text or len(text) > 64
+            or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in text)):
+        return '', False
+    try:
+        (first_year, first_month), (last_year, last_month) = parse_ews_period(text)
+    except EwsRefused:
+        return text, False
+    return format_period_label(first_year, first_month, last_year, last_month), True
+
+
+def format_ews_period(value):
+    """Format a bound EWS row taxPeriodCode as an Indonesian period label."""
+    return _parse_row_period(value)[0]
+
+
 # Extract only bounded labelled case metadata inside the owned page. Never
 # return whole page text, scan filenames, or guess undocumented API fields.
 _EWS_SCOPE = r"""({caseUrl}) => {
@@ -357,36 +433,196 @@ _EWS_SCOPE = r"""({caseUrl}) => {
     const text = document.body?.innerText || '';
     if (text.length > 262144) return {error: 'metadata'};
     const fields = {periods: [], npwps: [], names: []};
-    // Match whole labelled lines, including table cells separated by tabs,
-    // explicit colons and label/value blocks separated by blank lines.
-    // A new known label cannot be consumed as the previous field's value.
+    // Existing labelled rendered text, plus the Informasi Penugasan
+    // readonly/disabled input layout. Input values are not in innerText.
     const labels = /^(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))(?:(?:[ \t]*:[ \t]*|[ \t]+)(.*))?$/i;
-    const lines = text.split(/\r?\n/).map(line => line.trim());
-    for (let i = 0; i < lines.length; i++) {
-        const match = labels.exec(lines[i]);
-        if (!match) continue;
-        const key = match[1].toLowerCase();
-        const values = key === 'periode' ? fields.periods : key.startsWith('npwp') ? fields.npwps : fields.names;
-        let value = (match[2] || '').trim();
-        if (!value) {
-            let j = i + 1;
-            while (j < lines.length && j <= i + 4 && !lines[j]) j++;
-            if (j < lines.length && j <= i + 4 && !labels.test(lines[j])) value = lines[j];
-        }
-        if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
-        values.push(value);
+    const exactLabel = /^(Periode|NPWP(?:[ \t]+(?:Wajib Pajak|16 Digit))?|Nama[ \t]+(?:WP|Wajib Pajak))[ \t]*:?$/i;
+    const fieldKey = label => label.toLowerCase() === 'periode' ? 'periods'
+        : label.toLowerCase().startsWith('npwp') ? 'npwps' : 'names';
+    const visible = node => {
+        if (!node || !node.getClientRects().length) return false;
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        return node.checkVisibility
+            ? node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+            : getComputedStyle(node).visibility === 'visible';
+    };
+    // Keep working-paper row periods out of the case-period candidates. Other
+    // tables can still carry case metadata, and identity parsing keeps its full scope.
+    const workbookTables = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+        .filter(panel => {
+            const label = panel.getAttribute('aria-label') ||
+                document.getElementById(panel.getAttribute('aria-labelledby') || '')?.innerText || '';
+            return label.trim() === 'Kertas Kerja' && visible(panel);
+        }).flatMap(panel => Array.from(panel.querySelectorAll('table')).filter(table =>
+            visible(table) && Array.from(table.querySelectorAll('thead th,thead td')).some(cell =>
+                visible(cell) && (cell.innerText || '').trim() === 'Informasi Kertas Kerja')));
+    const inWorkbookTable = element => workbookTables.some(table => table.contains(element));
+    let caseText = text;
+    for (const table of workbookTables) {
+        const tableText = (table.innerText || '').trim();
+        const start = tableText ? caseText.indexOf(tableText) : -1;
+        if (start < 0 || caseText.lastIndexOf(tableText) !== start) return {error: 'metadata'};
+        // Leave a gap beyond the four-line label lookahead.
+        caseText = caseText.slice(0, start) + '\n\n\n\n\n' + caseText.slice(start + tableText.length);
     }
-    return fields;
+    const exact = node => exactLabel.exec((node?.textContent || '').trim());
+    const inputs = node => node.matches('input') ? [node] : Array.from(node.querySelectorAll('input'));
+    // Prefer a semantic HTML label association. Otherwise only inspect the
+    // immediately adjacent control-only sibling of an exact label wrapper.
+    // Never use a row's arbitrary input order or search the rest of the page.
+    const associated = node => {
+        if (node instanceof HTMLLabelElement && (node.htmlFor || node.control)) {
+            return [node.control];
+        }
+        let owner = node;
+        for (let depth = 0; owner && depth < 3 && exact(owner); depth++, owner = owner.parentElement) {
+            const inside = inputs(owner);
+            if (inside.length) return inside;
+            const sibling = owner.nextElementSibling;
+            if (sibling && !(sibling.innerText || '').trim()) {
+                const nearby = inputs(sibling);
+                if (nearby.length) return nearby;
+            }
+        }
+        return [];
+    };
+    const bindingMatches = (control, key) => {
+        const matchesKey = text => {
+            const match = exactLabel.exec((text || '').trim());
+            return match && fieldKey(match[1]) === key;
+        };
+        if (control.id && document.querySelectorAll('#' + CSS.escape(control.id)).length !== 1) return false;
+        if (Array.from(control.labels || []).some(label => !visible(label) || !matchesKey(label.innerText))) return false;
+        const ariaLabel = control.getAttribute('aria-label');
+        if (ariaLabel !== null && !matchesKey(ariaLabel)) return false;
+        const labelledBy = control.getAttribute('aria-labelledby');
+        if (labelledBy !== null) {
+            const ids = labelledBy.trim().split(/\s+/);
+            if (!labelledBy.trim() || ids.length > 4 || ids.some(id => {
+                const label = document.getElementById(id);
+                return !label || document.querySelectorAll('#' + CSS.escape(id)).length !== 1 ||
+                    !visible(label) || !matchesKey(label.innerText);
+            })) return false;
+        }
+        return true;
+    };
+    const candidates = document.querySelectorAll('label,div,span,p,dt,th,td,strong,b');
+    if (candidates.length > 16384) return {error: 'metadata'};
+    const formLabels = new Set();
+    const formKeys = new Set();
+    const owners = new Map();
+    for (const node of candidates) {
+        const label = exact(node);
+        if (!label || !visible(node) || !exactLabel.test((node.innerText || '').trim())) continue;
+        // Process the innermost exact label, except a semantic label that
+        // owns its input and happens to wrap a styled text element.
+        if (!(node instanceof HTMLLabelElement) &&
+            Array.from(node.children).some(child => exact(child) && visible(child))) continue;
+        if (Array.from(formLabels).some(parent => parent.contains(node))) continue;
+        const key = fieldKey(label[1]);
+        if (key === 'periods' && inWorkbookTable(node)) continue;
+        const controls = associated(node);
+        if (!controls.length) continue;
+        formLabels.add(node);
+        formKeys.add(key);
+        const control = controls.length === 1 ? controls[0] : null;
+        let value = '';
+        if (control instanceof HTMLInputElement && visible(control) && bindingMatches(control, key) &&
+            (control.type === 'text' || (key === 'npwps' && control.type === 'tel')) &&
+            (control.readOnly || control.matches(':disabled'))) {
+            const previous = owners.get(control);
+            if (previous && previous !== key) {
+                fields[previous].push('');
+            } else {
+                owners.set(control, key);
+                value = control.value.trim();
+            }
+        }
+        if (fields[key].length >= 64 || value.length > 256) return {error: 'metadata'};
+        fields[key].push(value);
+    }
+    const formIdentity = formKeys.has('npwps') || formKeys.has('names');
+    // If either identity is represented by an input, require both to come
+    // from independently bound controls. Do not combine unrelated body text
+    // with one verified field to create a taxpayer destination.
+    if (formIdentity) {
+        formKeys.add('npwps');
+        formKeys.add('names');
+    }
+    // A second visible text label outside the bound controls is unresolved.
+    // Count unbound period labels too, so inline layout cannot hide a present label.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    let periodTextLabels = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+        if (++count > 32768) return {error: 'metadata'};
+        const element = node.parentElement;
+        if (!element || !visible(element) ||
+            Array.from(formLabels).some(label => label.contains(node))) continue;
+        for (const line of node.textContent.split(/\r?\n/)) {
+            const match = labels.exec(line.trim());
+            if (!match) continue;
+            const key = fieldKey(match[1]);
+            if (key === 'periods') {
+                if (inWorkbookTable(element)) continue;
+                if (++periodTextLabels > 64) return {error: 'metadata'};
+            }
+            if (formKeys.has(key)) {
+                if (fields[key].length >= 64) return {error: 'metadata'};
+                fields[key].push('');
+            }
+        }
+    }
+    for (const [periodOnly, rendered] of [[false, text], [true, caseText]]) {
+        const lines = rendered.split(/\r?\n/).map(line => line.trim());
+        for (let i = 0; i < lines.length; i++) {
+            const match = labels.exec(lines[i]);
+            if (!match) continue;
+            const key = fieldKey(match[1]);
+            if ((key === 'periods') !== periodOnly || formKeys.has(key)) continue;
+            const values = fields[key];
+            let value = (match[2] || '').trim();
+            if (!value) {
+                let j = i + 1;
+                while (j < lines.length && j <= i + 4 && !lines[j]) j++;
+                if (j < lines.length && j <= i + 4 && !labels.test(lines[j])) value = lines[j];
+            }
+            if (values.length >= 64 || value.length > 256) return {error: 'metadata'};
+            values.push(value);
+        }
+    }
+    if (!formKeys.has('periods') && periodTextLabels > fields.periods.length) fields.periods.push('');
+    return {...fields, source: formKeys.size ? 'form_controls' : 'labels'};
 }"""
 
 
-def _unique_metadata(values, parser, reason):
-    if not isinstance(values, list) or not values or len(values) > 64:
-        raise EwsRefused(reason)
-    parsed = {parser(value) for value in values}
-    if len(parsed) != 1:
-        raise EwsRefused(reason)
-    return next(iter(parsed))
+def _metadata_field(values, parser):
+    """Classify a bounded field without retaining diagnostics containing its value."""
+    if values is None or values == []:
+        return 'missing', None
+    if (not isinstance(values, list) or len(values) > 64
+            or any(not isinstance(value, str) or len(value) > 256 for value in values)):
+        return 'malformed', None
+    if any(not value.strip() for value in values):
+        return 'empty', None
+    try:
+        parsed = {parser(value) for value in values}
+    except EwsRefused:
+        if parser is _case_npwp:
+            if all(re.fullmatch(r'[0-9]{15}', value.strip()) for value in values):
+                return 'legacy_15_digits', None
+            if all(re.fullmatch(r'[0-9. \-]+', value.strip())
+                   and len(re.sub(r'[^0-9]', '', value)) == 16
+                   and not re.fullmatch(r'[0-9]{16}', value.strip()) for value in values):
+                return 'formatted_16_digits', None
+        return 'invalid_format', None
+    # Distinct names may sanitize to the same Windows folder component.
+    # That collision is not proof of a unique taxpayer identity.
+    if len(parsed) != 1 or (parser is _case_name and len({value.strip() for value in values}) != 1):
+        return 'ambiguous', None
+    return 'verified', next(iter(parsed))
 
 
 def _case_npwp(value):
@@ -408,26 +644,56 @@ def _case_name(value):
         raise EwsRefused('taxpayer') from None
 
 
+def _metadata_fields(metadata):
+    return (_metadata_field(metadata.get('npwps'), _case_npwp),
+            _metadata_field(metadata.get('names'), _case_name),
+            _metadata_field(metadata.get('periods'), parse_ews_period))
+
+
+def _workbook_tax_year(rows):
+    years = set()
+    for row in rows:
+        year = row.get('taxYear') if isinstance(row, dict) else None
+        if type(year) is not int or not 1900 <= year <= 2100:
+            raise EwsRefused('period')
+        years.add(year)
+    if len(years) != 1:
+        raise EwsRefused('period')
+    return years.pop()
+
+
+def _scope_from_fields(downloads, fields, *, workbook_rows=None):
+    (npwp_state, npwp), (name_state, name), (period_state, period) = fields
+    if npwp_state != 'verified' or name_state != 'verified':
+        raise EwsRefused('taxpayer')
+    if period_state == 'verified':
+        year = period[0][0]
+    elif period_state == 'missing' and workbook_rows is not None:
+        year = _workbook_tax_year(workbook_rows)
+    else:
+        raise EwsRefused('period')
+    return downloads / f'{npwp} - {name}' / str(year)
+
+
 def case_output_scope(downloads, metadata):
-    npwp = _unique_metadata(metadata.get('npwps'), _case_npwp, 'taxpayer')
-    name = _unique_metadata(metadata.get('names'), _case_name, 'taxpayer')
-    period = _unique_metadata(metadata.get('periods'), parse_ews_period, 'period')
-    return downloads / f'{npwp} - {name}' / str(period[0][0])
+    return _scope_from_fields(downloads, _metadata_fields(metadata))
 
 
 class EwsReader:
     """Use only the case inventory GET and original file GET in the EWS tab."""
 
-    def __init__(self, page, case, check_cancel):
+    def __init__(self, page, case, check_cancel, *, job_id=None):
         self.page = page
         self.case = case
         self.check_cancel = check_cancel
+        self.job_id = job_id
 
-    def _get(self, path, filename, byte_limit):
+    def _get(self, path, filename, byte_limit, *, read_timeout=None):
         self.check_cancel()
+        body_timeout = _REQUEST_TIMEOUT_MS if read_timeout is None else read_timeout
         reply = self.page.evaluate(_EWS_GET, {
             'caseUrl': self.case.url, 'path': path, 'filename': filename, 'byteLimit': byte_limit,
-            'timeout': _REQUEST_TIMEOUT_MS,
+            'timeout': _REQUEST_TIMEOUT_MS, 'readTimeout': body_timeout,
         })
         self.check_cancel()
         if not isinstance(reply, dict):
@@ -441,44 +707,53 @@ class EwsReader:
             raise EwsRefused(reason if reason in ('response', 'transport', 'size') else 'response')
         return reply
 
-    def case_scope(self, downloads):
+    def _record_metadata(self, shape, fields=None):
+        states = tuple(field[0] for field in fields) if fields else ('unavailable',) * 3
+        diagnostics.record('kkp_ews.metadata', job_id=self.job_id, operation='kkp_ews',
+                           kkp_ews_metadata_shape=shape, kkp_ews_npwp_state=states[0],
+                           kkp_ews_name_state=states[1], kkp_ews_period_state=states[2])
+
+    def case_scope(self, downloads, *, inventory=None):
         deadline = time.monotonic() + 10
         while True:
             self.check_cancel()
             reply = self.page.evaluate(_EWS_SCOPE, {'caseUrl': self.case.url})
             self.check_cancel()
-            if self.page.url != self.case.url or not isinstance(reply, dict):
+            if self.page.url != self.case.url:
+                self._record_metadata('case_binding')
+                raise EwsRefused('case_binding')
+            if not isinstance(reply, dict):
+                self._record_metadata('invalid_reply')
                 raise EwsRefused('case_binding')
             if reply.get('error') == 'case_binding':
+                self._record_metadata('case_binding')
                 raise EwsRefused('case_binding')
             if 'error' in reply:
+                self._record_metadata('metadata_limit' if reply['error'] == 'metadata' else 'invalid_reply')
                 raise EwsRefused('metadata')
-            if all(isinstance(reply.get(key), list) and reply[key] and all(reply[key])
-                   for key in ('periods', 'npwps', 'names')):
-                return case_output_scope(downloads, reply)
-            if time.monotonic() >= deadline:
-                if not reply.get('periods') or not all(reply['periods']):
-                    raise EwsRefused('period')
-                raise EwsRefused('taxpayer')
+            fields = _metadata_fields(reply)
+            ready = all(state not in ('missing', 'empty', 'malformed') for state, _ in fields)
+            if ready or time.monotonic() >= deadline:
+                self._record_metadata('form_controls' if reply.get('source') == 'form_controls' else 'labels', fields)
+                workbook_rows = None
+                if fields[2][0] == 'missing' and inventory is not None:
+                    workbook_rows = _verified_inventory_rows(self.case, inventory)
+                return _scope_from_fields(downloads, fields, workbook_rows=workbook_rows)
             self.page.wait_for_timeout(250)
 
     def inventory(self):
         packet = self._get(self.case.detail_path, None, 8 * 1024 * 1024)
-        result = packet.get('result')
-        if not isinstance(result, dict) or not isinstance(result.get('caseID'), str) or result['caseID'].casefold() != self.case.case_uuid.casefold():
-            raise EwsRefused('case_binding')
-        excel = result.get('excelfiles')
-        rows = excel.get('ewsfiles') if isinstance(excel, dict) else None
-        if not isinstance(rows, list) or len(rows) > _MAX_CASE_ROWS:
-            raise EwsRefused('case_inventory')
+        _verified_inventory_rows(self.case, packet)
         return packet
 
     def save(self, filename, destination):
         from playwright.sync_api import Error as PlaywrightError
 
         try:
-            with self.page.expect_download(timeout=_REQUEST_TIMEOUT_MS + 10_000) as pending:
-                reply = self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES)
+            with self.page.expect_download(
+                    timeout=_REQUEST_TIMEOUT_MS + _WORKBOOK_READ_TIMEOUT_MS + 10_000) as pending:
+                reply = self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES,
+                                  read_timeout=_WORKBOOK_READ_TIMEOUT_MS)
                 blob = reply.get('download')
                 if not isinstance(blob, str) or not blob.startswith(f'blob:{EWS_ORIGIN}/'):
                     raise EwsRefused('download')
@@ -527,30 +802,89 @@ def _verify_macro_workbook(path):
         raise EwsRefused('workbook') from None
 
 
-def _write_monitor(path, rows):
-    from xlwt import Workbook
+def _write_monitor(path, rows, check_cancel):
+    from xlwt import Alignment, Borders, Font, Workbook, XFStyle
 
     book = Workbook(encoding='utf-8')
     sheet = book.add_sheet('Monitor')
-    sheet.col(0).width = 8 * 256
-    sheet.col(1).width = 90 * 256
-    sheet.col(2).width = 23 * 256
-    for column, caption in enumerate(('no', 'file name', 'Jenis Pajak')):
-        sheet.write(0, column, caption)
+    borders = Borders()
+    borders.left = borders.right = borders.top = borders.bottom = Borders.THIN
+
+    header_font = Font()
+    header_font.name = 'Arial'
+    header_font.height = 200
+    header_font.bold = True
+    header_align = Alignment()
+    header_align.horz = Alignment.HORZ_CENTER
+    header_align.vert = Alignment.VERT_CENTER
+    header_style = XFStyle()
+    header_style.font = header_font
+    header_style.alignment = header_align
+    header_style.borders = borders
+
+    body_font = Font()
+    body_font.name = 'Arial'
+    body_font.height = 200
+    body_align = Alignment()
+    body_align.horz = Alignment.HORZ_GENERAL
+    body_align.vert = Alignment.VERT_BOTTOM
+    body_style = XFStyle()
+    body_style.font = body_font
+    body_style.alignment = body_align
+    body_style.borders = borders
+
+    # BIFF8 column widths are in 1/256th of a character; floors match the
+    # approved Monitor layout (4, 112, 23 and 15 characters).
+    headers = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
+    widths = (
+        min(65535, max(4, len(str(len(rows))) + 2) * 256),
+        min(65535, max(112, max((len(file.filename) for file in rows), default=0) + 4) * 256),
+        min(65535, max(23, max((len(file.tax) for file in rows), default=0) + 3) * 256),
+        min(65535, max(15, max((len(file.period) for file in rows), default=0) + 3) * 256),
+    )
+    for column, width in enumerate(widths):
+        sheet.col(column).width = width
+    for column, caption in enumerate(headers):
+        sheet.write(0, column, caption, header_style)
     for index, file in enumerate(rows, 1):
-        for column, value in enumerate((index, file.filename, file.tax)):
-            sheet.write(index, column, value)
-    with path.open('xb') as stream:
-        book.save(stream)
+        for column, value in enumerate((index, file.filename, file.tax, file.period)):
+            sheet.write(index, column, value, body_style)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    payload = buffer.getvalue()
+
+    def write_once():
+        with path.open('xb') as stream:
+            stream.write(payload)
+
+    _retry_transient_lock(write_once, check_cancel)
+
+
+def _retry_transient_lock(action, check_cancel, *, winerrors=None, delays=None):
+    """Retry local Windows file/directory actions briefly on transient AV/Explorer locks."""
+    if winerrors is None:
+        winerrors = _TRANSIENT_WINDOWS_ERRORS
+    if delays is None:
+        delays = _LOCK_RETRY_DELAYS
+    for delay in delays:
+        check_cancel()
+        try:
+            return action()
+        except OSError as error:
+            if getattr(error, 'winerror', None) not in winerrors:
+                raise
+            time.sleep(delay)
+    check_cancel()
+    return action()
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                scope, before_publish=None, catalog=None):
-    """Publish originals into a unique job under the verified SPT or standalone folder."""
+                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None):
+    """Publish verified EWS workbooks into the shared taxpayer-year directory."""
     from .output import (_directories, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path, _prepare_directory, _case_component,
                          _attachment_scope_folder)
-    from .output_windows import DirectoryGuard, locked_file, move_no_replace
+    from .output_windows import DirectoryGuard, locked_file, move_no_replace, remove_zone_identifier
     from coretax import load_workbook, summary_scope
 
     check_cancel()
@@ -558,7 +892,9 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     total = len(rows) + pending
     inventory_count = len(inventory['result']['excelfiles']['ewsfiles'])
     diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
-                       eligible=total, rejected=inventory_count-total)
+                       eligible=len(rows), pending=pending,
+                       unsupported=inventory_count - total,
+                       period_unparsed=sum(not row.period_parsed for row in rows))
     downloads = _safe_path(downloads)
     scope = kkp_ews_scope(downloads, scope, allow_missing=True)
     npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
@@ -567,7 +903,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     home, resume, _ = _attachment_scope_folder(expected, downloads, '', job_id,
                                                 check_cancel, suffix='kkp-ews')
     scope = kkp_ews_scope(downloads, home, allow_missing=True)
-    final = kkp_ews_output(scope, job_id, home=home)
+    final = kkp_ews_output(scope, job_id)
     if final.exists():
         raise FileExistsError('Existing KKP EWS output requires explicit replacement consent')
     saved = []
@@ -591,15 +927,14 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
         staging = Path(tempfile.mkdtemp(prefix='.spt-kkp-ews-', dir=scope))
         ident = _identity(staging.lstat())
         try:
-            for folder in KKP_EWS_FOLDERS:
-                tax_folder = staging / folder
-                tax_folder.mkdir()
-                _include_directories(directories, tax_folder)
+            _include_directories(directories, staging)
             guard.include(directories)
+            created_folders = set()
+            unblock_failures = 0
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
-                destination = staging / row.folder / row.filename
+                destination = staging / row.folder / (row.saved_name or row.filename)
                 temporary = staging / 'workbook.tmp'
                 try:
                     save_download(row.filename, temporary)
@@ -617,18 +952,38 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                     break
                 else:
                     check_cancel()
-                    move_no_replace(temporary, destination)
+                    if unblock:
+                        unblock_delays = (_UNBLOCK_RETRY_DELAYS
+                                          if unblock_failures < _MAX_UNBLOCK_RETRY_FAILURES else ())
+                        try:
+                            _retry_transient_lock(
+                                lambda: remove_zone_identifier(temporary),
+                                check_cancel, winerrors=(32,), delays=unblock_delays,
+                            )
+                        except OSError:
+                            unblock_failures += 1
+                            diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
+                                               kkp_ews_failure='unblock')
+                            if on_unblock_failed is not None:
+                                on_unblock_failed()
+                    if row.folder not in created_folders:
+                        tax_folder = staging / row.folder
+                        _retry_transient_lock(tax_folder.mkdir, check_cancel)
+                        _include_directories(directories, tax_folder)
+                        guard.include(directories)
+                        created_folders.add(row.folder)
+                    _retry_transient_lock(lambda: move_no_replace(temporary, destination), check_cancel)
                     saved.append(row)
                 progress(index, total, len(saved))
             check_cancel()
-            _write_monitor(staging / KKP_EWS_MONITOR, saved)
+            _write_monitor(staging / KKP_EWS_MONITOR, saved, check_cancel)
             if before_publish is not None:
                 before_publish()
             check_cancel()
             _case_component(scope, final.name)
             _release_tree(staging, guard, directories)
             check_cancel()
-            move_no_replace(staging, final)
+            _retry_transient_lock(lambda: move_no_replace(staging, final), check_cancel)
         finally:
             if staging.exists():
                 _remove_owned(staging, ident, guard, directories)
@@ -653,15 +1008,17 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
 
     try:
         check_cancel()
-        if not isinstance(payload, dict) or set(payload) != {'url', 'account'}:
+        if not isinstance(payload, dict) or not {'url', 'account'} <= set(payload) <= {'url', 'account', 'unblock'}:
             raise EwsRefused('input')
         case = EwsCase.parse(payload['url'])
         account = payload['account']
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise EwsRefused('account')
-        if type(headless) is not bool:
+        unblock = payload.get('unblock', False)
+        if type(headless) is not bool or type(unblock) is not bool:
             raise EwsRefused('input')
-        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews', headless=headless)
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews',
+                           headless=headless, kkp_ews_unblock=unblock)
         boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
             profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
@@ -702,24 +1059,41 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 open_ews_case(page, case, '', login_required, check_cancel,
                               wait_seconds=20, allow_manual=False)
             boundary_event('verified')
-            reader = EwsReader(page, case, check_cancel)
+            reader = EwsReader(page, case, check_cancel, job_id=job_id)
             boundary = 'inventory'
             inventory = reader.inventory()
             boundary_event('verified')
             boundary = 'metadata'
-            scope = reader.case_scope(downloads_folder())
+            scope = reader.case_scope(downloads_folder(), inventory=inventory)
             boundary_event('verified')
             boundary = 'publication'
+            unblock_failed = 0
+
+            def note_unblock_failed():
+                nonlocal unblock_failed
+                unblock_failed += 1
+
             output, saved, total = collect_ews(
                 case, inventory, reader.save, downloads_folder(), job_id,
-                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close, catalog=load_catalog(root))
+                check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
+                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed)
             boundary_event('verified')
         if saved == total:
-            message = ('Unduhan KKP EWS selesai.' if total
-                       else 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.')
+            if not total:
+                message = 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.'
+            elif unblock_failed:
+                message = ('Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. '
+                           'Buka Properties lalu centang Unblock secara manual.')
+            else:
+                message = 'Unduhan KKP EWS selesai.'
             progress.finished(True, output, message=message)
             return 0
-        progress.finished(False, output, message='Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.')
+        if unblock_failed:
+            message = ('Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
+                       'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.')
+        else:
+            message = 'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.'
+        progress.finished(False, output, message=message)
         return 2
     except CaptureCancelled:
         progress.finished(False, None, status='CANCELLED', message='Unduhan KKP EWS dihentikan.')
@@ -732,6 +1106,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         boundary_event('blocked', str(error))
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
         message = ({
+            'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
             'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
             'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',
             'taxpayer': 'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.',

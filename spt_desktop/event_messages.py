@@ -30,12 +30,20 @@ MESSAGES = {
     "kkp_ews.complete": MessageSpec(
         "worker.kkp_ews.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
         'Unduhan KKP EWS selesai.', (), False),
+    "kkp_ews.complete_unblock_failed": MessageSpec(
+        "worker.kkp_ews.complete_unblock_failed", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. Buka Properties lalu centang Unblock secara manual.',
+        (), False),
     "kkp_ews.empty": MessageSpec(
         "worker.kkp_ews.empty", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
         'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.', (), False),
     "kkp_ews.partial": MessageSpec(
         "worker.kkp_ews.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
         'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.', (), False),
+    "kkp_ews.partial_unblock_failed": MessageSpec(
+        "worker.kkp_ews.partial_unblock_failed", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
+        'Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
+        'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.', (), False),
     "kkp_ews.cancelled": MessageSpec(
         "worker.kkp_ews.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews", 'none',
         'Unduhan KKP EWS dihentikan.', (), False),
@@ -48,6 +56,9 @@ MESSAGES = {
     "kkp_ews.invalid": MessageSpec(
         "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.catalog": MessageSpec(
+        "worker.kkp_ews.catalog", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.', (), False),
     "kkp_ews.taxpayer": MessageSpec(
         "worker.kkp_ews.taxpayer", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.', (), False),

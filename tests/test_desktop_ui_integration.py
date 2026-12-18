@@ -784,14 +784,21 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
         assert not dialog.preview.selection()
         assert not dialog.select_all_kkp.instate(['selected'])
         assert dialog.advance.instate(['disabled'])
-        dialog.preview.selection_set('1', '2')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
         root.update()
-        assert dialog.select_all_kkp.instate(['selected'])
-        dialog.preview.selection_remove('1')
-        dialog.preview.event_generate('<<TreeviewSelect>>')
-        root.update()
-        assert not dialog.select_all_kkp.instate(['selected'])
+        for timestamp, row, expected in ((1000, '1', {'1'}), (2000, '2', {'1', '2'}),
+                                         (3000, '1', {'2'}), (4000, '2', set())):
+            dialog.preview.see(row)
+            root.update()
+            x, y, width, height = dialog.preview.bbox(row, '#1')
+            dialog.preview.event_generate('<ButtonPress-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp)
+            dialog.preview.event_generate('<ButtonRelease-1>', x=x + width // 2, y=y + height // 2,
+                                          time=timestamp + 30)
+            root.update()
+            assert set(dialog.preview.selection()) == expected
+            assert dialog.select_all_kkp.instate(['selected']) == (len(expected) == 2)
+            assert dialog.advance.instate(['disabled']) == (not expected)
+            assert not replies and not confirmation
         dialog.select_all_kkp.invoke()
         assert set(dialog.preview.selection()) == {'1', '2'}
         assert not replies
@@ -1092,8 +1099,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
             '?caseId=0123456789abcdef01234567')
     started = []
 
-    def start(url, browser, headless, *, account):
-        started.append((url, browser, headless, account))
+    def start(url, browser, headless, *, account, unblock=False):
+        started.append((url, browser, headless, account, unblock))
         controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
         return controller.job_id
 
@@ -1103,6 +1110,13 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
+    checks = [widget for widget in dialog.winfo_children()[0].winfo_children()
+              if widget.winfo_class() == 'TCheckbutton']
+    assert len(checks) == 1
+    trust_check = checks[0]
+    assert str(trust_check.cget('text')) == copy_text('tools.kkp_ews.trust_macro')
+    assert not trust_check.instate(['selected'])
+    assert trust_check.winfo_rooty() >= entry.winfo_rooty() + entry.winfo_height()
     hint, = entry.winfo_children()
     example = copy_text('tools.kkp_ews.case_hint')
     shown = str(hint.cget('text'))
@@ -1137,13 +1151,39 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     root.update()
     assert app._tool_scope_dialog is None
     assert started == [(case, app.preferences['browser'], app.preferences['headless'],
-                        app.preferences['identifier'])]
+                        app.preferences['identifier'], False)]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                   'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
     assert app._result == tmp_path
     assert app.open_button.instate(['!disabled'])
+
+    # Opt-in unblock applies only when explicitly checked and resets on reopen.
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    entry, = tool_scope_entries(dialog)
+    trust_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                    if widget.winfo_class() == 'TCheckbutton']
+    assert not trust_check.instate(['selected'])
+    trust_check.invoke()
+    assert trust_check.instate(['selected'])
+    entry.insert(0, case)
+    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
+    root.update()
+    assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
+                           app.preferences['identifier'], True)
+    controller.active = False
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    dialog = app._tool_scope_dialog
+    root.update()
+    reopened_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
+                       if widget.winfo_class() == 'TCheckbutton']
+    assert not reopened_check.instate(['selected'])
+    tool_buttons(dialog)[copy_text('tools.close')].invoke()
 
 
 @pytest.mark.parametrize('rows', [[], [
@@ -1199,6 +1239,36 @@ def test_kkp_inventory_lists_read_only_without_write_confirmation(window, monkey
     dialog.url.set('')
     root.update()
     assert not dialog.preview.get_children() and dialog._url_placeholder.winfo_ismapped()
+
+
+def test_kkp_corporate_currency_tabs_are_exclusive_and_generator_maximizes(window):
+    root, app, controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    root.update()
+    assert not dialog.transient()
+    assert dialog.resizable() == (1, 1)
+    dialog.state('zoomed')
+    root.update()
+    assert dialog.state() == 'zoomed'
+    dialog.state('normal')
+    root.update()
+    assert dialog.state() == 'normal'
+    dialog.taxes['ppn'].set(True)
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'text') == 'Badan Rupiah'
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    dialog.taxes['dolar'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'text') == 'Badan Dollar'
+    assert dialog.taxes['dolar'].get() and not dialog.taxes['rupiah'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'state') == 'hidden'
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'state') == 'hidden'
+    assert dialog.taxes['ppn'].get() and not controller.active
 
 
 def test_kkp_selected_tax_highlight_tracks_notebook(window):

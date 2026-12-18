@@ -929,7 +929,7 @@ class App:
         title = copy_text('tools.kkp_ews')
         dialog.title(title)
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 260))
+        configure_dialog(dialog, self.root, size_dip=(600, 290))
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
@@ -979,11 +979,16 @@ class App:
         trace = url_value.trace_add('write', refresh_hint)
         entry.bind('<Destroy>', lambda _event: url_value.trace_remove('write', trace), add='+')
         refresh_hint()
+        unblock_value = tk.BooleanVar(dialog, value=False)
+        ttk.Checkbutton(
+            body, text=copy_text('tools.kkp_ews.trust_macro'),
+            variable=unblock_value,
+        ).grid(row=2, column=0, sticky='w', pady=(px(8), 0))
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
-                  wraplength=px(520)).grid(row=2, column=0, sticky='w')
+                  wraplength=px(520)).grid(row=3, column=0, sticky='w', pady=(px(4), 0))
         buttons = ttk.Frame(body, style='SPT.Card.TFrame')
-        buttons.grid(row=3, column=0, sticky='e', pady=(px(12), 0))
+        buttons.grid(row=4, column=0, sticky='e', pady=(px(12), 0))
 
         def submit():
             if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
@@ -997,8 +1002,9 @@ class App:
                 entry.state(['invalid'])
                 entry.focus_set()
                 return
+            unblock = bool(unblock_value.get())
             self._close_tool_scope_dialog()
-            self._start_kkp_ews(url)
+            self._start_kkp_ews(url, unblock=unblock)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -1010,12 +1016,12 @@ class App:
         dialog.lift()
         dialog.focus_set()
 
-    def _start_kkp_ews(self, url):
+    def _start_kkp_ews(self, url, *, unblock=False):
         title = copy_text('tools.kkp_ews')
         try:
             job_id = self.controller.start_kkp_ews(
                 url, self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'])
+                account=self.preferences['identifier'], unblock=unblock)
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
             return
@@ -1463,14 +1469,17 @@ class App:
             self._interaction_error(job_id,'Daftar konfirmasi belum bisa dibuka.');return None
         return (job_id,kind,request_id),payload
 
-    def _new_interaction(self,key,title):
+    def _new_interaction(self,key,title,*,maximizable=False):
         previous_focus=self.root.focus_get()
         # A transient can stay hidden with its minimized owner while holding
         # the input grab. Restore the owner before creating the modal.
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
         dialog=tk.Toplevel(self.root);dialog.title(title)
-        dialog.transient(self.root)
+        # A normal decorated window exposes native maximize/restore on Windows.
+        # The interaction grab and explicit close lifecycle still own modality.
+        if not maximizable:
+            dialog.transient(self.root)
         interaction={'key':key,'dialog':dialog,'focus':previous_focus,'traces':[],
                      'layout_after':None,'bindings':[]}
         self._interaction=interaction
@@ -1584,7 +1593,7 @@ class App:
             return
         if not self._export_job_active(key[0]):
             return
-        interaction = self._new_interaction(key, copy_text('selection.title'))
+        interaction = self._new_interaction(key, copy_text('selection.title'), maximizable=True)
         dialog = interaction['dialog']
         # Resolve native size before mapping the full child tree at a temporary
         # geometry, which otherwise makes Windows arrange every child twice.

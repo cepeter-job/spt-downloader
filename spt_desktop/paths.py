@@ -96,47 +96,62 @@ def kkp_ews_scope(downloads: Path, scope: str | Path, *, allow_missing=False) ->
     return path
 
 
-def kkp_ews_output(scope: Path, job_id: str, *, home: Path | None = None) -> Path:
+def kkp_ews_output(scope: Path, job_id: str) -> Path:
     if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid EWS download job ID')
-    return (scope if home is None else home) / KKP_EWS_OUTPUT_FOLDER
+    return scope / KKP_EWS_OUTPUT_FOLDER
 
 
 def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Path | None = None) -> bool:
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         return False
+    files = (path / KKP_EWS_MONITOR,)
     if path.name == KKP_EWS_OUTPUT_FOLDER and unified_year_folder(path.parent):
         scope = kkp_ews_scope(downloads, path.parent)
-        if taxpayer is not None and scope.parent != kkp_ews_taxpayer(downloads, taxpayer):
+        directories = (path,)
+    else:
+        if path.name != job_id or path.parent.name != KKP_EWS_OUTPUT_FOLDER:
             return False
-        try:
-            for entry in (path, *(path / name for name in KKP_EWS_FOLDERS)):
-                _ews_directory(entry)
-            monitor = (path / KKP_EWS_MONITOR).lstat()
-        except (OSError, ValueError):
+        home = path.parent.parent
+        scope = kkp_ews_scope(downloads, home.parent)
+        run = KKP_EWS_EXPORT_FOLDER.fullmatch(home.name)
+        if run is not None:
+            if run[1] != job_id[:12]:
+                return False
+        elif SPT_EXPORT_FOLDER.fullmatch(home.name):
+            files += (home / 'resume.xlsx',)
+        else:
             return False
-        return (stat.S_ISREG(monitor.st_mode) and not stat.S_ISLNK(monitor.st_mode)
-                and not getattr(monitor, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-    if path.name != job_id or path.parent.name != KKP_EWS_OUTPUT_FOLDER:
-        return False
-    home = path.parent.parent
-    scope = kkp_ews_scope(downloads, home.parent)
+        directories = (home, path.parent, path)
     if taxpayer is not None and scope.parent != kkp_ews_taxpayer(downloads, taxpayer):
         return False
-    run = KKP_EWS_EXPORT_FOLDER.fullmatch(home.name)
-    resume = home / 'resume.xlsx'
-    if run is not None:
-        if run[1] != job_id[:12]:
-            return False
-        files = (path / KKP_EWS_MONITOR,)
-    elif SPT_EXPORT_FOLDER.fullmatch(home.name):
-        files = (path / KKP_EWS_MONITOR, resume)
-    else:
+    try:
+        for entry in directories:
+            _ews_directory(entry)
+    except (OSError, ValueError):
         return False
-    for entry in (home, path.parent, path, *(path / name for name in KKP_EWS_FOLDERS), *files):
+    for entry in files:
         info = entry.lstat()
-        matches_type = stat.S_ISREG(info.st_mode) if entry in files else stat.S_ISDIR(info.st_mode)
-        if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+    for child in path.iterdir():
+        if child.name == KKP_EWS_MONITOR:
+            continue
+        if child.name not in KKP_EWS_FOLDERS:
+            return False
+        info = child.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return False
+        has_workbook = False
+        for item in child.iterdir():
+            item_info = item.lstat()
+            if (not stat.S_ISREG(item_info.st_mode)
+                    or getattr(item_info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not item.name.lower().endswith('.xlsm')):
+                return False
+            has_workbook = True
+        if not has_workbook:
             return False
     return True
 

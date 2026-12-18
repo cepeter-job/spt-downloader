@@ -99,7 +99,8 @@ def stall_fields(timings):
 
 
 def _tree_fields(tree):
-    if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS:
+    """Summarize a bounded snapshot; snapshot() enforces the descendant cap."""
+    if tree is None:
         return {'kkp_tree_state': 'unavailable'}
     browser = [v for v in tree.values() if v[5]]
     return {'kkp_tree_state': 'observed', 'kkp_owned_processes': len(tree),
@@ -119,7 +120,7 @@ def _run(stop, job_id, action):
                 break
             started = time.monotonic()
             tree = owned_process_cpu.snapshot(memory=True)
-            if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS:
+            if tree is None:
                 incomplete = True
             else:
                 seen.update((pid, value[0]) for pid, value in tree.items())
@@ -139,7 +140,7 @@ def _run(stop, job_id, action):
         # Browser context and Playwright driver have been closed by the caller.
         tree = owned_process_cpu.snapshot(memory=True)
         result = owned_process_cpu.remaining_identities(seen)
-        if tree is None or len(tree) > owned_process_cpu.MAX_OWNED_DESCENDANTS or result is None:
+        if tree is None or result is None:
             state, fields = 'unavailable', {}
         else:
             alive, unknown = result
