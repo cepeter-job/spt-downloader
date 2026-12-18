@@ -438,3 +438,126 @@ def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,t
                 assert result['actual_parents']==len(expected)
         assert requests==[(code,first) for code in codes for first in (0,50)]
         assert not metrics['detail']
+
+
+@pytest.mark.parametrize('case', [
+    'match', 'catalog_gap', 'all_years_mismatch', 'partition_refused', 'no_match',
+])
+def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monkeypatch):
+    """Exercise the coordinator without any live portal traffic."""
+    from contextlib import contextmanager
+    from io import BytesIO
+
+    import coretax_mpn_period_probe as probe
+    import coretax_mpn_ui as mpn_ui
+
+    run = scope_run()
+    parents = source_rows(2)
+    parents[0]['PeriodCode'] = '01012025'
+    parents[1]['PeriodCode'] = '01012024'
+    if case == 'catalog_gap':
+        parents[0]['PeriodCode'] = '04042025'  # Not in the held catalog.
+    first = snapshot(parents)
+    bindings = [
+        {'path': 'catalog.json', 'kind': 'catalog'},
+        {'path': 'list.json', 'kind': 'list', 'request': first['request']},
+    ]
+    run.update(complete=True, year=2025, mpn={
+        'status': 'COMPLETE', 'source_pins': {'synthetic': 'pin'},
+        'headers': len(parents), 'bindings': bindings,
+    })
+    original = deepcopy(run)
+    calls = []
+
+    @contextmanager
+    def custody(current, directory, **kwargs):
+        assert current is run and directory == tmp_path
+        yield [
+            (bindings[0], BytesIO(catalog())),
+            (bindings[1], BytesIO(first['raw'])),
+        ]
+
+    @contextmanager
+    def ui(page, candidate, directory):
+        assert candidate is not run
+        assert candidate['mpn'] == {'inventory_scope': probe.DEBIT_NONZERO_INVENTORY}
+        assert directory.is_dir()
+        yield object()
+
+    def candidate_scan(_ui, expected, plan, directory, **options):
+        assert directory.is_dir()
+        assert options['baseline_query'] == first['request']
+        assert options['baseline_pins'] == original['mpn']['source_pins']
+        calls.append((directory.parent.name, directory.name, options))
+        kind = directory.name
+        if kind == 'all-years-50':
+            assert not options['scoped']
+            assert set(expected) == {parent['RecordId'] for parent in parents}
+        else:
+            assert options['scoped']
+            selected = options.get('expected_code')
+            if selected:
+                assert selected in plan['codes']
+                assert options['candidate_rule'] == period_rule([selected])
+                assert options['prepared'] == (kind == '002')
+                if case == 'partition_refused':
+                    raise MpnUnsupported('synthetic partition refusal')
+            else:
+                assert set(expected) == {parents[0]['RecordId']}
+                if kind == 'period-suffix-50':
+                    raise MpnUnsupported('synthetic unsupported suffix')
+        mismatch = (kind == 'all-years-50' and case == 'all_years_mismatch'
+                    or kind != 'all-years-50' and case == 'no_match')
+        return {**compare(expected, {} if mismatch else expected),
+                'pages': 1, 'bytes': 100, 'seconds': 0.25}
+
+    monkeypatch.setattr(probe, 'mpn_custody', custody)
+    monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
+    monkeypatch.setattr(probe, 'scan', candidate_scan)
+    report = probe.run_period_probe(None, run, tmp_path, max_pages=5)
+    root = tmp_path / 'mpn-period-probe'
+    assert json.loads((root / 'summary.json').read_text(encoding='utf-8')) == report
+    assert run == original
+    assert report['production_scope_changed'] is False
+    assert report['baseline_parents'] == 2
+    assert report['baseline_year_parents'] == 1
+    if case == 'all_years_mismatch':
+        assert report['status'] == 'NOT_PROVEN'
+        assert report['failed_phase'] == 'all-years-50'
+        assert [name for _, name, _ in calls] == ['all-years-50']
+    elif case == 'catalog_gap':
+        assert report['baseline_uncovered_parents'] == 1
+        assert report['status'] == 'NOT_PROVEN'
+        assert report['period-or-50'] == {'status': 'BLOCKED_CATALOG_COVERAGE'}
+        assert [name for _, name, _ in calls] == ['all-years-50']
+    else:
+        single = report['period-single-equals']
+        if case == 'partition_refused':
+            assert single == {'status': 'NOT_PROVEN', 'failure_type': 'MpnUnsupported',
+                              'completed_codes': 0}
+        else:
+            assert single['tested_codes'] == 2
+            assert single['pages'] == 2
+            assert single['actual_parents'] == (0 if case == 'no_match' else 1)
+            assert single['complete_scan'] is (case == 'match')
+            assert [opts['expected_code'] for parent, _, opts in calls
+                    if parent == 'period-single-equals'] == ['01012025', '01032025']
+        assert report['status'] == ('NOT_PROVEN' if case == 'no_match' else 'MATCH')
+        assert report['period-in-50']['match'] is (case != 'no_match')
+        assert report['period-suffix-50']['status'] == 'NOT_PROVEN'
+
+
+def test_probe_refuses_partial_baseline_and_preserves_existing_receipt(tmp_path):
+    from coretax_mpn_period_probe import run_period_probe
+
+    run = {'complete': False, 'mpn': {'status': 'PARTIAL'}}
+    report = run_period_probe(None, run, tmp_path, max_pages=1)
+    assert report == {
+        'format': 'mpn-period-probe-v1', 'production_scope_changed': False,
+        'status': 'NOT_PROVEN', 'failed_phase': 'baseline', 'failure_type': 'MpnUnsupported',
+    }
+    receipt = tmp_path / 'mpn-period-probe' / 'summary.json'
+    original = receipt.read_bytes()
+    with pytest.raises(FileExistsError):
+        run_period_probe(None, run, tmp_path, max_pages=1)
+    assert receipt.read_bytes() == original
