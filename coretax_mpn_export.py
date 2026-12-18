@@ -14,6 +14,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from coretax_mpn import (
     DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES, mpn_filename, validate_mpn, validate_provenance,
 )
+from spt_desktop.json_policy import strict_object_pairs
 from coretax_resume_layout import summary_scope
 
 COLUMNS = (
@@ -132,12 +133,7 @@ def export_mpn_workbook(run, path):
 
 
 def _unique(pairs):
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError('MPN proof has duplicate keys')
-        value[key] = item
-    return value
+    return strict_object_pairs(pairs, lambda: ValueError('MPN proof has duplicate keys'))
 
 
 def read_mpn_proof(workbook):
