@@ -56,6 +56,15 @@ MESSAGES = {
     "kkp_ews.invalid": MessageSpec(
         "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.scope_locked": MessageSpec(
+        "worker.kkp_ews.scope_locked", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.', (), False),
+    "kkp_ews.scope_changed": MessageSpec(
+        "worker.kkp_ews.scope_changed", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.', (), False),
+    "kkp_ews.existing_output": MessageSpec(
+        "worker.kkp_ews.existing_output", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.', (), False),
     "kkp_ews.catalog": MessageSpec(
         "worker.kkp_ews.catalog", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
         'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.', (), False),

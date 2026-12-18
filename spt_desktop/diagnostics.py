@@ -143,7 +143,7 @@ ENUMS = {
     'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
         'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',
         'filename_collision', 'period', 'taxpayer', 'transport', 'size', 'metadata', 'catalog',
-        'unblock'}),
+        'unblock', 'transient_response', 'scope_locked', 'scope_changed', 'existing_output'}),
     'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
                                    'publication'}),
     'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),

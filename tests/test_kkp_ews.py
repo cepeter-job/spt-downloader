@@ -354,7 +354,7 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
     existing.mkdir(parents=True)
     monitor = existing / 'monitor.xls'
     monitor.write_bytes(b'previous run')
-    with pytest.raises(OSError):
+    with pytest.raises(EwsRefused, match='existing_output'):
         collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
                     tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope)
     assert monitor.read_bytes() == b'previous run'
@@ -971,6 +971,152 @@ def test_ews_reuses_same_verified_spt_destination_as_faktur(tmp_path):
     assert not (older / 'KKP EWS').exists()
     assert not (newest / 'KKP EWS').exists()
     assert not (scope / 'KKP EWS').exists()
+
+
+def test_partial_retry_verifies_and_keeps_original_workbook(tmp_path):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 2)
+    original = result / 'SPT Badan' / BADAN
+    previous = original.stat()
+    assert original.read_bytes() == body
+
+    retried, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (retried, saved, total) == (result, 2, 2)
+    assert original.read_bytes() == body
+    assert (original.stat().st_ino, original.stat().st_mtime_ns) == (previous.st_ino, previous.st_mtime_ns)
+    assert (result / 'SPT PPh 21' / PPH21).read_bytes() == body
+    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
+        sheet = monitor.sheet_by_index(0)
+        assert sheet.col_values(1) == ['file name', BADAN, PPH21]
+
+
+def test_partial_retry_refuses_changed_original_and_preserves_result(tmp_path):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, _, _ = collect_ews(EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+                               lambda: None, lambda *args: None, scope=scope)
+    original = result / 'SPT Badan' / BADAN
+    modified = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                              '<sheets><sheet name="Edited" sheetId="1"/></sheets></workbook>')
+    original.write_bytes(modified)
+    monitor_before = (result / 'monitor.xls').read_bytes()
+    with pytest.raises(EwsRefused, match='existing_output'):
+        collect_ews(EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
+                    tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope)
+    assert original.read_bytes() == modified
+    assert (result / 'monitor.xls').read_bytes() == monitor_before
+    assert not (result / 'SPT PPh 21').exists()
+
+
+def test_ews_retries_sharing_violation_in_scope_discovery(tmp_path, monkeypatch):
+    from spt_desktop import output
+
+    scope = _scope(tmp_path)
+    _existing_spt(scope, '20251202-100000-000000-abcd')
+    resolve = output._attachment_scope_folder
+    attempts = []
+    monkeypatch.setattr(kkp_ews.time, 'sleep', lambda delay: None)
+
+    def sharing_violation(*args, **kwargs):
+        attempts.append(None)
+        if len(attempts) == 1:
+            error = PermissionError(13, 'synthetic sharing violation')
+            error.winerror = 32
+            raise error
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(output, '_attachment_scope_folder', sharing_violation)
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+        lambda name, path: path.write_bytes(_book()), tmp_path, 'a' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 1)
+    assert len(attempts) >= 2
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows workbook file sharing')
+def test_ews_can_read_resume_while_another_user_process_has_write_access(tmp_path):
+    scope = _scope(tmp_path)
+    receipt = _existing_spt(scope, '20251202-100000-000000-abcd') / 'resume.xlsx'
+    before = receipt.read_bytes()
+    # A writable handle models the share contract of an editor without
+    # depending on Office, an administrator account, or private fixtures.
+    with receipt.open('r+b'):
+        _, saved, total = collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+            lambda name, path: path.write_bytes(_book()), tmp_path, 'a' * 32,
+            lambda: None, lambda *args: None, scope=scope,
+        )
+    assert (saved, total) == (1, 1)
+    assert receipt.read_bytes() == before
+
+
+def test_retry_reconciles_workbooks_added_before_monitor_refresh(tmp_path):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, _, _ = collect_ews(EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+                               lambda: None, lambda *args: None, scope=scope)
+    already_added = result / 'SPT PPh 21' / PPH21
+    already_added.parent.mkdir()
+    already_added.write_bytes(body)
+    identity = already_added.stat().st_ino
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (2, 2)
+    assert already_added.stat().st_ino == identity
+    assert already_added.read_bytes() == body
+    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
+        assert monitor.sheet_by_index(0).col_values(1) == ['file name', BADAN, PPH21]
+
+
+def test_transient_original_response_retries_once_and_preserves_exact_name(tmp_path, monkeypatch):
+    requests = []
+    monkeypatch.setattr(kkp_ews.time, 'sleep', lambda delay: None)
+
+    def save(name, path):
+        requests.append(name)
+        if len(requests) == 1:
+            raise EwsRefused('transient_response')
+        path.write_bytes(_book())
+
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), save,
+        tmp_path, 'a' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
+    )
+    assert (saved, total) == (1, 1)
+    assert requests == [BADAN, BADAN]
 
 
 @pytest.mark.parametrize('wrong', [

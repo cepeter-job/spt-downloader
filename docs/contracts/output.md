@@ -58,8 +58,9 @@ inventory. Inspect matching historical SPT receipts and their declared PDF
 proofs before the first canonical SPT publication. Retain the existing SPT
 consent and recovery workflow, and refuse a conflicting canonical scope.
 Detail Faktur and KKP EWS publish into their respective stable subfolders
-using no-replace moves. A repeated tool download requires a separate
-replacement workflow and must preserve the existing output.
+using no-replace moves. KKP EWS can continue a verified PARTIAL result by
+adding missing files and refreshing only its derived monitor. Replacing a
+completed tool result still requires a separate replacement workflow.
 
 ## Financial PDF source and action bindings
 

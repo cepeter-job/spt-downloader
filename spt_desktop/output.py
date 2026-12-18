@@ -127,8 +127,8 @@ def taxpayer_directories(downloads, npwp):
     return sorted(roots, key=lambda path: path.name.casefold())
 
 
-def _scope_receipt(path, npwp, year):
-    with locked_file(_safe_path(path)) as stream:
+def _scope_receipt(path, npwp, year, *, reader=locked_file):
+    with reader(_safe_path(path)) as stream:
         workbook = coretax.load_workbook(stream, read_only=True)
         try:
             scope = coretax.summary_scope(workbook)
@@ -142,7 +142,7 @@ def _scope_receipt(path, npwp, year):
             workbook.close()
 
 
-def _year_receipts(folder, npwp, year):
+def _year_receipts(folder, npwp, year, *, read_receipt=_scope_receipt):
     """Read all recognizable receipts without modifying any historical run."""
     folder = _safe_path(folder)
     if not folder.exists():
@@ -156,13 +156,13 @@ def _year_receipts(folder, npwp, year):
     for receipt in receipts:
         receipt = _safe_path(receipt)
         if receipt.exists():
-            scope, name = _scope_receipt(receipt, npwp, year)
+            scope, name = read_receipt(receipt, npwp, year)
             result.append((receipt, scope, name))
     return result
 
 
-def _matching_scope_receipt(folder, run):
-    receipts = _year_receipts(folder, run['npwp'], run['year'])
+def _matching_scope_receipt(folder, run, *, read_receipt=_scope_receipt):
+    receipts = _year_receipts(folder, run['npwp'], run['year'], read_receipt=read_receipt)
     if not receipts:
         return None
     canonical = folder / 'resume.xlsx'
@@ -176,24 +176,24 @@ def _matching_scope_receipt(folder, run):
     raise ValueError('Existing SPT workbook scope differs from requested scope')
 
 
-def _authoritative_root(root, npwp):
+def _authoritative_root(root, npwp, *, read_receipt):
     """A matching SPT receipt can establish the official display label."""
     authoritative = False
     for folder in root.iterdir():
         if not re.fullmatch(r'[0-9]{4}', folder.name) or not 1900 <= int(folder.name) <= 2100:
             continue
-        for _, _, name in _year_receipts(folder, npwp, int(folder.name)):
+        for _, _, name in _year_receipts(folder, npwp, int(folder.name), read_receipt=read_receipt):
             authoritative |= root.name == f'{npwp} - {name}'
     return authoritative
 
 
-def _parent(run, downloads):
+def _parent(run, downloads, *, read_receipt=_scope_receipt):
     npwp, year = validate_scope(run['npwp'], run['year'])
     name = safe_taxpayer_name(run.get('taxpayer_name', ''))
     downloads = _safe_path(downloads)
     roots = taxpayer_directories(downloads, npwp)
     if len(roots) > 1:
-        authoritative = [root for root in roots if _authoritative_root(root, npwp)]
+        authoritative = [root for root in roots if _authoritative_root(root, npwp, read_receipt=read_receipt)]
         if len(authoritative) != 1:
             raise ValueError('Ambiguous taxpayer-year output directory; verified migration required')
         root = authoritative[0]
@@ -210,7 +210,7 @@ def _parent(run, downloads):
     parent = _safe_path(root / str(year))
     if parent.exists() and not parent.is_dir():
         raise ValueError('Invalid Downloads taxpayer year directory')
-    _matching_scope_receipt(parent, run)
+    _matching_scope_receipt(parent, run, read_receipt=read_receipt)
     return parent
 
 
@@ -657,15 +657,15 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-def _attachment_scope_folder(run, downloads, stamp, job_id, check_cancel, *, suffix):
+def _attachment_scope_folder(run, downloads, stamp, job_id, check_cancel, *, suffix, read_receipt=_scope_receipt):
     """Resolve the same SPT destination for independently published attachments."""
     if suffix not in ('faktur', 'kkp-ews'):
         raise ValueError('Invalid attachment output type')
     check_cancel()
     audit_only = not run.get('taxpayer_name')
     scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
-    year_folder = _parent(scope, downloads)
-    resume = _matching_scope_receipt(year_folder, scope)
+    year_folder = _parent(scope, downloads, read_receipt=read_receipt)
+    resume = _matching_scope_receipt(year_folder, scope, read_receipt=read_receipt)
     return year_folder, resume, audit_only and resume is None
 
 

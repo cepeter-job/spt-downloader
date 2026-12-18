@@ -17,8 +17,36 @@ Use the start year of the explicit case-level Periode (`MMMMYYYY` or `MMYYYY-MMY
 Resolve the shared taxpayer/year folder by literal NPWP and year, observing the
 [output and recovery contract](output.md#canonical-taxpayer-year-publication).
 Verify any applicable SPT receipt and publish into
-`Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Refuse an existing destination
-before downloading. Historical timestamped EWS results remain readable.
+`Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Read `resume.xlsx` with the
+checked shared reader, so a compatible Excel write handle does not require
+an exclusive open. Recheck the same directory, receipt and byte fingerprint
+before publishing. Retry sharing violations briefly with Stop checks. A
+persistent incompatible lock blocks the job and asks the operator to close
+the file.
+
+An original workbook GET can retry once on an explicitly transient HTTP
+status (408, 429, 500, 502, 503 or 504) or an empty successful response.
+Use the same bound browser, exact original filename and URL, 0.5 s delay and
+at most eight retries per job. Redirects, authentication and case-binding
+failures retain their existing refusal rules. A repeated download failure
+still produces PARTIAL.
+
+To continue a PARTIAL run, submit the same EWS case URL again. The worker
+checks the approved BIFF8 monitor and the exact existing paths against a fresh
+inventory. It re-reads matching originals from EWS and compares their hashes
+with the saved workbooks, including for outputs created by earlier builds.
+A changed or unverified existing workbook blocks continuation. Verified
+workbooks keep their bytes, file identity and Mark of the Web. Add missing
+workbooks with no-replace moves, then refresh only the derived monitor. A Stop
+or failure during additive publication may leave verified additions beside the
+previous monitor. A retry verifies those files again and reconciles the
+monitor. A completed destination still requires a separate replacement
+workflow. Historical timestamped EWS results remain readable.
+
+Use the current user's Downloads permissions. Local reads, directory guards,
+and same-volume publication require ordinary access to that directory.
+Persistent ACL denials remain failures. Resume does not depend on a previous
+machine's private job store or change Windows ownership, ACLs or privileges.
 Create an SPT tax subfolder only when it contains at least one verified `.xlsm` workbook; never create empty SPT folders. Generate
 a BIFF8 `monitor.xls` with `no`, `file name`, `Jenis Pajak` and `Masa Pajak` (derived from each verified row's `taxPeriodCode` as an Indonesian period label, with Arial 10pt bold centered headers and thin cell borders) for verified
 files only. An unavailable or failed eligible file makes the run PARTIAL. Preserve Windows Mark of the Web (`:Zone.Identifier`) on downloaded `.xlsm` files by default; only when the operator explicitly opts in per job via the Download KKP EWS checkbox (`unblock=True`), remove the `:Zone.Identifier` alternate stream via a handle-bound `SetFileInformationByHandle(FileDispositionInfo)` call after workbook verification on non-reparse, single-link staging files without altering main file bytes. If Windows/AV refuses removing `:Zone.Identifier`, keep the verified workbook, record `kkp_ews_failure=unblock`, and report the unblock failure clearly at both COMPLETE and PARTIAL completion. Local EWS staging/publication writes (`tax_folder.mkdir`, `_write_monitor`, `move_no_replace`) may retry briefly (~3.15s bounded, Stop-checked before every attempt) only on transient Windows `WinError 5` (`ERROR_ACCESS_DENIED`) and `WinError 32` (`ERROR_SHARING_VIOLATION`) locks; opt-in `remove_zone_identifier` retries only on `WinError 32` with a shorter bounded schedule (up to 1.15s per file, capped at 3 unblock retry failures per job so persistent locks fall back to zero-sleep single attempts). Never bypass `DirectoryGuard` or exclusive/no-replace guarantees (`WinError 183` fails immediately).
