@@ -1463,14 +1463,17 @@ class App:
             self._interaction_error(job_id,'Daftar konfirmasi belum bisa dibuka.');return None
         return (job_id,kind,request_id),payload
 
-    def _new_interaction(self,key,title):
+    def _new_interaction(self,key,title,*,maximizable=False):
         previous_focus=self.root.focus_get()
         # A transient can stay hidden with its minimized owner while holding
         # the input grab. Restore the owner before creating the modal.
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
         dialog=tk.Toplevel(self.root);dialog.title(title)
-        dialog.transient(self.root)
+        # A normal decorated window exposes native maximize/restore on Windows.
+        # The interaction grab and explicit close lifecycle still own modality.
+        if not maximizable:
+            dialog.transient(self.root)
         interaction={'key':key,'dialog':dialog,'focus':previous_focus,'traces':[],
                      'layout_after':None,'bindings':[]}
         self._interaction=interaction
@@ -1584,7 +1587,7 @@ class App:
             return
         if not self._export_job_active(key[0]):
             return
-        interaction = self._new_interaction(key, copy_text('selection.title'))
+        interaction = self._new_interaction(key, copy_text('selection.title'), maximizable=True)
         dialog = interaction['dialog']
         # Resolve native size before mapping the full child tree at a temporary
         # geometry, which otherwise makes Windows arrange every child twice.

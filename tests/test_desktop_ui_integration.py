@@ -1208,6 +1208,36 @@ def test_kkp_inventory_lists_read_only_without_write_confirmation(window, monkey
     assert not dialog.preview.get_children() and dialog._url_placeholder.winfo_ismapped()
 
 
+def test_kkp_corporate_currency_tabs_are_exclusive_and_generator_maximizes(window):
+    root, app, controller, _messages = window
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    root.update()
+    assert not dialog.transient()
+    assert dialog.resizable() == (1, 1)
+    dialog.state('zoomed')
+    root.update()
+    assert dialog.state() == 'zoomed'
+    dialog.state('normal')
+    root.update()
+    assert dialog.state() == 'normal'
+    dialog.taxes['ppn'].set(True)
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'text') == 'Badan Rupiah'
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    dialog.taxes['dolar'].set(True)
+    root.update()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'text') == 'Badan Dollar'
+    assert dialog.taxes['dolar'].get() and not dialog.taxes['rupiah'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['rupiah'], 'state') == 'hidden'
+    dialog.taxes['rupiah'].set(True)
+    root.update()
+    assert dialog.taxes['rupiah'].get() and not dialog.taxes['dolar'].get()
+    assert dialog._choice_tabs.tab(dialog.choice_fields['dolar'], 'state') == 'hidden'
+    assert dialog.taxes['ppn'].get() and not controller.active
+
+
 def test_kkp_selected_tax_highlight_tracks_notebook(window):
     root, app, _controller, _messages = window
     app.show_kkp()
