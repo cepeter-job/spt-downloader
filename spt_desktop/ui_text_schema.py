@@ -7,6 +7,7 @@ COUNT_PARAMETERS = {
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
+    'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
 }
 
 # Non-count UI templates: named fields have no Python format specifiers.

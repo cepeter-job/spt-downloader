@@ -22,7 +22,7 @@ RUNTIME_LOCK = 'locks/runtime.txt'
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
@@ -44,7 +44,7 @@ WORKER_FILES = (
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
-    'spt_desktop/kkp_api.py',
+    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
@@ -130,6 +130,9 @@ def worker_environment():
     # Separate read-only Win32 child-CPU sampling for existing RPCs.
     if os.environ.get('SPT_DIAG_HOST_CPU') == '1':
         environment['SPT_DIAG_HOST_CPU'] = '1'
+    # Opt-in KKP host memory/paging/process telemetry, never passed to bootstrap.
+    if os.environ.get('SPT_DIAG_KKP_RUNTIME') == '1':
+        environment['SPT_DIAG_KKP_RUNTIME'] = '1'
     # Controlled comparison for returning to an exact inspected list.
     if os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1':
         environment['SPT_LIST_RESTORE_HISTORY'] = '1'

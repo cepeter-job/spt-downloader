@@ -111,7 +111,10 @@ class KkpWindow(tk.Toplevel):
         super().__init__(parent or root)
         self.start_batch, self.respond = start, respond
         self.catalog_refresh = catalog_refresh
-        self.transient(parent or root)
+        # The generator needs a normal native maximize/restore button.
+        # Keep the small catalog-refresh dialog transient.
+        if catalog_refresh:
+            self.transient(parent or root)
         self.title(copy_text('settings.kkp.catalog.refresh' if catalog_refresh else 'tools.kkp'))
         scale = configure_dialog(self, root, size_dip=(700, 190) if catalog_refresh else (1000, 650))
         def px(value):
@@ -213,7 +216,7 @@ class KkpWindow(tk.Toplevel):
                 self.choice_fields[kind] = choice
                 self._choice_tabs.add(choice, text=short_labels.get(kind, label))
                 self._choice_tabs.hide(choice)
-                token = variable.trace_add('write', self._show_tax_choices)
+                token = variable.trace_add('write', lambda *_args, kind=kind: self._tax_changed(kind))
                 self._tax_traces.append((variable, token))
             self._choice_tabs.grid(row=2, sticky='ew')
             self._choice_tabs.grid_remove()
@@ -274,6 +277,8 @@ class KkpWindow(tk.Toplevel):
             detail.grid(row=1, sticky='ew', pady=(px(4), 0))
             detail.bind('<Configure>', lambda event: detail.configure(wraplength=event.width))
         self.preview.bind('<<TreeviewSelect>>', self._show_row)
+        self.preview.bind('<Button-1>', self._toggle_delete_row)
+        self.preview.bind('<Double-Button-1>', self._toggle_delete_row)
 
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
         actions.grid(row=2, sticky='ew')
@@ -337,6 +342,13 @@ class KkpWindow(tk.Toplevel):
     def set_catalog(self, catalog):
         for kind, choice in self.choice_fields.items():
             choice.set_worksheets(catalog.get(kind, {}))
+
+    def _tax_changed(self, kind):
+        if kind in ('rupiah', 'dolar') and self.taxes[kind].get():
+            other = 'dolar' if kind == 'rupiah' else 'rupiah'
+            if self.taxes[other].get():
+                self.taxes[other].set(False)
+        self._show_tax_choices()
 
     def _show_tax_choices(self, *_args):
         checked = []
@@ -559,6 +571,20 @@ class KkpWindow(tk.Toplevel):
         self.advance.grid_remove()
         self.select_all_kkp.grid_remove()
         self.all_kkp_selected.set(False)
+
+    def _toggle_delete_row(self, event):
+        if self.pending is None or self.pending[1] != 'delete':
+            return None
+        if self.preview.identify_region(event.x, event.y) not in ('tree', 'cell'):
+            return None
+        row = self.preview.identify_row(event.y)
+        if not row:
+            return None
+        self.preview.focus_set()
+        self.preview.focus(row)
+        self.preview.selection_toggle(row)
+        self._show_row(None)
+        return 'break'
 
     def _select_all_delete(self):
         if self.pending is not None and self.pending[1] == 'delete':

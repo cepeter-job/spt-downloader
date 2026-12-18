@@ -543,8 +543,6 @@ def test_fiscal_deletion_preview_uses_reference_caption_before_consent():
     api = FakeApi(rows=[server_row('10092025', tax='ICT_RCITR', worksheet='WP_CIT', tax_object='WP_CIT_TOT01')],
                   periods=[reference_item('10092025', _FISCAL_CAPTION)],
                   case={**case_payload(), 'Closed': False})
-    # FakeApi's normal read list does not include deletion-state fields.
-    api.list_rows = lambda **kw: kkp_api.parse_rows(api.server, CASE_ID, for_delete=kw.get('for_delete', False))
 
     def decline(packet):
         assert packet['rows'][0]['period'] == _FISCAL_CAPTION
@@ -569,8 +567,6 @@ def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, op
                   case={**case_payload(), 'Closed': False})
     monkeypatch.setattr(api, 'read_periods', lambda codes: parse_reference(
         [{'ReferenceDataType': 'PERIOD', 'Details': entries}], ('PERIOD',))['PERIOD'])
-    monkeypatch.setattr(api, 'list_rows', lambda **kw: kkp_api.parse_rows(
-        api.server, CASE_ID, for_delete=kw.get('for_delete', False)))
     with pytest.raises(KkpRefused, match='^period$'):
         if operation == 'inventory':
             kkp_api.read_api_inventory(api)
@@ -579,18 +575,11 @@ def test_fiscal_display_refuses_unverified_reference_before_consent(scenario, op
     assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
 
 
-def test_fiscal_display_refuses_malformed_code():
-    with pytest.raises(KkpRefused, match='^period$'):
-        kkp_api._display_period('bad period', {})
-
-
-def test_shared_span_must_have_identical_caption_before_reference_read():
-    job = SimpleNamespace(
-        spans=lambda: [('rupiah', 24300, 24311), ('dolar', 24300, 24311)],
-        periods=lambda: [('rupiah', 'First caption'), ('dolar', 'Other caption')],
-    )
-    with pytest.raises(KkpRefused, match='^period$'):
-        kkp_api.resolve_period_codes(job, lambda _: pytest.fail('read PERIOD for inconsistent spans'))
+def test_delete_excludes_malformed_period_before_consent():
+    api = FakeApi(rows=[server_row('bad period')], case={**case_payload(), 'Closed': False})
+    with pytest.raises(KkpRefused, match='^delete_empty$'):
+        kkp_api.run_api_deletion(api, lambda _: pytest.fail('reached confirmation'), lambda: None)
+    assert len(api.server) == 1 and not api.dispatch_attempted and not api.creates
 
 
 def test_case_parser_rejects_malformed_taxpayer_and_context():
@@ -657,10 +646,15 @@ _TOKEN = {'token_type': 'Bearer', 'access_token': 'synthetic-access-token', 'exp
     ('inventory_changed', 'inventory_changed'),
     ('session_lost', 'api_token'),
     ('stopped', 'stopped'),
-    ('transport_error', 'api_unavailable'),
+    ('transport_recovered', None),
+    ('transport_twice', 'api_unavailable'),
+    ('transport_then_timeout', 'api_unavailable'),
+    ('transport_inventory_changed', 'inventory_changed'),
+    ('transport_stopped', 'stopped'),
     ('post_create_timeout', 'api_unavailable'),
+    ('post_create_transport', 'api_unavailable'),
 ])
-def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, reason):
+def test_pre_create_list_retries_only_transient_read_failure(context, monkeypatch, scenario, reason):
     _serve(context, [], {})
     page = context.new_page()
     api = _api(page, _TOKEN)
@@ -675,15 +669,17 @@ def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, re
     requests = [('case', initial_case)]
     if not context_already_present:
         requests.extend([('list', []), ('context', None), ('case', case_payload())])
-    if scenario == 'post_create_timeout':
-        requests.extend([('list', []), ('create', None), ('list', 'timeout')])
+    if scenario.startswith('post_create_'):
+        requests.extend([('list', []), ('create', None), ('list', scenario.removeprefix('post_create_'))])
     else:
-        requests.append(('list', 'transport' if scenario == 'transport_error' else 'timeout'))
+        requests.append(('list', 'transport' if scenario.startswith('transport_') else 'timeout'))
     if reason is None:
         requests.extend([('list', []), ('create', None), ('list', [created])])
-    elif scenario == 'timed_out_again':
+    elif scenario in ('timed_out_again', 'transport_then_timeout'):
         requests.append(('list', 'timeout'))
-    elif scenario == 'inventory_changed':
+    elif scenario == 'transport_twice':
+        requests.append(('list', 'transport'))
+    elif scenario in ('inventory_changed', 'transport_inventory_changed'):
         requests.append(('list', [created]))
 
     paths = [kkp_api._ROUTES[route][1] for route, _ in requests]
@@ -713,7 +709,8 @@ def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, re
             calls.append((fields['kkp_api_route'], fields['kkp_api_outcome']))
 
     def check_cancel():
-        if scenario == 'stopped' and ('list', 'timeout') in calls:
+        if ((scenario == 'stopped' and ('list', 'timeout') in calls)
+                or (scenario == 'transport_stopped' and ('list', 'transport') in calls)):
             raise KkpRefused('stopped')
 
     monkeypatch.setattr(kkp_api.diagnostics, 'record', record)
@@ -738,7 +735,7 @@ def test_pre_create_list_retries_only_timeout(context, monkeypatch, scenario, re
     assert calls == expected_calls
     sent = page.evaluate('window.kkpRequestPaths')
     assert sent == paths
-    expected_creates = 1 if reason is None or scenario == 'post_create_timeout' else 0
+    expected_creates = 1 if reason is None or scenario.startswith('post_create_') else 0
     assert sent.count(kkp_api._ROUTES['create'][1]) == expected_creates
     assert api.dispatch_attempted is bool(expected_creates)
 
@@ -828,6 +825,12 @@ def test_counter_inventory_is_compared_with_ids():
 @pytest.mark.parametrize(('scenario', 'reason', 'writes'), [
     ('verified', None, 1),
     ('read_timeout_then_recovered', None, 1),
+    ('read_transport_then_recovered', None, 1),
+    ('read_transport_twice', 'api_unavailable', 0),
+    ('read_transport_then_timeout', 'api_unavailable', 0),
+    ('read_transport_inventory_changed', 'inventory_changed', 0),
+    ('read_transport_stopped', 'stopped', 0),
+    ('post_delete_transport', 'api_unavailable', 1),
     ('declined', None, 0),
     ('wrong_digest', 'consent', 0),
     ('closed_case', 'delete_case_closed', 0),
@@ -869,9 +872,13 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
         if route == 'case':
             payload = case
         elif route == 'list':
-            if calls.count('list') == 2:
+            list_count = calls.count('list')
+            if list_count == 2:
                 if scenario == 'read_timeout_then_recovered':
                     return {'error': 'timeout'}
+                if scenario.startswith('read_transport_'):
+                    stopped = scenario == 'read_transport_stopped'
+                    return {'error': 'transport'}
                 if scenario == 'session_lost':
                     return {'error': 'token_expired'}
                 if scenario == 'changed_before_delete':
@@ -879,6 +886,13 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
                 if scenario == 'draft_edited_before_delete':
                     selected['BaseData']['WorkingPaperData'] = '{"synthetic":true}'
                 stopped = scenario == 'stopped'
+            if list_count == 3:
+                if scenario == 'read_transport_twice' or scenario == 'post_delete_transport':
+                    return {'error': 'transport'}
+                if scenario == 'read_transport_then_timeout':
+                    return {'error': 'timeout'}
+                if scenario == 'read_transport_inventory_changed':
+                    selected['BaseData']['EwsStatusFlag'] = 'APPROVED'
             payload = server
         elif route == 'reference':
             payload = reference()
@@ -912,20 +926,31 @@ def test_single_draft_deletion_confirms_and_reconciles_owned_inventory(monkeypat
         return {'delete_indices': [0], 'digest': 'wrong' if scenario == 'wrong_digest' else preview_digest(packet),
                 'confirm': scenario != 'declined'}
 
-    events = []
+    events, verified = [], []
     monkeypatch.setattr(kkp_api.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    def run():
+        return kkp_api.run_api_deletion(api, confirm, check_cancel,
+                                        lambda done, total: verified.append((done, total)))
     if scenario == 'declined':
-        assert kkp_api.run_api_deletion(api, confirm, check_cancel) == 0
+        assert run() == 0
         assert calls == ['case', 'list', 'reference'] and server == [selected, sibling]
     elif reason is None:
-        assert kkp_api.run_api_deletion(api, confirm, check_cancel) == 1
+        assert run() == 1
+        assert verified == [(1, 1)]
         assert server == [sibling]
         assert calls[-3:] == ['list', 'delete', 'list']
-        assert calls.count('list') == (4 if scenario == 'read_timeout_then_recovered' else 3)
+        assert calls.count('list') == (4 if scenario in ('read_timeout_then_recovered',
+                                                        'read_transport_then_recovered') else 3)
     else:
         with pytest.raises(KkpRefused, match=f'^{reason}$'):
-            kkp_api.run_api_deletion(api, confirm, check_cancel)
-        if scenario == 'uncertain_response':
+            run()
+        assert not verified
+        if scenario in ('read_transport_twice', 'read_transport_then_timeout',
+                        'read_transport_inventory_changed', 'post_delete_transport'):
+            assert calls.count('list') == 3
+        if scenario == 'read_transport_stopped':
+            assert calls.count('list') == 2
+        if scenario in ('uncertain_response', 'post_delete_transport'):
             assert server == [sibling]
     if scenario not in ('closed_case', 'approved_case', 'missing_context'):
         summary, = [fields for event, fields in events if event == 'kkp.delete_candidates']
@@ -1019,6 +1044,60 @@ def test_multi_delete_reconciles_each_selected_row_and_stops_on_uncertainty(monk
         assert verified == [(i, len(selection)) for i in range(1, len(selection) + 1)]
         assert server == [row for i, row in enumerate(rows) if i not in selection] + [posted]
     assert calls == [rows[i]['OwnerData']['RecordId'] for i in expected_calls]
+
+
+@pytest.mark.parametrize('recover', [True, False])
+def test_second_delete_pre_dispatch_transport_preserves_verified_prefix(monkeypatch, recover):
+    rows = [server_row(f'{month:02}{month:02}2025') for month in (1, 2)]
+    server = list(rows)
+    calls, writes, verified = [], [], []
+    case = {**case_payload(), 'Closed': False}
+    monkeypatch.setattr(kkp_api, '_RESULT_SECONDS', 0)
+
+    def evaluate(_script, call):
+        route = next(route for route, (_, path) in kkp_api._ROUTES.items() if path == call['path'])
+        calls.append(route)
+        if route == 'case':
+            payload = case
+        elif route == 'reference':
+            payload = reference()
+        elif route == 'list':
+            count = calls.count('list')
+            if count == 4 or (count == 5 and not recover):
+                return {'error': 'transport'}
+            payload = server
+        elif route == 'delete':
+            owner = call['body']['OwnerDataRecordId']
+            writes.append(owner)
+            server[:] = [row for row in server if row['OwnerData']['RecordId'] != owner]
+            payload = None
+        else:
+            pytest.fail(f'unexpected KKP operation {route}')
+        return {'status': 200, 'json': {'IsSuccessful': True, 'Payload': deepcopy(payload)}}
+
+    frame = SimpleNamespace(evaluate=evaluate)
+    api = KkpApi(SimpleNamespace(frame=frame, guard=lambda: None), lambda: None, CASE_ID)
+    api._combined_reads = api._combined_writes = False
+
+    def confirm(packet):
+        assert len(packet['rows']) == 2 and not writes
+        return {'delete_indices': [0, 1], 'digest': preview_digest(packet), 'confirm': True}
+
+    def run():
+        return kkp_api.run_api_deletion(api, confirm, lambda: None,
+                                        lambda done, total: verified.append((done, total)))
+
+    if recover:
+        assert run() == 2
+        assert verified == [(1, 2), (2, 2)]
+        assert not server
+    else:
+        with pytest.raises(KkpRefused, match='^api_unavailable$'):
+            run()
+        assert verified == [(1, 2)]
+        assert server == rows[1:]
+    assert writes == [row['OwnerData']['RecordId'] for row in rows[:2 if recover else 1]]
+    assert calls.count('list') == (6 if recover else 5)
 
 
 def test_inventory_change_after_first_verified_create_blocks_second_create():

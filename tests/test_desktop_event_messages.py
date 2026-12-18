@@ -214,7 +214,13 @@ def test_controller_reannotates_terminal_at_finish(
     assert parsed == packet
     ctl._enqueue(parsed)
     if scenario == 'cancelled':
+        # Stop must precede worker exit; an exited worker keeps its terminal result.
+        from io import StringIO
+
+        ctl.process.stdin = StringIO()
+        ctl.process.poll = lambda: None
         ctl.stop()
+        ctl.process.poll = lambda: exit_code
     assert not ctl.poll()
     assert len(events) == 1
     terminal = events[0]

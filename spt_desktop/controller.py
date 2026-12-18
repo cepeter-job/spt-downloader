@@ -13,7 +13,8 @@ from . import diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
-                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder)
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
+                    kkp_ews_case_parts, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -56,7 +57,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp'):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews'):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -163,6 +164,19 @@ class JobController:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
+    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account='', unblock=False):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        kkp_ews_case_parts(url)
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise ValueError('Akun login tidak valid.')
+        if type(headless) is not bool:
+            raise ValueError('Mode browser tidak valid.')
+        if type(unblock) is not bool:
+            raise ValueError('Opsi unblock KKP tidak valid.')
+        return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
+                                  start_payload={'url': url, 'account': account, 'unblock': unblock})
+
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self.operation=operation
@@ -257,6 +271,10 @@ class JobController:
 
     def stop(self):
         if not self.active:return
+        process = self.process
+        if process is not None and process.poll() is not None:
+            # An exited worker can still be awaiting local process/profile cleanup.
+            return False
         self._cancel.set()
         self._pending_request=None
         if self._stop_at is None:
@@ -400,29 +418,34 @@ class JobController:
         if self._cancel.is_set():
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
-                                            if self.operation == 'kkp' else
+                                            if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
+                                            if self.operation == 'kkp_ews' else
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
         elif event is None or (self.process is not None and expected.get(event['status'])!=exit_code):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
-                                            if self.operation == 'kkp' else
+                                            if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
+                                            if self.operation == 'kkp_ews' else
                                             'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
                                    self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
         if event.get('output'):
             try:
-                output=Path(event['output']).resolve()
+                path = Path(event['output'])
+                output = path if self.operation == 'kkp_ews' else path.resolve()
                 downloads = downloads_folder().resolve()
                 if self.operation == 'faktur':
                     valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
                              and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+                elif self.operation == 'kkp_ews':
+                    valid = valid_kkp_ews_output(output, downloads, self.job_id)
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())
-            except OSError:valid=False
+            except (OSError, ValueError):valid=False
             if not valid:
                 event=annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
                        'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
@@ -437,7 +460,7 @@ class JobController:
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation != 'kkp':
+        if self.operation not in ('kkp', 'kkp_ews'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)

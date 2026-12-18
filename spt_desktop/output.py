@@ -558,7 +558,10 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
+def _attachment_scope_folder(run, downloads, stamp, job_id, check_cancel, *, suffix):
+    """Resolve the same SPT destination for independently published attachments."""
+    if suffix not in ('faktur', 'kkp-ews'):
+        raise ValueError('Invalid attachment output type')
     npwp, year = validate_scope(run['npwp'], run['year'])
     candidates = []
     if downloads.is_dir():
@@ -578,7 +581,7 @@ def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
     audit_only = not run.get('taxpayer_name')
     scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
     year_folder = _parent(scope, downloads)
-    name = f'{stamp}-{job_id[:12]}-faktur'
+    name = f'{stamp}-{job_id[:12]}-{suffix}'
     _case_component(year_folder, name)
     return _safe_path(year_folder / name), None, audit_only
 
@@ -590,7 +593,7 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
     check_cancel()
     source, downloads = _safe_path(source), _safe_path(downloads)
     stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
-    home, resume, audit_only = _faktur_scope_folder(scope, downloads, stamp, job_id, check_cancel)
+    home, resume, audit_only = _attachment_scope_folder(scope, downloads, stamp, job_id, check_cancel, suffix='faktur')
     _case_component(home, FAKTUR_OUTPUT_FOLDER)
     parent = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
     final = parent / job_id
