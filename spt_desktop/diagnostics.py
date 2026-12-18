@@ -104,7 +104,7 @@ _CORPORATE_FORM_NAMES = frozenset({
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_pilot.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
