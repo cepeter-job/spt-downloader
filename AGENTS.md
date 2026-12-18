@@ -1601,7 +1601,7 @@ Derive taxpayer identity from unique rendered NPWP (16 digits) and Nama WP on th
 Use the start year of the explicit case-level Periode (`MMMMYYYY` or `MMYYYY-MMYYYY`). Exclude periods in the bound Kertas Kerja workbook table from case-level candidates. If the case-level label is absent, use `result.excelfiles.ewsfiles[].taxYear` from the verified case-bound inventory GET. Require a nonempty list and the same integer year in 1900–2100 on every row, including unsupported and pending rows. A present blank, invalid or conflicting case-level period, or a missing, invalid or conflicting fallback year, blocks before any download or publication. The file-specific periods in `wpfiles`, `icalefiles` and `pkpmfiles` supply no authority for the case year.
 
 Reuse the latest SPT folder after verifying resume.xlsx scope exactly as for Detail Faktur; otherwise use the shared standalone naming convention with suffix -kkp-ews. Publish every EWS job without replacement under `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>`. Create an SPT tax subfolder only when it contains at least one verified `.xlsm` workbook; never create empty SPT folders. Generate
-a BIFF8 `monitor.xls` with `no`, `file name` and `Jenis Pajak` for verified
+a BIFF8 `monitor.xls` with `no`, `file name`, `Jenis Pajak` and `Masa Pajak` (derived from each verified row's `taxPeriodCode` as an Indonesian period label, with Arial 10pt bold centered headers and thin cell borders) for verified
 files only. An unavailable or failed eligible file makes the run PARTIAL.
 
 **Coretax KKP Generator is the explicit write exception.** Run a creation

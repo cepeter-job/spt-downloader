@@ -38,8 +38,11 @@ def _case(rows, *, case_uuid=CASE_UUID):
     return {'result': {'caseID': case_uuid, 'excelfiles': {'ewsfiles': rows}}}
 
 
-def _row(tax, name):
-    return {'ewsTypeName': tax, 'originFile': name}
+def _row(tax, name, *, period=None):
+    row = {'ewsTypeName': tax, 'originFile': name}
+    if period is not None:
+        row['taxPeriodCode'] = period
+    return row
 
 
 def _book(*, workbook=None):
@@ -123,7 +126,7 @@ def _corrupt_workbook_member():
 ])
 def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, bad_body):
     case = EwsCase.parse(URL)
-    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    inventory = _case([_row('PPh Badan', BADAN, period='01122025'), _row('PPh Pasal 21', PPH21, period='01012025')])
     original = _book()
 
     def save_download(name, path):
@@ -142,21 +145,38 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     assert (folder / 'SPT Badan' / BADAN).read_bytes() == original
     assert not (folder / 'SPT PPh 21').exists()
     assert {entry.name for entry in folder.iterdir()} == {'monitor.xls', 'SPT Badan'}
-    monitor = xlrd.open_workbook(str(folder / 'monitor.xls'))
+    monitor = xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True)
     assert monitor.biff_version == 80
     sheet = monitor.sheet_by_index(0)
     assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
-        ['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan'],
+        ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
+        [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
     ]
     assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
+    assert sheet.cell(1, 3).ctype == xlrd.XL_CELL_TEXT
+    for col in range(4):
+        header_xf = monitor.xf_list[sheet.cell_xf_index(0, col)]
+        header_font = monitor.font_list[header_xf.font_index]
+        assert header_font.name == 'Arial' and header_font.height == 200 and header_font.bold == 1
+        assert header_xf.alignment.hor_align == 2 and header_xf.alignment.vert_align == 1
+        assert (header_xf.border.left_line_style, header_xf.border.right_line_style,
+                header_xf.border.top_line_style, header_xf.border.bottom_line_style) == (1, 1, 1, 1)
+        body_xf = monitor.xf_list[sheet.cell_xf_index(1, col)]
+        body_font = monitor.font_list[body_xf.font_index]
+        assert body_font.name == 'Arial' and body_font.height == 200 and body_font.bold == 0
+        assert (body_xf.border.left_line_style, body_xf.border.right_line_style,
+                body_xf.border.top_line_style, body_xf.border.bottom_line_style) == (1, 1, 1, 1)
+    assert sheet.colinfo_map[1].width >= 28635
+    assert sheet.colinfo_map[2].width >= 5668
+    assert sheet.colinfo_map[3].width >= 3766
 
 
 @pytest.mark.parametrize('second_forbidden', [False, True])
 @pytest.mark.parametrize('headless', [False, True])
 def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden, headless):
     expected_document = _case([
-        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN),
-        _row('PPh Pasal 21', PPH21),
+        _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN, period='01122025'),
+        _row('PPh Pasal 21', PPH21, period='01012025'),
     ])
     book = _book()
     requests = []
@@ -202,7 +222,10 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
     assert location.parents[2] == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
     assert (location / 'SPT Badan' / BADAN).read_bytes() == book
-    expected_rows = [['no', 'file name', 'Jenis Pajak'], [1, BADAN, 'PPh Badan']]
+    expected_rows = [
+        ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
+        [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
+    ]
     pph21 = location / 'SPT PPh 21' / PPH21
     if second_forbidden:
         assert not (location / 'SPT PPh 21').exists()
@@ -210,7 +233,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     else:
         assert pph21.read_bytes() == book
         assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan', 'SPT PPh 21'}
-        expected_rows.append([2, PPH21, 'PPh Pasal 21'])
+        expected_rows.append([2, PPH21, 'PPh Pasal 21', 'Januari 2025'])
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert [sheet.row_values(i) for i in range(sheet.nrows)] == expected_rows
@@ -343,7 +366,7 @@ def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert sheet.nrows == 1
-        assert sheet.row_values(0) == ['no', 'file name', 'Jenis Pajak']
+        assert sheet.row_values(0) == ['no', 'file name', 'Jenis Pajak', 'Masa Pajak']
 
 
 def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp_path, monkeypatch):
@@ -760,6 +783,53 @@ def test_worker_reports_catalog_refusal_boundary_and_dedicated_message(tmp_path,
 ])
 def test_period_start_year(period, year):
     assert kkp_ews.parse_ews_period(period)[0][0] == year
+
+
+@pytest.mark.parametrize('raw, expected', [
+    ('01012025', 'Januari 2025'),
+    ('02022025', 'Februari 2025'),
+    ('12122025', 'Desember 2025'),
+    ('01122025', 'Januari - Desember 2025'),
+    ('012025-062025', 'Januari - Juni 2025'),
+    ('102024-092025', 'Oktober 2024 - September 2025'),
+    (' 03032025 ', 'Maret 2025'),
+    ('=SUM(A1)', '=SUM(A1)'),
+    (None, ''),
+    ('', ''),
+    ('   ', ''),
+    (2025, ''),
+    ('bad\x00period', ''),
+    ('0' * 65, ''),
+])
+def test_format_ews_period_labels_and_safe_fallbacks(raw, expected):
+    assert kkp_ews.format_ews_period(raw) == expected
+
+
+def test_monitor_preserves_literal_period_and_blank_cell_borders(tmp_path):
+    case = EwsCase.parse(URL)
+    inventory = _case([
+        _row('PPh Badan', 'annual.xlsm', period='102024-092025'),
+        _row('PPh Pasal 21', 'literal.xlsm', period='=SUM(A1)'),
+        _row('PPN', 'missing-period.xlsm'),
+    ])
+    folder, saved, total = collect_ews(
+        case, inventory, lambda name, path: path.write_bytes(_book()),
+        tmp_path, 'd' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
+    )
+    assert (saved, total) == (3, 3)
+    with xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True) as monitor:
+        sheet = monitor.sheet_by_index(0)
+        assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
+            ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
+            [1, 'annual.xlsm', 'PPh Badan', 'Oktober 2024 - September 2025'],
+            [2, 'literal.xlsm', 'PPh Pasal 21', '=SUM(A1)'],
+            [3, 'missing-period.xlsm', 'PPN', ''],
+        ]
+        assert sheet.cell(2, 3).ctype == xlrd.XL_CELL_TEXT
+        assert sheet.cell(3, 3).ctype == xlrd.XL_CELL_BLANK
+        blank_xf = monitor.xf_list[sheet.cell_xf_index(3, 3)]
+        assert (blank_xf.border.left_line_style, blank_xf.border.right_line_style,
+                blank_xf.border.top_line_style, blank_xf.border.bottom_line_style) == (1, 1, 1, 1)
 
 
 @pytest.mark.parametrize('period', [

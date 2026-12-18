@@ -22,7 +22,7 @@ from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
 from .kkp_catalog import load_catalog, load_bundled_catalog
-from .kkp_plan import TAXES
+from .kkp_plan import MONTHS, TAXES
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
                     reject_windows_device_component)
@@ -170,6 +170,7 @@ class EwsWorkbook:
     filename: str = field(repr=False)
     folder: str
     tax: str
+    period: str = field(default='', repr=False)
 
 
 def _filename(value):
@@ -226,7 +227,7 @@ def plan_ews_downloads(case, packet, *, catalog=None):
         if originals[filename.casefold()] != 1 or key in destinations:
             raise EwsRefused('filename_collision')
         destinations.add(key)
-        planned.append(EwsWorkbook(filename, folder, tax_label))
+        planned.append(EwsWorkbook(filename, folder, tax_label, format_ews_period(row.get('taxPeriodCode'))))
     return planned, pending
 
 
@@ -327,7 +328,7 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}
             return {result: {caseID: result?.caseID, excelfiles: {ewsfiles:
                 Array.isArray(files) && files.length <= 2000
                     ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile,
-                        taxYear: file?.taxYear ?? null}))
+                        taxYear: file?.taxYear ?? null, taxPeriodCode: file?.taxPeriodCode ?? null}))
                     : null}}};
         }
         const href = URL.createObjectURL(data);
@@ -369,6 +370,25 @@ def parse_ews_period(value):
     if not 0 <= distance < 12:
         raise EwsRefused('period')
     return (first_year, first_month), (last_year, last_month)
+
+
+def format_ews_period(value):
+    """Format a bound EWS row taxPeriodCode as an Indonesian period label."""
+    if not isinstance(value, str):
+        return ''
+    text = value.strip()
+    if (not text or len(text) > 64
+            or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in text)):
+        return ''
+    try:
+        (first_year, first_month), (last_year, last_month) = parse_ews_period(text)
+    except EwsRefused:
+        return text
+    if (first_year, first_month) == (last_year, last_month):
+        return f'{MONTHS[first_month - 1]} {first_year}'
+    if first_year == last_year:
+        return f'{MONTHS[first_month - 1]} - {MONTHS[last_month - 1]} {first_year}'
+    return f'{MONTHS[first_month - 1]} {first_year} - {MONTHS[last_month - 1]} {last_year}'
 
 
 # Extract only bounded labelled case metadata inside the owned page. Never
@@ -748,18 +768,50 @@ def _verify_macro_workbook(path):
 
 
 def _write_monitor(path, rows):
-    from xlwt import Workbook
+    from xlwt import Alignment, Borders, Font, Workbook, XFStyle
 
     book = Workbook(encoding='utf-8')
     sheet = book.add_sheet('Monitor')
-    sheet.col(0).width = 8 * 256
-    sheet.col(1).width = 90 * 256
-    sheet.col(2).width = 23 * 256
-    for column, caption in enumerate(('no', 'file name', 'Jenis Pajak')):
-        sheet.write(0, column, caption)
+    borders = Borders()
+    borders.left = borders.right = borders.top = borders.bottom = Borders.THIN
+
+    header_font = Font()
+    header_font.name = 'Arial'
+    header_font.height = 200
+    header_font.bold = True
+    header_align = Alignment()
+    header_align.horz = Alignment.HORZ_CENTER
+    header_align.vert = Alignment.VERT_CENTER
+    header_style = XFStyle()
+    header_style.font = header_font
+    header_style.alignment = header_align
+    header_style.borders = borders
+
+    body_font = Font()
+    body_font.name = 'Arial'
+    body_font.height = 200
+    body_align = Alignment()
+    body_align.horz = Alignment.HORZ_GENERAL
+    body_align.vert = Alignment.VERT_BOTTOM
+    body_style = XFStyle()
+    body_style.font = body_font
+    body_style.alignment = body_align
+    body_style.borders = borders
+
+    headers = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
+    widths = (
+        max(841, (max(len(str(len(rows))), len(headers[0])) + 2) * 256),
+        min(65535, max(28635, (max((len(file.filename) for file in rows), default=len(headers[1])) + 4) * 256)),
+        min(65535, max(5668, (max((len(file.tax) for file in rows), default=len(headers[2])) + 3) * 256)),
+        min(65535, max(3766, (max((len(file.period) for file in rows), default=len(headers[3])) + 3) * 256)),
+    )
+    for column, width in enumerate(widths):
+        sheet.col(column).width = width
+    for column, caption in enumerate(headers):
+        sheet.write(0, column, caption, header_style)
     for index, file in enumerate(rows, 1):
-        for column, value in enumerate((index, file.filename, file.tax)):
-            sheet.write(index, column, value)
+        for column, value in enumerate((index, file.filename, file.tax, file.period)):
+            sheet.write(index, column, value, body_style)
     with path.open('xb') as stream:
         book.save(stream)
 
