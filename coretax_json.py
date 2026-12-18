@@ -10,6 +10,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
+from spt_desktop.json_policy import (
+    SECRET_KEYS as _CIT_SECRET_KEYS, SECRET_TEXT as _CIT_SECRET_TEXT, strict_object_pairs,
+)
 from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
 
@@ -438,12 +441,7 @@ def _trusted_origin(value):
 
 
 def _object_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise JsonSafetyError('Duplicate JSON field makes source evidence ambiguous')
-        result[key] = value
-    return result
+    return strict_object_pairs(pairs, lambda: JsonSafetyError('Duplicate JSON field makes source evidence ambiguous'))
 
 
 def _reject_constant(value):
@@ -775,10 +773,6 @@ def has_audit_dump_tables(sections, *, provenance=None):
     return False
 
 
-_CIT_SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
-                              'setcookie', 'token', 'accesstoken', 'refreshtoken',
-                              'idtoken', 'apikey', 'clientsecret', 'secret', 'sessionid'})
-_CIT_SECRET_TEXT = re.compile(r'\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', re.I)
 _CIT_INVALID_XML = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 

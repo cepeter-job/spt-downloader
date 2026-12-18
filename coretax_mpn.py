@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 from urllib.parse import urlsplit
+from spt_desktop.json_policy import MPN_SENSITIVE_KEYS as SENSITIVE_KEYS
 
 ORIGIN = 'https://coretax.intranet.pajak.go.id'
 GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
@@ -26,8 +27,6 @@ DIRECT_API_TRANSPORT = 'direct-api-v1'
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
-SENSITIVE_KEYS = frozenset(('authorization', 'cookie', 'setcookie', 'password',
-                            'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret'))
 ROW_KEYS = ('record_id', 'header_id', 'period_code', 'period_label', 'transaction_date',
             'posting_date', 'transaction_number', 'accounting_type', 'accounting_detail',
             'currency', 'currency_amount', 'exchange_rate', 'amount', 'reference',
