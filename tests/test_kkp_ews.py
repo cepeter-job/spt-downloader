@@ -505,12 +505,35 @@ def test_file_failure_diagnostics_only_record_fixed_category(tmp_path, monkeypat
     )
     assert (saved, total) == (0, 1)
     assert records == [
-        ('kkp_ews.inventory', {'job_id': '3' * 32, 'total': 1, 'eligible': 1, 'rejected': 0}),
+        ('kkp_ews.inventory', {'job_id': '3' * 32, 'total': 1, 'eligible': 1, 'pending': 0, 'unsupported': 0}),
         ('kkp_ews.file_failed', {'job_id': '3' * 32, 'ordinal': 1, 'kkp_ews_failure': reason}),
     ]
     assert kkp_ews.diagnostics._safe_fields({'ordinal': 1, 'kkp_ews_failure': reason}) == {
         'ordinal': 1, 'kkp_ews_failure': reason,
     }
+
+
+def test_inventory_diagnostics_separate_eligible_pending_and_unsupported(tmp_path, monkeypatch):
+    records = []
+    monkeypatch.setattr(
+        kkp_ews.diagnostics, 'record',
+        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))),
+    )
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL),
+        _case([
+            _row('PPh Badan', BADAN),
+            _row('PPh Pasal 21', None),
+            _row('PPN', ''),
+            _row('Unrelated tax', 'ignored.xlsm'),
+        ]),
+        lambda name, path: path.write_bytes(_book()),
+        tmp_path, 'a' * 32, lambda: None, lambda *args: None, scope=_scope(tmp_path),
+    )
+    assert (saved, total) == (1, 3)
+    assert records == [
+        ('kkp_ews.inventory', {'total': 4, 'eligible': 1, 'pending': 2, 'unsupported': 1}),
+    ]
 
 
 @pytest.mark.parametrize('operation', ['export', 'faktur', 'kkp', 'offline', 'resume', 'login_check'])
@@ -633,6 +656,60 @@ def test_ews_uses_refreshed_generator_catalog_not_independent_tax_allowlist():
 def test_ews_refuses_empty_catalog_instead_of_claiming_complete():
     with pytest.raises(EwsRefused, match='catalog'):
         plan_ews_downloads(EwsCase.parse(URL), _case([]), catalog={})
+
+
+def test_ews_refuses_ambiguous_catalog_caption_instead_of_dropping_rows():
+    from spt_desktop.kkp_catalog import load_bundled_catalog
+
+    assert all(route is not None for route in kkp_ews._catalog_routes(load_bundled_catalog()).values())
+    ambiguous = {
+        'pph21': {'Synthetic A': ['Objek Ambigu']},
+        'unifikasi': {'Synthetic B': ['Objek Ambigu', 'Pajak Penghasilan Pasal 23']},
+    }
+    for origin in ('ambiguous.xlsm', None):
+        with pytest.raises(EwsRefused, match='catalog'):
+            plan_ews_downloads(EwsCase.parse(URL), _case([_row('Objek Ambigu', origin)]), catalog=ambiguous)
+    plans, pending = plan_ews_downloads(
+        EwsCase.parse(URL),
+        _case([_row('PPh Pasal 23', 'included.xlsm'), _row('Unrelated tax', 'ignored.xlsm')]),
+        catalog=ambiguous,
+    )
+    assert [(row.filename, row.tax) for row in plans] == [('included.xlsm', 'PPh Pasal 23')]
+    assert pending == 0
+
+
+def test_worker_reports_catalog_refusal_boundary_and_dedicated_message(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import MESSAGES, annotate_message
+
+    records, events = [], []
+    scope = _scope(tmp_path)
+    monkeypatch.setattr(
+        kkp_ews.diagnostics, 'record',
+        lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))),
+    )
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _case([]))
+    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
+    monkeypatch.setattr(kkp_ews, 'load_catalog', lambda root: {})
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context_stub))
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+    ) == 3
+    blocked = [fields for event, fields in records
+               if event == 'kkp_ews.boundary' and fields.get('kkp_ews_outcome') == 'blocked']
+    assert blocked == [{
+        'operation': 'kkp_ews', 'kkp_ews_boundary': 'publication',
+        'kkp_ews_outcome': 'blocked', 'kkp_ews_failure': 'catalog',
+    }]
+    terminal = events[-1]
+    assert terminal['status'] == 'BLOCKED'
+    assert terminal['output'] is None
+    assert terminal['message'] == MESSAGES['kkp_ews.catalog'].fallback
+    assert annotate_message(terminal, 'kkp_ews')['message_code'] == 'kkp_ews.catalog'
 
 
 @pytest.mark.parametrize('period, year', [
@@ -763,8 +840,9 @@ def test_ews_rendered_metadata_label_value_layouts(context, tmp_path, body):
         tmp_path / '0000000000000001 - PT SYNTHETIC - COMPANY' / '2025')
 
 
-@pytest.mark.parametrize('reason', ['case_binding', 'case_inventory', 'metadata', 'period', 'taxpayer', 'transport'])
+@pytest.mark.parametrize('reason', sorted(kkp_ews.diagnostics.ENUMS['kkp_ews_failure']))
 def test_ews_boundary_diagnostics_allow_fixed_reason_only(reason):
+    assert 'catalog' in kkp_ews.diagnostics.ENUMS['kkp_ews_failure']
     fields = {'kkp_ews_boundary': 'metadata', 'kkp_ews_outcome': 'blocked',
               'kkp_ews_failure': reason, 'npwp': 'private', 'url': 'private'}
     assert kkp_ews.diagnostics._safe_fields(fields) == {
@@ -964,3 +1042,66 @@ def test_ews_form_metadata_persists_only_safe_classifications(context, tmp_path)
     assert first['kkp_ews_npwp_state'] == first['kkp_ews_name_state'] == first['kkp_ews_period_state'] == 'verified'
     assert first['job_ref'] == second['job_ref']
     assert not any(key.startswith('kkp_ews_') for key in second)
+
+
+@pytest.mark.parametrize('scenario, header_ms, read_ms, succeeds', [
+    ('slow_body', 250, 5000, True),
+    ('stalled_body', 5000, 150, False),
+    ('stalled_headers', 150, 5000, False),
+])
+def test_download_body_read_uses_separate_timeout_from_request_headers(
+        context, tmp_path, monkeypatch, scenario, header_ms, read_ms, succeeds):
+    book = _book()
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': 'synthetic', 'url': URL}])
+    page = context.new_page()
+    page.route(URL, lambda route: route.fulfill(body='<main>case</main>', content_type='text/html'))
+    page.goto(URL)
+    page.evaluate(r"""({scenario, bytes}) => {
+        const data = new Uint8Array(bytes);
+        const half = Math.floor(data.length / 2);
+        window.fetch = (input, init) => {
+            const href = new URL(input, location.origin).href;
+            const signal = init?.signal;
+            if (scenario === 'stalled_headers') {
+                return new Promise((_, reject) => {
+                    signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                });
+            }
+            const stream = new ReadableStream({
+                start(controller) {
+                    let timer = null;
+                    const abort = () => {
+                        if (timer !== null) clearTimeout(timer);
+                        controller.error(new DOMException('Aborted', 'AbortError'));
+                    };
+                    if (signal?.aborted) {
+                        abort();
+                        return;
+                    }
+                    signal?.addEventListener('abort', abort, {once: true});
+                    controller.enqueue(data.slice(0, half));
+                    if (scenario === 'slow_body') {
+                        timer = setTimeout(() => {
+                            if (signal?.aborted) return;
+                            controller.enqueue(data.slice(half));
+                            controller.close();
+                        }, 450);
+                    }
+                },
+            });
+            const response = new Response(stream, {status: 200});
+            Object.defineProperty(response, 'url', {value: href});
+            return Promise.resolve(response);
+        };
+    }""", {'scenario': scenario, 'bytes': list(book)})
+    monkeypatch.setattr(kkp_ews, '_REQUEST_TIMEOUT_MS', header_ms)
+    monkeypatch.setattr(kkp_ews, '_WORKBOOK_READ_TIMEOUT_MS', read_ms)
+    destination = tmp_path / BADAN
+    reader = EwsReader(page, EwsCase.parse(URL), lambda: None)
+    if succeeds:
+        reader.save(BADAN, destination)
+        assert destination.read_bytes() == book
+    else:
+        with pytest.raises(EwsRefused, match='transport'):
+            reader.save(BADAN, destination)
+        assert not destination.exists()

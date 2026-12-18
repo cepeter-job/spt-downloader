@@ -31,6 +31,7 @@ from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, kkp_ews_case_parts,
 _MAX_CASE_ROWS = 2000
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
+_WORKBOOK_READ_TIMEOUT_MS = 300_000
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -210,9 +211,11 @@ def plan_ews_downloads(case, packet, *, catalog=None):
         if not isinstance(caption, str) or not caption.strip():
             raise EwsRefused('case_inventory')
         caption = _caption(caption)
-        tax = routes.get(caption)
-        if tax is None:
+        if caption not in routes:
             continue
+        tax = routes[caption]
+        if tax is None:
+            raise EwsRefused('catalog')
         original = row.get('originFile')
         if original is None or original == '':
             pending += 1
@@ -275,7 +278,7 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
 
 # The EWS client sends this cookie's decoded value in Authorization. The
 # token, raw case response and download bytes stay within the owned browser.
-_EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
+_EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}) => {
     if (location.href !== caseUrl) return {error: 'case_binding'};
     let token;
     try {
@@ -287,13 +290,16 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
     if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
     const url = new URL(path, location.origin);
     if (filename !== null) url.search = new URLSearchParams({filename, typeField: 'ORIGINAL'});
-    const timeoutSignal = AbortSignal.timeout(timeout);
+    const controller = new AbortController();
+    let timer = setTimeout(() => controller.abort(), timeout);
     try {
         const response = await fetch(url, {method: 'GET', redirect: 'error', credentials: 'same-origin',
-            cache: 'no-store', signal: timeoutSignal, headers: {Authorization: token,
+            cache: 'no-store', signal: controller.signal, headers: {Authorization: token,
                 Accept: filename === null ? 'application/json' : '*/*'}});
         if (response.status === 401 || response.status === 403) return {error: 'session'};
         if (response.status !== 200 || response.url !== url.href || !response.body) return {error: 'response'};
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), readTimeout);
         const reader = response.body.getReader();
         const chunks = [];
         let total = 0;
@@ -307,6 +313,7 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
             }
             chunks.push(value);
         }
+        if (controller.signal.aborted) return {error: 'transport'};
         if (!total || location.href !== caseUrl) return {error: 'response'};
         const data = new Blob(chunks);
         if (filename === null) {
@@ -335,6 +342,8 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout}) => {
         return {download: href};
     } catch {
         return {error: 'transport'};
+    } finally {
+        clearTimeout(timer);
     }
 }"""
 
@@ -624,11 +633,12 @@ class EwsReader:
         self.check_cancel = check_cancel
         self.job_id = job_id
 
-    def _get(self, path, filename, byte_limit):
+    def _get(self, path, filename, byte_limit, *, read_timeout=None):
         self.check_cancel()
+        body_timeout = _REQUEST_TIMEOUT_MS if read_timeout is None else read_timeout
         reply = self.page.evaluate(_EWS_GET, {
             'caseUrl': self.case.url, 'path': path, 'filename': filename, 'byteLimit': byte_limit,
-            'timeout': _REQUEST_TIMEOUT_MS,
+            'timeout': _REQUEST_TIMEOUT_MS, 'readTimeout': body_timeout,
         })
         self.check_cancel()
         if not isinstance(reply, dict):
@@ -685,8 +695,10 @@ class EwsReader:
         from playwright.sync_api import Error as PlaywrightError
 
         try:
-            with self.page.expect_download(timeout=_REQUEST_TIMEOUT_MS + 10_000) as pending:
-                reply = self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES)
+            with self.page.expect_download(
+                    timeout=_REQUEST_TIMEOUT_MS + _WORKBOOK_READ_TIMEOUT_MS + 10_000) as pending:
+                reply = self._get('/api/v1/download-file', filename, _MAX_WORKBOOK_BYTES,
+                                  read_timeout=_WORKBOOK_READ_TIMEOUT_MS)
                 blob = reply.get('download')
                 if not isinstance(blob, str) or not blob.startswith(f'blob:{EWS_ORIGIN}/'):
                     raise EwsRefused('download')
@@ -766,7 +778,8 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     total = len(rows) + pending
     inventory_count = len(inventory['result']['excelfiles']['ewsfiles'])
     diagnostics.record('kkp_ews.inventory', job_id=job_id, total=inventory_count,
-                       eligible=total, rejected=inventory_count-total)
+                       eligible=len(rows), pending=pending,
+                       unsupported=inventory_count - total)
     downloads = _safe_path(downloads)
     scope = kkp_ews_scope(downloads, scope, allow_missing=True)
     npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
@@ -943,6 +956,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         boundary_event('blocked', str(error))
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
         message = ({
+            'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
             'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
             'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',
             'taxpayer': 'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.',

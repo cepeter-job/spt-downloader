@@ -1594,7 +1594,7 @@ with visible manual challenge handling. Use only the case-bound EWS detail-assig
 GET and the original download-file GET. Keep the URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
 arguments. Preserve the original `.xlsm` bytes and `originFile` basename.
-Derive eligible EWS captions from the shared KKP Generator TAXES and refreshed/bundled object catalog; translate known EWS aliases into fixed tax folders. Never infer Badan currency or duplicate the shared PPh 26 object. Preserve final/non-final monitor labels and include PPnBM under PPN. Refuse unsafe names and Windows destination collisions before downloading.
+Derive eligible EWS captions from the shared KKP Generator TAXES and refreshed/bundled object catalog; translate known EWS aliases into fixed tax folders. Never infer Badan currency or duplicate the shared PPh 26 object. Preserve final/non-final monitor labels and include PPnBM under PPN. Refuse ambiguous catalog captions, unsafe names and Windows destination collisions before downloading.
 
 Derive taxpayer identity from unique rendered NPWP (16 digits) and Nama WP on the bound case. For the Informasi Penugasan layout, accept only visible readonly/disabled inputs semantically bound or immediately adjacent to exact labels, with no competing label or duplicate control ID. Require both independently bound controls in that layout. Refuse missing or conflicting identity, a guessed 16th digit, or distinct raw names that sanitize to the same directory. Diagnostics record fixed field states and source shape without values.
 

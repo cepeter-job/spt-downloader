@@ -35,6 +35,7 @@
   <string id="worker.kkp_ews.controller_cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews.invalid">Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews.catalog">Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.taxpayer">NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.</string>
   <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
