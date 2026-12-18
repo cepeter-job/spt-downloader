@@ -213,9 +213,23 @@ Accounting grid requests preserve either reviewed literal `en-US` or `id-ID`
 LanguageId. Bind one language throughout the owned attempt and held original
 query reconciliation; a change between known languages is fatal, unknown codes
 remain unsupported. The reference GET stays strictly id-ID. Retain the already
-verified initial page size and owned pagination instead of changing its optional
-picker. The pinned read-only detail action may use the exact source-named
-`button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain the
+verified initial page size for legacy owned pagination. The explicit direct API
+transport now requests an initial owned list size of 50 (rollback
+SPT_MPN_DIRECT_PAGE_SIZE=10; other values refuse). If the original Search uses
+a different size, select the exact numeric option from the single owned
+paginator, within the shared preparation deadline, and require its original
+offset-zero unfiltered response, unchanged normalized query except Rows,
+and matching label. Allow the label to settle within the original shared
+preparation deadline without repeating the selection. A missing/late label
+keeps the run PARTIAL; a changed original query remains fatal. Never force
+clicks or silently fall back. Keep the
+ordinary observed list and completed observed detail bootstrap before direct
+reads; the chosen size must stay fixed in capture and held custody. Detail
+grid size is not deliberately changed. The live 50-row API contract matched
+903/903 original parent identities and content, with 20 list reads including
+terminal proof vs 92 for 10. The initial UI picker is a distinct live
+acceptance requirement. The pinned read-only detail action may use the exact
+source-named `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain the
 legacy exact Detail Transaksi title branch and reject contradictory action
 metadata. Bind the selected row first, and require the unique visible Detail
 Transaksi dialog/title/grid within one five-second readiness deadline.
@@ -324,9 +338,9 @@ unknown/mixed descriptors are fatal. These rules admit no extra route or request
 and do not relax selected taxpayer, source pins, privacy or publication gates.
 
 Rounded list frontier extension (17 December 2026 observation): only the
-reviewed debit-nonzero-v1 list with Rows=10, First>0 aligned, previous literal
-frontier=First+1, null Index, 1..9 rows and literal TotalRecords=First+10 may
-declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
+reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal
+frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows
+rows and literal TotalRecords=First+Rows may declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
 identities across the entire list, including the tail. Do not reinterpret
 detail grids or fixed totals. A tail never proves COMPLETE by itself.
 After its detail work, dispatch one same-owned-document read-only POST with
@@ -342,8 +356,99 @@ not add rows or change any original response metadata. Held replay must check
 literal query, unique coverage, ordering, role, original bytes and probe
 before accepting the derived count. Do not permit additional evidence after
 the probe. Legacy fixed/frontier exact terminal contracts remain unchanged.
-The reviewed 10-row live observation returned an empty probe with a literal
-total of probe offset+Rows. The other admitted totals are bounded variants.
+The original 10-row live terminal was proved by an empty probe whose total
+was probe offset+Rows; the generalized sizes and first-page shapes still
+require independent live acceptance. A first-page rounded empty candidate
+requires the same independent probe; noninitial empty rounded tails remain
+refused. Do not reinterpret exact zero or fixed/detail pagination.
+
+Opt-in CLI --mpn-period-probe requires --mpn-only --mpn-direct-api and a
+COMPLETE held baseline. It reopens a fresh owned Accounting Document for each
+experimental scan, verifies the exact original PERIOD catalog inventory,
+and compares a 50-row all-years scan and a 50-row candidate multi-period
+OR-equality scan to baseline parent RecordId and original typed content.
+Warm Accounting Search may retain First=10 (observed 17 December 2026)
+with zero rows and rounded TotalRecords=20, even during ordinary capture.
+For the reviewed Debit nonzero scope only, a positively owned preparation
+action at a nonzero aligned offset can yield a diagnostic-only stale receipt.
+Validate the exact scope (plus optional reviewed TransactionDate), row count
+envelope, unique identities, taxpayer ownership, status and amount. Retain
+the first stale response privately under stale-preparation. Never use it
+as inventory or as proof of an empty result. Clear the reviewed date filter
+when necessary; if Search still starts at a nonzero offset, require a unique
+visible enabled first-page button (or numbered page 1) in the owned paginator.
+Click at most once, verify the original unfiltered offset-zero response and
+unchanged normalized query, then require a fresh Search at First=0 before
+admitting any inventory. No forced clicks, storage edits, request rewriting,
+or sticky-failure resets. Missing/disabled/ambiguous/ineffective reset controls
+must refuse. Retain the same preparation deadline; at most four Search
+actions, with the original two-action bound for ordinary filter failures.
+For the explicit experiment, use the verified held baseline query with
+First=0 and Rows=50 after the same owned diagnostic Search anchor, matching
+reviewed source pins and catalog, with no preparation rows admitted.
+Safe same-taxpayer rejected experimental pages retain private diagnostic
+receipts; foreign-owner or unsafe bodies remain refused. Live availability
+and behavior of the first-page control remain to be established; synthetic
+tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
+
+17 December live operator acceptance (same taxpayer/year): all-years
+50 matched 903/903; single equality matched 73/73 (13 nonempty codes
+plus one empty test); OR and reversed OR returned only the first candidate
+(5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in
+three original list responses (50, 23, empty probe); endsWith was unsupported.
+Production 50-row capture COMPLETE with 145 details, 73 qualified rows and
+identical workbook cells to the 10-row baseline. No other taxpayer tested.
+
+Explicit --mpn-year-scoped (requires --mpn-only --mpn-direct-api) adds
+guarded-in-v1 production publication mode. Do not enable unguarded scoped
+acquisition: original PERIOD catalog cannot establish absence of malformed,
+null or uncatalogued parent codes. Retain ordinary complete all-years
+original inventory and observed detail bootstrap as independent witness,
+derive all year candidates from its held catalog, and require a fresh owned
+native IN inventory with matching source pins, original catalog digest,
+exact offset-zero query, identities, content fingerprints, contiguous pages
+and terminal proof. The original all-years detail provenance remains
+unchanged. If any in-scope/malformed parent lacks a catalog candidate, any
+native query fails, or original evidence contradicts, never certify COMPLETE.
+Keep PARTIAL and private diagnostics; --mpn-all-years is explicit rollback.
+If scoped evidence storage fails after the all-years capture, retain the
+all-years originals and PARTIAL checkpoint without a native scope proof.
+During export/replay, hold original native pages in the private attempt
+year-scope directory and re-prove the query, catalog, owner, fingerprints,
+coverage, hashes and terminal status against held all-years originals;
+scope proof fields cannot substitute for the bytes. Keep both sets locked
+through publication; no scoped raw archive in public JSON output. This is
+a guarded production gate, not a request-count optimization yet. A reduced
+guard must separately prove unknown-code coverage before dropping all-years
+inventory. Do not assert cross-taxpayer generality.
+
+The 78-code OR experiment returned only the first candidate's five parents
+against the 73-parent held year (13 observed codes). Do not enable it.
+Investigate on the same authorized taxpayer: single equality for every
+nonempty baseline partition and one empty catalog candidate; compare each
+RecordId and typed digest to its held partition and require the exact code.
+Run reversed OR, candidate IN, and candidate endsWith(year) separately against
+the complete held year, not as fallback production queries. Each operator is
+unproved on Accounting until live comparison. Single partitions use one
+owned document, a bounded fresh offset-zero query each, the same catalog,
+a final drain, independent private receipts, and aggregate caps of 256
+pages/64 MiB; the entire catalog is not certified by that sampled experiment.
+A transport/unsupported operator may be recorded and the next explicit
+experiment may open a fresh owned document; any safety refusal ends the
+experiment. Do not expose the query or record identifiers. All results
+remain diagnostic-only even if they match. One-taxpayer consistency testing
+does not establish cross-taxpayer generality.
+
+The OR serializer is known from submitted SPT, not yet established on
+Accounting. Candidate codes derive from the current header PeriodCode
+year predicate; report malformed/unknown catalog entries and refuse scoped
+comparison if any baseline in-scope parent is uncovered. Preserve the normal
+production all-years capture and workbook, with separate diagnostic-only
+bytes/receipts in mpn-period-probe. No experimental response may enter
+capture evidence, custody, or replay. An experiment failure cannot authorize
+a new production query. Require independent additional-taxpayer evidence
+before considering removal of the all-years witness. Never publish private responses,
+identities, query values, or workbook data in the PR.
 
 MPN source ownership refusals additionally report only the first failed fixed
 `mpn_ownership_reason`: navigation, frame, method, page_route, request_url or
