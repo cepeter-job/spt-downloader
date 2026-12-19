@@ -1169,8 +1169,12 @@ class App:
             errors[key] = error
             ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
                       wraplength=px(460)).grid(row=index + 2, column=0, sticky='w')
+        resume_faktur = tk.BooleanVar(dialog, value=False)
+        if faktur:
+            ttk.Checkbutton(body, text=copy_text('tools.faktur.resume'), variable=resume_faktur).grid(
+                row=7, column=0, sticky='w', pady=(px(8), 0))
         buttons = ttk.Frame(body, style='SPT.Card.TFrame')
-        buttons.grid(row=7, column=0, sticky='e', pady=(px(12), 0))
+        buttons.grid(row=8, column=0, sticky='e', pady=(px(12), 0))
 
         def submit():
             if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
@@ -1184,8 +1188,9 @@ class App:
             if invalid:
                 entries['npwp' if 'npwp' in invalid else 'year'].focus_set()
                 return
+            resume = resume_faktur.get()
             self._close_tool_scope_dialog()
-            self._start_scope(*values, faktur=faktur, mpn_only=not faktur)
+            self._start_scope(*values, faktur=faktur, mpn_only=not faktur, resume_faktur=resume)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -1231,7 +1236,7 @@ class App:
             return
         self._start_scope(*values)
 
-    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False):
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False, resume_faktur=False):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
         self._close_interaction()
@@ -1243,8 +1248,9 @@ class App:
             if mpn_only:
                 options['mpn_only'] = True
             if faktur:
+                faktur_options = {'resume': True} if resume_faktur else {}
                 job_id = self.controller.start_faktur(
-                    npwp, str(year), self.preferences['browser'], self.preferences['headless'])
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'], **faktur_options)
             else:
                 job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
             self._ui_state = begin_export(job_id, npwp, str(year))

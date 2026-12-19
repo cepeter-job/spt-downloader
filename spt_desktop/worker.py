@@ -21,7 +21,9 @@ from .events import Progress
 from .event_messages import annotate_message
 from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
-                     authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
+                     authenticate_faktur, capture_faktur, faktur_browser_step,
+                     faktur_checkpoint_scope, open_faktur)
+from .faktur_checkpoint import open_checkpoint
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
@@ -259,7 +261,7 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
                     raise
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None):
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None, resume=False):
     diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
@@ -271,18 +273,25 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication',
               'percent': progress.percent, 'message': 'Selesaikan login Appportal di browser aplikasi.'})
 
+    checkpoint_resources = contextlib.ExitStack()
+    resume_login = 'Lanjutkan unduhan faktur memerlukan login Appportal tersimpan di background.'
     try:
         npwp, year = validate_scope(npwp, year)
         if not re.fullmatch(r'[0-9a-f]{32}', job_id):
             raise ValueError('Invalid invoice job identifier')
         check_cancel()
+        if resume and not headless:
+            raise AuthBlocked(resume_login)
         source = Path(root) / 'jobs' / job_id / 'faktur'
         source.mkdir(parents=True, exist_ok=False)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
             with _faktur_browser(playwright, profile, browser, headless, check_cancel) as (context, page):
+                account = None
                 try:
-                    open_faktur(page, login_required, check_cancel, headless=headless)
+                    account = open_faktur(page, login_required, check_cancel, headless=headless)
                 except FakturManualLogin:
+                    if resume:
+                        raise AuthBlocked(resume_login) from None
                     with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
                             playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
                         authenticate_faktur(login_page, login_required, check_cancel, manual_only=True)
@@ -298,10 +307,19 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                         finally:
                             del cookies
                     open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
+                if resume and not account:
+                    raise AuthBlocked(resume_login)
+                checkpoint = None
+                options = {}
+                if account:
+                    binding = faktur_checkpoint_scope(account, npwp, year)
+                    check_cancel()
+                    checkpoint = checkpoint_resources.enter_context(open_checkpoint(source, binding, resume=resume))
+                    options['checkpoint'] = checkpoint
                 progress.faktur(0, 24)
                 with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
                     complete, digests, taxpayer_name = capture_faktur(
-                        page, source, npwp, year, progress.faktur, check_cancel)
+                        page, source, npwp, year, progress.faktur, check_cancel, **options)
         check_cancel()
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
@@ -316,6 +334,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         if not (final / FAKTUR_WORKBOOK_NAME).is_file():
             progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
             return 2
+        if complete and checkpoint is not None:
+            checkpoint.finish()
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2
@@ -340,6 +360,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
         return 1
+    finally:
+        checkpoint_resources.close()
 
 
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
@@ -517,10 +539,13 @@ def main(argv=None):
     tool = parser.add_mutually_exclusive_group()
     tool.add_argument('--mpn-only', action='store_true')
     tool.add_argument('--faktur', action='store_true')
+    parser.add_argument('--faktur-resume', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
+    if args.faktur_resume and not args.faktur:
+        return 1
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
     if not (args.kkp or args.kkp_ews):
@@ -592,7 +617,7 @@ def _authorized(args):
                            emit, check_cancel, requests)
         if args.faktur:
             return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible, requests=requests)
+                              headless=not args.visible, requests=requests, resume=getattr(args, 'faktur_resume', False))
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
         if args.mpn_only:

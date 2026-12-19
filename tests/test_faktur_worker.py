@@ -151,10 +151,14 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
 
 @pytest.mark.parametrize(('mode', 'skipped'), [
     ('resume', {('01', '1'), ('01', '2')}),
+    ('published-partial', {('01', '1'), ('01', '2')}),
     ('fresh', set()),
     ('damaged', {('01', '2')}),
     ('missing', {('01', '1')}),
     ('different-account', set()),
+    ('different-year', set()),
+    ('different-taxpayer', set()),
+    ('invalid-checkpoint', set()),
 ])
 def test_faktur_resume_reuses_only_complete_verified_pairs(
         tmp_path, monkeypatch, owned_browser, mode, skipped):
@@ -166,8 +170,10 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     def search(_page, _npwp, _year, month, role, _check_cancel):
         queried.append((month, role))
         if state['interrupt'] and (month, role) == ('03', '1'):
+            if mode == 'published-partial':
+                raise faktur.FakturSearchInterrupted('request')
             raise CaptureCancelled('synthetic interruption')
-        if (month == '01' or (month, role) == ('02', '2')):
+        if month == '01' or (month, role) == ('02', '2'):
             return 'SYNTHETIC', [None] * 8
         return 'SYNTHETIC', None
 
@@ -189,7 +195,8 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     monkeypatch.setattr(faktur, '_bind_control', lambda *_args: 'synthetic')
     monkeypatch.setattr(faktur, '_download', download)
     events = []
-    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == 4
+    first_status = 2 if mode == 'published-partial' else 4
+    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == first_status
     assert queried == [('01', '1'), ('01', '2'), ('02', '1'), ('02', '2'), ('03', '1')]
     original = root / 'jobs' / JOB / 'faktur'
     if mode == 'damaged':
@@ -198,13 +205,26 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
         (original / '2025-01-Pembeli-Detail.csv').unlink()
     if mode == 'different-account':
         state['account'] = 'other-synthetic-account'
+    if mode == 'invalid-checkpoint':
+        marker, = (root / 'jobs').glob('.faktur-*.json')
+        marker.write_bytes(b'invalid JSON')
     state['interrupt'] = False
     queried.clear()
     downloads.clear()
 
     next_job = 'b' * 32
-    assert worker.run_faktur(NPWP, 2025, root, next_job, 'msedge', events.append, lambda: False,
-                             resume=mode != 'fresh') == 0
+    next_year = 2026 if mode == 'different-year' else 2025
+    next_npwp = '0000000000000002' if mode == 'different-taxpayer' else NPWP
+    confirmations = []
+
+    class ApproveReplacement:
+        def request(self, kind, payload, _percent):
+            confirmations.append((kind, Path(payload['folder']).name))
+            return {'overwrite': True}
+
+    assert worker.run_faktur(next_npwp, next_year, root, next_job, 'msedge', events.append, lambda: False,
+                             resume=mode != 'fresh', requests=ApproveReplacement()) == 0
+    assert confirmations == ([('overwrite', 'Detail Faktur')] if mode == 'published-partial' else [])
     assert queried == [(f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')
                        if (f'{month:02d}', role) not in skipped]
     assert ('02', '2', 'download_oracle1.php') in downloads
@@ -212,12 +232,32 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     current = root / 'jobs' / next_job / 'faktur'
     for role, label in [('1', 'Penjual'), ('2', 'Pembeli')]:
         expected = '100' if ('01', role) in skipped else '200'
-        assert (current / f'2025-01-{label}-Faktur.csv').read_text().splitlines()[1] == f'001,{expected}'
+        path = current / f'{next_year}-01-{label}-Faktur.csv'
+        assert path.read_text(encoding='utf-8').splitlines()[1] == f'001,{expected}'
     audit = (current / AUDIT).read_text(encoding='utf-8-sig').splitlines()
     assert len(audit) == 25
-    assert f'{NPWP},2025,02,Penjual,KOSONG,,,' in audit
-    assert f'{NPWP},2025,02,Pembeli,LENGKAP,2025-02-Pembeli-Faktur.csv,2025-02-Pembeli-Detail.csv,' in audit
+    assert f'{next_npwp},{next_year},02,Penjual,KOSONG,,,' in audit
+    assert (f'{next_npwp},{next_year},02,Pembeli,LENGKAP,'
+            f'{next_year}-02-Pembeli-Faktur.csv,{next_year}-02-Pembeli-Detail.csv,') in audit
+    assert sum('Dilanjutkan dari checkpoint terverifikasi' in line for line in audit) == len(skipped)
     assert events[-1]['status'] == 'COMPLETE'
+    previous_scope_retained = mode in {'different-account', 'different-year', 'different-taxpayer'}
+    assert len(list((root / 'jobs').glob('.faktur-*.json'))) == int(previous_scope_retained)
+
+
+@pytest.mark.parametrize('failure', ['visible', 'manual-needed', 'unbound'])
+def test_faktur_resume_requires_verified_automatic_login(tmp_path, monkeypatch, owned_browser, failure):
+    def open_portal(*_args, **_kwargs):
+        if failure == 'manual-needed':
+            raise worker.FakturManualLogin('synthetic login challenge')
+        return None
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    events = []
+    assert worker.run_faktur(NPWP, 2025, tmp_path / 'workspace', JOB, 'msedge', events.append,
+                             lambda: False, headless=failure != 'visible', resume=True) == 3
+    assert events[-1]['status'] == 'BLOCKED'
+    assert len(owned_browser.launches) == (0 if failure == 'visible' else 1)
 
 
 @pytest.mark.parametrize(('approve', 'code', 'status'), [(True, 0, 'COMPLETE'), (False, 4, 'CANCELLED')])
@@ -546,7 +586,8 @@ def test_authorized_worker_refuses_invoice_stop_before_any_workspace_write(tmp_p
     assert not root.exists()
 
 
-def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('resume', [False, True])
+def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsys, resume):
     authorized = iter([json.dumps({'job_id': JOB, 'command': 'start'}) + '\n'])
     release_stdin = threading.Event()
 
@@ -557,9 +598,10 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
             release_stdin.wait(5)
             return ''
 
-    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless, requests):
+    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless, requests, resume=False):
         assert not cancelled()
-        assert not headless
+        assert headless is resume
+        modes.append(resume)
         assert requests is not None
         assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
         worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
@@ -572,14 +614,17 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(worker, 'run_faktur', run_invoice)
     monkeypatch.setattr(worker, 'run_job', unexpected_export)
 
+    modes = []
+    mode = '--faktur-resume' if resume else '--visible'
     try:
         assert worker.main(['--npwp', NPWP, '--year', '2025', '--root', str(tmp_path),
-                            '--job-id', JOB, '--browser', 'chrome', '--faktur', '--visible']) == 3
+                            '--job-id', JOB, '--browser', 'chrome', '--faktur', mode]) == 3
     finally:
         release_stdin.set()
 
     terminal = controller.parse_event(capsys.readouterr().out, JOB, operation='faktur')
     assert terminal is not None and terminal['status'] == 'BLOCKED'
+    assert modes == [resume]
 
 
 def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
@@ -745,8 +790,8 @@ def test_invoice_publication_refuses_wrong_spt_scope(tmp_path):
     assert (source / AUDIT).read_bytes() == report
 
 
-@pytest.mark.parametrize('headless', [True, False])
-def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(tmp_path, monkeypatch, headless):
+@pytest.mark.parametrize(('headless', 'resume'), [(True, False), (False, False), (True, True)])
+def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(tmp_path, monkeypatch, headless, resume):
     instance = controller.JobController(tmp_path, lambda event: None)
     launches = []
 
@@ -757,8 +802,11 @@ def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(t
     monkeypatch.setattr(instance, '_start_worker', start)
     with pytest.raises(ValueError, match='NPWP'):
         instance.start_faktur(NPWP + ' ', '2025', 'chrome')
-    assert instance.start_faktur(NPWP, '2025', 'chrome', headless) == JOB
-    assert launches == [(['--npwp', NPWP, '--year', '2025', '--faktur'], 'chrome', headless, 'faktur')]
+    assert instance.start_faktur(NPWP, '2025', 'chrome', headless, resume=resume) == JOB
+    expected = ['--npwp', NPWP, '--year', '2025', '--faktur']
+    if resume:
+        expected.append('--faktur-resume')
+    assert launches == [(expected, 'chrome', headless, 'faktur')]
 
 
 @pytest.mark.parametrize(('location', 'audit_exists', 'exit_code', 'status'), [

@@ -21,6 +21,8 @@ Start with the [code map](docs/peta-kode.md) and read **only the relevant sectio
 
 Keep source custody, projection, mapping, PDF completion and publication as separate gates. Preserve private checkpoints and original evidence; do not fabricate values, promote PARTIAL, or rewrite historical results to pass verification. Follow the [output and recovery contracts](docs/contracts/output.md) and the applicable mapping/capture contracts in the index.
 
+Faktur continuation is explicit and reuses only verified private CSV pairs bound to the same authenticated account and search scope. Preserve fresh-run capture and all publication gates. See the [Faktur contract](docs/contracts/faktur.md#explicit-continuation).
+
 ## Desktop boundaries
 
 Keep the GUI stdlib/Tk-only; isolate Playwright/openpyxl in the owned worker. Follow the [desktop contract](docs/contracts/desktop.md) for credentials, consent, process cleanup and minimal subprocess environments. Keep `spt_desktop.runtime.WORKER_FILES` and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` in sync. `resources/ui/id-ID.xml` owns presentation copy; freeze compiled copy into the EXE, never load editable runtime overrides, and keep protocol/diagnostic codes separate.

@@ -182,6 +182,9 @@ MESSAGES = {
     "terminal.faktur_refused": MessageSpec(
         "worker.terminal.faktur_refused", "terminal", "finished", "ERROR", "faktur", "none",
         "Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.", (), False),
+    "terminal.faktur_auth.resume_account": MessageSpec(
+        "worker.terminal.faktur_auth.resume_account", "terminal", "finished", "BLOCKED", "faktur", "none",
+        "Lanjutkan unduhan faktur memerlukan login Appportal tersimpan di background.", (), False),
     "terminal.faktur_error": MessageSpec(
         "worker.terminal.faktur_error", "terminal", "finished", "ERROR", "faktur", "none",
         "Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.", (), False),

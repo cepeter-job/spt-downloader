@@ -58,6 +58,7 @@
   <string id="tools.faktur">Unduh detail faktur</string>
   <string id="tools.faktur.help">Unduh faktur penjualan, faktur pembelian, dan detail objek faktur dari Appportal. Hasil lengkap disimpan sebagai Excel gabungan beserta audit.</string>
   <string id="tools.faktur.scope">Masukkan NPWP dan tahun pajak untuk unduhan detail faktur.</string>
+  <string id="tools.faktur.resume">Lanjutkan unduhan faktur sebelumnya</string>
   <string id="tools.faktur.preparing">Menyiapkan unduhan faktur dari Appportal…</string>
   <string id="tools.faktur.progress">Mengunduh data faktur dari Appportal</string>
   <string id="tools.kkp">Coretax KKP Generator</string>
@@ -423,6 +424,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.faktur_auth.background_missing">Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.</string>
   <string id="worker.terminal.faktur_auth.manual_needed">Appportal memerlukan login di browser terlihat.</string>
   <string id="worker.terminal.faktur_auth.manual_timeout">Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.</string>
+  <string id="worker.terminal.faktur_auth.resume_account">Untuk melanjutkan, gunakan login Appportal tersimpan dan aktifkan Jalankan browser di background.</string>
   <string id="worker.terminal.faktur_browser.browser_launch">Browser untuk Appportal tidak dapat dibuka.</string>
   <string id="worker.terminal.faktur_browser.login_page">Halaman login Appportal tidak dapat dibuka.</string>
   <string id="worker.terminal.faktur_browser.login_wait">Browser terputus saat menunggu login Appportal.</string>

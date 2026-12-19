@@ -27,9 +27,9 @@ class Controller:
         self.operation = 'export'
         return self.job_id
 
-    def start_faktur(self, npwp, year, browser, headless):
+    def start_faktur(self, npwp, year, browser, headless, *, resume=False):
         assert not self.active
-        self.faktur_starts.append((npwp, year, browser, headless))
+        self.faktur_starts.append((npwp, year, browser, headless, resume))
         self.job_id = f'synthetic-faktur-{len(self.faktur_starts)}'
         self.active = True
         self.operation = 'faktur'
@@ -308,7 +308,7 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
                                       'json-first', 'SYNTHETIC_SATU_ACCOUNT', True)]
         assert not controller.faktur_starts
     else:
-        assert controller.faktur_starts == [('0000000000000002', '2025', 'chrome', True)]
+        assert controller.faktur_starts == [('0000000000000002', '2025', 'chrome', True, False)]
         assert not controller.starts
     assert not messages
     assert (app.npwp.get(), app.year.get()) == main_scope
@@ -323,6 +323,25 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
     assert controller.stops == 1
+
+
+def test_faktur_dialog_passes_explicit_resume_to_worker(window):
+    root, app, controller, messages = window
+    app.preferences.update(browser='chrome', headless=True)
+    app.download_faktur()
+    dialog = app._tool_scope_dialog
+    npwp, year = tool_scope_entries(dialog)
+    npwp.insert(0, NPWP)
+    year.insert(0, '2025')
+    body = dialog.winfo_children()[0]
+    resume, = [widget for widget in body.winfo_children() if widget.winfo_class() == 'TCheckbutton']
+    assert resume.cget('text') == copy_text('tools.faktur.resume')
+    assert not resume.instate(['selected'])
+    resume.invoke()
+    tool_buttons(dialog)[copy_text('tools.faktur')].invoke()
+    root.update()
+    assert controller.faktur_starts == [(NPWP, '2025', 'chrome', True, True)]
+    assert not messages
 
 
 @pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
