@@ -11,11 +11,11 @@ from support_runs import fixture_run
 from support_selected_capture import synthetic_browser
 
 
-def capture_result(run, *, complete=True):
+def capture_result(run, *, complete=True, detail_source='dom'):
     from coretax_mpn import require_mpn
     before = run['complete']
     run['complete'] = False
-    value = require_mpn(run, 'dom')
+    value = require_mpn(run, detail_source)
     value.update(status='COMPLETE' if complete else 'PARTIAL', inventory_complete=complete,
                  details_complete=complete)
     run['complete'] = before and complete
@@ -23,7 +23,8 @@ def capture_result(run, *, complete=True):
 
 
 @pytest.mark.parametrize('mpn_complete', [True, False])
-def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_complete):
+@pytest.mark.parametrize('detail_source', ['dom', 'json-first'])
+def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_complete, detail_source):
     from spt_desktop import worker
     state = {}
     synthetic_browser(worker, monkeypatch, state)
@@ -34,15 +35,18 @@ def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_comple
     def mpn(page, data, folder, **kwargs):
         assert not state.get('browser_closed') and not state.get('driver_closed')
         assert not data['records']
+        assert kwargs['direct_api'] is True
+        assert kwargs['detail_source'] == detail_source
         kwargs['check_cancel']()
         kwargs['on_progress'](0, 0, 0)
-        return capture_result(data, complete=mpn_complete)
+        return capture_result(data, complete=mpn_complete, detail_source=detail_source)
 
     monkeypatch.setattr(worker, 'collect_mpn', mpn)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     events = []
     result = worker.run_job(scope['npwp'], 2025, tmp_path / 'root', 'synthetic-mpn-flow',
-                            'msedge', True, events.append, lambda: False, requests=object(), mpn_only=True)
+                            'msedge', True, events.append, lambda: False, requests=object(),
+                            mpn_only=True, detail_source=detail_source)
     assert result == (0 if mpn_complete else 2)
     assert state['browser_closed'] and state['driver_closed']
     assert events[-1]['status'] == ('COMPLETE' if mpn_complete else 'PARTIAL')
@@ -102,8 +106,12 @@ def test_spt_worker_skips_mpn_for_empty_or_populated_inventory(tmp_path, monkeyp
     assert not any(event['stage'] == 'mpn' for event in events)
 
 
-@pytest.mark.parametrize('inventory_only', [False, True])
-def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(tmp_path, monkeypatch, inventory_only):
+@pytest.mark.parametrize(('inventory_only', 'direct_api', 'mpn_only', 'mpn_complete'), [
+    (False, False, False, True), (False, True, False, True), (True, False, False, True),
+    (False, False, True, True), (False, True, True, True), (False, True, True, False),
+])
+def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
+        tmp_path, monkeypatch, inventory_only, direct_api, mpn_only, mpn_complete):
     import coretax
     calls = []
     run = scope_run()
@@ -118,22 +126,52 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(t
             pass
     monkeypatch.setattr(coretax, 'sync_playwright', Engine)
     monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
-    monkeypatch.setattr(coretax, 'collect_inventory', lambda *a, **k: deepcopy(run))
+    def inventory(*args, **kwargs):
+        assert not mpn_only
+        return deepcopy(run)
+    monkeypatch.setattr(coretax, 'collect_inventory', inventory)
+    def bind(page, npwp, year):
+        assert mpn_only and (npwp, year) == (run['npwp'], run['year'])
+        calls.append('bind')
+        return {key: run[key] for key in ('npwp', 'year', 'year_basis', 'taxpayer_name', 'sources')}
+    monkeypatch.setattr(coretax, 'bind_mpn_taxpayer', bind)
     def details(page, data, folder, **kwargs):
+        assert not mpn_only
         calls.append('SPT')
         data['complete'] = True
         return data
     monkeypatch.setattr(coretax, 'collect_details', details)
     def mpn(page, data, folder, **kwargs):
         assert 'page-close' not in calls and 'context-close' not in calls
+        assert kwargs.get('direct_api', False) is direct_api
         calls.append('MPN')
-        return capture_result(data)
+        if mpn_only:
+            assert data['records'] == [] and data['cli_detail_scope'] == 'mpn-only'
+        return capture_result(data, complete=mpn_complete)
     monkeypatch.setattr(coretax, 'collect_mpn', mpn, raising=False)
     args = ['--npwp', run['npwp'], '--year', '2025', '--output', str(tmp_path / 'output'), '--non-interactive']
-    result = coretax._main(args + (['--inventory-only'] if inventory_only else []))
+    if inventory_only:
+        args.append('--inventory-only')
+    if direct_api:
+        args.append('--mpn-direct-api')
+    if mpn_only:
+        args.append('--mpn-only')
+    result = coretax._main(args)
     if inventory_only:
         assert result == 2 and 'SPT' not in calls and 'MPN' not in calls
         assert not (tmp_path / 'output' / 'MPN_2025.xlsx').exists()
+    elif mpn_only:
+        assert result == (0 if mpn_complete else 2)
+        assert calls.index('bind') < calls.index('MPN') < calls.index('page-close')
+        assert 'SPT' not in calls
+        output = tmp_path / 'output'
+        assert {f.name for f in output.glob('*.xlsx')} == {'MPN_2025.xlsx', 'resume.xlsx'}
+        saved = json.loads((output / 'run.json').read_text(encoding='utf-8'))
+        assert saved['cli_detail_scope'] == 'mpn-only' and saved['complete'] is mpn_complete
+        assert not (output / 'inventory.json').exists()
+        with pytest.raises(SystemExit) as exc:
+            coretax._main(['--resume', str(output)])
+        assert exc.value.code == 2
     else:
         assert result == 0 and calls.index('SPT') < calls.index('MPN') < calls.index('page-close')
         assert (tmp_path / 'output' / 'MPN_2025.xlsx').is_file()
@@ -150,3 +188,46 @@ def test_offline_legacy_export_never_fetches_or_fabricates_mpn(tmp_path, monkeyp
     monkeypatch.setattr(coretax, 'collect_mpn', never, raising=False)
     assert coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'offline')]) == 0
     assert not (tmp_path / 'offline' / 'MPN_2025.xlsx').exists()
+
+
+@pytest.mark.parametrize('flags', [
+    ['--year-basis', 'submission'], ['--spt-badan-only'], ['--inventory-only'],
+    ['--detail-limit', '1'], ['--detail-source', 'json-only'], ['--resume', 'unused'],
+    ['--from-json', 'unused'], ['--reuse-browser', 'http://localhost:1234'],
+    ['--pilot-direct-pagination'], ['--direct-pagination-baseline', 'unused'],
+    ['--pilot-l3b-direct-api'], ['--diag-l11a-catalog-timing'],
+    ['--diag-l4-catalog-timing'], ['--reset-build-pins'],
+])
+def test_cli_mpn_only_rejects_incompatible_flags_before_browser(monkeypatch, flags):
+    import coretax
+    def never(*args, **kwargs):
+        pytest.fail('Invalid scope opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-only', *flags])
+    assert exc.value.code == 2
+
+
+def test_cli_mpn_only_refuses_existing_output(tmp_path, monkeypatch):
+    import coretax
+    sentinel = tmp_path / 'keep.txt'
+    sentinel.write_text('unchanged')
+    def never(*args, **kwargs):
+        pytest.fail('Existing output opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-only', '--npwp', scope_run()['npwp'], '--year', '2025',
+                       '--output', str(tmp_path)])
+    assert exc.value.code == 2
+    assert sentinel.read_text() == 'unchanged'
+
+
+@pytest.mark.parametrize('flags', [[], ['--mpn-only'], ['--mpn-direct-api']])
+def test_mpn_period_probe_requires_explicit_owned_cli_scope(monkeypatch, flags):
+    import coretax
+    def never(*args, **kwargs):
+        pytest.fail('Invalid experimental scope opened browser')
+    monkeypatch.setattr(coretax, 'sync_playwright', never)
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--mpn-period-probe', *flags])
+    assert exc.value.code == 2

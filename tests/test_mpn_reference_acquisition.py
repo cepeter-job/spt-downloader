@@ -35,7 +35,7 @@ def acquisition_ui():
     ui.run = scope_run()
     ui.taxpayer = header['TaxpayerAggregateIdentifier']
     ui.url = ORIGIN + '/accounting/id-ID/balancesheet/' + ui.taxpayer
-    ui.list_snapshot = snapshot([header])
+    ui.list_snapshot = snapshot([header], debit_only=False)
     ui.observer = SimpleNamespace(latest={'list': ui.list_snapshot}, committed=True,
         _navigation_attempt=object(), _document=object(), _binding_document=False,
         safety_failed=False, failed=False, closed=False)

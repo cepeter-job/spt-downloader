@@ -37,7 +37,9 @@ Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
 
-Hasil faktur berada di `Detail Faktur\<job-id>\` di dalam folder hasil SPT terakhir yang terverifikasi untuk NPWP dan tahun yang sama. Jika belum ada hasil SPT, aplikasi membuat folder hasil bertanggal di `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
+- **Download KKP EWS** meminta tautan kasus dari **My Cases** di EWS. Selesaikan login Satu Kemenkeu jika diminta, lalu buka hasil dari aplikasi. NPWP 16 digit dan nama WP dibaca dari halaman kasus EWS. Tahun pajak memakai tahun awal Periode kasus. Jika label Periode kasus tidak ada, semua baris daftar KKP terverifikasi harus memiliki tahun pajak yang valid dan sama. Tidak perlu memilih folder. Seperti Detail Faktur, KKP EWS memakai folder bersama berdasarkan NPWP dan tahun. Hasil berada di `KKP EWS/` langsung di bawah folder tahun. Untuk hasil PARTIAL, masukkan kembali tautan kasus yang sama. Aplikasi memverifikasi file lama, menambahkan file yang belum ada, dan memperbarui monitor.xls. Hasil COMPLETE tetap dilindungi dari penggantian. File asli `.xlsm` berada di folder objek pajak sesuai katalog KKP Generator (Badan, PPh 21/26, Unifikasi, PPN/PPnBM) dan dinamai sesuai Masa Pajak (`<Masa Pajak>.xlsm`), sementara riwayat nama asli EWS (`file name`), `Jenis Pajak`, dan `Masa Pajak` dicatat di `monitor.xls`. Secara default penanda Windows Mark of the Web (`Zone.Identifier`) tetap dipertahankan; centang opsi `trust file KKP macro agar bisa dipakai langsung` di dialog tautan EWS bila ingin menghapus blokir file `.xlsm` terverifikasi secara otomatis setelah diunduh. Mode browser mengikuti Pengaturan; login manual dapat membuka browser terlihat sementara. Jika ada unduhan yang belum berhasil, statusnya `PARTIAL`.
+
+Hasil faktur berada di `Detail Faktur\` langsung di bawah folder tahun bersama untuk NPWP yang sama. Jika belum tersedia, aplikasi membuat folder `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Unduhan ulang ditolak jika tujuan sudah ada. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
 
 Setelah unduhan, `Faktur Gabungan.xlsx` memuat tab **Faktur Pembelian** dan **Faktur Penjualan**. Masing-masing mencocokkan `TAX_INVOICE_NUMBER` dan `NO_FAKTUR` secara persis untuk tahun dan masa yang sama. Setiap baris detail yang cocok membawa kolom faktur dan nama kedua CSV sumber. Baris tanpa pasangan atau dengan nomor ambigu tetap terlihat melalui kolom **Status pencocokan**. Kolom nominal yang didukung memakai angka Excel dengan tampilan akuntansi tanpa desimal. Tanggal detail dan tanggal faktur pembelian memakai tanggal Excel jika format sumbernya valid. Nomor faktur, NPWP, tanggal faktur penjualan, dan nilai dengan format atau presisi yang tidak didukung tetap berupa teks.
 
@@ -65,18 +67,64 @@ Pengambilan SPT memerlukan tampilan Bahasa Indonesia (ID) dan format angka Indon
 
 Rute `https://coretax.intranet.pajak.go.id/home/id-ID/` hanya menjadi petunjuk navigasi. Aplikasi membuka alamat pencarian wajib pajak yang dikenal satu kali, lalu menunggu kontrol `ObjectPermitNumber` terlihat. Homepage saja tidak membuktikan autentikasi siap. Batas lima menit adalah tenggat maksimum; pekerjaan berlanjut segera setelah kontrol pencarian terverifikasi. Mekanisme yang sama dipakai sesudah pengiriman password pada alur unduhan tanpa mencoba password untuk kedua kali.
 
+## Migrasi folder hasil historis (offline)
+
+Gunakan tool dari checkout pengembangan, bukan saat aplikasi atau CLI sedang
+melakukan scraping/publikasi. Migrasi ini menyalin hasil dari root duplikat
+dengan NPWP dan tahun yang sama ke satu root resmi yang dibuktikan
+oleh resume.xlsx SPT. Nama folder saja bukan bukti bahwa isi workbook benar.
+Run historis dipertahankan utuh agar tautan relatif dan data pemulihan lama
+tidak rusak. Tidak ada flattening, penghapusan sumber, atau rename otomatis.
+
+Dry-run (read-only; opsi receipt membuat satu manifest privat baru di luar
+Downloads dan direktori jobs):
+
+```powershell
+python -m scripts.migrate_historical_output dry-run --downloads "$HOME\Downloads" --npwp <NPWP16> --year 2025 --target-name "<NPWP16> - <Nama resmi WP>" --receipt "$HOME\migration-plan.json"
+```
+
+Periksa manifest dan SHA256 plan secara lokal. Manifest berisi path privat dan
+inventaris checksum; jangan unggah atau commit manifest. Konflik nama
+case-insensitive, file/folder berbeda, receipt scope tidak valid, junction,
+atau direktori staging publikasi yang belum selesai ditolak. Unit identik
+tidak disalin ulang; isi folder yang berbeda tidak digabung secara rekursif.
+Jika menggunakan dasar tahun submit, nyatakan `--basis submission`.
+
+Setelah semua job dihentikan dan operator menyetujui SHA256 plan tersebut:
+
+```powershell
+python -m scripts.migrate_historical_output apply --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
+```
+
+Setiap unit disalin ke staging baru pada volume Downloads, di-flush,
+diverifikasi ulang, lalu dipindahkan tanpa replace (aktivasi hanya Windows).
+Jika terhenti, gunakan receipt dan hash yang sama:
+
+```powershell
+python -m scripts.migrate_historical_output recover --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
+```
+
+Recovery memverifikasi baseline, seluruh sumber dan unit yang telah terpasang;
+unit identik dilewati, perubahan tak terduga menghentikan proses. Folder
+staging yang tertinggal dipertahankan untuk pemeriksaan. Migrasi bersifat
+copy-only per unit, bukan transaksi atomik seluruh pohon, dan tidak mengubah
+checkpoint AppData. Verifikasi sumber dan hasil sebelum mempertimbangkan
+pengarsipan alias atau perubahan struktur lebih lanjut. Migrasi ini tidak
+menyelesaikan promosi nama sementara ketika belum ada root resmi terverifikasi,
+dan tidak menghapus duplikasi fisik sumber secara otomatis.
+
 ## Lokasi hasil dan kerahasiaan
 
 Downloads ditentukan melalui Windows Known Folder API, termasuk lokasi yang dipindahkan, OneDrive, jaringan, atau nama non-ASCII.
 
 | Isi | Lokasi |
 | --- | --- |
-| Set Excel yang dipublikasikan desktop | `<Downloads aktual>\NPWP - NAMA WP\TAHUN PAJAK\WAKTU EKSPOR-JOB ID\` |
+| Set Excel yang dipublikasikan desktop | `<Downloads aktual>\NPWP - NAMA WP\TAHUN PAJAK\` |
 | Checkpoint dan data pemulihan desktop | `%LOCALAPPDATA%\SPTDownloader\jobs\<job-id>\` |
 | Profil browser khusus desktop | `%LOCALAPPDATA%\SPTDownloader\profile\` |
 | Runtime, paket, dan preferensi desktop | `%LOCALAPPDATA%\SPTDownloader\` |
 
-Nama folder memakai nama wajib pajak dari hasil pencarian NPWP yang cocok persis. Hanya komponen nama berkas yang disanitasi; nama sumber tetap literal di Excel. Nama wajib pajak yang hilang atau Downloads yang tidak dapat ditulisi menghasilkan error. Aplikasi tidak membuat nama pengganti atau diam-diam mengganti tujuan.
+Identitas folder desktop adalah NPWP 16 digit yang cocok persis, lalu tahun pajak; nama WP adalah label tampilan. SPT, Detail Faktur, dan KKP EWS memakai resolver yang sama. Jika ada satu folder NPWP, gunakan kembali folder itu tanpa mengganti nama. Jika ada beberapa folder, hanya satu folder dengan nama yang dibuktikan oleh resume.xlsx SPT yang valid dapat dipilih; scope yang bertentangan atau ambigu ditolak. Resume historis dapat digunakan sebagai bukti scope tanpa mengubah hasil lama. Promosi nama sementara dari Faktur dan penggabungan folder lama memerlukan migrasi terverifikasi tersendiri. Nama sumber tetap literal di Excel.
 
 Windows memperlakukan `CON`, `PRN`, `AUX`, `NUL`, nama `COM`/`LPT` tertentu, dan bentuk dengan ekstensi sebagai perangkat, bukan berkas. CLI dan desktop menolak **komponen path final** yang tepat cocok dengan nama perangkat tersebut. Nama pajak seperti `CON` tetap sah bila berada di dalam folder berawalan NPWP (`<NPWP> - CON`); workbook tetap menggunakan prefiks `SPT_`. Nama sumber di metadata/Excel tidak diubah, dan penolakan tidak mengizinkan penggantian otomatis.
 
@@ -101,13 +149,15 @@ Setiap detail dibuka hanya melalui kontrol **View** yang dikenali. URL detail ha
 Setiap job live penuh CLI mengambil MPN setelah detail SPT, termasuk saat
 inventaris SPT Dilaporkan yang sah kosong. Di desktop, pilih **Tools → Unduh MPN**.
 Tahun mengikuti **masa/tahun pajak induk**, sehingga pembayaran tahun berikutnya
-tetap dapat masuk. Semua induk
-non-cancelled diperiksa, termasuk nilai nol dan masa induk berbeda. Mode DOM
+tetap dapat masuk. Pengambilan memilih **Debit** pada **Menampilkan Debit/Kredit**
+serta **No** pada **Tampilkan Transaksi yang Dibatalkan** dan **Menampilkan
+transaksi dengan nilai 0**. Inventaris hanya mencakup induk Debit yang tidak
+dibatalkan dan bernilai nonnol. Mode DOM
 memakai tampilan detail hanya jika identitas dan seluruh nilai presisinya cocok;
 satu detail induk memakai JSON asli seluruhnya bila DOM tidak lengkap atau ambigu.
 Mode JSON memakai respons XHR asli `list`/`listdetail` dari navigasi baca UI.
 
-Audit MPN mencatat jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
+Audit MPN mencatat cakupan Debit dan pengecualian nilai nol, jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
 detail dikecualikan, unresolved, duplikat dan status komponen. Batas atau kegagalan
 MPN membuat pekerjaan MPN atau job live penuh CLI **PARTIAL**. `--inventory-only`
 dan ekspor offline capture lama tidak menambahkan cakupan MPN. Checkpoint dan
@@ -121,14 +171,14 @@ Layout administratif lama tetap dapat diverifikasi saat hasil lama dipertahankan
 | Berkas | Isi |
 | --- | --- |
 | `resume.xlsx` | Ringkasan proses saat ini, Daftar SPT, dan Audit; indeks menaut ke workbook serta lembar detail yang tepat. Pada desktop, ringkasan menyatakan pilihan pengguna. |
-| `MPN_<tahun>.xlsx` | Pembayaran Accounting dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
+| `MPN_<tahun>.xlsx` | Pembayaran Accounting dari induk Debit bernilai nonnol dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
 | `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, dan seterusnya memiliki file terpisah; setiap file berisi seluruh form teramati milik model itu. |
 | `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Pasal 21/26, satu sheet per form/tab teramati. |
 | `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Unifikasi, satu sheet per form/tab teramati. |
 | `SPT Masa PPN/SPT_PPN_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPN, satu sheet per form/tab teramati. |
 | `SPT_<jenis>_<masa-tahun>_<model>.xlsx` | Pemisahan masa/model yang sama untuk jenis pajak lainnya yang benar-benar tertangkap. |
 
-**PDF laporan keuangan yang baru diunduh tersimpan langsung di folder hasil yang sama dengan Excel**, tanpa subfolder `attachments`. Nama `LK_<record-key>_<document-key>.pdf` tetap unik per SPT dan dokumen; tautan relatif pada Audit/proof mengarah ke file itu. Capture/proof lama tidak ditulis ulang atau dipindahkan. Untuk beralih dari hasil dengan PDF bersubfolder ke unduhan baru yang datar, desktop memeriksa hasil lama lalu memakai folder hasil baru.
+**PDF laporan keuangan yang baru diunduh tersimpan langsung di folder hasil yang sama dengan Excel**, tanpa subfolder `attachments`. Nama `LK_<record-key>_<document-key>.pdf` tetap unik per SPT dan dokumen; tautan relatif pada Audit/proof mengarah ke file itu. Capture/proof lama tidak ditulis ulang atau dipindahkan. Untuk beralih dari hasil dengan PDF bersubfolder ke unduhan baru yang datar, desktop memeriksa hasil historis lalu memakai folder tahun kanonis. Jika layout lama sudah berada di folder tahun kanonis, publikasi ditolak sampai konflik diselesaikan.
 
 **Normal dan setiap nomor pembetulan memiliki file sendiri.** Masa/model berasal dari sumber, disanitasi hanya untuk keamanan nama file; nilai literal dan nol awal tetap disimpan dalam proof. Contoh: `SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx` dan `SPT Masa PPN/SPT_PPN_Januari 2025_Pembetulan 1.xlsx`. Aturan ini menggantikan penggabungan model pada spesifikasi lama.
 
@@ -140,9 +190,9 @@ Seluruh set ditulis ke staging dan diperiksa sebelum publikasi. Workbook SPT bar
 
 Penggantian desktop bekerja **per file SPT/PDF yang disetujui**. Workbook masa/model yang tercantum pada dialog diganti seluruhnya dengan hasil pilihan saat ini. File model atau masa lain yang tidak dipilih tetap utuh. `resume.xlsx` diperbarui otomatis hanya setelah pemeriksaan scope/fingerprint/race lolos, bukan izin untuk menimpa SPT/PDF lain. Pada publikasi desktop ke folder existing yang lolos verifikasi, resume baru mengindeks workbook sah yang dipertahankan bersama hasil baru. Indeks folder gabungan bukan bukti file lama diunduh ulang: status COMPLETE pekerjaan tetap untuk SPT yang dipilih pada proses ini.
 
-Hasil desktop baru di Downloads hanya berisi Excel dan PDF. JSON sumber tetap disimpan di job privat untuk verifikasi/resume, tidak disalin ke folder hasil. Jika folder hasil lama memiliki JSON, desktop membuat folder hasil baru tanpa menghapus bukti lama.
+Hasil desktop baru di Downloads hanya berisi Excel dan PDF. JSON sumber tetap disimpan di job privat untuk verifikasi/resume, tidak disalin ke folder hasil. Jika JSON lama berada di folder run historis, bukti tersebut tetap utuh saat publikasi kanonis baru. Jika JSON lama berada di folder tahun kanonis, publikasi ditolak sampai konflik diselesaikan secara terverifikasi; hasil baru tetap di job privat.
 
-Desktop memvalidasi scope hasil gabungan lama, lalu membuat **folder hasil baru** untuk format terpisah agar proof/PDF lama tidak menjadi kedaluwarsa. File lama tidak dihapus atau diganti saat migrasi ini. Untuk membuat ulang capture lama melalui CLI, pilih **folder output baru** melalui `--from-json ... --output ...`. Susunan lama tidak ditimpa atau dihapus secara otomatis ketika set nama berkasnya berbeda. Path output relatif maupun absolut didukung; pindahkan seluruh folder hasil bersama agar tautannya tetap utuh.
+Desktop memvalidasi scope, tautan resume, dan seluruh PDF COMPLETE hasil gabungan historis sebelum publikasi format terpisah di folder tahun kanonis. Konflik layout atau identitas periode di folder kanonis memblokir publikasi; tidak ada folder timestamp baru yang dibuat. File lama tidak dihapus atau diganti saat migrasi ini. Untuk membuat ulang capture lama melalui CLI, pilih **folder output baru** melalui `--from-json ... --output ...`. Susunan lama tidak ditimpa atau dihapus secara otomatis ketika set nama berkasnya berbeda. Path output relatif maupun absolut didukung; pindahkan seluruh folder hasil bersama agar tautannya tetap utuh.
 
 ## Memakai CLI di Windows
 
@@ -185,6 +235,31 @@ Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
 browser. Opsi ini dapat dipakai dengan pengambilan detail atau
 `--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
 `reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
+
+### API MPN
+
+Untuk mengambil **MPN saja** tanpa mengunduh daftar dan detail SPT, gunakan
+`--mpn-only`. Tambahkan `--mpn-direct-api` untuk menguji transport API:
+
+```powershell
+.\.venv\Scripts\python.exe coretax.py --mpn-only --mpn-direct-api --profile "$env:LOCALAPPDATA\SPTDownloader-CLI\profile-mpn"
+```
+
+Masukkan NPWP dan tahun pajak saat diminta. Gunakan folder output baru dan
+profil browser khusus. Tanpa `--mpn-direct-api`, mode ini memakai jalur browser
+MPN biasa. Hasil berisi `MPN_<tahun>.xlsx`, `resume.xlsx` dan checkpoint privat,
+tanpa workbook SPT. Mode ini hanya memakai Masa Pajak induk; pengambilan
+ulang harus dimulai sebagai job baru, bukan `--resume`.
+`--from-json` tetap tersedia untuk membangun ulang workbook secara offline
+dengan bukti asli yang tersimpan.
+
+Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
+live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
+Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
+lanjutan dan detail berikutnya melalui API Accounting. Ketiga filter Buku
+Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber Accounting belum lolos
+verifikasi. Mode ini memerlukan provider Accounting yang sudah ditinjau dan
+tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
 
 ### Eksperimen API-first L3-B
 
@@ -245,11 +320,34 @@ Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
 yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
 Jika berbeda, program mencoba satu reset paginator yang terinspeksi
 (First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
+Grup kosong dengan total API nol boleh tanpa total paginator DOM jika
+baris isi benar-benar kosong dan tabel lengkap; total yang bertentangan
+tetap ditolak. Error Playwright saat recovery mempertahankan bukti PARTIAL.
 Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
 dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
 ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
 pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
 menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
+
+Pada mode eksperimen yang sama, L10-A dan empat grid online L11-A
+menggunakan request awal yang benar-benar terobservasi dan mengambil
+hanya halaman kanonik yang belum tersedia melalui API baca dalam
+dokumen yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang.
+Mode ini tidak mengubah ukuran halaman atau posisi paginator, tidak
+mencampur JSON dan DOM, serta tetap memakai kontrak proyeksi asli.
+Seed yang tidak sesuai kontrak, termasuk offset di luar total, tidak
+mengotorisasi request langsung; penolakan yang dapat dipulihkan tetap
+menggunakan fallback seluruh SPT. Total sumber yang berubah dalam satu
+query adalah kontradiksi fatal, bukan fallback. Empat grid online L11-A
+berbagi anggaran 120 detik; jika habis, fallback berlaku untuk seluruh SPT.
+Default DOM dan jalur pasif tanpa flag tidak berubah.
+
+Baseline live native #469 pada commit 74586a3: 340,51 detik end-to-end,
+525 original responses, L3-B 4.654, L9 184, L10-A 31, L11-A 285 record.
+Bandingkan run berikutnya dengan scope dan konfigurasi yang sama,
+termasuk jumlah request, waktu akuisisi per form, projection, export,
+serta hasil verifikasi seluruh SPT. Jangan klaim penghematan hanya
+berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 

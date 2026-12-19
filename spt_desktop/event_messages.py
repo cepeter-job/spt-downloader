@@ -21,6 +21,71 @@ class MessageSpec(NamedTuple):
 
 
 MESSAGES = {
+    "kkp_ews.auth": MessageSpec(
+        "worker.kkp_ews.auth", 'login_required', 'authentication', None, "kkp_ews", 'none',
+        'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.', (), False),
+    "kkp_ews.progress": MessageSpec(
+        "worker.kkp_ews.progress", 'progress', 'kkp_ews', None, "kkp_ews", 'none',
+        'KKP EWS terverifikasi {verified}/{total}.', ('verified', 'total'), False),
+    "kkp_ews.complete": MessageSpec(
+        "worker.kkp_ews.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Unduhan KKP EWS selesai.', (), False),
+    "kkp_ews.complete_unblock_failed": MessageSpec(
+        "worker.kkp_ews.complete_unblock_failed", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. Buka Properties lalu centang Unblock secara manual.',
+        (), False),
+    "kkp_ews.empty": MessageSpec(
+        "worker.kkp_ews.empty", 'terminal', 'finished', 'COMPLETE', "kkp_ews", 'present',
+        'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.', (), False),
+    "kkp_ews.partial": MessageSpec(
+        "worker.kkp_ews.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
+        'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.', (), False),
+    "kkp_ews.partial_unblock_failed": MessageSpec(
+        "worker.kkp_ews.partial_unblock_failed", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
+        'Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
+        'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.', (), False),
+    "kkp_ews.cancelled": MessageSpec(
+        "worker.kkp_ews.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews", 'none',
+        'Unduhan KKP EWS dihentikan.', (), False),
+    "kkp_ews.controller_cancelled": MessageSpec(
+        "worker.kkp_ews.controller_cancelled", 'terminal', '*', 'CANCELLED', "kkp_ews", 'none',
+        'Unduhan KKP EWS dihentikan.', (), True),
+    "kkp_ews.blocked": MessageSpec(
+        "worker.kkp_ews.blocked", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Login atau akses kasus EWS belum terverifikasi.', (), False),
+    "kkp_ews.invalid": MessageSpec(
+        "worker.kkp_ews.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.scope_locked": MessageSpec(
+        "worker.kkp_ews.scope_locked", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.', (), False),
+    "kkp_ews.scope_changed": MessageSpec(
+        "worker.kkp_ews.scope_changed", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.', (), False),
+    "kkp_ews.existing_output": MessageSpec(
+        "worker.kkp_ews.existing_output", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.', (), False),
+    "kkp_ews.existing_unverified": MessageSpec(
+        "worker.kkp_ews.existing_unverified", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.', (), False),
+    "kkp_ews.catalog": MessageSpec(
+        "worker.kkp_ews.catalog", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.', (), False),
+    "kkp_ews.taxpayer": MessageSpec(
+        "worker.kkp_ews.taxpayer", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.', (), False),
+    "kkp_ews.period": MessageSpec(
+        "worker.kkp_ews.period", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.', (), False),
+    "kkp_ews.collision": MessageSpec(
+        "worker.kkp_ews.collision", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.', (), False),
+    "kkp_ews.error": MessageSpec(
+        "worker.kkp_ews.error", 'terminal', 'finished', 'ERROR', "kkp_ews", 'none',
+        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.', (), False),
+    "kkp_ews.controller_error": MessageSpec(
+        "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
+        'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
     "progress.authenticated": MessageSpec(
         "worker.progress.authenticated", "progress", "authentication", None, "export", "none",
         "Sesi Coretax siap.", (), False),
@@ -68,6 +133,12 @@ MESSAGES = {
         "Pilih SPT yang akan disedot.", (), False),
     "consent.overwrite": MessageSpec(
         "worker.consent.overwrite", "overwrite_required", "overwrite", None, "export", "none",
+        "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
+    "consent.overwrite.faktur": MessageSpec(
+        "worker.consent.overwrite", "overwrite_required", "overwrite", None, "faktur", "none",
+        "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
+    "consent.overwrite.kkp_ews": MessageSpec(
+        "worker.consent.overwrite", "overwrite_required", "overwrite", None, "kkp_ews", "none",
         "Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.", (), False),
     "terminal.complete": MessageSpec(
         "worker.terminal.complete", "terminal", "finished", "COMPLETE", "*", "present",
@@ -370,7 +441,7 @@ def _values(event, spec):
 
 
 def _matches(event, spec, operation, local):
-    if (operation not in ('export', 'faktur', 'kkp') or spec.local != local
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or spec.local != local
             or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status

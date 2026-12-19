@@ -143,9 +143,10 @@ def test_new_flat_export_uses_new_folder_without_changing_old_nested_pdf_proofs(
     source = tmp_path / 'new-private-job'
     run = flat_run(source, count=2)
     coretax.save_output(run, source)
-    assert output.existing_outputs(run, downloads) is None
+    snapshot = output.existing_outputs(run, downloads)
+    assert snapshot['target'] == str(old.parent) and not snapshot['workbooks'] and not snapshot['files']
     final = output.publish_workbooks(run, source, downloads, 'synthetic-flat-migration')
-    assert final != old and len(list(final.glob('*.pdf'))) == 2
+    assert final == old.parent and len(list(final.glob('*.pdf'))) == 2
     assert not (final / 'attachments').exists()
     coretax.verify_outputs(run, final)
     assert physical_bytes(old) == old_bytes

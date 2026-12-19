@@ -6,6 +6,8 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from spt_desktop.controller import JobController
 
 
@@ -21,6 +23,31 @@ def selection_event():
     return {'job_id': 'synthetic-job', 'type': 'selection_required',
             'stage': 'selection', 'request_id': 'a' * 32,
             'percent': 20, 'message': 'Pilih SPT sintetis.'}
+
+
+def test_replacement_consent_forwards_the_operator_decision():
+    from spt_desktop.interaction import replacement_consent
+
+    asked = []
+
+    class Channel:
+        reply: object = {'overwrite': True}
+
+        def request(self, kind, payload, percent):
+            asked.append((kind, payload, percent))
+            return self.reply
+
+    channel = Channel()
+    confirm = replacement_consent(channel, lambda: 95)
+    assert confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm', 'monitor.xls']) is True
+    assert asked == [('overwrite', {'files': ['A.xlsm', 'monitor.xls'],
+                                    'folder': r'C:\Downloads\Hasil'}, 95)]
+    channel.reply = {'overwrite': False}
+    assert confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm']) is False
+    for reply in ({'overwrite': 1}, {'overwrite': True, 'extra': 1}, None):
+        channel.reply = reply
+        with pytest.raises(ValueError, match='Invalid overwrite response'):
+            confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm'])
 
 
 def test_stop_discards_a_consent_event_already_in_the_queue(tmp_path):

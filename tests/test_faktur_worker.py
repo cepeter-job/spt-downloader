@@ -33,8 +33,7 @@ INVOICE_BYTES = b'NO_FAKTUR;NAMA_BARANG_JASA\r\n0000123;=1+1\r\n'
 
 
 def standalone_folder(downloads, source, taxpayer=TAXPAYER_FOLDER):
-    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
-    return downloads / taxpayer / '2025' / f'{stamp}-{JOB[:12]}-faktur' / 'Detail Faktur' / JOB
+    return downloads / taxpayer / '2025' / 'Detail Faktur'
 
 
 @pytest.fixture
@@ -147,6 +146,52 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
         ('progress', 'publish'), ('terminal', 'finished'),
     ]
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
+
+
+@pytest.mark.parametrize(('approve', 'code', 'status'), [(True, 0, 'COMPLETE'), (False, 4, 'CANCELLED')])
+def test_invoice_worker_asks_operator_before_replacing_complete_output(
+        tmp_path, monkeypatch, owned_browser, approve, code, status):
+    root, downloads = tmp_path / 'workspace', tmp_path / 'Redirected Downloads'
+    reports = [b'Tahun,Masa,Status\r\n2025,01,LENGKAP\r\n',
+               b'Tahun,Masa,Status\r\n2025,01,LENGKAP\r\n2025,02,LENGKAP\r\n']
+    current = [reports[0]]
+
+    def open_portal(page, login_required, check_cancel, **options):
+        check_cancel()
+
+    def capture(page, destination, npwp, year, on_progress, check_cancel):
+        files = {AUDIT: current[0], INVOICE: INVOICE_BYTES}
+        for name, content in files.items():
+            (destination / name).write_bytes(content)
+        on_progress(24, 24)
+        return True, {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}, 'SYNTHETIC'
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    monkeypatch.setattr(worker, 'capture_faktur', capture)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    events = []
+    assert worker.run_faktur(NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False) == 0
+    published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
+    prior = {path.name: path.read_bytes() for path in published.iterdir()}
+    assert prior[AUDIT] == reports[0]
+
+    asked = []
+
+    class Channel:
+        def request(self, kind, payload, percent):
+            asked.append((kind, payload, percent))
+            return {'overwrite': approve}
+
+    events.clear()
+    current[0] = reports[1]
+    assert worker.run_faktur(NPWP, '2025', root, 'b' * 32, 'msedge', events.append, lambda: False,
+                             requests=Channel()) == code
+    assert len(asked) == 1
+    kind, payload, percent = asked[0]
+    assert (kind, payload['folder'], set(payload['files'])) == ('overwrite', str(published), set(prior))
+    assert type(percent) is int and 0 <= percent < 100
+    assert (published / AUDIT).read_bytes() == (reports[1] if approve else reports[0])
+    assert events[-1]['status'] == status
 
 
 def test_invoice_excel_joins_exact_scoped_keys_and_preserves_unmatched_rows(tmp_path):
@@ -440,9 +485,10 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
             release_stdin.wait(5)
             return ''
 
-    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless):
+    def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless, requests):
         assert not cancelled()
         assert not headless
+        assert requests is not None
         assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
         worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
         return 3
@@ -502,6 +548,85 @@ def test_invoice_publication_never_replaces_existing_job(tmp_path):
     assert (published / AUDIT).read_bytes() == b'existing synthetic audit\r\n'
 
 
+@pytest.mark.parametrize('decision', ['approve', 'decline', 'changed', 'install_failure', 'stop'])
+def test_repeat_complete_invoice_requires_snapshot_consent_and_rolls_back(tmp_path, monkeypatch, decision):
+    from spt_desktop import output
+
+    source = tmp_path / 'capture'
+    source.mkdir()
+    downloads = tmp_path / 'Downloads'
+
+    def publish(audit, **options):
+        files = {AUDIT: audit, INVOICE: INVOICE_BYTES}
+        for name, content in files.items():
+            (source / name).write_bytes(content)
+        return publish_faktur(source, downloads, JOB, {name: hashlib.sha256(data).hexdigest()
+                               for name, data in files.items()}, check_cancel, scope=SCOPE, complete=True, **options)
+
+    def check_cancel():
+        if decision == 'stop' and approved and path.exists() and (path / AUDIT).read_bytes() == b'new audit\n':
+            raise worker.CaptureCancelled('synthetic Stop')
+
+    approved = []
+    path, _ = publish(b'old audit\n')
+    prior = {file.name: (file.stat().st_ino, file.read_bytes()) for file in path.iterdir()}
+    assert set(prior) == {AUDIT, FAKTUR_WORKBOOK_NAME}
+    related = path.parent / 'resume.xlsx'
+    # Use a non-receipt sibling to ensure replacement stays inside Detail Faktur.
+    related = related.with_suffix('.txt')
+    related.write_bytes(b'other tool')
+
+    def confirm(folder, files):
+        assert folder == path
+        assert set(files) == set(prior)
+        assert (path / AUDIT).read_bytes() == b'old audit\n'
+        approved.append(True)
+        if decision == 'changed':
+            (path / AUDIT).write_bytes(b'external edit')
+        return decision != 'decline'
+
+    move = output._move_no_replace
+
+    def move_with_failure(source, destination):
+        if decision == 'install_failure' and destination == path and source.name.startswith('.spt-faktur-'):
+            raise OSError('synthetic publish failure')
+        move(source, destination)
+
+    monkeypatch.setattr(output, '_move_no_replace', move_with_failure)
+    if decision == 'approve':
+        result, _ = publish(b'new audit\n', confirm_replacement=confirm)
+        assert result == path
+        assert (path / AUDIT).read_bytes() == b'new audit\n'
+    else:
+        error = {'decline': worker.CaptureCancelled, 'changed': ValueError,
+                 'install_failure': OSError, 'stop': worker.CaptureCancelled}[decision]
+        with pytest.raises(error):
+            publish(b'new audit\n', confirm_replacement=confirm)
+        if decision == 'changed':
+            prior[AUDIT] = (prior[AUDIT][0], b'external edit')
+        assert {file.name: (file.stat().st_ino, file.read_bytes()) for file in path.iterdir()} == prior
+    assert approved == [True]
+    assert related.read_bytes() == b'other tool'
+    assert set(path.parent.iterdir()) == {path, related}
+
+
+def test_repeat_complete_invoice_refuses_unexpected_existing_entry(tmp_path):
+    source = tmp_path / 'capture'
+    source.mkdir()
+    report = b'new synthetic audit\r\n'
+    (source / AUDIT).write_bytes(report)
+    downloads = tmp_path / 'Downloads'
+    published = standalone_folder(downloads, source)
+    (published / 'nested').mkdir(parents=True)
+
+    with pytest.raises(ValueError, match='unsupported entry'):
+        publish_faktur(source, downloads, JOB, {AUDIT: hashlib.sha256(report).hexdigest()},
+                       lambda: None, scope=SCOPE, complete=True,
+                       confirm_replacement=lambda folder, files: pytest.fail('Unsupported entry must refuse first'))
+
+    assert list(published.iterdir()) == [published / 'nested']
+
+
 def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
     source = tmp_path / 'capture'
     source.mkdir()
@@ -523,10 +648,11 @@ def test_invoice_publication_reuses_latest_scope_verified_spt_folder(tmp_path):
     destination, audit_only = publish_faktur(source, downloads, JOB, digests, lambda: None,
                                              scope=dict(SCOPE, taxpayer_name=''))
     assert not audit_only
-    assert destination == latest / 'Detail Faktur' / JOB
+    assert destination == year_folder / 'Detail Faktur'
     assert (destination / AUDIT).read_bytes() == report
     assert (latest / 'resume.xlsx').read_bytes() == receipt
     assert not (older / 'Detail Faktur').exists()
+    assert not (latest / 'Detail Faktur').exists()
 
 
 def test_invoice_publication_refuses_wrong_spt_scope(tmp_path):
@@ -617,10 +743,17 @@ def test_invoice_controller_exposes_only_matching_published_job(
     assert (finished['percent'] == 100) == (status == 'COMPLETE')
 
 
-@pytest.mark.parametrize('kind', ['selection_required', 'overwrite_required'])
+@pytest.mark.parametrize('kind', ['selection_required', 'kkp_required'])
 def test_invoice_protocol_refuses_coretax_consent(kind):
     event = json.dumps({'job_id': JOB, 'type': kind, 'percent': 20, 'request_id': 'b' * 32})
     assert controller.parse_event(event, JOB, operation='faktur') is None
+
+
+@pytest.mark.parametrize('operation', ['faktur', 'kkp_ews'])
+def test_replacement_consent_is_accepted_for_tool_results(operation):
+    event = {'job_id': JOB, 'type': 'overwrite_required', 'percent': 20, 'request_id': 'b' * 32}
+    assert controller.parse_event(json.dumps(event), JOB, operation=operation) == event
+    assert controller.parse_event(json.dumps(event), JOB, operation='kkp') is None
 
 
 def test_legacy_detail_csv_keeps_original_bytes_and_exports_text(tmp_path):

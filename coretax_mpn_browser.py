@@ -13,7 +13,11 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          source_integer, _identity, MpnNumber, require_mpn,
                          project_payment, validate_mpn, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
-                         period_code_year)
+                         period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
+                         mpn_parent_matches_scope, mpn_preparation_date_query,
+                         DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
+                         rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
+                         mpn_experimental_anchor_matches)
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -40,6 +44,10 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.safety_failed = False
         self.failed = False
         self.failure_reason = None
+        self.diagnostic_directory = None
+        self.preparation_scope = None
+        self.preparation_npwp = None
+        self.experimental_baseline = None
         self.parent_id = None
         self.closed = False
         self._document = None
@@ -48,6 +56,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self._identity_deadline = None
         self.request_language = None
         self._action = None
+        self.direct_action = None
         self.handlers = {'framenavigated': self.on_navigation, 'request': self.on_request,
                          'requestfailed': self.on_request_failed, 'response': self.on_response}
         for event, callback in self.handlers.items():
@@ -57,7 +66,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if self.check_cancel:
             self.check_cancel()
 
-    def _reject(self, *, safety=False, reason=None, kind=None):
+    def _reject(self, *, safety=False, reason=None, kind=None, cardinality=None):
         if safety:
             self.safety_failed = True
         else:
@@ -78,7 +87,8 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 diagnostics.record(
                     'mpn.observer_refused', level='WARNING',
                     mpn_observer_reason=self.failure_reason,
-                    mpn_paginator_kind=kind if kind in ('list', 'detail') else None)
+                    mpn_paginator_kind=kind if kind in ('list', 'detail') else None,
+                    **(cardinality or {}))
         self.pending.clear()
         self.latest.clear()
         self.end_action()
@@ -213,6 +223,13 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             raise MpnSafetyError('MPN owned request language changed')
         data['First'], data['Rows'] = first, size
         data['SortOrder'] = -1
+        if kind == 'list':
+            for rule in data['Filters']:
+                if (isinstance(rule, dict) and rule.get('PropertyName') == 'Amount'
+                        and rule.get('MatchMode') == 'notEquals'
+                        and type(rule.get('Value')) is MpnNumber and rule['Value'] == '0'):
+                    # Keep the exact reviewed numeric zero as a JSON integer during dispatch and held replay.
+                    rule['Value'] = 0
         return data
 
     def on_request(self, request):
@@ -231,6 +248,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             if self.page.url != self.navigation_source or len(self.pending) >= 128:
                 raise MpnSafetyError('MPN request document/pending custody changed')
             posted = self._posted(request, kind)
+            direct = self.direct_action
+            if direct is not None:
+                if (direct['request'] is not None or request.resource_type != 'fetch'
+                        or kind != direct['kind'] or posted != direct['posted']):
+                    raise MpnSafetyError('MPN direct request differs from its owned dispatch')
+                direct['request'] = request
             if self.request_language is None:
                 self.request_language = posted['LanguageId']
             self.pending[id(request)] = (request, kind, posted)
@@ -251,6 +274,73 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if entry is not None and entry[0] is request:
             self._reject(reason='request_transport', kind=entry[1])
 
+    def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt,
+                                     *, preparation=False, stale=False):
+        # A rejected response is diagnostic only: never make it a snapshot or
+        # reference it from evidence, provenance, workbook proof or replay.
+        if self.diagnostic_directory is None:
+            return 'not_configured'
+        key = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'HeaderRecordId'
+        owner = self.taxpayer_id if kind == 'list' else self.parent_id
+        if (attempt is not self._navigation_attempt or self.safety_failed or self.failed
+                or self.closed or self._binding_document or self._document is None
+                or not _identity(owner)
+                or any(not isinstance(row, dict) or row.get(key) != owner for row in rows)):
+            return 'identity_unproved'
+        receipt = {'format': 'mpn-rejected-cardinality-v1', 'kind': kind, 'reason': reason,
+                   'counts': fields, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(),
+                   'request': deepcopy(posted)}
+        # Keep the first refused body only, bounded by decode_mpn's MAX_BODY.
+        # Exclusive names and ordinary pinned ancestors avoid alias/overwrite.
+        try:
+            from spt_desktop.output_windows import DirectoryGuard
+            root = Path(self.diagnostic_directory)
+            with DirectoryGuard() as guard:
+                guard.include(_mpn_directories(root))
+                rejected = root / ('stale-preparation' if stale else
+                                   'preparation-cardinality' if preparation else 'rejected-cardinality')
+                if (preparation or stale) and rejected.exists():
+                    return 'already_saved'
+                rejected.mkdir(exist_ok=False)
+                guard.include(_mpn_directories(rejected))
+                with (rejected / 'response.json').open('xb') as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                with (rejected / 'receipt.json').open('x', encoding='utf-8') as stream:
+                    json.dump(receipt, stream, ensure_ascii=False, indent=2)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            return 'saved'
+        except (OSError, ValueError, RuntimeError, MpnSafetyError):
+            return 'storage_failed'
+
+    def _preparation_short_page(self, posted, payload, rows, total, kind, action, attempt, request):
+        # Observed 2026-12-17: an owned date-filtered Search returns 7/10,
+        # TotalRecords=10, Index=null. This is NOT an inventory total mode.
+        # Admit only a control-flow receipt, never original page evidence.
+        if not (self.preparation_scope == DEBIT_NONZERO_INVENTORY and kind == 'list'
+                and self.direct_action is None and not self._binding_document
+                and self._document is not None and action is not None and action is self._action
+                and action['attempt'] is attempt and action['request'] is request
+                and posted['First'] == 0 and posted['Rows'] == total
+                and posted['Rows'] in (10, 25, 50)
+                and 0 <= len(rows) < total and 'Index' in payload and payload['Index'] is None
+                and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
+            return False
+        ids = set()
+        for row in rows:
+            if not isinstance(row, dict) or not _identity(row.get('RecordId')):
+                return False
+            if (row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+                    or row.get('TaxpayerTIN') != self.preparation_npwp):
+                raise MpnSafetyError('MPN preparation taxpayer identity changed')
+            if (row['RecordId'] in ids or row.get('IsCancelled') is not False
+                    or not mpn_parent_matches_scope(row, self.preparation_scope)):
+                return False
+            ids.add(row['RecordId'])
+        return True
+
     def on_response(self, response):
         request = response.request
         entry = self.pending.pop(id(request), None)
@@ -260,6 +350,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         attempt = self._navigation_attempt
         action = self._action
         reason = 'response_request'
+        cardinality = None
         try:
             if (self.page.url != self.navigation_source or response.url != request.url
                     or self._posted(request, kind) != posted):
@@ -286,16 +377,134 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             payload = decoded.get('Payload')
             if not isinstance(payload, dict) or not isinstance(payload.get('Data'), list):
                 raise MpnUnsupported('MPN grid payload is unsupported')
-            # Keep these refusals terminal and distinct without persisting
-            # source totals, offsets, row values, or exception messages.
+            # Bounded numeric diagnostics, never row values or arbitrary totals.
+            rows = payload['Data']
+            cardinality = {'mpn_request_first': posted['First'], 'mpn_request_rows': posted['Rows'],
+                           'mpn_actual_rows': len(rows),
+                           'mpn_response_action': ('direct' if self.direct_action is not None and
+                                                   self.direct_action['request'] is request else
+                                                   'preparation' if action is not None and
+                                                   action['request'] is request else 'passive'),
+                           'mpn_response_index_shape': ('missing' if 'Index' not in payload else
+                                                        'null' if payload['Index'] is None else 'present')}
             reason = 'response_total_invalid'
             total = source_integer(payload.get('TotalRecords'))
-            rows = payload['Data']
+            cardinality['mpn_response_total'] = total
+            previous = self.latest.get('list')
+            diagnostic_probe = (kind == 'list' and self.direct_action is not None
+                                and self.direct_action.get('period_probe') is True
+                                and self.direct_action['request'] is request)
+            anchor = (kind == 'list' and self.experimental_baseline is not None
+                      and self.direct_action is None and action is not None and action is self._action
+                      and action['attempt'] is attempt and action['request'] is request
+                      and self._document is not None and not self._binding_document)
+            stale = (kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                     and self.direct_action is None and action is not None and action is self._action
+                     and action['attempt'] is attempt and action['request'] is request
+                     and self._document is not None and not self._binding_document
+                     and posted['First'] > 0)
+            if anchor or stale:
+                if anchor:
+                    valid_scope = mpn_experimental_anchor_matches(posted, self.experimental_baseline)
+                else:
+                    valid_scope = (mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                                   or mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope))
+                if not valid_scope or len(rows) > posted['Rows']:
+                    raise MpnSafetyError('MPN preparation Search scope changed')
+                if not anchor and not (
+                        (posted['First'] <= total
+                         and len(rows) == min(posted['Rows'], total - posted['First']))
+                        or (payload.get('Index', False) is None
+                            and total == posted['First'] + posted['Rows']
+                            and len(rows) < posted['Rows'])):
+                    raise MpnUnsupported('MPN stale preparation cardinality unsupported')
+                ids = set()
+                for row in rows:
+                    if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
+                            or row['RecordId'] in ids
+                            or row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+                            or row.get('TaxpayerTIN') != self.preparation_npwp
+                            or row.get('IsCancelled') is not False
+                            or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
+                        raise MpnSafetyError('MPN experimental Search identity/scope changed')
+                    ids.add(row['RecordId'])
+                cardinality['mpn_expected_rows'] = min(posted['Rows'], max(0, total - posted['First']))
+                cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                        raw, posted, rows, kind,
+                        'experimental_search_anchor' if anchor else 'stale_preparation',
+                        cardinality, attempt, preparation=anchor, stale=not anchor)
+                if cardinality['mpn_rejected_retention'] not in (
+                        ('saved',) if anchor else ('saved', 'already_saved')):
+                    raise MpnUnsupported('MPN preparation Search receipt unavailable')
+                from spt_desktop import diagnostics
+                diagnostics.record('mpn.experimental_search_anchor' if anchor else 'mpn.stale_preparation',
+                                   mpn_paginator_kind=kind, **cardinality)
+                self.sequence += 1
+                receipt = {'sequence': self.sequence, 'kind': 'list', 'request': deepcopy(posted),
+                           'diagnostic_only': True, 'experimental_anchor': anchor,
+                           'stale_preparation': not anchor, 'preparation_only': not anchor}
+                self.latest[kind] = action['snapshot'] = receipt
+                return
+            terminal_role = None
+            probe = (self.direct_action is not None and self.direct_action.get('terminal_probe') is True
+                     and self.direct_action['request'] is request)
+            if probe:
+                if (kind != 'list' or previous is None or previous.get('terminal_role') != 'rounded-tail-v1'
+                        or posted['First'] != previous['total']
+                        or not mpn_parent_filters_match(posted, inventory_scope=DEBIT_NONZERO_INVENTORY)
+                        or normalized_mpn_query(posted) != normalized_mpn_query(previous['request'])):
+                    raise MpnSafetyError('MPN terminal probe ownership changed')
+                try:
+                    validate_terminal_probe(payload, posted['First'], posted['Rows'],
+                                            previous['first'] + len(previous['rows']))
+                except (MpnSafetyError, MpnUnsupported):
+                    from spt_desktop import diagnostics
+                    cardinality['mpn_expected_rows'] = 0
+                    cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                        raw, posted, rows, kind, 'terminal_probe_contradiction', cardinality, attempt)
+                    diagnostics.record('mpn.terminal_probe_refused', level='WARNING',
+                                       mpn_paginator_kind=kind, **cardinality)
+                    raise
+                terminal_role = 'empty-probe-v1'
+            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                    and posted['First'] == 0 and action is not None and action is self._action
+                    and action['attempt'] is attempt and action['request'] is request
+                    and self.direct_action is None and not self._binding_document and self._document is not None
+                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                    and len(rows) < posted['Rows'] and total == posted['Rows']
+                    and 'Index' in payload and payload['Index'] is None):
+                rounded_terminal_total(payload, 0, posted['Rows'], None)
+                terminal_role = 'rounded-tail-v1'
+            elif (not diagnostic_probe and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
+                    and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
+                    and previous['first'] + previous['page_size'] == posted['First']
+                    and len(previous['rows']) == previous['page_size'] == posted['Rows']
+                    and posted['Rows'] in (10, 25, 50)
+                    and previous['total'] == posted['First'] + 1
+                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
+                    and normalized_mpn_query(posted) == normalized_mpn_query(previous['request'])
+                    and 0 < len(rows) < posted['Rows'] and total == posted['First'] + posted['Rows']
+                    and 'Index' in payload and payload['Index'] is None):
+                rounded_terminal_total(payload, posted['First'], posted['Rows'], previous['total'])
+                terminal_role = 'rounded-tail-v1'
             reason = 'response_offset_exceeds_total'
-            if posted['First'] > total:
+            if not diagnostic_probe and terminal_role is None and posted['First'] > total:
                 raise MpnUnsupported('MPN page count does not reconcile')
+            expected = min(posted['Rows'], total - posted['First'])
+            cardinality['mpn_expected_rows'] = expected
             reason = 'response_row_count_mismatch'
-            if len(rows) != min(posted['Rows'], total - posted['First']):
+            if not diagnostic_probe and terminal_role is None and len(rows) != expected:
+                if self._preparation_short_page(posted, payload, rows, total, kind, action, attempt, request):
+                    from spt_desktop import diagnostics
+                    cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                        raw, posted, rows, kind, reason, cardinality, attempt, preparation=True)
+                    diagnostics.record('mpn.preparation_short_page', level='INFO',
+                                       mpn_paginator_kind=kind, **cardinality)
+                    self.sequence += 1
+                    self.latest.pop('list', None)
+                    action['snapshot'] = {'sequence': self.sequence, 'kind': 'list',
+                                          'preparation_only': True, 'request': deepcopy(posted)}
+                    return
                 raise MpnUnsupported('MPN page count does not reconcile')
             reason = 'response_row_shape_invalid'
             if not all(isinstance(row, dict) for row in rows):
@@ -314,13 +523,24 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'first': posted['First'], 'page_size': posted['Rows'],
                                  'rows': rows, 'raw': raw, 'request': deepcopy(posted),
                                  'parent_id': self.parent_id if kind == 'detail' else None}
+            if self.direct_action is not None and self.direct_action['request'] is request:
+                self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
+            if diagnostic_probe:
+                self.latest[kind]['origin'] = 'period-probe-diagnostic-v1'
+                self.latest[kind]['diagnostic_only'] = True
+            if terminal_role is not None:
+                self.latest[kind]['terminal_role'] = terminal_role
             if (action is not None and action is self._action and action['attempt'] is attempt
                     and action['request'] is request):
                 action['snapshot'] = self.latest[kind]
         except MpnSafetyError:
             self._reject(safety=True)
         except Exception:
-            self._reject(reason=reason, kind=kind)
+            if cardinality is not None and reason in (
+                    'response_total_invalid', 'response_offset_exceeds_total', 'response_row_count_mismatch'):
+                cardinality['mpn_rejected_retention'] = self._retain_rejected_cardinality(
+                    raw, posted, rows, kind, reason, cardinality, attempt)
+            self._reject(reason=reason, kind=kind, cardinality=cardinality)
         finally:
             if action is not None and action['request'] is request:
                 action['request'] = None
@@ -427,11 +647,11 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.request_language = None
 
 
-def AccountingUI(page, run, folder, *, check_cancel=None):
+def AccountingUI(page, run, folder, *, check_cancel=None, direct_api=False):
     # Lazy to keep source qualification/observer imports independent of UI code.
     from coretax_mpn_ui import AccountingUI as owned_ui, prepare_accounting_session
     prepare_accounting_session(page, run, check_cancel=check_cancel)
-    return owned_ui(page, run, folder, check_cancel=check_cancel)
+    return owned_ui(page, run, folder, check_cancel=check_cancel, direct_api=direct_api)
 
 
 def _digest(value):
@@ -439,18 +659,25 @@ def _digest(value):
 
 
 def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'):
-    if not isinstance(snapshot, dict) or snapshot.get('kind') != kind:
+    if (not isinstance(snapshot, dict) or snapshot.get('kind') != kind
+            or snapshot.get('preparation_only') or snapshot.get('diagnostic_only')):
         raise MpnUnsupported('MPN owned page snapshot is unavailable')
     decoded = decode_mpn(snapshot.get('raw'))
     payload = decoded.get('Payload')
     if decoded.get('IsSuccessful') is not True or not isinstance(payload, dict):
         raise MpnUnsupported('MPN original page envelope is unsuccessful')
     size = snapshot.get('page_size')
-    actual_total = validate_page_total(payload, first, size, total, mode=total_mode)
+    rounded = snapshot.get('terminal_role') == 'rounded-tail-v1'
+    if rounded and (kind != 'list' or total_mode != 'frontier-v1'):
+        raise MpnSafetyError('MPN rounded tail requires list frontier')
+    if not rounded and snapshot.get('terminal_role') is not None:
+        raise MpnSafetyError('MPN terminal probe is not a data page')
+    actual_total = (rounded_terminal_total(payload, first, size, total) if rounded else
+                    validate_page_total(payload, first, size, total, mode=total_mode))
     rows = payload.get('Data')
     if (type(size) is not int or size not in (10, 25, 50) or snapshot.get('first') != first
             or actual_total != snapshot.get('total') or snapshot.get('total_mode', 'fixed-v1') != total_mode
-            or not isinstance(rows, list) or len(rows) != min(size, max(0, actual_total - first))
+            or not isinstance(rows, list) or not rounded and len(rows) != min(size, max(0, actual_total - first))
             or not all(isinstance(row, dict) for row in rows)
             or _digest(rows) != _digest(snapshot.get('rows'))):
         raise MpnSafetyError('MPN page snapshot/count changed during capture')
@@ -458,7 +685,9 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
 
 
 def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
-                on_progress=None, check_cancel=None):
+                on_progress=None, check_cancel=None, direct_api=False, year_scoped=False):
+    if year_scoped and not direct_api:
+        raise ValueError('MPN year-scoped mode requires direct API')
     if check_cancel:
         check_cancel()
     from spt_desktop.output_windows import DirectoryGuard
@@ -466,12 +695,13 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
     with DirectoryGuard() as guard:
         guard.include(_mpn_directories(root))
         return _collect_mpn_owned(page, run, root, detail_source=detail_source,
-            max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard)
+            max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard,
+            direct_api=direct_api, year_scoped=year_scoped)
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard):
-    """Capture all owned non-cancelled parents, then qualify complete details.
+                       on_progress, check_cancel, guard, direct_api=False, year_scoped=False):
+    """Capture owned non-cancelled Debit parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
 No partial DOM page is combined with another source. Raw pages stay private.
@@ -488,7 +718,15 @@ No partial DOM page is combined with another source. Raw pages stay private.
     value.update(status='PENDING', inventory_complete=False, details_complete=False,
                  headers=0, details=0, rows=[], audit=[], evidence=[], provenance=[],
                  coverage={'excluded': 0, 'unresolved': 0, 'duplicates': 0},
-                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[])
+                 attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_NONZERO_INVENTORY)
+    value.pop('year_scope_mode', None)
+    value.pop('year_scope_proof', None)
+    if year_scoped:
+        value['year_scope_mode'] = 'guarded-in-v1'
+    if direct_api:
+        value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
+    else:
+        value.pop('capture_transport', None)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     private = folder / 'mpn' / value['attempt']
@@ -514,6 +752,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
     def evidence(snapshot, kind):
         nonlocal budget
         stop()
+        if snapshot.get('diagnostic_only') or snapshot.get('origin') == 'period-probe-diagnostic-v1':
+            raise MpnSafetyError('MPN experimental period probe cannot enter evidence')
         raw = snapshot['raw']
         decode_mpn(raw)
         if len(value['evidence']) >= MAX_RESPONSES or budget + len(raw) > MAX_EVIDENCE:
@@ -532,6 +772,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
             binding['origin'] = snapshot.get('origin', 'observed-get-v1')
         else:
             binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
+            if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+                binding['origin'] = snapshot['origin']
+            if 'terminal_role' in snapshot:
+                binding['terminal_role'] = snapshot['terminal_role']
             if 'total_mode' in snapshot:
                 binding['total_mode'] = snapshot['total_mode']
         value['bindings'].append(binding)
@@ -557,22 +801,61 @@ No partial DOM page is combined with another source. Raw pages stay private.
             # Stop and safety refusals still propagate.
             pass
     try:
-        with AccountingUI(page, run, folder, check_cancel=check_cancel) as ui:
+        api_options = {'direct_api': True} if direct_api else {}
+        with AccountingUI(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
             capture_stage = 'open'
             ui.open()
             capture_stage = 'parent_inventory'
             value['source_pins'] = deepcopy(ui.pins)
             retain_catalog()
             first, total, pages, total_mode = 0, None, 0, None
+            tail_pending = terminal_proved = False
+            initial_query = None
             for snapshot in ui.list_pages(max_pages):
                 stop()
                 retain_catalog()
                 pages += 1
                 if pages > max_pages:
                     raise MpnUnsupported('MPN parent page cap reached')
+                role = snapshot.get('terminal_role')
+                if role == 'empty-probe-v1':
+                    if (not tail_pending or terminal_proved or snapshot.get('origin') != TERMINAL_PROBE_ORIGIN
+                            or snapshot.get('kind') != 'list' or snapshot.get('total_mode') != 'frontier-v1'
+                            or not mpn_parent_filters_match(snapshot['request'], inventory_scope=value['inventory_scope'])
+                            or snapshot['request'] != {**initial_query, 'First': total}
+                            or snapshot['first'] != total or snapshot['page_size'] != initial_query['Rows']
+                            or snapshot['rows'] != [] or snapshot.get('parent_id') is not None):
+                        raise MpnSafetyError('MPN terminal probe capture binding changed')
+                    decoded = decode_mpn(snapshot['raw'])
+                    if decoded.get('IsSuccessful') is not True:
+                        raise MpnSafetyError('MPN terminal probe response failed')
+                    validate_terminal_probe(decoded['Payload'], total, snapshot['page_size'], first)
+                    if snapshot.get('total') != source_integer(decoded['Payload']['TotalRecords']):
+                        raise MpnSafetyError('MPN terminal probe literal total changed')
+                    evidence(snapshot, 'list')
+                    terminal_proved = True
+                    total = first
+                    continue
+                if tail_pending or terminal_proved:
+                    raise MpnSafetyError('MPN extra inventory after rounded tail')
                 if total_mode is None:
                     total_mode = snapshot.get('total_mode', 'fixed-v1')
+                    initial_query = deepcopy(snapshot['request'])
                 headers, total = _accept_snapshot(snapshot, 'list', first, total, total_mode=total_mode)
+                scope = value['inventory_scope']
+                if (not mpn_parent_filters_match(snapshot['request'], inventory_scope=scope)
+                        or not all(mpn_parent_matches_scope(header, scope) for header in headers)):
+                    raise MpnSafetyError('MPN parent snapshot does not prove nonzero Debit scope')
+                if role == 'rounded-tail-v1':
+                    ids = [header.get('RecordId') for header in headers]
+                    if (len(seen_headers) != first
+                            or any(not _identity(i) or i in seen_headers for i in ids)
+                            or len(set(ids)) != len(ids)
+                            or any(h.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+                                   or h.get('TaxpayerTIN') != run['npwp']
+                                   or h.get('IsCancelled') is not False for h in headers)):
+                        raise MpnSafetyError('MPN rounded terminal parent identity/uniqueness changed')
+                    tail_pending = True
                 list_item = evidence(snapshot, 'list')
                 for header_index, header in enumerate(headers):
                     stop()
@@ -686,15 +969,41 @@ No partial DOM page is combined with another source. Raw pages stay private.
                 first += len(headers)
             # An owned zero-row response yields total=0. No yielded page is
             # absent evidence, never proof that the taxpayer has no MPN data.
-            if total is None or first != total:
+            if total is None or first != total or tail_pending and not terminal_proved:
                 raise MpnUnsupported('MPN complete parent inventory is unavailable')
             value['inventory_complete'] = True
             value['details_complete'] = True
             retain_catalog()
             capture_stage = 'final_drain'
             ui.finish()
-            value['status'] = 'PARTIAL' if value['audit'] else 'COMPLETE'
+            if value['audit']:
+                value['status'] = 'PARTIAL'
+            elif not year_scoped:
+                value['status'] = 'COMPLETE'
+        if year_scoped and not value['audit']:
+            # Keep the actual checkpoint incomplete until native IN coverage
+            # has been independently established. The observed bootstrap and
+            # all-years original details are not discarded or rewritten.
+            capture_stage = 'year_scope'
+            from coretax_mpn_period_probe import guarded_year_scope
+            try:
+                proof = guarded_year_scope(page, run, folder, max_pages=max_pages, check_cancel=check_cancel)
+            except OSError:
+                # A required original could not be retained; use the normal
+                # PARTIAL path without recording private filesystem paths.
+                raise MpnUnsupported('MPN guarded scope evidence storage failed') from None
+            from coretax_mpn import mpn_custody
+            candidate = {**run, 'complete': True, 'mpn': {**value, 'status': 'COMPLETE',
+                                                        'year_scope_proof': proof}}
+            with mpn_custody(candidate, folder, check_cancel=check_cancel):
+                pass
+            value['year_scope_proof'] = proof
+            value['status'] = 'COMPLETE'
+            diagnostics.record('mpn.guarded_year_scope_verified', pages=len(proof['pages']),
+                               mpn_actual_rows=proof['parents'])
     except MpnSafetyError as error:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -705,6 +1014,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
         checkpoint()
         raise
     except (MpnUnsupported, PlaywrightError) as error:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -713,9 +1024,13 @@ No partial DOM page is combined with another source. Raw pages stay private.
         value['status'] = 'PARTIAL'
         value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
     except KeyboardInterrupt:
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
         value['status'] = 'PARTIAL'
         raise
     stop()
+    if year_scoped and 'year_scope_proof' not in value:
+        value['inventory_complete'] = False
     run['complete'] = spt_complete and value['status'] == 'COMPLETE'
     checkpoint()
     return run

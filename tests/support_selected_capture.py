@@ -23,11 +23,12 @@ def synthetic_browser(module,monkeypatch,state):
 
 def synthetic_mpn(module, monkeypatch, state):
     """Replace only the authorized portal component with an explicit empty MPN."""
-    def capture(page, run, folder, *, detail_source, on_progress=None, check_cancel=None):
+    def capture(page, run, folder, *, detail_source, on_progress=None, check_cancel=None, direct_api=False):
         if check_cancel:
             check_cancel()
         assert not state.get('browser_closed') and not state.get('driver_closed')
         state['mpn_captured'] = True
+        state['mpn_direct_api'] = direct_api
         ready = run['complete']
         value = require_mpn(run, detail_source)
         value.update(status='COMPLETE', inventory_complete=True, details_complete=True)

@@ -23,10 +23,11 @@ from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
 from . import diagnostics
-from .interaction import ConsentTimeout, Requests, select_records
+from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
+from .kkp_ews import run_kkp_ews
 from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
@@ -96,7 +97,8 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
                            'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan.',
                            'started_at': datetime.now().astimezone().isoformat()}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
-                                      on_progress=progress.mpn, check_cancel=check_cancel)
+                                      on_progress=progress.mpn, check_cancel=check_cancel,
+                                      direct_api=True)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
                     inventory_options = {}
@@ -257,7 +259,7 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
                     raise
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True):
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None):
     diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
@@ -305,7 +307,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
         with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
             final, audit_only = publish_faktur(
-                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete)
+                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete,
+                confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
+                                     if requests is not None else None))
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2
@@ -514,11 +518,12 @@ def main(argv=None):
     tool.add_argument('--mpn-only', action='store_true')
     tool.add_argument('--faktur', action='store_true')
     tool.add_argument('--kkp', action='store_true')
+    tool.add_argument('--kkp-ews', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    if not args.kkp:
+    if not (args.kkp or args.kkp_ews):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
@@ -528,7 +533,8 @@ def main(argv=None):
 def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
     kkp = getattr(args, 'kkp', False)
-    operation = 'kkp' if kkp else 'faktur' if args.faktur else 'export'
+    kkp_ews = getattr(args, 'kkp_ews', False)
+    operation = 'kkp_ews' if kkp_ews else 'kkp' if kkp else 'faktur' if args.faktur else 'export'
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
@@ -553,7 +559,7 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if kkp and not started.is_set():
+                if (kkp or kkp_ews) and not started.is_set():
                     start_payload = item.get('payload')
                 started.set()
             elif item.get('command')=='stop':
@@ -577,12 +583,16 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
+        if kkp_ews:
+            return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
+                               headless=not args.visible, playwright_factory=playwright_factory,
+                               requests=requests)
         if kkp:
             return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
                            emit, check_cancel, requests)
         if args.faktur:
             return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible)
+                              headless=not args.visible, requests=requests)
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
         if args.mpn_only:

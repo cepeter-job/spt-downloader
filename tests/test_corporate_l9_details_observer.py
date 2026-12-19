@@ -400,3 +400,73 @@ def test_owned_l9_dom_recovery_uses_only_inspected_read_controls(browser, mode):
         assert page.evaluate('window.resetCount') == (1 if mode in ('first','size') else 0)
     finally:
         page.close()
+
+
+
+@pytest.mark.parametrize('total,reported,expected', [
+    (0,'absent',True),(0,0,True),(0,None,False),(0,1,False),
+    (1,'absent',False),(1,1,True),(1,0,False),(1,True,False)])
+def test_l9_missing_dom_total_only_admitted_for_verified_empty_group(total,reported,expected):
+    table={'complete':True,'body_row_count':total,'rows':[['SYNTHETIC']]*total+[['TOTAL']],
+           'footer':[['TOTAL']]}
+    if reported!='absent':
+        table['source_total']=reported
+    assert driver._l9_dom_count_matches(table,total) is expected
+    table['rows'].insert(0,['UNEXPECTED'])
+    assert not driver._l9_dom_count_matches(table,total)
+
+
+@pytest.mark.parametrize('mode',['recovery-error','retry-error','structure-error','stop','valid','unavailable'])
+def test_l9_recovery_preserves_partial_evidence_and_stop(monkeypatch,mode):
+    from types import SimpleNamespace
+    from playwright.sync_api import Error
+    structure=projection.l9_grid_structure(1)
+    captured={'complete':True,'body_row_count':0,'source_total':0,'rows':[],'footer':[],
+              'source_structure':structure}
+    retry={**captured,'body_row_count':1,'source_total':1,'rows':[['SYNTHETIC']]}
+    def recover(*args):
+        if mode=='recovery-error':
+            raise Error('synthetic detached owner')
+        if mode=='stop':
+            raise driver.CaptureCancelled()
+        return mode!='unavailable'
+    def read(*args,**kwargs):
+        if mode=='retry-error':
+            raise Error('synthetic closed page')
+        return retry
+    def evaluate(*args):
+        if mode=='structure-error':
+            raise Error('synthetic detached table')
+        return structure
+    monkeypatch.setattr(driver,'_recover_l9_dom_table',recover)
+    monkeypatch.setattr(driver,'capture_table',read)
+    def run():
+        return driver._retry_l9_dom_table(None,SimpleNamespace(evaluate=evaluate),structure,
+                                          captured,1,1,1000,None,500)
+    if mode=='stop':
+        with pytest.raises(driver.CaptureCancelled):
+            run()
+    elif mode=='valid':
+        assert run() is retry and retry['complete']
+    else:
+        assert run() is captured and not captured['complete'] and captured['rows']==[]
+
+
+def test_l9_original_total_contradiction_is_fatal_not_overwritten():
+    from test_corporate_l9_projection import ROUTE
+    from coretax_l9_pagination import QUERY_KEYS
+    name,url=projection.L9_GRIDS[1]
+    query={'ReturnSheetRecordId':corpus.RECORD_ID,'First':0,'Rows':50,'GroupType':'Group 2',
+           'SortField':'','SortOrder':1,'Filters':[],'LanguageId':'id-ID'}
+    assert set(query)==QUERY_KEYS
+    ctx={'url':url,'method':'POST','status':200,'frame_url':ROUTE,'record_id':corpus.RECORD_ID,
+         'scope':list(corpus.SCOPE),'request_json':query}
+    first={'context':ctx,'body':corpus.wire({'IsSuccessful':True,'Payload':{
+        'Data':[{}],'TotalRecords':1,'Index':None}}).encode()}
+    second={'context':ctx,'body':corpus.wire({'IsSuccessful':True,'Payload':{
+        'Data':[{},{}],'TotalRecords':2,'Index':None}}).encode()}
+    totals={}
+    with pytest.raises(adapter.JsonSafetyError,match='total changed'):
+        list(driver._track_l9_original_totals([first,second],{'record_id':corpus.RECORD_ID},
+                                             corpus.SCOPE,ROUTE,totals))
+    assert totals=={name:1}

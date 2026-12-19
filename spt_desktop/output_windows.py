@@ -42,6 +42,7 @@ _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
 _FILE_DISPOSITION_INFO = 4
+_ERROR_FILE_NOT_FOUND = 2
 
 
 class _FileDispositionInfo(ctypes.Structure):
@@ -362,3 +363,42 @@ def move_no_replace(source, target):
                 or _identity(target.lstat()) != _identity(info)):
             raise ValueError('Output file changed during portable move')
         source.unlink()
+
+
+def remove_zone_identifier(path):
+    """Remove the Windows Zone.Identifier alternate stream from one verified file.
+
+    Callers hold DirectoryGuard ancestors and call this only after explicit
+    operator opt-in and workbook verification. Returns True when an existing
+    stream was removed, False when no stream exists or on non-Windows platforms.
+    Never modifies the main file bytes or follows symlinks/reparse points.
+    """
+    path = _absolute(path)
+    before = _file_info(path)
+    if before.st_nlink != 1:
+        raise ValueError('Shared output file cannot be unblocked')
+    if sys.platform != 'win32':
+        return False
+    kernel = _kernel()
+    handle = kernel.CreateFileW(
+        _native_path(path) + ':Zone.Identifier', _DELETE, _FILE_SHARE_READ, None,
+        _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None,
+    )
+    if handle == ctypes.c_void_p(-1).value:
+        error = ctypes.get_last_error()
+        if error == _ERROR_FILE_NOT_FOUND:
+            if _state(_file_info(path)) != _state(before):
+                raise ValueError('Output file changed while checking Zone.Identifier')
+            return False
+        raise ctypes.WinError(error)
+    try:
+        after = _file_info(path)
+        if after.st_nlink != 1 or _state(after) != _state(before):
+            raise ValueError('Output file changed before removing Zone.Identifier')
+        disposition = _FileDispositionInfo(1)
+        if not kernel.SetFileInformationByHandle(
+                handle, _FILE_DISPOSITION_INFO, ctypes.byref(disposition), ctypes.sizeof(disposition)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return True
+    finally:
+        kernel.CloseHandle(handle)

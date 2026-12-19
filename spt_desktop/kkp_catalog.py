@@ -59,9 +59,13 @@ def _read_catalog(path, *, source='local'):
     return {}
 
 
+def load_bundled_catalog():
+    return _read_catalog(resource_root() / _BUNDLED_FILE, source='bundled')
+
+
 def load_catalog(root):
     """Use the complete local list for each refreshed tax, with bundled defaults."""
-    return {**_read_catalog(resource_root() / _BUNDLED_FILE, source='bundled'),
+    return {**load_bundled_catalog(),
             **_read_catalog(Path(root) / _FILE)}
 
 

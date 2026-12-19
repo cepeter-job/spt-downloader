@@ -495,9 +495,11 @@ class KkpApi:
             self._guard(route, 'guard_after')
         return outcome, status, document
 
-    def _payload(self, route, body=None, *, retry_list_timeout=False, **options):
+    def _payload(self, route, body=None, *, retry_pre_dispatch_list=False, **options):
         outcome, _, document = self._call(route, body, **options)
-        if route == 'list' and retry_list_timeout and outcome == 'timeout':
+        # Only an opted-in pre-dispatch inventory read may recover. The
+        # second call repeats the same binding, token and Stop checks.
+        if route == 'list' and retry_pre_dispatch_list and outcome in ('timeout', 'transport'):
             outcome, _, document = self._call(route, body, **options)
         if outcome in ('token', 'token_expired'):
             raise KkpRefused('api_token')
@@ -516,9 +518,9 @@ class KkpApi:
     def read_periods(self, codes):
         return parse_reference(self._payload('period', period_codes=sorted(codes)), ('PERIOD',))['PERIOD']
 
-    def list_rows(self, *, retry_timeout=False, for_delete=False):
+    def list_rows(self, *, retry_pre_dispatch=False, for_delete=False):
         payload = self._payload('list', {'CaseAggregateIdentifier': self.case_id},
-                                retry_list_timeout=retry_timeout)
+                                retry_pre_dispatch_list=retry_pre_dispatch)
         started = time.perf_counter()
         try:
             return parse_rows(payload, self.case_id, for_delete=for_delete)
@@ -690,7 +692,7 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
                 continue
             current = _require_case(api, case)
             with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
-                _require_rows(baseline, api.list_rows(retry_timeout=current.has_working_paper_context), 'verification')
+                _require_rows(baseline, api.list_rows(retry_pre_dispatch=current.has_working_paper_context), 'verification')
             check_cancel()
             if not current.has_working_paper_context:
                 if context_initialized:
@@ -701,7 +703,7 @@ def execute_api_batch(api, planned, baseline, case, confirmed, check_cancel, on_
                 if not _require_case(api, case).has_working_paper_context:
                     raise KkpRefused('api_shape')
                 with diagnostics.measure('kkp_pre_row_inventory', operation='kkp'):
-                    _require_rows(baseline, api.list_rows(retry_timeout=True), 'verification')
+                    _require_rows(baseline, api.list_rows(retry_pre_dispatch=True), 'verification')
                 check_cancel()
             # The complete pre-create read also verified the skipped rows before this one.
             if index > last_created + 1:
@@ -865,7 +867,7 @@ def run_api_deletion(api, request, check_cancel, on_verified=None):
         if current.deletion_refusal is not None:
             raise KkpRefused(current.deletion_refusal)
         with diagnostics.measure('kkp_pre_dispatch_inventory', operation='kkp'):
-            _require_rows(baseline, api.list_rows(retry_timeout=True, for_delete=True), 'verification')
+            _require_rows(baseline, api.list_rows(retry_pre_dispatch=True, for_delete=True), 'verification')
         check_cancel()
         with diagnostics.measure('kkp_post_dispatch_inventory', operation='kkp'):
             baseline = _verify_deletion(api, chosen, baseline)
