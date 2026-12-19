@@ -439,7 +439,7 @@ def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,t
 
 
 @pytest.mark.parametrize('case', [
-    'match', 'catalog_gap', 'all_years_mismatch', 'partition_refused', 'no_match',
+    'match', 'catalog_gap', 'all_years_mismatch', 'partition_refused', 'no_match', 'stop_at_end',
 ])
 def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monkeypatch):
     """Exercise the coordinator without any live portal traffic."""
@@ -465,6 +465,11 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     })
     original = deepcopy(run)
     calls = []
+    stop_requested = False
+
+    def check_cancel():
+        if stop_requested:
+            raise KeyboardInterrupt
 
     @contextmanager
     def custody(current, directory, **kwargs):
@@ -476,10 +481,15 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
 
     @contextmanager
     def ui(page, candidate, directory, *, check_cancel=None):
+        nonlocal stop_requested
         assert candidate is not run
         assert candidate['mpn'] == {'inventory_scope': period_probe.DEBIT_NONZERO_INVENTORY}
         assert directory.is_dir()
-        yield object()
+        try:
+            yield object()
+        finally:
+            if case == 'stop_at_end' and directory.name == 'period-suffix-50':
+                stop_requested = True
 
     def candidate_scan(_ui, expected, plan, directory, **options):
         assert directory.is_dir()
@@ -511,8 +521,16 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     monkeypatch.setattr(period_probe, 'mpn_custody', custody)
     monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
     monkeypatch.setattr(period_probe, 'scan', candidate_scan)
-    report = period_probe.run_period_probe(None, run, tmp_path, max_pages=5)
     root = tmp_path / 'mpn-period-probe'
+    if case == 'stop_at_end':
+        with pytest.raises(KeyboardInterrupt):
+            period_probe.run_period_probe(None, run, tmp_path, max_pages=5, check_cancel=check_cancel)
+        assert [name for _, name, _ in calls][-1] == 'period-suffix-50'
+        assert run == original
+        assert not (root / 'summary.json').exists()
+        return
+
+    report = period_probe.run_period_probe(None, run, tmp_path, max_pages=5)
     assert json.loads((root / 'summary.json').read_text(encoding='utf-8')) == report
     assert run == original
     assert report['production_scope_changed'] is False
