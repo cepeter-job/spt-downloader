@@ -385,6 +385,24 @@ nonnull Index, other envelope extras and Result-only payloads stay unsupported.
 This does not change any row's Index, local row numbering, ten-row request
 contract or generic corporate grid Index requirements.
 
+## Submitted BC01 L1-A
+
+The native path uses the same-return original CurrentFormData only. Scope is the
+submitted Rupiah View with current Induk BC01, false IsMigrated, literal null
+PreviousFormData and matching original/header identity. The owned enabled tab,
+fresh component lifetime and three loaded provider pins are mandatory. All three
+L1-A grids must match their inspected accordion owners, headers, unspanned
+body shape and single footer. Native output preserves the 47/33/29 body slots,
+reported totals, fiscal display masks, literal correction-code order and the
+difference between absent, null and zero numeric leaves in provenance.
+Unreviewed shapes and arithmetic contradictions remain unsupported. Observe
+no additional L1-A endpoint and preserve the whole-record fallback rules.
+An absent L1-A tab needs no placeholder or projection: the original root must
+be absent or null. A data-bearing root without the owned tab still refuses.
+An owned, projected BC01 L1-A tab can replace an absent L1-D tab. Only absent
+or explicit-null L1dFormData is inert for this case; non-null data without its
+own binding still refuses. Neither an L1-D placeholder nor a worksheet is made.
+
 ## Component lifetimes, L1-D and catalog ordering
 
 Optional `component_lifetime` evidence belongs to the capture manifest only.
@@ -681,6 +699,10 @@ accept only matching complete DOM. If still contradictory, keep partial
 evidence and refuse COMPLETE; missing or duplicate owners also refuse.
 Recheck old completed corporate DOM checkpoints against held original
 L9 totals before resume, without changing historical original bytes.
+A verified zero total may reconcile a complete, owned, genuinely empty DOM
+body without a reported paginator total; any explicit contradictory or invalid
+total still refuses. Playwright recovery errors preserve prior PARTIAL evidence;
+Stop and safety failures still propagate. No source value is fabricated.
 Unsupported original shapes do not establish a total. Conflicting verified
 totals retain safety-error authority.
 

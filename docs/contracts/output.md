@@ -41,6 +41,39 @@ New desktop jobs persist `desktop_output_policy=workbooks-pdfs-v1` before export
 
 `resume.xlsx` contains the global summary/index/audit. Every observed tax type gets a separate workbook per literal source period/year and literal `Model SPT`: Normal, Pembetulan 1, Pembetulan 2 and subsequent amendments must never share one workbook. Periodic types remain under `SPT Masa 21`, `SPT Masa Unifikasi` and `SPT Masa PPN`. Badan uses `SPT_Badan_<period>_<model>.xlsx`; periodic and other type filenames likewise include source period and model. Each workbook contains all observed form-only sheets for its own model. Use simple form names and minimal numeric suffixes only for workbook-local collisions; preserve raw period/model strings and leading zeroes in metadata and physical proof, never group by a display-normalized amendment label. Validate old combined exports before choosing a new final folder; do not silently rewrite or delete old combined workbooks or their PDFs. Preserve the entire folder hierarchy and exact relative links; reject case-insensitive path collisions and verify NPWP/year/basis before replacing outputs. Keep raw source values and duplicates in checkpoints; numeric analysis columns are optional. PPN verified monetary slots use native Excel numbers under strict id-ID syntax and a 15-digit precision guard; period/year, identifiers and invoice columns remain literal text. Malformed or unsafe-precision monetary strings remain text rather than being guessed or rounded. PPh Pasal 21/26 uses the approved sanitized user template for observed Induk/L-IA/L-IB/L-II/L-III forms: preserve cell styles, number formats, merges, dimensions and page layout; grow data rows by copying their original styles. For these observed PPh21 forms, omit the redundant raw/extra-source display block; preserve the entire unchanged checkpoint and report unsupported or ambiguous bindings as unresolved/PARTIAL in the resume mapping audit. Unsupported PPh21 forms continue through the generic renderer. PPN and PPh Unifikasi likewise use the approved clean layouts for observed reference forms only; bind multi-level headers and repeated labels to their visible group, never guess JSON aliases. For PPN, omit the redundant extra/unmapped block from exported forms; keep source captures unchanged and report unresolved bindings in the resume mapping audit. Its observed Period display supplies the month/year header, and Status Penyampaian is not displayed. Other Masa forms retain explicit raw source evidence below the form for incomplete tables unless an approved presentation exception applies. Never ship sample taxpayer values or reference defaults (including a compensation choice) from reference templates.
 
+## Canonical taxpayer-year publication
+
+New desktop SPT, Detail Faktur, and KKP EWS results share
+`Downloads/<NPWP> - <Nama WP>/<Tahun>/`. Resolve the literal 16-digit NPWP
+independently of the display name and verify the year and year basis using
+applicable SPT receipts. Reuse a unique existing root across tax years,
+including a provisional Faktur-first name. If several roots match, require
+exactly one with a matching SPT receipt for its display label. Corrupt scope
+evidence and ambiguous roots require explicit resolution. Leave existing
+display labels and historical paths in place.
+
+After a verified COMPLETE replacement, refresh matching private cleanup
+seal file claims only for the exact displaced bytes and verified installed
+versions. Keep the original job's identity, run and source tree proofs.
+Previously stale claims without a matching replacement, unknown edits,
+incomplete runs and recovery material remain protected. A failed or
+interrupted refresh retains the private capture; it never deletes output.
+
+SPT may publish into a year folder containing independent tool outputs.
+Exclude those tool folders and historical runs from canonical SPT workbook
+inventory. Inspect matching historical SPT receipts and their declared PDF
+proofs before the first canonical SPT publication. Retain the existing SPT
+consent and recovery workflow, and refuse a conflicting canonical scope.
+Detail Faktur and KKP EWS publish into their respective stable subfolders
+using no-replace moves. KKP EWS can continue a verified PARTIAL result by
+adding missing files and refreshing only its derived monitor. Replacing a
+completed tool result requires the operator's explicit consent through the
+overwrite dialog: the worker snapshots the existing folder, asks with the
+folder path and file names, re-verifies the snapshot after consent, moves
+the previous folder to a private sibling backup, installs the new result and
+restores the backup on any failure. Declined or changed output keeps the
+previous files untouched; a partial result never replaces a complete one.
+
 ## Financial PDF source and action bindings
 
 Financial PDFs are limited to ordinary inspected read-only links or the reviewed existing-document POST exposed by the FinancialStatement grid on the verified selected corporate Induk. POST support requires a verified Service-Worker-blocked owned context, matching loaded source pins, an inspected bound Unduh control, exact same-origin download route, final selected taxpayer identity and a single authenticated request; capture and abort the application request before one bounded stream replay. Do not broaden general POST permissions, guess document identifiers or retain authentication headers in diagnostics/checkpoints. Preserve explicit record/scope declarations, size/signature/hash checks, byte custody, cancellation and relative links; metadata alone is not a downloaded PDF. Publish only declared COMPLETE PDFs, never unrelated files in the job folder. Unsupported controls and failed downloads remain PARTIAL; do not invent API endpoints or remote generation actions. See docs/pdf-keuangan-post.md for the reviewed source contract.

@@ -4,7 +4,7 @@ Login CLI diselesaikan pengguna di browser. Validasi data bersama dipakai oleh
 CLI dan worker desktop; batas keamanannya dijelaskan di docs/arsitektur.md.
 """
 from spt_desktop import diagnostics
-from spt_desktop.paths import reject_windows_device_component
+from spt_desktop.paths import reject_windows_device_component, unified_year_folder, separate_output_child
 import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
@@ -25,7 +25,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_transport import system_ca_manager
 from coretax_exporter import (validate_scope, validate_export_run, export_split_workbooks,
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
-                             workbook_proof, read_workbook_proof, workbook_sheet_titles,
+                             workbook_proof, read_workbook_proof, workbook_sheet_titles, checked_title_plan,
                              export_workbook)
 from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
                              bind_mpn_taxpayer, collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
@@ -103,6 +103,8 @@ def workbook_files(folder, exclude=None):
             if entry.is_symlink() or getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0) & 1024:
                 raise ValueError('Invalid source workbook path: reparse point')
             if entry.is_dir(follow_symlinks=False):
+                if current == folder and unified_year_folder(folder) and separate_output_child(entry.name):
+                    continue
                 stack.append(path)
             elif path.suffix.casefold() == '.xlsx':
                 found.add(path.relative_to(folder).as_posix())
@@ -199,7 +201,8 @@ def write_folder_resume(run, existing, destination):
                 title_plan = workbook_sheet_titles(records, legacy=True, presentation=False)
             if {title for titles in title_plan for title in titles} != actual:
                 raise ValueError('Retained workbook names differ from its physical proof')
-        for record, titles in zip(records, title_plan):
+        title_plan = checked_title_plan(records, title_plan, presentation=selected)
+        for record, titles in zip(records, title_plan, strict=True):
             targets[ordinals[id(record)]] = (filename, titles[0])
     export_workbook(combined, destination, include_details=False, detail_targets=targets)
     verify_workbook(destination, combined, include_details=False)
@@ -719,7 +722,7 @@ def parser():
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--l3b-api-first', action='store_true',
-                     help='Experimental native L3-B direct page acquisition with whole-return verified DOM fallback')
+                     help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',

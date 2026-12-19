@@ -381,3 +381,50 @@ def test_failed_private_recovery_copy_keeps_and_records_the_raced_version(tmp_pa
     assert any(captured.is_relative_to(path) for path in locations)
     assert all(path.exists() for path in locations)
     assert not list(downloads.rglob('*.json'))
+
+
+def test_two_publishers_interleaved_at_first_publication(tmp_path, monkeypatch):
+    """Both publishers reach the same destination before either sees an export."""
+    first, second = fixture_run(), fixture_run()
+    second['records'][0]['sections'][0]['fields'][0]['value'] = 'SECOND SYNTHETIC PUBLISHER'
+    source_a, source_b = tmp_path / 'source-a', tmp_path / 'source-b'
+    downloads = tmp_path / 'Downloads'
+    coretax.save_output(first, source_a)
+    coretax.save_output(second, source_b)
+    destination = output._parent(first, downloads)
+    real_move = output._move_no_replace
+    winners = []
+
+    def competing_move(source, target):
+        if target == destination and not winners:
+            # Force the second real publisher between A's final precheck and
+            # its native move. Restore the real move before entering B.
+            monkeypatch.setattr(output, '_move_no_replace', real_move)
+            result = output.publish_workbooks(second, source_b, downloads, 'publisher-b')
+            winners.append((result, workbook_bytes(result)))
+        return real_move(source, target)
+
+    monkeypatch.setattr(output, '_move_no_replace', competing_move)
+    with pytest.raises(OSError):
+        output.publish_workbooks(first, source_a, downloads, 'publisher-a')
+    assert len(winners) == 1 and winners[0][0] == destination
+    assert workbook_bytes(destination) == winners[0][1]
+    coretax.verify_outputs(second, destination)
+
+
+def test_two_publishers_cannot_reuse_stale_replacement_consent(tmp_path):
+    first, source_a, downloads, destination = previous_and_selected(tmp_path)
+    second = deepcopy(first)
+    second['records'][0]['sections'][0]['fields'][0]['value'] = 'SECOND SYNTHETIC REPLACEMENT'
+    source_b = tmp_path / 'source-b'
+    coretax.save_output(second, source_b)
+    consent_a = output.existing_outputs(first, downloads)
+    consent_b = output.existing_outputs(second, downloads)
+    assert consent_a == consent_b and consent_a['files']
+    assert output.publish_workbooks(second, source_b, downloads, 'publisher-b',
+                                    overwrite=True, expected_outputs=consent_b) == destination
+    winner = workbook_bytes(destination)
+    with pytest.raises(ValueError, match='changed|consent|snapshot'):
+        output.publish_workbooks(first, source_a, downloads, 'publisher-a',
+                                 overwrite=True, expected_outputs=consent_a)
+    assert workbook_bytes(destination) == winner

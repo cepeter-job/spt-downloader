@@ -8,7 +8,11 @@ The separate opt-in fresh owned CLI path --spt-badan-only --detail-source
 json-first --l3b-api-first preserves the corporate-l3-v1 original-body
 contract. Verify the observed first-page query, exact DOM seed, row count,
 headers, footer spans and two domestic amounts against the held original
-grid/footer/catalog packets before dispatch. Derive only First from the
+grid/footer/catalog packets before dispatch. For the exact tax-type catalog
+GET, preserve each observed original response and require byte-for-byte
+agreement before using the earliest sequence. Changed catalog snapshots are
+fatal. Each grid and footer request still requires a unique response.
+Derive only First from the
 observed query (Rows=10); do not promote the comparison pilot's Rows=500
 to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
 acquisition, inspect the owned paginator and observed initial query, choose
@@ -119,6 +123,12 @@ alias with the literal branch, accept unknown codes, rewrite DOM, change native
 projection, or relax exact comparisons of any other cell, order or footer.
 Record only a per-page aggregate literal-branch count.
 
+The production API-first seed comparator also accepts an exact bare Pasal 22
+or Pasal 23 caption when the same raw row carries that bare alias and the fresh
+catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
+row order must still match exactly. The workbook keeps the catalog caption;
+the optional direct parity pilot's literal-code branch is unchanged.
+
 ## Additional L3-B parity diagnostics
 
 For L3-B row mismatches, compare first mismatched row and its unique visible
@@ -137,3 +147,42 @@ of the expected DOM name, and happens before full exact comparison.
 Do not apply Python Unicode whitespace rules, Unicode normalization, case
 folding, or this projection to other columns, native JSON output or DOM
 checkpoints. Log only the count of changed projected names per page.
+
+## L10-A/L11-A/L4 direct page acquisition (experimental, follow-up to #469)
+
+Only the existing fresh Corporate CLI JSON-first opt-in may use the
+six exact online grid endpoints: L10-A, L4 and L11-A tables 1, 2, 3, 5.
+Keep current build/owner/visibility/provider bindings and downstream
+native/held-replay contracts unchanged; the offline L11-A table remains
+primary DTO evidence. Require exactly one original natural POST, exact
+reviewed unfiltered query (10/50 for L10-A/L11-A; the reviewed
+10/25/50/100/250/500 sizes plus the selected period's PeriodYear for L4),
+in-range aligned offset, stable total,
+canonical page cardinality, same selected return, owned visible table,
+and same document/locale/timezone. Reuse that page even if it is last;
+derive only First for missing offsets. Never dispatch to fix an overflow
+seed, change a paginator, retry an uncertain response or add a transport.
+Bound each form to 120 s shared across its online grids, 8 s/request,
+4 MiB response, existing attempt limits and min(max_pages,1000).
+Every direct result must match a unique original captured response byte
+for byte. Stop, authorization, identity, a changed total within a query and
+original-byte contradictions are fatal, not DOM fallback. A driver
+error may decline optional acquisition after rechecking Stop and the
+selected page binding; never retry an uncertain request. The 120-second
+L11-A budget is shared across four grids: exhaustion can cause recoverable
+whole-return fallback, never mixed publication or implicit passive retry.
+The existing zero-total null Data exception applies only to L10-A.
+Direct L4 does not admit a zero-total null Data seed. Keep the existing
+absent-form proof or whole-return fallback; do not broaden empty L4 admission.
+Populated L4 supports submitted Normal and Amendment NNN returns when the
+listed model and original current-form packet agree and both comparison
+snapshots are explicitly null. Amendments require the original observed
+catalogs; active catalog reacquisition remains Normal-only. Identity, owned
+View, all-page and footer checks are unchanged. Diagnostics are counts/timing
+only, without source values or credentials.
+
+Live benchmark baseline #469 exact 74586a3: 340.50871 s total, 197.55756 s
+observation, 14.08965 s projection, 38.08552 s export/verification, 525
+original responses, full native JSON publication (L3-B 4654, L9 184,
+L10-A 31, L11-A 285). Compare like-for-like scope and output; do not treat
+an unmeasured prospective reduction as live performance evidence.

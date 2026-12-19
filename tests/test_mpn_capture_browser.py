@@ -478,8 +478,11 @@ def test_real_ui_uses_full_dom_or_whole_detail_json_without_losing_source_precis
 
 
 
-@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers', 'credit_row', 'zero_row'])
-def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize(('case', 'detail_source'), [
+    ('success', 'dom'), ('success', 'json-first'), ('short_page', 'dom'), ('wrong_parent', 'dom'),
+    ('no_session', 'dom'), ('mixed_providers', 'dom'), ('credit_row', 'dom'), ('zero_row', 'dom'),
+])
+def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case, detail_source):
     from coretax_mpn import MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
 
@@ -487,9 +490,9 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
         run = scope_run()
         if case in ('wrong_parent', 'credit_row', 'zero_row'):
             with pytest.raises(MpnSafetyError):
-                collect_mpn(page, run, tmp_path, direct_api=True)
+                collect_mpn(page, run, tmp_path, direct_api=True, detail_source=detail_source)
         else:
-            collect_mpn(page, run, tmp_path, direct_api=True)
+            collect_mpn(page, run, tmp_path, direct_api=True, detail_source=detail_source)
 
         assert not page.evaluate('Boolean(window.syntheticNext)')
         assert metrics['unknown'] == 0
@@ -503,7 +506,9 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
             assert run['complete'] and capture['status'] == 'COMPLETE'
             assert capture['headers'] == 11
             assert capture['inventory_scope'] == 'debit-nonzero-v1'
-            assert [row['source'] for row in capture['rows']] == ['dom', 'json']
+            assert capture['detail_source'] == detail_source
+            first_source = 'dom' if detail_source == 'dom' else 'json'
+            assert [row['source'] for row in capture['rows']] == [first_source, 'json']
             assert [row['amount'] for row in capture['rows']] == ['-1250.501', '-1250.501']
             assert [(entry['kind'], entry['request']['First'])
                     for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1'] == [

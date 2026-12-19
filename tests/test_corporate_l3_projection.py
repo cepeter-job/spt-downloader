@@ -25,7 +25,7 @@ LABELS = {'COUNTRY_CODE': {'ZZ': 'SYNTHETIC COUNTRY'},
           'CURRENCY': {'XXX': 'SYNTHETIC CURRENCY'},
           'FOREIGN_INCOME_TYPE_CIT': {'SYNTHETIC-INCOME': 'SYNTHETIC INCOME'},
           'TAX_TYPE_BY_OTHER_PARTIES': {'SYNTHETIC-TAX': 'SYNTHETIC TAX',
-                                         'ARTICLE23': 'PPh Pasal 23'}}
+                                         'ARTICLE23': 'PPh Pasal 23', 'ARTICLE22': 'PPh Pasal 22'}}
 ROOT = 'ListIncomeTaxWithheldByOtherParties'
 
 
@@ -181,6 +181,33 @@ def test_l3b_tax_type_binds_both_code_and_source_bound_bare_label_representation
     _, b = result['tables']
     assert b['rows'][0][3] == 'PPh Pasal 23'
     assert b['rows'][1][3] == 'SYNTHETIC TAX'
+
+
+def test_l3b_pasal22_projection_and_native_seed_parity():
+    from coretax_l3b_pilot import native_l3b_first_page_matches
+
+    form, pages, footer = inputs()
+    rows = pages[0]['data'][:3]
+    for row, token in zip(rows, ('ARTICLE22', 'Pasal 22', 'Pasal 23'), strict=True):
+        row['TaxType'] = token
+    result = project(form, pages, footer)
+    display = result['tables'][1]['rows'][:3]
+    assert [row[3] for row in display] == ['PPh Pasal 22', 'PPh Pasal 22', 'PPh Pasal 23']
+    captured = deepcopy(display)
+    captured[1][3], captured[2][3] = 'Pasal 22', 'Pasal 23'
+    labels = LABELS['TAX_TYPE_BY_OTHER_PARTIES']
+    assert native_l3b_first_page_matches(display, rows, captured, labels)
+    assert display[1][3] == 'PPh Pasal 22'
+    # The alias cannot replace a different source representation or any other cell.
+    captured[0][3] = 'Pasal 22'
+    assert not native_l3b_first_page_matches(display, rows, captured, labels)
+    captured[0][3] = 'PPh Pasal 22'
+    captured[1][4] = '0' if display[1][4] != '0' else '1'
+    assert not native_l3b_first_page_matches(display, rows, captured, labels)
+    missing = deepcopy(LABELS)
+    del missing['TAX_TYPE_BY_OTHER_PARTIES']['ARTICLE22']
+    with pytest.raises(_UnsupportedMetadata, match='missing_corporate_l3_reference_label'):
+        project(form, pages, footer, labels=missing)
 
 
 def test_l3b_bare_label_refuses_without_mapping_or_catalog_entry():

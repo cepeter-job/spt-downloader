@@ -31,13 +31,13 @@ from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
-from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_ENDPOINT,
-                          adapt_inventory_page, read_inventory_page, validate_inventory_rows)
+from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
+                          adapt_inventory_page, read_inventory_page, validate_detail_source,
+                          validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
-from coretax_json import validate_detail_source
-from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX,
-                                    dispose_owned_document)
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
+                                    CORETAX_SESSION_PREFIX, dispose_owned_document)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -80,11 +80,14 @@ GROUP_JS = r'''(element) => {
 
 CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  const panel=table.closest('.p-tabview-panel');
- const form=table.closest('rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
+ const form=table.closest('rshshr-citr-l1a-form,rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
  if(!panel || !form || form.closest('.p-tabview-panel')!==panel) return null;
- const expectedForm=name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
+ const expectedForm=name==='L1-A'?'rshshr-citr-l1a-form':name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
  if(form.localName!==expectedForm) return null;
  const roles={
+  'rsh-citr-l1a-grid1':['L1-A','A. LAPORAN LABA RUGI'],
+  'rsh-citr-l1a-grid2':['L1-A','B. LAPORAN POSISI KEUANGAN'],
+  'rsh-citr-l1a-grid3':['L1-A','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid1':['L1-D','A. LAPORAN LABA RUGI'],
   'rsh-citr-l1d-grid2':['L1-D','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid3':['L1-D','B. LAPORAN POSISI KEUANGAN'],
@@ -118,7 +121,7 @@ CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  if(components.length!==1) return null;
  const component=components[0], role=roles[component];
  if(role[0]!==name || groups[0]!==role[1]) return null;
- if(['L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
+ if(['L1-A','L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
  if(name==='L11-A' && (component==='rsh-citr-l11a-grid4'?
     groups.length!==2 || groups[1]!=='IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA':groups.length!==1)) return null;
  if(name==='L11-B' && (component==='rsh-citr-l11b-form-grid3'?groups.length!==1:
@@ -829,7 +832,7 @@ def _timed_first_page_operation(stage, ordinal, max_page_size, observer=None):
 
 
 
-def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
+def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
     scope = _FIRST_PAGE_TIMING_SCOPE.get()
     with (_timed_first_page_operation('first_overlay_wait', *scope)
           if scope is not None else nullcontext()):
@@ -844,6 +847,10 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
         # the shorter legacy budget.
         page.locator('.p-datatable-loading-overlay:visible,.p-blockui:visible').first.wait_for(
             state='hidden', timeout=timeout_ms)
+    if not settle:
+        # Callers either verify panel readiness next or already observed a
+        # paginator marker change before this overlay wait.
+        return
     with (_timed_first_page_operation('first_settle_wait', *scope)
           if scope is not None else nullcontext()):
         page.wait_for_timeout(180)
@@ -1244,7 +1251,7 @@ def _dispose_table_handle(handle):
         return None
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1266,7 +1273,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     # Diagnostics ON and OFF use the same inspected, read-only owner path.
     # Both handles are registered exactly once with the owned ExitStack.
     container_handle = handle.evaluate_handle(
@@ -1274,7 +1281,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, container_handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     observer = _InitialLoadingDiagnostics(page, ordinal) if diagnostics.active() else None
     if observer is not None:
         resources.callback(observer.close)
@@ -1289,7 +1296,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         raise
     except _DeadlineExpired:
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     finally:
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
@@ -1478,7 +1485,18 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     preparation_expired = preparation_expired or time.monotonic() >= pre_read_deadline
     if preparation_expired or time.monotonic() >= capture_ceiling:
         _record_preparation_overrun(preparation_started)
+        return None
+    return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+            pilot_absence_proved, pilot_selected)
+
+
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+    prepared = _prepare_table_capture(
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+    if prepared is None:
         return _empty_partial_table(ordinal)
+    (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+     pilot_absence_proved, pilot_selected) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     first_read_started = _diagnostic_clock()
@@ -2206,7 +2224,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     """
     enabled = [form['name'] for form in forms or ()
                if isinstance(form, dict) and not form.get('disabled')
-               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-D', 'L11-B')
+               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-A', 'L1-D', 'L11-B')
                     # Isolated contract fixtures may omit the Induk proof;
                     # the production registry never permits that omission.
                     or form.get('name') == 'Induk' and 'projection' in form)]
@@ -2221,7 +2239,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
         l6_projection_complete, l10a_projection_complete, l3_projection_complete,
         l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
         l7_projection_complete, l8_projection_complete, l11c_projection_complete, l10c_projection_complete,
-        l2_projection_complete, l1d_projection_complete, l11b_projection_complete)
+        l2_projection_complete, l1a_projection_complete, l1d_projection_complete, l11b_projection_complete)
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2247,7 +2265,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                              'Induk': induk_projection_complete, 'L7': l7_projection_complete,
                              'L8': l8_projection_complete, 'L11-C': l11c_projection_complete,
                              'L10-C': l10c_projection_complete, 'L2': l2_projection_complete,
-                             'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
+                             'L1-A': l1a_projection_complete, 'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
                 complete = validator(sections[0], reports[0], contracts.get(name),
                     decoded.get('coverage'), provenance.get('events'), binding,
                     primary_sequence=provenance.get('primary_sequence'))
@@ -2259,7 +2277,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
 # Complete display inventory; L10-B and L10-D have separate non-display
 # custody contracts. L1-B has only a reviewed disabled/inert profile.
 _CORPORATE_REVIEWED_FORMS = frozenset((
-    'Induk', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'Induk', 'L1-A', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-C', 'L11-A', 'L11-B', 'L11-C'))
 
 
@@ -2404,7 +2422,8 @@ def _l9_dom_count_matches(table, total):
     rows, footer = table.get('rows'), table.get('footer', [])
     return (table.get('complete') is True
             and type(table.get('body_row_count')) is int and table['body_row_count'] == total
-            and type(table.get('source_total')) is int and table['source_total'] == total
+            and ((type(table.get('source_total')) is int and table['source_total'] == total)
+                 or (total == 0 and 'source_total' not in table))
             and isinstance(rows, list) and isinstance(footer, list)
             and len(rows) == total + len(footer) and rows[total:] == footer)
 
@@ -2513,6 +2532,26 @@ def _recover_l9_dom_table(page, table, structure, check_cancel):
     return table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure
 
 
+def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
+                        max_pages, check_cancel, max_page_size):
+    if _l9_dom_count_matches(captured, expected):
+        return captured
+    try:
+        if _recover_l9_dom_table(page, table, structure, check_cancel):
+            retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
+                                  max_page_size=max_page_size)
+            if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
+                retry['source_structure'] = structure
+                if _l9_dom_count_matches(retry, expected):
+                    return retry
+    except (PlaywrightError, _DeadlineExpired):
+        # Recovery is best-effort; retain prior evidence but never mask Stop.
+        _check_cancel(check_cancel)
+    captured['complete'] = False
+    captured['warning'] = 'L9 DOM count contradicts verified original response'
+    return captured
+
+
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
                    l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None):
     pilot = nullcontext(l3b_comparison)
@@ -2588,25 +2627,16 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
                                   status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                if financial_required and name in ('L1-D', 'L9'):
+                if financial_required and name in ('L1-A', 'L1-D', 'L9'):
                     structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
                     if structure:
                         captured['source_structure'] = structure
                     if name == 'L9' and l9_expected_totals:
                         role = _l9_dom_role(structure)
                         expected = l9_expected_totals.get(role)
-                        if expected is not None and not _l9_dom_count_matches(captured, expected):
-                            try:
-                                recovered = _recover_l9_dom_table(page, table, structure, check_cancel)
-                            except (PlaywrightTimeoutError, _DeadlineExpired):
-                                recovered = False
-                            if recovered:
-                                retry = capture_table(page, table, i + 1, max_pages,
-                                                      check_cancel=check_cancel, max_page_size=max_page_size)
-                                if table.evaluate(CORPORATE_STRUCTURE_JS, name) == structure:
-                                    retry['source_structure'] = structure
-                                    if _l9_dom_count_matches(retry, expected):
-                                        captured = retry
+                        if expected is not None:
+                            captured = _retry_l9_dom_table(page, table, structure, captured, expected,
+                                                           i + 1, max_pages, check_cancel, max_page_size)
                 if is_l3b and l3b_comparison is not None:
                     try:
                         captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
@@ -2664,7 +2694,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     failure_stage = 'tab_click'
                     tab.evaluate('(e)=>e.click()')
                     failure_stage = 'idle_wait'
-                    wait_idle(page)
+                    wait_idle(page, settle=False)
                     failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
@@ -2703,7 +2733,6 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
             'errors': errors, 'attachments': attachments}
 
 
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
 
 
@@ -4614,6 +4643,66 @@ def _verify_restored_metadata(page, run, record, current_meta, api_record, folde
     record['period_equivalence'] = {**proof, 'catalog_file': name}
 
 
+_RESTORED_RECEIPTS_JS = r"""owner => {
+ const visible=e=>e.isConnected && !!e.getClientRects().length &&
+     !['hidden','collapse'].includes(getComputedStyle(e).visibility);
+ const tables=[...document.querySelectorAll('.main-content table')].filter(visible);
+ if(tables.length!==1 || !visible(owner))return null;
+ const t=tables[0];
+ if((t.closest('p-table')||t.parentElement)!==owner)return null;
+ const headers=[...(t.tHead?.rows[0]?.cells??[])];
+ if(headers.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))return null;
+ const value=cell=>{
+   const copy=cell.cloneNode(true);
+   copy.querySelectorAll('.p-column-title,button,input,svg,script,style').forEach(e=>e.remove());
+   return (copy.textContent??'').replace(/\s+/g,' ').trim();
+ };
+ const columns=headers.flatMap((cell,i)=>value(cell)==='Nomor Bukti Penerimaan'?[i]:[]);
+ if(columns.length!==1)return null;
+ const rows=[...t.tBodies].flatMap(body=>[...body.rows]).filter(
+     row=>visible(row)&&!row.classList.contains('p-datatable-emptymessage'));
+ if(rows.length>500)return null;
+ return rows.map(row=>row.cells.length===headers.length&&
+     [...row.cells].every(cell=>cell.colSpan===1&&cell.rowSpan===1)?
+     value(row.cells[columns[0]]):null);
+}"""
+
+
+def _first_page_receipts_match(container, observer, response, taxpayer_id, check_cancel):
+    """Prove rendered row identity without trusting stale paginator controls."""
+    rows = response['rows']
+    if (response['first'] != 0 or not 0 < len(rows) <= 500
+            or len(rows) != min(response['total'], response['page_size'])):
+        return False
+
+    def still_current():
+        # wait() returns a shallow copy of the latest owned response.
+        latest = observer.latest
+        return (latest is not None and latest.get('sequence') == response['sequence']
+                and latest.get('rows') is rows)
+
+    _check_cancel(check_cancel)
+    validate_inventory_rows(rows, taxpayer_id)
+    api = [row.get('BpsNo') for row in response['rows']]
+    if any(not isinstance(value, str) or not value.strip() for value in api):
+        return False
+    api = [' '.join(value.split()) for value in api]
+    if len(set(api)) != len(api):
+        return False
+    observer._check_state()
+    if not still_current():
+        return False
+    try:
+        dom = container.evaluate(_RESTORED_RECEIPTS_JS)
+    except PlaywrightError:
+        _check_cancel(check_cancel)
+        observer._check_state()
+        return False
+    _check_cancel(check_cancel)
+    observer._check_state()
+    return still_current() and dom == api
+
+
 def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel, *, history=None):
     """Restore only the inventoried page through the owned list observer.
 
@@ -4667,7 +4756,10 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
             previous = _list_paginator(container, '.p-paginator-prev:not([disabled]):not(.p-disabled)')
             if previous is not None:
                 previous.dispose()
-                raise RuntimeError('Enabled Previous contradicts verified first page')
+                if (record.get('source_status') != 'SPT Dilaporkan'
+                        or not _first_page_receipts_match(
+                            container, observer, current_response, taxpayer_id, check_cancel)):
+                    raise RuntimeError('Enabled Previous contradicts verified first page')
         return current_response
     finally:
         container.dispose()
