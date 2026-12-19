@@ -1414,9 +1414,17 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
                           'types': sorted({item['DocumentType'] for item in items}),
                           'rows': item_rows}
     provenance['corporate_metadata'] = metadata
+    # Only the verified L1-A-only projection profile can omit explicit
+    # null L1-D. Do not create an L1-D binding or swallow non-null data.
+    main = root.get('MainFormData')
+    inert_l1d = (owned_l1a and isinstance(main, dict) and main.get('BusinessClassification') == 'BC01'
+                 and payload.get('BusinessClassification', 'BC01') == 'BC01'
+                 and not any(path[:1] == ('L1dFormData',) for path, _ in paths))
     # Every leaf/empty container outside control roots needs exactly one path.
     evidence = []
     for key, value in root.items():
+        if key == 'L1dFormData' and value is None and inert_l1d:
+            continue  # No display section; original primary packet remains intact.
         if (key not in _CIT_CONTROLS and key not in _CIT_METADATA_KEYS
                 and (key not in _CIT_NULL_OMISSIONS or key == 'L1aFormData' and owned_l1a)):
             # A null data-conditional form root with no observed path is inert:

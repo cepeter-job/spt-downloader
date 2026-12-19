@@ -399,6 +399,9 @@ Unreviewed shapes and arithmetic contradictions remain unsupported. Observe
 no additional L1-A endpoint and preserve the whole-record fallback rules.
 An absent L1-A tab needs no placeholder or projection: the original root must
 be absent or null. A data-bearing root without the owned tab still refuses.
+An owned, projected BC01 L1-A tab can replace an absent L1-D tab. Only absent
+or explicit-null L1dFormData is inert for this case; non-null data without its
+own binding still refuses. Neither an L1-D placeholder nor a worksheet is made.
 
 ## Component lifetimes, L1-D and catalog ordering
 

@@ -44,6 +44,21 @@ def test_original_l1a_packet_admits_only_intact_rows_and_provenance():
     assert not driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=damaged)
 
 
+@pytest.mark.parametrize(('l1d', 'eligible'), [(None, True), ({}, False), ({'Evidence': 'SYNTHETIC'}, False)])
+def test_l1a_only_requires_absent_or_null_l1d_source(l1d, eligible):
+    raw, observed = scenario()
+    form = json.loads(raw['Payload']['CurrentFormData'])
+    form['L1dFormData'] = l1d
+    raw['Payload']['CurrentFormData'] = corpus.wire(form)
+    result = adapt_corporate_detail([packet(raw)], selected(), corpus.SCOPE, observed)
+    assert result['eligible'] is eligible, result['reason']
+    if eligible:
+        assert not any(section['name'] == 'L1-D' for section in result['sections'])
+        assert driver._reviewed_corporate_field_contracts_complete(forms=observed, decoded=result)
+    else:
+        assert 'unmapped_corporate_source_subtree' in result['reason']
+
+
 @pytest.mark.parametrize('fault', ['component_lifetime', 'owner', 'count', 'migrated', 'classification'])
 def test_l1a_rejects_unverified_contract(fault):
     raw, observed = scenario()

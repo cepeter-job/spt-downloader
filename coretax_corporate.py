@@ -2767,6 +2767,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             data_conditional = {'L1-A', 'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
                                 'L10-C', 'L10-D', 'L11-A', 'L11-C'}
             missing = set(FORMS) - data_conditional - names
+            # Submitted BC01 shows L1-A instead of L1-D. Defer just this
+            # missing-tab check when L1-A was positively observed; the
+            # adapter still requires inert L1-D and verified L1-A projection.
+            if 'L1-D' in missing and any(
+                    binding['name'] == 'L1-A' and 'projection' in binding for binding in forms):
+                missing.remove('L1-D')
             # Reviewed-build integrity only, deliberately NOT a completeness
             # gate: the DOM fallback reads the same page, so a tab this build
             # does not render is missing from both sources -- refusing native
