@@ -97,9 +97,10 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                     run = {**scope, 'records': [], 'complete': True,
                            'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan.',
                            'started_at': datetime.now().astimezone().isoformat()}
+                    mpn_options = {'scoped_only': True} if mpn_scoped_only else {}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
                                       on_progress=progress.mpn, check_cancel=check_cancel,
-                                      direct_api=True, scoped_only=mpn_scoped_only)
+                                      direct_api=True, **mpn_options)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
                     inventory_options = {}
@@ -598,7 +599,8 @@ def _authorized(args):
         source_options['account']=args.account or ''
         if args.mpn_only:
             source_options['mpn_only'] = True
-        source_options['mpn_scoped_only'] = args.mpn_scoped_only
+        if args.mpn_scoped_only:
+            source_options['mpn_scoped_only'] = True
         return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
                        emit,cancelled.is_set,requests=requests,**source_options)
 

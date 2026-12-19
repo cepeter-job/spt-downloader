@@ -97,9 +97,14 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
     root=tmp_path/'job'
     root.mkdir()
     requests=[]
+    references=json.loads(catalog())
+    if first_page_outside_year:
+        period=next(group for group in references['Payload'] if group['ReferenceDataType']=='PERIOD')
+        detail_period=next(entry for entry in period['Details'] if entry['Code']=='01032025')
+        detail_period['CodeDescription']='Januari - Maret 2025'
     with portal(browser,monkeypatch,direct_case='later_year_parent' if first_page_outside_year else 'success',
                 reference_labels=True,
-                delayed_page_size=True,size50=True,catalog_response=json.loads(catalog())) as (page,metrics):
+                delayed_page_size=True,size50=True,catalog_response=references) as (page,metrics):
         monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
         if case=='late_unreviewed':
             from coretax_mpn_ui import CURRENT_SOURCE_PINS
@@ -151,7 +156,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             collect_mpn(page,run,root,direct_api=True,scoped_only=True)
         value=run['mpn']
         assert value['year_scope_mode']=='scoped-only-in-v1'
-        assert run['complete'] is (case in ('match','empty','late_anchor'))
+        assert run['complete'] is (case in ('match','empty','late_anchor')), (value['audit'], metrics['detail'])
         assert all(q['First']==0 for q in metrics['list'] if not any(
             f['PropertyName']=='PeriodCode' for f in q['Filters']))
         if case in ('match','empty','late_anchor'):
