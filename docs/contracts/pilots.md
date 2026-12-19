@@ -123,6 +123,12 @@ alias with the literal branch, accept unknown codes, rewrite DOM, change native
 projection, or relax exact comparisons of any other cell, order or footer.
 Record only a per-page aggregate literal-branch count.
 
+The production API-first seed comparator also accepts an exact bare Pasal 22
+or Pasal 23 caption when the same raw row carries that bare alias and the fresh
+catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
+row order must still match exactly. The workbook keeps the catalog caption;
+the optional direct parity pilot's literal-code branch is unchanged.
+
 ## Additional L3-B parity diagnostics
 
 For L3-B row mismatches, compare first mismatched row and its unique visible
@@ -142,14 +148,16 @@ Do not apply Python Unicode whitespace rules, Unicode normalization, case
 folding, or this projection to other columns, native JSON output or DOM
 checkpoints. Log only the count of changed projected names per page.
 
-## L10-A/L11-A direct page acquisition (experimental, follow-up to #469)
+## L10-A/L11-A/L4 direct page acquisition (experimental, follow-up to #469)
 
 Only the existing fresh Corporate CLI JSON-first opt-in may use the
-five exact online grid endpoints: L10-A and L11-A tables 1, 2, 3, 5.
+six exact online grid endpoints: L10-A, L4 and L11-A tables 1, 2, 3, 5.
 Keep current build/owner/visibility/provider bindings and downstream
 native/held-replay contracts unchanged; the offline L11-A table remains
 primary DTO evidence. Require exactly one original natural POST, exact
-reviewed unfiltered 10/50 query, in-range aligned offset, stable total,
+reviewed unfiltered query (10/50 for L10-A/L11-A; the reviewed
+10/25/50/100/250/500 sizes plus the selected period's PeriodYear for L4),
+in-range aligned offset, stable total,
 canonical page cardinality, same selected return, owned visible table,
 and same document/locale/timezone. Reuse that page even if it is last;
 derive only First for missing offsets. Never dispatch to fix an overflow
@@ -164,7 +172,13 @@ selected page binding; never retry an uncertain request. The 120-second
 L11-A budget is shared across four grids: exhaustion can cause recoverable
 whole-return fallback, never mixed publication or implicit passive retry.
 The existing zero-total null Data exception applies only to L10-A.
-Keep the existing projection and reference catalog checks. Diagnostics are counts/timing
+Direct L4 does not admit a zero-total null Data seed. Keep the existing
+absent-form proof or whole-return fallback; do not broaden empty L4 admission.
+Populated L4 supports submitted Normal and Amendment NNN returns when the
+listed model and original current-form packet agree and both comparison
+snapshots are explicitly null. Amendments require the original observed
+catalogs; active catalog reacquisition remains Normal-only. Identity, owned
+View, all-page and footer checks are unchanged. Diagnostics are counts/timing
 only, without source values or credentials.
 
 Live benchmark baseline #469 exact 74586a3: 340.50871 s total, 197.55756 s

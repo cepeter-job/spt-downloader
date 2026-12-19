@@ -4,6 +4,7 @@ Fixed fallback prose belongs to the worker; XML is never loaded here.
 Only exact known fallback messages are classified at the producer boundary.
 The GUI consumes the resulting code and checked parameters, not the prose.
 """
+from collections.abc import Mapping
 import re
 from typing import NamedTuple
 
@@ -433,8 +434,8 @@ MESSAGE_KEYS = frozenset(spec.key for spec in MESSAGES.values()) | {UNKNOWN_KEY}
 VERSION_PATTERN = re.compile(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}')
 
 
-def _values(event, spec):
-    values = {}
+def _values(event: Mapping[str, object], spec: MessageSpec) -> dict[str, str | int] | None:
+    values: dict[str, str | int] = {}
     for field in spec.fields:
         value = event.get('message_version' if field == 'version' else field)
         if field == 'version':
@@ -446,7 +447,7 @@ def _values(event, spec):
     return values
 
 
-def _matches(event, spec, operation, local):
+def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
     if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or spec.local != local
             or spec.operation not in ('*', operation)):
         return False
@@ -460,7 +461,7 @@ def _matches(event, spec, operation, local):
     return _values(event, spec) is not None
 
 
-def valid_message_code(event, operation, *, local=False):
+def valid_message_code(event: Mapping[str, object], operation: str, *, local: bool = False) -> bool:
     """Allow only known codes in their exact operation/event/status context."""
     code = event.get('message_code')
     if not isinstance(code, str):
@@ -473,7 +474,7 @@ def valid_message_code(event, operation, *, local=False):
     return spec is not None and _matches(event, spec, operation, local)
 
 
-def annotate_message(event, operation, *, local=False):
+def annotate_message(event: Mapping[str, object], operation: str, *, local: bool = False) -> dict[str, object]:
     """Attach a fixed code at the trusted producer boundary, preserving fallback."""
     packet = {key: value for key, value in event.items()
               if key not in ('message_code', 'message_version')}
@@ -496,7 +497,7 @@ def annotate_message(event, operation, *, local=False):
     return {**packet, 'message_code': UNKNOWN_CODE}
 
 
-def message_presentation(event, operation):
+def message_presentation(event: Mapping[str, object], operation: str) -> tuple[str, dict[str, str | int]]:
     """Resolve a catalog key only for the active operation and event context."""
     code = event.get('message_code')
     if not isinstance(code, str):

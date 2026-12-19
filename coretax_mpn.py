@@ -13,8 +13,8 @@ import re
 import stat
 from urllib.parse import urlsplit
 from spt_desktop.json_policy import MPN_SENSITIVE_KEYS as SENSITIVE_KEYS
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
 
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 MAX_BODY = 20 * 1024 * 1024
 MAX_EVIDENCE = 256 * 1024 * 1024
