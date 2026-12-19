@@ -1323,8 +1323,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     # Null omissions are proven inert only as exact nulls; data keys below
     # validate type, range and relation before any value is recorded.
     omitted = []
+    owned_l1a = any(path == ('L1aFormData',) and section.get('name') == 'L1-A' and not section.get('disabled') for path, section in paths)
     for key, value in list(root.items()):
-        if key in _CIT_NULL_OMISSIONS:
+        if key in _CIT_NULL_OMISSIONS and not (key == 'L1aFormData' and owned_l1a):
             if value is not None:
                 raise _UnsupportedMetadata('unverified_corporate_null_omission_value')
             omitted.append(key)
@@ -1393,6 +1394,14 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         if name not in root:
             continue
         value = root[name]
+        if name == 'AuditOpinion' and value is None:
+            # Submitted returns without an audit-opinion document retain an
+            # explicit null as source evidence, not as a document or PDF.
+            item_rows = []
+            _corporate_rows(value, (name,), item_rows)
+            metadata_rows.extend(item_rows)
+            metadata[name] = {'count': 0, 'types': [], 'rows': item_rows}
+            continue
         items = [value] if name == 'AuditOpinion' else value
         if not isinstance(items, list) or len(items) > 32:
             raise _UnsupportedMetadata('unverified_corporate_document_metadata')
@@ -1412,11 +1421,19 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
                           'types': sorted({item['DocumentType'] for item in items}),
                           'rows': item_rows}
     provenance['corporate_metadata'] = metadata
+    # Only the verified L1-A-only projection profile can omit explicit
+    # null L1-D. Do not create an L1-D binding or swallow non-null data.
+    main = root.get('MainFormData')
+    inert_l1d = (owned_l1a and isinstance(main, dict) and main.get('BusinessClassification') == 'BC01'
+                 and payload.get('BusinessClassification', 'BC01') == 'BC01'
+                 and not any(path[:1] == ('L1dFormData',) for path, _ in paths))
     # Every leaf/empty container outside control roots needs exactly one path.
     evidence = []
     for key, value in root.items():
+        if key == 'L1dFormData' and value is None and inert_l1d:
+            continue  # No display section; original primary packet remains intact.
         if (key not in _CIT_CONTROLS and key not in _CIT_METADATA_KEYS
-                and key not in _CIT_NULL_OMISSIONS):
+                and (key not in _CIT_NULL_OMISSIONS or key == 'L1aFormData' and owned_l1a)):
             # A null data-conditional form root with no observed path is inert:
             # the SPA omits the tab and serializes the root as an explicit
             # null. A data-bearing root still requires its observed path.

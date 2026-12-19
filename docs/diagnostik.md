@@ -34,6 +34,13 @@ Remove-Item Env:SPT_LOG_LEVEL
 
 `SPT_LOG_LEVEL=OFF` menonaktifkan diagnostik baru, **bukan** verifikasi, audit workbook, checkpoint atau pemeriksaan keamanan. Nilai tidak dikenal kembali ke INFO. Untuk lokasi diagnostik alternatif, set `SPT_LOG_ROOT` ke direktori absolut khusus; file masuk ke subfolder `logs` di dalamnya. Jangan memilih folder yang berisi hasil pajak/profil. Root relatif atau symlink/junction/reparse ditolak. Default CLI Linux memakai `~/.local/state/spt-downloader/logs`.
 
+## Akuisisi halaman langsung L4 di CLI
+
+Event `corporate.l4_direct_acquisition` mencatat status, ordinal tabel,
+jumlah halaman/bukti yang diterima, total baris jika diketahui, dan durasi
+pada jalur opt-in API-first. Event ini tidak memuat isi permintaan atau
+respons, dan statusnya bukan bukti bahwa seluruh SPT dipublikasikan via API.
+
 ## Hitung GET katalog L4 dan L11-A di CLI
 
 Jalankan `coretax.py` dengan `--detail-source json-only --spt-badan-only

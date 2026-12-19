@@ -31,6 +31,7 @@ def _current_pins():
 FORMS = {
  'Induk': ('rshshr-citr-main-form', 'MainFormData'),
  'L1-B': ('rshshr-citr-l1b-form', 'L1bFormData'),
+ 'L1-A': ('rshshr-citr-l1a-form', 'L1aFormData'),
  'L1-D': ('rshshr-citr-l1d-form', 'L1dFormData'),
  'L2': ('rshshr-citr-l2-form', 'ListOfOwnership'),
  'L3': ('rshshr-citr-l3-form', 'ListIncomeTaxWithheldByOtherParties'),
@@ -929,9 +930,24 @@ def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_
 
 
 def _observe_l1d(page, form, capture, digest, check_cancel):
+    return _observe_l1_financial(page, form, capture, digest, check_cancel, name='L1-D')
+
+
+_L1A_BODY_SHAPE = '''(table, [count, width]) => {
+    const visible=e=>e.getClientRects().length &&
+        !['hidden','collapse'].includes(getComputedStyle(e).visibility);
+    if(!table.isConnected || !visible(table) || table.tBodies.length!==1)return false;
+    const rows=[...table.tBodies[0].rows];
+    return rows.length===count && rows.every(row=>visible(row) && row.cells.length===width &&
+        [...row.cells].every(cell=>cell.closest('table')===table &&
+            cell.colSpan===1 && cell.rowSpan===1 && visible(cell)));
+}'''
+
+
+def _observe_l1_financial(page, form, capture, digest, check_cancel, *, name):
     """Inspect only owned structure, loaded providers and fresh lifetime."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import L1D_OMISSION_LAYOUT
+    from coretax_corporate_projection import L1D_OMISSION_LAYOUT, L1A_COUNTS, L1A_WIDTHS, L1A_KIND
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -956,9 +972,11 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
             or form.locator('table').count() != 3):
         return None
     tables, body_layout = [], None
+    l1a = name == 'L1-A'
+    form_selector = FORMS[name][0]
     for index in range(3):
         _check_cancel(check_cancel)
-        selector = f'rsh-citr-l1d-grid{index + 1}'
+        selector = f'rsh-citr-l1{"a" if l1a else "d"}-grid{index + 1}'
         grid = form.locator(selector)
         if (grid.count() != 1 or not grid.is_visible()
                 or grid.locator('p-table').count() != 1 or grid.locator('table').count() != 1
@@ -966,28 +984,35 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
             return None
         table = grid.locator('table')
         _check_cancel(check_cancel)
-        chain = table.evaluate('''(table, {selector, financial}) => {
-            const form=table.closest('rshshr-citr-l1d-form'), grid=table.closest(selector);
+        chain = table.evaluate('''(table, {selector, financial, formSelector}) => {
+            const form=table.closest(formSelector), grid=table.closest(selector);
             const owner=table.closest('p-table'), wrapper=table.closest('rshshr-citr-financial-statement-grid');
-            if(!form || !grid || grid.closest('rshshr-citr-l1d-form')!==form ||
+            if(!form || !grid || grid.closest(formSelector)!==form ||
                !owner || !grid.contains(owner) || owner.closest(selector)!==grid ||
-               owner.closest('rshshr-citr-l1d-form')!==form)return false;
+               owner.closest(formSelector)!==form)return false;
             if(!financial)return wrapper===null;
             return !!wrapper && wrapper.contains(owner) && owner.closest('rshshr-citr-financial-statement-grid')===wrapper &&
-                wrapper.closest(selector)===grid && wrapper.closest('rshshr-citr-l1d-form')===form;
-        }''', {'selector': selector, 'financial': index == 0})
+                wrapper.closest(selector)===grid && wrapper.closest(formSelector)===form;
+        }''', {'selector': selector, 'financial': index == 0, 'formSelector': form_selector})
         _check_cancel(check_cancel)
         if chain is not True:
             return None
-        structure = table.evaluate(CORPORATE_STRUCTURE_JS, 'L1-D')
-        if structure != {'form': 'L1-D', 'component': selector,
+        structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
+        if structure != {'form': name, 'component': selector,
                          'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}:
             return None
         metadata = table.evaluate(TABLE.replace('GROUP', '()=>""'))
         _check_cancel(check_cancel)
-        tables.append({'component': selector, 'source_structure': structure,
-                       'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-        if index == 0:
+        if l1a:
+            if table.evaluate(_L1A_BODY_SHAPE, [L1A_COUNTS[index], L1A_WIDTHS[index]]) is not True:
+                return None
+            _check_cancel(check_cancel)
+            tables.append({**structure, 'headers': metadata['headers'], 'footer_spans': metadata['footer_spans'],
+                           'body_rows': L1A_COUNTS[index]})
+        else:
+            tables.append({'component': selector, 'source_structure': structure,
+                           'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
+        if index == 0 and not l1a:
             # Structural proof only: never read body text or control values.
             if table.evaluate(_L1D_OMISSION_SHAPE) is True:
                 body_layout = L1D_OMISSION_LAYOUT
@@ -1001,7 +1026,7 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
         _check_cancel(check_cancel)
         if stable is not True:
             return None
-    return {'kind': 'corporate-l1d-v1', 'builds': {
+    return {'kind': L1A_KIND if l1a else 'corporate-l1d-v1', 'builds': {
         cit_url: digest, main_url: main_digest, vendor_url: vendor_digest},
         'route': page.url, **environment, 'tables': tables,
         **({'body_layout': body_layout} if body_layout is not None else {})}
@@ -2522,14 +2547,15 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if not enabled:
                     return unavailable(l3_reason='visibility_changed', l11a_reason='visibility_changed')
                 binding['projection']['visibility_binding'] = 'current-induk-enabled-v1'
-            if name == 'L1-D':
-                _advance('l1d')
+            if name in ('L1-A', 'L1-D'):
+                _advance('l1a' if name == 'L1-A' else 'l1d')
                 if 'Induk' not in names:
                     return unavailable()
                 _check_cancel(check_cancel)
                 if not _enabled_form_binding(form, tab, name):
                     return unavailable()
-                projection = _observe_l1d(page, form, capture, digest, check_cancel)
+                projection = (_observe_l1d(page, form, capture, digest, check_cancel) if name == 'L1-D'
+                              else _observe_l1_financial(page, form, capture, digest, check_cancel, name=name))
                 _check_cancel(check_cancel)
                 _check_corporate_route(page.url, selected)
                 if projection is None or not _enabled_form_binding(form, tab, name):
@@ -2633,8 +2659,13 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     if table.count() != 1:
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
-                    if name == 'L10-A' and getattr(capture, 'l3b_api_first', False):
+                    direct = getattr(capture, 'l3b_api_first', False)
+                    if name == 'L10-A' and direct:
                         if l10a_before is None or not capture.acquire_reviewed_grid(
+                                table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
+                            return unavailable()
+                    elif name == 'L4' and direct:
+                        if not capture.acquire_reviewed_grid(
                                 table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
                             return unavailable()
                     elif not _turn_grid(page, table, max_pages, check_cancel, restore_first=name == 'L9'):
@@ -2733,9 +2764,15 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # tab with an omitted JSON root would not produce an uncovered
             # evidence row, so downstream evidence matching alone cannot
             # prove completeness.
-            data_conditional = {'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
+            data_conditional = {'L1-A', 'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
                                 'L10-C', 'L10-D', 'L11-A', 'L11-C'}
             missing = set(FORMS) - data_conditional - names
+            # Submitted BC01 shows L1-A instead of L1-D. Defer just this
+            # missing-tab check when L1-A was positively observed; the
+            # adapter still requires inert L1-D and verified L1-A projection.
+            if 'L1-D' in missing and any(
+                    binding['name'] == 'L1-A' and 'projection' in binding for binding in forms):
+                missing.remove('L1-D')
             # Reviewed-build integrity only, deliberately NOT a completeness
             # gate: the DOM fallback reads the same page, so a tab this build
             # does not render is missing from both sources -- refusing native

@@ -573,3 +573,53 @@ def test_collector_wires_only_literal_history_opt_in(
     result = driver.collect_details(page, run, tmp_path)
     assert result['complete'] and collector == [DETAIL_URL, DETAIL_URL]
     assert (page.gotos, page.backs) == (expected_gotos, expected_backs)
+
+
+@pytest.mark.parametrize('case', [
+    'match', 'reordered', 'mismatch', 'duplicate', 'missing', 'short', 'ambiguous',
+    'non-submitted', 'superseded',
+])
+def test_first_page_with_stale_previous_requires_exact_ordered_receipts(monkeypatch, case):
+    from types import SimpleNamespace
+
+    receipts = ['synthetic-a', 'synthetic-b']
+    dom = list(receipts)
+    if case == 'reordered':
+        dom.reverse()
+    elif case == 'mismatch':
+        dom[1] = 'synthetic-c'
+    elif case == 'duplicate':
+        dom[1] = dom[0]
+        receipts[1] = receipts[0]
+    elif case == 'missing':
+        dom[1] = None
+    elif case == 'short':
+        dom.pop()
+    elif case == 'ambiguous':
+        dom = None
+
+    restored = {'first': 0, 'page_size': 50, 'total': 2, 'sequence': 1, 'rows': [
+        {'RecordId': f'synthetic-record-{n}', 'BpsNo': receipt}
+        for n, receipt in enumerate(receipts)
+    ]}
+    observer = SimpleNamespace(latest={**restored}, _check_state=lambda: None)
+
+    def read_receipts(script, **kwargs):
+        if case == 'superseded':
+            observer.latest = {**restored, 'sequence': 2}
+        return dom
+
+    owner = SimpleNamespace(query_selector=lambda _: None, dispose=lambda: None,
+                            evaluate=read_receipts)
+    table = SimpleNamespace(first=SimpleNamespace(element_handle=lambda:
+        SimpleNamespace(evaluate_handle=lambda _: owner)))
+    page = SimpleNamespace(locator=lambda _: table)
+    monkeypatch.setattr(driver, '_restore_list_response', lambda *a, **kw: restored)
+    monkeypatch.setattr(driver, '_list_paginator', lambda *a: SimpleNamespace(dispose=lambda: None))
+    record = dict(run_fixture()['records'][0], list_page=1, list_page_size=50,
+                  source_status='SPT Draft' if case == 'non-submitted' else 'SPT Dilaporkan')
+    if case == 'match':
+        assert driver._restore_inventory_page(page, observer, record, TAXPAYER, 2, None) is restored
+    else:
+        with pytest.raises(RuntimeError, match='Enabled Previous contradicts verified first page'):
+            driver._restore_inventory_page(page, observer, record, TAXPAYER, 2, None)
