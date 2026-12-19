@@ -116,3 +116,87 @@ A guarded COMPLETE includes year_scope_proof in run.json. Native query
 receipts/bytes live under the current private attempt's year-scope directory;
 replay must retain that directory and the existing all-years originals.
 Do not copy raw records to public result folders or PR comments.
+
+
+## Scoped-only coverage prerequisite
+
+After the guarded acceptance, investigate candidate complement operators:
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-all-years --mpn-coverage-probe
+
+Use the same authorized taxpayer and year. First complete the ordinary
+all-years capture. Four independently owned, read-only list experiments
+then compare exact original parent identities and typed fingerprints:
+
+| Probe | Expected partition |
+| --- | --- |
+| not-in-year | Non-null parents not in the selected year candidate codes |
+| not-in-known-control | Unknown non-null parents plus parents from deliberately omitted observed codes |
+| not-in-known | Non-null parents outside all syntactically valid catalog codes |
+| is-null | Parents with null or missing PeriodCode |
+
+The previous held live data derives 7,043 valid catalog codes, 5,946
+unclassified codes, 830 non-null complement parents, 12 positive-control
+parents, no unknown non-null parents and no null parents. Those numbers
+describe only the previous run; all lists and expected counts are derived
+from current originals, not hardcoded. The large catalog query is about
+78 KB on that baseline; its server support is not yet established.
+A positive control prevents a broken always-empty operator from appearing
+successful. A null/unknown-positive sample is still required to verify
+those cases. Do not fabricate a taxpayer record or change any data.
+
+Each probe has separate private original bytes and receipts under
+mpn-coverage-probe, rechecked against held original baseline fingerprints.
+summary.json reports aggregate MATCH/MISMATCH/NOT_PROVEN, operator counts,
+hash/custody status and remaining contracts. Production capture and workbook
+are unchanged; CLI exit code describes the all-years capture. Even MATCH
+does not authorize scoped-only. If a filter is unsupported, the probe reports
+it rather than broadening the request or accepting a silent fallback.
+Stop on identity or other safety failures. Existing guarded/all-years
+production modes remain available. Scope-only list/detail bootstrap and
+publication custody must be implemented only after the coverage contract
+is proved.
+
+
+## Native scoped-only opt-in
+
+The live coverage probe at 81a2640 matched all four predicates against the
+903-parent baseline. This enables an explicit candidate production mode,
+not a new default:
+
+    python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
+
+In Windows, open **Tools → Unduh MPN**, enter the NPWP and year, and check
+**Ambil hanya tahun pilihan (uji coba)**. The choice applies to that download.
+To explicitly retry with all-years acquisition, start another download with
+the option unchecked.
+
+Use page size 50. The initial owned all-years page is a bootstrap only;
+no full all-years inventory is captured. From the original PERIOD catalog,
+read notIn (all known codes except the selected year and an observed
+out-of-year control when available), notIn (all valid known codes), and
+isNull. Require matching original positive-control fingerprints and
+complete empty unknown/null inventories. The native IN parent inventory
+must exactly match the selected-year parents and fingerprints from the
+inverse query. Both queries use independently verified pagination.
+
+When the observed first page contains an in-year parent, its completed
+Detail Transaksi is reused and that parent must be first in the scoped
+list. If the initial page contains only other years, the current pinned
+Accounting provider uses the reviewed list-first detail query on each
+parent from the verified scoped page. An unreviewed provider or failed
+guard leaves the result PARTIAL. An empty selected year requires both
+queries to agree. Existing v1 receipts retain their original replay rules.
+A completely empty bootstrap refuses because the control cannot be proved.
+No automatic fallback, browser storage manipulation or source rewriting.
+
+Private scoped-only proof contains original bootstrap and three independent
+guard receipts, held during export/replay with the selected list/detail
+originals. MPN data rows and their source provenance should match the
+all-years baseline; Audit sheet intentionally records the smaller parent
+count and scoped acquisition. On the previous dataset the expected IN
+inventory is three requests, unknown/null two each, plus the positive
+control (and normal UI bootstrap). Live control size and end-to-end speed
+must be measured. Positive live null/malformed records were not observed;
+therefore keep opt-in and use the same authorized taxpayer for acceptance.
+Explicit rollback: --mpn-year-scoped or --mpn-all-years.

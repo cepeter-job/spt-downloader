@@ -66,6 +66,10 @@ Offline workbook rebuilding retains the original evidence contract.
 The standalone MPN tool in Windows uses direct API pagination. Fresh full or
 MPN-only CLI runs may opt in with `--mpn-direct-api`. Both require the existing
 owned Accounting Search at offset zero before any direct list continuation.
+The Windows MPN dialog offers **Ambil hanya tahun pilihan (uji coba)** as a
+per-run opt-in to the same [scoped-only mode as the CLI](../mpn-period-probe.md#native-scoped-only-opt-in).
+This mode verifies coverage with independent guards before publishing; if a
+guard fails, the result stays PARTIAL with no automatic all-years retry.
 Page two and later use the verified list request with only the offset changed;
 no UI Next click or prior detail response is required. If an eligible parent is
 on the observed first page, retain the inspected detail dialog and use its

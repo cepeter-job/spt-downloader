@@ -49,6 +49,7 @@
   <string id="tools.mpn">Unduh MPN</string>
   <string id="tools.mpn.help">Unduh riwayat pembayaran pajak dari Coretax.</string>
   <string id="tools.mpn.scope">Masukkan NPWP dan tahun pajak untuk unduhan MPN.</string>
+  <string id="tools.mpn.scoped_only">Ambil hanya tahun pilihan (uji coba)</string>
   <string id="tools.mpn.preparing">Menyiapkan unduhan MPN…</string>
   <string id="tools.mpn.progress">Mengambil pembayaran MPN</string>
   <string id="tools.faktur">Unduh detail faktur</string>

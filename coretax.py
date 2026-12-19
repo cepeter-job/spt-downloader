@@ -710,8 +710,12 @@ def parser():
     year_scope = cli.add_mutually_exclusive_group()
     year_scope.add_argument('--mpn-year-scoped', action='store_true',
                             help='Require native PeriodCode IN year inventory and held all-years coverage proof')
+    year_scope.add_argument('--mpn-scoped-only', action='store_true',
+                            help='Opt-in native year inventory with independent complement/null guards')
     year_scope.add_argument('--mpn-all-years', action='store_true',
                             help='Explicit rollback to the ordinary all-years MPN acquisition')
+    cli.add_argument('--mpn-coverage-probe', action='store_true',
+                     help='Compare native PeriodCode complement/null coverage to a complete held all-years MPN baseline')
     cli.add_argument('--mpn-period-probe', action='store_true',
                      help='After COMPLETE MPN-only direct capture, compare read-only experimental period/50-row list queries; no production scope change')
     cli.add_argument('--mpn-direct-api', action='store_true',
@@ -898,6 +902,11 @@ def _main(argv=None):
     args = cli.parse_args(argv)
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
+    if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
+                                    or args.mpn_year_scoped or args.mpn_scoped_only or args.mpn_period_probe):
+        cli.error('--mpn-coverage-probe requires --mpn-only --mpn-direct-api and an all-years baseline')
+    if args.mpn_scoped_only and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
+        cli.error('--mpn-scoped-only requires --mpn-only --mpn-direct-api without --mpn-period-probe')
     if args.mpn_year_scoped and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
         cli.error('--mpn-year-scoped requires --mpn-only --mpn-direct-api without --mpn-period-probe')
     if args.mpn_all_years and not args.mpn_direct_api:
@@ -1045,11 +1054,16 @@ def _main(argv=None):
                 mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
                 if args.mpn_year_scoped:
                     mpn_options['year_scoped'] = True
+                if args.mpn_scoped_only:
+                    mpn_options['scoped_only'] = True
                 collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                             detail_source=args.detail_source, **mpn_options)
                 if args.mpn_period_probe and run['complete']:
                     from coretax_mpn_period_probe import run_period_probe
                     run_period_probe(work_page, run, folder, max_pages=args.max_pages)
+                if args.mpn_coverage_probe and run['complete']:
+                    from coretax_mpn_period_probe import run_coverage_probe
+                    run_coverage_probe(work_page, run, folder, max_pages=args.max_pages)
             elif run is None:
                 pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
                 if args.direct_pagination_baseline:

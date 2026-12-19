@@ -38,7 +38,7 @@ EVENTS = frozenset({
     'consent.requested', 'consent.replied', 'consent.timeout', 'consent.dialog_presented', 'capture.partial', 'pdf.partial', 'pdf.discovery',
     'pdf.source_rejected', 'pdf.request_rejected', 'pdf.request_captured', 'mpn.source_rejected',
     'native.paginator_timing', 'mpn.capture_failed', 'mpn.detail_readiness_failed', 'mpn.filter_actionability', 'mpn.parent_binding_mismatch', 'mpn.unfiltered_refused',
-    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.preparation_short_page', 'mpn.experimental_search_anchor', 'mpn.stale_preparation', 'mpn.pagination_reset_verified', 'mpn.direct_page_size_verified', 'mpn.guarded_year_scope_verified', 'mpn.inventory_page_cardinality', 'mpn.terminal_probe_verified', 'mpn.terminal_probe_refused', 'mpn.grid_wait_timeout',
+    'mpn.paginator_refused', 'mpn.observer_refused', 'mpn.preparation_short_page', 'mpn.experimental_search_anchor', 'mpn.stale_preparation', 'mpn.pagination_reset_verified', 'mpn.direct_page_size_verified', 'mpn.guarded_year_scope_verified', 'mpn.scoped_only_verified', 'mpn.inventory_page_cardinality', 'mpn.terminal_probe_verified', 'mpn.terminal_probe_refused', 'mpn.grid_wait_timeout',
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
