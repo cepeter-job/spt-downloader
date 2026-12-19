@@ -13,8 +13,9 @@ import pytest
 from openpyxl import load_workbook
 from playwright.sync_api import Error as BrowserError
 
+from coretax_browser import CaptureCancelled
 from coretax_exporter import export_workbook
-from spt_desktop import controller, worker
+from spt_desktop import controller, faktur, worker
 from spt_desktop import faktur_excel
 from spt_desktop.faktur import FakturIncomplete, _validate_csv
 from spt_desktop.diagnostics import session
@@ -146,6 +147,77 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
         ('progress', 'publish'), ('terminal', 'finished'),
     ]
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
+
+
+@pytest.mark.parametrize(('mode', 'skipped'), [
+    ('resume', {('01', '1'), ('01', '2')}),
+    ('fresh', set()),
+    ('damaged', {('01', '2')}),
+    ('missing', {('01', '1')}),
+    ('different-account', set()),
+])
+def test_faktur_resume_reuses_only_complete_verified_pairs(
+        tmp_path, monkeypatch, owned_browser, mode, skipped):
+    root = tmp_path / 'workspace'
+    queried = []
+    downloads = []
+    state = {'interrupt': True, 'account': 'synthetic-account'}
+
+    def search(_page, _npwp, _year, month, role, _check_cancel):
+        queried.append((month, role))
+        if state['interrupt'] and (month, role) == ('03', '1'):
+            raise CaptureCancelled('synthetic interruption')
+        if (month == '01' or (month, role) == ('02', '2')):
+            return 'SYNTHETIC', [None] * 8
+        return 'SYNTHETIC', None
+
+    def download(_page, _token, _caption, route, destination, check_cancel, *, npwp, year, month, role):
+        check_cancel()
+        downloads.append((month, role, route))
+        if state['interrupt'] and (month, role, route) == ('02', '2', 'download_oracle_detil.php'):
+            raise FakturIncomplete('synthetic missing detail')
+        value = '100' if state['interrupt'] else '200'
+        if route == 'download_oracle1.php':
+            destination.write_text('TAX_INVOICE_NUMBER,AMOUNT\n001,' + value + '\n', encoding='utf-8')
+        else:
+            destination.write_text('NO_FAKTUR,NAMA_BARANG_JASA\n001,SYNTHETIC\n', encoding='utf-8')
+        return _validate_csv(destination)
+
+    monkeypatch.setattr(worker, 'open_faktur', lambda *_args, **_kwargs: state['account'])
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(faktur, '_search', search)
+    monkeypatch.setattr(faktur, '_bind_control', lambda *_args: 'synthetic')
+    monkeypatch.setattr(faktur, '_download', download)
+    events = []
+    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == 4
+    assert queried == [('01', '1'), ('01', '2'), ('02', '1'), ('02', '2'), ('03', '1')]
+    original = root / 'jobs' / JOB / 'faktur'
+    if mode == 'damaged':
+        (original / '2025-01-Penjual-Faktur.csv').write_bytes(b'tampered')
+    if mode == 'missing':
+        (original / '2025-01-Pembeli-Detail.csv').unlink()
+    if mode == 'different-account':
+        state['account'] = 'other-synthetic-account'
+    state['interrupt'] = False
+    queried.clear()
+    downloads.clear()
+
+    next_job = 'b' * 32
+    assert worker.run_faktur(NPWP, 2025, root, next_job, 'msedge', events.append, lambda: False,
+                             resume=mode != 'fresh') == 0
+    assert queried == [(f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')
+                       if (f'{month:02d}', role) not in skipped]
+    assert ('02', '2', 'download_oracle1.php') in downloads
+    assert ('02', '2', 'download_oracle_detil.php') in downloads
+    current = root / 'jobs' / next_job / 'faktur'
+    for role, label in [('1', 'Penjual'), ('2', 'Pembeli')]:
+        expected = '100' if ('01', role) in skipped else '200'
+        assert (current / f'2025-01-{label}-Faktur.csv').read_text().splitlines()[1] == f'001,{expected}'
+    audit = (current / AUDIT).read_text(encoding='utf-8-sig').splitlines()
+    assert len(audit) == 25
+    assert f'{NPWP},2025,02,Penjual,KOSONG,,,' in audit
+    assert f'{NPWP},2025,02,Pembeli,LENGKAP,2025-02-Pembeli-Faktur.csv,2025-02-Pembeli-Detail.csv,' in audit
+    assert events[-1]['status'] == 'COMPLETE'
 
 
 @pytest.mark.parametrize(('approve', 'code', 'status'), [(True, 0, 'COMPLETE'), (False, 4, 'CANCELLED')])
