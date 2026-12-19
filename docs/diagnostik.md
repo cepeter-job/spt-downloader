@@ -567,9 +567,10 @@ adalah residual nonnegatif termasuk pemeriksaan host dan pembuangan
 handle, **bukan otomatis waktu jaringan**. Pada jalur baru, `*_probe`
 mengisolasi waktu inspeksi marker + kontrol native yang sebelumnya ikut
 `other`; `*_click` mencakup validasi ulang dan pemanggilan click.
-`*_overlay_wait` tetap mempertahankan waktu stabilisasi 180 ms per
-transisi; `*_marker_wait` menggunakan pemeriksaan tiap 100 ms. Tidak
-boleh menyimpulkan latensi backend secara langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
+`*_overlay_wait` menunggu loading overlay global tanpa jeda stabilisasi
+180 ms setelah perubahan marker paginator teramati; `*_marker_wait` menggunakan
+pemeriksaan tiap 100 ms. Tidak boleh menyimpulkan latensi backend secara
+langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
 event (kecuali `other`/`total`). Semua tahap tetap direkam saat refusal,
 Stop maupun exception sepanjang owner awal berhasil diperoleh, tanpa mengubah
 aksi atau deadline. Event ini dipakai bersama urutan
@@ -596,8 +597,8 @@ durasi renderer untuk pemisahan residual transport),
 `first_overlay_wait` (wait global hidden yang sudah ada, timeout
 `TABLE_OVERLAY_TIMEOUT_MS` 120.000 ms untuk kesiapan tabel; pemanggil non-tabel
 tetap memakai `TABLE_OVERLAY_LEGACY_TIMEOUT_MS` 45.000 ms), dan
-`first_settle_wait` (jeda Playwright 180 ms yang
-sudah ada, hanya jika wait pertama sukses). Setiap event memiliki
+`first_settle_wait` (jeda Playwright 180 ms yang sudah ada, hanya jika wait
+pertama sukses dan `settle` aktif; jalur First tetap memakai default `settle=True`). Setiap event memiliki
 `table_first_page_outcome=returned|raised`,
 `duration_ms`, `table_rpc_thread_cpu_ms` dan ordinal form/tabel.
 Waktu `first_overlay_wait` adalah waktu host Python,
@@ -1307,6 +1308,8 @@ Probe melakukan satu evaluasi sinkron read-only setelah kegagalan. Batas 100 ms 
 Ketika observer PPh21 menolak native coverage (`forms_unavailable`), `pph21.observer_gate` mencatat gate konkret yang mengembalikan `None` dari kategori tetap: `unsupported_tax`, `build_digest`, `tab_set`, `environment`, `tab_disabled`, `tab_caption`, `panel`, `form_root`, `fields`, `grid_structure`, `table_shape`, `total`, `reference`, `reference_bindings`, atau `evaluation_error`. Ini hanya kategori gate — tanpa nilai, offset, identitas, atau payload — dan tidak menggantikan `source_reason`.
 
 Ketika observer Masa menolak native coverage (`forms_unavailable`), `masa.observer_gate` mencatat gate konkret yang mengembalikan `None` dari kategori tetap: `unsupported_tax`, `build_digest`, `tab_set`, `tab_disabled`, `panel`, `form_root`, `fields`, `grid_structure`, `table_shape`, `total`, `reference`, `catalog`, atau `evaluation_error`. Ini hanya kategori gate — tanpa nilai, offset, identitas, atau payload.
+
+Jika adapter PPN menolak proyeksi pilihan kompensasi karena bukti kalender, `ppn.calendar_gate` mencatat satu kategori tetap pada `ppn_calendar_gate`, yaitu `clock_or_year_missing`, `clock_out_of_range`, `threshold_crossed`, `facility_null_write`, `stored_choice_other`, atau `build_unreviewed`. Jika interval melintasi ambang kalender, `threshold_crossed` didahulukan dari alasan penolakan fixed point. Event ini hanya memuat kategori, tanpa nilai, offset, identitas, atau payload. Alasan penolakan yang tersimpan tetap `unbound_ppn_carry_forward_calendar`.
 
 Ketika digest build live tidak ada di allowlist terreview `resources/build-pins.json`, `build.unfamiliar_build` mencatat `build_source` (`main`, `article`, `ppn_chunk`, `unifikasi_chunk`) tanpa URL/digest/nilai. Pins adalah data terreview berversi; file hilang/rusak membuat allowlist kosong (fail-closed ke DOM). Update pin = perubahan satu JSON dalam PR terreview dengan bukti pengukuran live, bukan edit konstanta tersebar.
 

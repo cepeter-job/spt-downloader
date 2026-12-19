@@ -399,7 +399,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     if tab.inner_text().strip() != caption:
         return None
     tab.click()
-    wait_idle(page)
+    wait_idle(page, settle=False)
     verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
     panel = _wait_tab_panel(view, tab, caption, check_cancel,
                             initial_panel_id=initial_id or None)
@@ -490,7 +490,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False,
 
         if not timed(direction + '_marker_wait', marker_change):
             return False
-        timed(direction + '_overlay_wait', lambda: wait_idle(page))
+        timed(direction + '_overlay_wait', lambda: wait_idle(page, settle=False))
         return True
 
     def reset_to_first():
@@ -1513,8 +1513,18 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
                 'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
         if phase == 0:
             tables = observed_tables
+            direct = getattr(capture, 'l3b_api_first', False)
+            deadline = time.monotonic() + 120 if direct else None
+            endpoints = dict(zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True))
             for index, selector in enumerate(_L11A_OWNERS):
-                if index != 3 and not _turn_grid(page, form.locator(selector + ' p-table'), max_pages, check_cancel):
+                if index == 3:
+                    continue
+                owner = form.locator(selector + ' p-table')
+                if direct:
+                    if not capture.acquire_reviewed_grid(owner, record, endpoints[index], max_pages,
+                                                        check_cancel, deadline):
+                        return refuse('paginator')
+                elif not _turn_grid(page, owner, max_pages, check_cancel):
                     return refuse('paginator')
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
@@ -2620,10 +2630,15 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                         continue
                     # L9 groups share the portal's saved page by grid family.
                     # Leave that state at the first page after an owned traversal.
-                    if table.count() != 1 or not _turn_grid(
-                            page, table, max_pages, check_cancel, restore_first=name == 'L9'):
+                    if table.count() != 1:
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
+                    if name == 'L10-A' and getattr(capture, 'l3b_api_first', False):
+                        if l10a_before is None or not capture.acquire_reviewed_grid(
+                                table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
+                            return unavailable()
+                    elif not _turn_grid(page, table, max_pages, check_cancel, restore_first=name == 'L9'):
+                        return unavailable()
                     pages, seen = [], set()
                     for event in capture.request_observations():
                         request = event['request_json']

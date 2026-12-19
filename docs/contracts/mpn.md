@@ -63,7 +63,8 @@ period basis and a distinct scope description; COMPLETE depends on MPN capture
 and verified publication. Require a new output directory and owned browser;
 refuse resume, submission basis, SPT-only options and inventory-only mode.
 Offline workbook rebuilding retains the original evidence contract.
-Fresh full or MPN-only CLI runs may opt in to `--mpn-direct-api`. Require the existing
+The standalone MPN tool in Windows uses direct API pagination. Fresh full or
+MPN-only CLI runs may opt in with `--mpn-direct-api`. Both require the existing
 owned Accounting Search at offset zero before any direct list continuation.
 Page two and later use the verified list request with only the offset changed;
 no UI Next click or prior detail response is required. If an eligible parent is
@@ -88,9 +89,9 @@ PARTIAL and identity contradictions remain fatal. Store the private
 versioned `direct-list-first-v1` transport and `direct-post-v1` evidence origin and re-prove
 the observed bootstrap and every direct query in held replay. Historical
 `direct-api-v1` checkpoints still require their completed observed detail before
-direct continuation. Ordinary CLI
-and desktop MPN continue with their existing UI transport and use the same
-three filters. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
+direct continuation. CLI MPN without the opt-in keeps UI transport. Both
+transports use the same three filters. The Windows tool retains its detail
+source preference and does not automatically retry a refused capture in UI mode. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
 `vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
 same owned document. Mixed pairs grant no capture. Live UI and static
 provider inspection do not establish direct capture acceptance.

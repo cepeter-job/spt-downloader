@@ -2,12 +2,13 @@
 from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
-from datetime import datetime
 import io
 from pathlib import Path
 import re
+import stat
 import tempfile
 import time
+import uuid
 from urllib.parse import urlsplit
 # The package reader bounds the UTF-8 XML and rejects declarations before parsing.
 import xml.etree.ElementTree as ElementTree  # nosec B405
@@ -19,6 +20,7 @@ from coretax_transport import system_ca_manager
 
 from . import diagnostics
 from .events import Progress
+from .interaction import replacement_consent
 from .profile_lifecycle import temporary_profile
 from .auth import AuthBlocked, try_saved_login
 from .credentials import LOGIN_ORIGIN
@@ -37,6 +39,10 @@ _TRANSIENT_WINDOWS_ERRORS = (5, 32)
 _LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 0.5)
 _UNBLOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5)
 _MAX_UNBLOCK_RETRY_FAILURES = 3
+_MAX_DOWNLOAD_RETRIES = 8
+_DOWNLOAD_RETRY_DELAY = 0.5
+_MAX_MONITOR_BYTES = 8 * 1024 * 1024
+_MONITOR_HEADERS = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
@@ -329,11 +335,17 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}
     const controller = new AbortController();
     let timer = setTimeout(() => controller.abort(), timeout);
     try {
-        const response = await fetch(url, {method: 'GET', redirect: 'error', credentials: 'same-origin',
+        const response = await fetch(url, {method: 'GET', redirect: 'manual', credentials: 'same-origin',
             cache: 'no-store', signal: controller.signal, headers: {Authorization: token,
                 Accept: filename === null ? 'application/json' : '*/*'}});
         if (response.status === 401 || response.status === 403) return {error: 'session'};
-        if (response.status !== 200 || response.url !== url.href || !response.body) return {error: 'response'};
+        if (response.url !== url.href || response.redirected || response.type === 'opaqueredirect') {
+            return {error: 'response'};
+        }
+        if (filename !== null && [408, 429, 500, 502, 503, 504].includes(response.status)) {
+            return {error: 'transient_response'};
+        }
+        if (response.status !== 200 || !response.body) return {error: 'response'};
         clearTimeout(timer);
         timer = setTimeout(() => controller.abort(), readTimeout);
         const reader = response.body.getReader();
@@ -350,7 +362,8 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}
             chunks.push(value);
         }
         if (controller.signal.aborted) return {error: 'transport'};
-        if (!total || location.href !== caseUrl) return {error: 'response'};
+        if (location.href !== caseUrl) return {error: 'case_binding'};
+        if (!total) return {error: filename === null ? 'response' : 'transient_response'};
         const data = new Blob(chunks);
         if (filename === null) {
             const {result} = JSON.parse(await data.text(), (key, value, context) => {
@@ -705,7 +718,9 @@ class EwsReader:
         if reason == 'case_binding':
             raise AuthBlocked('case_binding')
         if 'error' in reply:
-            raise EwsRefused(reason if reason in ('response', 'transport', 'size') else 'response')
+            if reason in ('response', 'transport', 'size') or reason == 'transient_response' and filename is not None:
+                raise EwsRefused(reason)
+            raise EwsRefused('response')
         return reply
 
     def _record_metadata(self, shape, fields=None):
@@ -836,7 +851,7 @@ def _write_monitor(path, rows, check_cancel):
 
     # BIFF8 column widths are in 1/256th of a character; floors match the
     # approved Monitor layout (4, 112, 23 and 15 characters).
-    headers = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
+    headers = _MONITOR_HEADERS
     widths = (
         min(65535, max(4, len(str(len(rows))) + 2) * 256),
         min(65535, max(112, max((len(file.filename) for file in rows), default=0) + 4) * 256),
@@ -879,14 +894,201 @@ def _retry_transient_lock(action, check_cancel, *, winerrors=None, delays=None):
     return action()
 
 
+def _retry_scope_read(action, check_cancel):
+    try:
+        return _retry_transient_lock(action, check_cancel, winerrors=(32,))
+    except OSError as error:
+        if getattr(error, 'winerror', None) == 32:
+            raise EwsRefused('scope_locked') from error
+        raise
+
+
+def _ews_relative_path(row):
+    return Path(row.folder, row.saved_name or row.filename)
+
+
+def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
+    """Bind an existing partial layout to the current plan before reading any original."""
+    from xlrd import XL_CELL_NUMBER, XLRDError, open_workbook
+    from .output import _fingerprint, _include_directories, _safe_path
+    from .output_windows import locked_file
+
+    _include_directories(directories, final)
+    guard.include(directories)
+    monitor = final / KKP_EWS_MONITOR
+    planned = {(row.folder, _ews_relative_path(row).name): row for row in rows}
+    existing = {}
+    for folder in final.iterdir():
+        if folder == monitor:
+            continue
+        if not any(row.folder == folder.name for row in rows):
+            raise EwsRefused('existing_output')
+        _include_directories(directories, folder)
+        guard.include(directories)
+        workbooks = tuple(folder.iterdir())
+        if not workbooks:
+            raise EwsRefused('existing_output')
+        for workbook in workbooks:
+            check_cancel()
+            key = (folder.name, workbook.name)
+            info = workbook.lstat()
+            if (key not in planned or not stat.S_ISREG(info.st_mode)
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not 0 < info.st_size <= _MAX_WORKBOOK_BYTES):
+                raise EwsRefused('existing_output')
+            existing[_ews_relative_path(planned[key])] = _fingerprint(workbook)
+
+    if not _safe_path(monitor).exists():
+        if not existing:
+            raise EwsRefused('existing_output')
+        # An interrupted additive publish can leave verified workbooks without
+        # an index. Each must still match the current source bytes.
+        return existing, None, []
+
+    with locked_file(monitor) as stream:
+        monitor_state = _fingerprint(monitor)
+        if not 0 < monitor_state[2] <= _MAX_MONITOR_BYTES:
+            raise EwsRefused('existing_output')
+        try:
+            with open_workbook(file_contents=stream.read(_MAX_MONITOR_BYTES + 1)) as book:
+                if book.biff_version != 80 or book.sheet_names() != ['Monitor']:
+                    raise EwsRefused('existing_output')
+                sheet = book.sheet_by_index(0)
+                if (not 1 <= sheet.nrows <= _MAX_CASE_ROWS + 1 or sheet.ncols != len(_MONITOR_HEADERS)
+                        or tuple(sheet.row_values(0)) != _MONITOR_HEADERS):
+                    raise EwsRefused('existing_output')
+                recorded = []
+                for index in range(1, sheet.nrows):
+                    number, filename, tax, period = sheet.row_values(index)
+                    if (sheet.cell_type(index, 0) != XL_CELL_NUMBER or number != index
+                            or not all(isinstance(value, str) for value in (filename, tax, period))):
+                        raise EwsRefused('existing_output')
+                    recorded.append((filename, tax, period))
+        except XLRDError as error:
+            raise EwsRefused('existing_output') from error
+
+    known = {(row.filename, row.tax, row.period) for row in rows if _ews_relative_path(row) in existing}
+    if len(recorded) != len(set(recorded)) or not set(recorded) <= known:
+        raise EwsRefused('existing_output')
+    return existing, monitor_state, recorded
+
+
+def _ews_folder_snapshot(final, guard, directories):
+    """Bind every existing EWS output file to the exact bytes approved for replacement."""
+    from .output import _fingerprint, _include_directories
+
+    _include_directories(directories, final)
+    guard.include(directories)
+    snapshot = {}
+    for path in sorted(final.rglob('*')):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if (not stat.S_ISREG(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise EwsRefused('existing_output')
+        snapshot[path.relative_to(final)] = _fingerprint(path)
+    return snapshot
+
+
+def _replace_ews_output(staging, final, snapshot, guard, directories, check_cancel, confirm):
+    """Replace a consented complete EWS folder and restore it on any failure."""
+    from .output import _identity, _include_directories, _move_no_replace, _remove_owned, _release_tree
+
+    check_cancel()
+    if not confirm(final, sorted(snapshot)):
+        raise CaptureCancelled('Existing KKP EWS output was kept by user choice')
+    check_cancel()
+    if _ews_folder_snapshot(final, guard, directories) != snapshot:
+        raise EwsRefused('existing_output')
+    identity = _identity(staging.lstat())
+    staged = _ews_folder_snapshot(staging, guard, directories)
+    backup = final.parent / f'.spt-previous-ews-{uuid.uuid4().hex}'
+    _release_tree(final, guard, directories)
+    _move_no_replace(final, backup)
+    backup_identity = _identity(backup.lstat())
+    _include_directories(directories, backup)
+    guard.include(directories)
+    _release_tree(staging, guard, directories)
+    try:
+        _move_no_replace(staging, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        check_cancel()
+        if _ews_folder_snapshot(final, guard, directories) != staged:
+            raise EwsRefused('existing_output')
+    except BaseException:
+        if final.exists():
+            _remove_owned(final, identity, guard, directories)
+        _release_tree(backup, guard, directories)
+        _move_no_replace(backup, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        raise
+    _remove_owned(backup, backup_identity, guard, directories)
+
+
+def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, directories, check_cancel):
+    """Install only absent workbooks and refresh the derived monitor last."""
+    from .output import _case_component, _fingerprint, _include_directories, _release_tree
+    from .output_windows import locked_file, move_no_replace
+
+    monitor = final / KKP_EWS_MONITOR
+    prior = staging / '.previous-monitor.xls'
+    with contextlib.ExitStack() as held:
+        for relative, state in existing.items():
+            check_cancel()
+            target = final / relative
+            held.enter_context(locked_file(target))
+            if _fingerprint(target) != state:
+                raise EwsRefused('existing_output')
+
+        if monitor_state is not None and _fingerprint(monitor) != monitor_state:
+            raise EwsRefused('existing_output')
+        added_folders = set()
+        for relative, state in new.items():
+            check_cancel()
+            target = final / relative
+            _case_component(final, relative.parent.name)
+            if not target.parent.exists():
+                source_folder = staging / relative.parent
+                _release_tree(source_folder, guard, directories)
+                _retry_transient_lock(lambda: move_no_replace(source_folder, target.parent), check_cancel)
+                _include_directories(directories, target.parent)
+                guard.include(directories)
+                added_folders.add(relative.parent)
+            elif relative.parent not in added_folders:
+                _include_directories(directories, target.parent)
+                guard.include(directories)
+                _case_component(target.parent, target.name)
+                _retry_transient_lock(lambda: move_no_replace(staging / relative, target), check_cancel)
+            held.enter_context(locked_file(target))
+            if _fingerprint(target) != state:
+                raise EwsRefused('existing_output')
+
+        check_cancel()
+        if monitor_state is not None:
+            _retry_transient_lock(lambda: move_no_replace(monitor, prior), check_cancel)
+        try:
+            if monitor_state is not None and _fingerprint(prior) != monitor_state:
+                raise EwsRefused('existing_output')
+            _retry_transient_lock(lambda: move_no_replace(staging / KKP_EWS_MONITOR, monitor), check_cancel)
+        except BaseException:
+            if prior.exists() and not monitor.exists():
+                _retry_transient_lock(lambda: move_no_replace(prior, monitor), lambda: None)
+            raise
+        if prior.exists():
+            _retry_transient_lock(prior.unlink, lambda: None)
+
+
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
-                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None):
-    """Publish originals into a unique job under the verified SPT or standalone folder."""
-    from .output import (_directories, _identity, _include_directories, _release_tree,
+                scope, before_publish=None, catalog=None, unblock=False, on_unblock_failed=None,
+                confirm_replacement=None):
+    """Publish verified EWS workbooks into the shared taxpayer-year directory."""
+    from .output import (_directories, _fingerprint, _identity, _include_directories, _release_tree,
                          _remove_owned, _safe_path, _prepare_directory, _case_component,
-                         _attachment_scope_folder)
-    from .output_windows import DirectoryGuard, locked_file, move_no_replace, remove_zone_identifier
-    from coretax import load_workbook, summary_scope
+                         _attachment_scope_folder, _open_workbook, _scope_receipt)
+    from .output_windows import DirectoryGuard, move_no_replace, remove_zone_identifier
 
     check_cancel()
     rows, pending = plan_ews_downloads(case, inventory, catalog=catalog)
@@ -901,24 +1103,40 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     npwp, taxpayer_name = scope.parent.name.split(' - ', 1)
     expected = {'npwp': npwp, 'year': int(scope.name), 'year_basis': 'period',
                 'taxpayer_name': taxpayer_name}
-    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    home, resume, _ = _attachment_scope_folder(expected, downloads, stamp, job_id,
-                                                check_cancel, suffix='kkp-ews')
-    scope = kkp_ews_scope(downloads, home.parent, allow_missing=True)
-    final = kkp_ews_output(scope, job_id, home=home)
+    def read_scope_receipt(path, receipt_npwp, receipt_year):
+        # This is a checked read, not a write lock on Excel's open workbook.
+        return _scope_receipt(path, receipt_npwp, receipt_year, reader=_open_workbook)
+
+    def resolve_scope():
+        return _attachment_scope_folder(expected, downloads, check_cancel,
+                                        suffix='kkp-ews', read_receipt=read_scope_receipt)
+
+    home, resume, _ = _retry_scope_read(resolve_scope, check_cancel)
+    scope = kkp_ews_scope(downloads, home, allow_missing=True)
+    final = _safe_path(kkp_ews_output(scope, job_id))
     saved = []
     directories = _directories(downloads)
     _include_directories(directories, home)
-    with DirectoryGuard() as guard, contextlib.ExitStack() as opened:
+    with DirectoryGuard() as guard:
         guard.include(directories)
+        receipt_state = None
         if resume is not None:
-            workbook = load_workbook(opened.enter_context(locked_file(resume)), read_only=True)
-            try:
-                previous = summary_scope(workbook)
-                if any(previous[key] != expected[key] for key in ('npwp', 'year', 'year_basis')):
-                    raise ValueError('Existing SPT workbook scope differs from EWS scope')
-            finally:
-                workbook.close()
+            _include_directories(directories, resume.parent)
+            guard.include(directories)
+            receipt_state = _retry_scope_read(lambda: _fingerprint(resume), check_cancel)
+            if _retry_scope_read(resolve_scope, check_cancel)[:2] != (home, resume):
+                raise EwsRefused('scope_changed')
+        resumed = final.exists()
+        existing, monitor_state, recorded = {}, None, []
+        replacing, snapshot = False, None
+        if resumed:
+            existing, monitor_state, recorded = _resume_ews_output(final, rows, total, guard, directories, check_cancel)
+            if len(recorded) == total:
+                if confirm_replacement is None:
+                    raise FileExistsError('Existing KKP EWS output requires explicit replacement consent')
+                replacing = True
+                snapshot = _ews_folder_snapshot(final, guard, directories)
+                existing, monitor_state, recorded = {}, None, []
         check_cancel()
         _case_component(downloads, scope.parent.name)
         _prepare_directory(scope.parent, guard, directories)
@@ -930,28 +1148,60 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
             _include_directories(directories, staging)
             guard.include(directories)
             created_folders = set()
+            new = {}
+            reverified = set()
             unblock_failures = 0
+            retries_left = _MAX_DOWNLOAD_RETRIES
             progress(0, total, 0)
             for index, row in enumerate(rows, 1):
                 check_cancel()
-                destination = staging / row.folder / (row.saved_name or row.filename)
+                relative = _ews_relative_path(row)
+                destination = staging / relative
                 temporary = staging / 'workbook.tmp'
                 try:
-                    save_download(row.filename, temporary)
+                    try:
+                        save_download(row.filename, temporary)
+                    except EwsRefused as error:
+                        if str(error) != 'transient_response' or not retries_left:
+                            raise
+                        retries_left -= 1
+                        temporary.unlink(missing_ok=True)
+                        check_cancel()
+                        diagnostics.record('kkp_ews.download_retry', job_id=job_id, ordinal=index,
+                                           kkp_ews_failure='transient_response')
+                        time.sleep(_DOWNLOAD_RETRY_DELAY)
+                        check_cancel()
+                        save_download(row.filename, temporary)
                     _verify_macro_workbook(temporary)
                 except EwsRefused as error:
                     temporary.unlink(missing_ok=True)
                     reason = str(error)
                     diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
-                                       kkp_ews_failure=reason if reason in ('response', 'download', 'workbook', 'transport', 'size')
+                                       kkp_ews_failure=reason if reason in ('response', 'transient_response',
+                                                                           'download', 'workbook', 'transport', 'size')
                                        else 'unknown')
+                    if relative in existing:
+                        raise EwsRefused('existing_unverified') from error
+                    if replacing:
+                        # A complete result is never replaced by a partial download.
+                        raise
                 except AuthBlocked:
                     temporary.unlink(missing_ok=True)
                     diagnostics.record('kkp_ews.file_failed', job_id=job_id, ordinal=index,
                                        kkp_ews_failure='session')
+                    if reverified != existing.keys() or replacing:
+                        raise
                     break
                 else:
                     check_cancel()
+                    if relative in existing:
+                        if _fingerprint(temporary)[-1] != existing[relative][-1]:
+                            raise EwsRefused('existing_output')
+                        temporary.unlink()
+                        reverified.add(relative)
+                        saved.append(row)
+                        progress(index, total, len(saved))
+                        continue
                     if unblock:
                         unblock_delays = (_UNBLOCK_RETRY_DELAYS
                                           if unblock_failures < _MAX_UNBLOCK_RETRY_FAILURES else ())
@@ -973,28 +1223,45 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                         guard.include(directories)
                         created_folders.add(row.folder)
                     _retry_transient_lock(lambda: move_no_replace(temporary, destination), check_cancel)
+                    if resumed:
+                        new[relative] = _fingerprint(destination)
                     saved.append(row)
                 progress(index, total, len(saved))
             check_cancel()
-            _write_monitor(staging / KKP_EWS_MONITOR, saved, check_cancel)
+            if reverified != existing.keys():
+                raise EwsRefused('existing_unverified')
+            refresh = (not resumed or monitor_state is None or
+                       [(row.filename, row.tax, row.period) for row in saved] != recorded)
+            if refresh:
+                _write_monitor(staging / KKP_EWS_MONITOR, saved, check_cancel)
             if before_publish is not None:
                 before_publish()
             check_cancel()
-            _case_component(scope, final.parent.parent.name)
-            _prepare_directory(final.parent.parent, guard, directories)
-            _case_component(final.parent.parent, final.parent.name)
-            _prepare_directory(final.parent, guard, directories)
-            _case_component(final.parent, job_id)
-            _release_tree(staging, guard, directories)
-            check_cancel()
-            _retry_transient_lock(lambda: move_no_replace(staging, final), check_cancel)
+            current_home, current_resume, _ = _retry_scope_read(resolve_scope, check_cancel)
+            if (current_home, current_resume) != (home, resume):
+                raise EwsRefused('scope_changed')
+            if resume is not None and _retry_scope_read(lambda: _fingerprint(resume), check_cancel) != receipt_state:
+                raise EwsRefused('scope_changed')
+            _case_component(scope, final.name)
+            if replacing:
+                _replace_ews_output(staging, final, snapshot, guard, directories, check_cancel,
+                                    confirm_replacement)
+            elif resumed:
+                if refresh:
+                    _publish_ews_additions(staging, final, existing, new, monitor_state,
+                                           guard, directories, check_cancel)
+            else:
+                _release_tree(staging, guard, directories)
+                check_cancel()
+                _retry_transient_lock(lambda: move_no_replace(staging, final), check_cancel)
         finally:
-            if staging.exists():
+            if staging.exists() and not (staging / '.previous-monitor.xls').exists():
                 _remove_owned(staging, ident, guard, directories)
     return final, len(saved), total
 
 
-def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory):
+def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
+                requests=None):
     progress = Progress(job_id, emit)
     boundary = 'input'
 
@@ -1080,7 +1347,9 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             output, saved, total = collect_ews(
                 case, inventory, reader.save, downloads_folder(), job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
-                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed)
+                catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed,
+                confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
+                                     if requests is not None else None))
             boundary_event('verified')
         if saved == total:
             if not total:
@@ -1110,6 +1379,10 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         boundary_event('blocked', str(error))
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
         message = ({
+            'scope_locked': 'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.',
+            'scope_changed': 'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.',
+            'existing_output': 'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.',
+            'existing_unverified': 'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.',
             'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
             'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
             'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',

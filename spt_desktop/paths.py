@@ -1,7 +1,6 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
 import ctypes
 import ctypes.wintypes as wintypes
-from datetime import datetime
 from pathlib import Path
 import re
 import stat
@@ -28,6 +27,21 @@ _EXPORT_STAMP = r'[0-9]{8}-[0-9]{6}-[0-9]{6}'
 SPT_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-[A-Za-z0-9_-]{1,12}')
 FAKTUR_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-([0-9a-f]{12})-faktur')
 KKP_EWS_EXPORT_FOLDER = re.compile(_EXPORT_STAMP + r'-([0-9a-f]{12})-kkp-ews')
+
+
+def unified_year_folder(path: Path) -> bool:
+    """Recognize the stable desktop taxpayer/year root, not a legacy job."""
+    return (bool(re.fullmatch(r'[0-9]{16} - .+', path.parent.name))
+            and bool(re.fullmatch(r'[0-9]{4}', path.name))
+            and 1900 <= int(path.name) <= 2100)
+
+
+def separate_output_child(name: str) -> bool:
+    """Independent tool results and legacy runs are not SPT form workbooks."""
+    return (name in (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER)
+            or any(pattern.fullmatch(name) for pattern in
+                   (SPT_EXPORT_FOLDER, FAKTUR_EXPORT_FOLDER, KKP_EWS_EXPORT_FOLDER)))
+
 
 # Match the Win32 device namespace even with extensions (NUL.txt).
 # The superscript digits are explicitly reserved for COM/LPT on Windows.
@@ -82,44 +96,48 @@ def kkp_ews_scope(downloads: Path, scope: str | Path, *, allow_missing=False) ->
     return path
 
 
-def kkp_ews_output(scope: Path, job_id: str, *, home: Path | None = None) -> Path:
+def kkp_ews_output(scope: Path, job_id: str) -> Path:
     if not isinstance(job_id, str) or not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid EWS download job ID')
-    if home is None:
-        stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        home = scope / f'{stamp}-{job_id[:12]}-kkp-ews'
-    return home / KKP_EWS_OUTPUT_FOLDER / job_id
+    return scope / KKP_EWS_OUTPUT_FOLDER
 
 
 def valid_kkp_ews_output(path: Path, downloads: Path, job_id: str, taxpayer: Path | None = None) -> bool:
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         return False
-    if path.name != job_id or path.parent.name != KKP_EWS_OUTPUT_FOLDER:
-        return False
-    home = path.parent.parent
-    scope = kkp_ews_scope(downloads, home.parent)
+    files = (path / KKP_EWS_MONITOR,)
+    if path.name == KKP_EWS_OUTPUT_FOLDER and unified_year_folder(path.parent):
+        scope = kkp_ews_scope(downloads, path.parent)
+        directories = (path,)
+    else:
+        if path.name != job_id or path.parent.name != KKP_EWS_OUTPUT_FOLDER:
+            return False
+        home = path.parent.parent
+        scope = kkp_ews_scope(downloads, home.parent)
+        run = KKP_EWS_EXPORT_FOLDER.fullmatch(home.name)
+        if run is not None:
+            if run[1] != job_id[:12]:
+                return False
+        elif SPT_EXPORT_FOLDER.fullmatch(home.name):
+            files += (home / 'resume.xlsx',)
+        else:
+            return False
+        directories = (home, path.parent, path)
     if taxpayer is not None and scope.parent != kkp_ews_taxpayer(downloads, taxpayer):
         return False
-    run = KKP_EWS_EXPORT_FOLDER.fullmatch(home.name)
-    resume = home / 'resume.xlsx'
-    if run is not None:
-        if run[1] != job_id[:12]:
-            return False
-        files = (path / KKP_EWS_MONITOR,)
-    elif SPT_EXPORT_FOLDER.fullmatch(home.name):
-        files = (path / KKP_EWS_MONITOR, resume)
-    else:
+    try:
+        for entry in directories:
+            _ews_directory(entry)
+    except (OSError, ValueError):
         return False
-    allowed_folders = frozenset(KKP_EWS_FOLDERS)
-    for entry in (home, path.parent, path, *files):
+    for entry in files:
         info = entry.lstat()
-        matches_type = stat.S_ISREG(info.st_mode) if entry in files else stat.S_ISDIR(info.st_mode)
-        if not matches_type or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             return False
     for child in path.iterdir():
         if child.name == KKP_EWS_MONITOR:
             continue
-        if child.name not in allowed_folders:
+        if child.name not in KKP_EWS_FOLDERS:
             return False
         info = child.lstat()
         if (not stat.S_ISDIR(info.st_mode)

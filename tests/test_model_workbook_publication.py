@@ -99,9 +99,10 @@ def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp
     for record in run['records']:
         declare_pdf(record, source, CHANGED_PDF)
     coretax.save_output(run, source)
-    assert output.existing_outputs(run, downloads) is None
+    snapshot = output.existing_outputs(run, downloads)
+    assert snapshot['target'] == str(old.parent) and not snapshot['workbooks'] and not snapshot['files']
     final = output.publish_workbooks(run, source, downloads, 'synthetic-new')
-    assert final != old and final.parent == old.parent
+    assert final == old.parent
     assert physical_bytes(old) == before
     assert len(set(resume_targets(final))) == 3
     for record in run['records']:

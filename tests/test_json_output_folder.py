@@ -285,7 +285,7 @@ def test_new_desktop_refuses_modified_original_private_json(tmp_path):
     assert not list(downloads.rglob('*.xlsx'))
 
 
-def test_new_desktop_creates_fresh_result_without_removing_legacy_json(tmp_path):
+def test_new_desktop_refuses_canonical_legacy_json_without_removing_evidence(tmp_path):
     source = tmp_path / 'private-job'
     run = captured_run(source)
     coretax.save_output(run, source)
@@ -295,11 +295,18 @@ def test_new_desktop_creates_fresh_result_without_removing_legacy_json(tmp_path)
                 for p in old.rglob('*') if p.is_file()}
     run['desktop_output_policy'] = output.DESKTOP_OUTPUT_POLICY
     coretax.save_output(run, source)
-    assert output.existing_outputs(run, downloads) is None
-    new = output.publish_workbooks(run, source, downloads, 'private-json')
-    assert new != old and not (new / 'json').exists()
+    private = {p.relative_to(source).as_posix(): p.read_bytes()
+               for p in source.rglob('*') if p.is_file()}
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.existing_outputs(run, downloads)
+    with pytest.raises(ValueError, match='scope conflict resolution'):
+        output.publish_workbooks(run, source, downloads, 'private-json')
     assert {p.relative_to(old).as_posix(): p.read_bytes()
             for p in old.rglob('*') if p.is_file()} == original
+    assert {p.relative_to(source).as_posix(): p.read_bytes()
+            for p in source.rglob('*') if p.is_file()} == private
+    assert list(old.parent.iterdir()) == [old]
+
 
 
 def test_unknown_desktop_publication_policy_fails_closed(tmp_path):
