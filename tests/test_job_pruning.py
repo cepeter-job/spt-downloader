@@ -1971,7 +1971,8 @@ def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch):
 
 
 
-def test_repeat_publication_refreshes_only_verified_cleanup_claims(tmp_path, monkeypatch):
+@pytest.mark.parametrize('stale_claim', [False, True])
+def test_repeat_publication_refreshes_only_verified_cleanup_claims(tmp_path, monkeypatch, stale_claim):
     from copy import deepcopy
 
     import coretax
@@ -1984,12 +1985,17 @@ def test_repeat_publication_refreshes_only_verified_cleanup_claims(tmp_path, mon
     first = root / 'jobs' / first_id
     second = root / 'jobs' / second_id
     original = fixture_run()
+    original['complete'] = True
     monkeypatch.setattr(prune, '_windows', lambda: True)
     monkeypatch.setattr('spt_desktop.paths.downloads_folder', lambda: downloads)
     coretax.save_output(original, first)
     final = output.publish_workbooks(original, first, downloads, first_id)
     assert prune.seal_completed_job(root, first_id, original, final, downloads)
-    old_seal = json.loads((first / prune.SEAL).read_text(encoding='utf-8'))
+    seal_path = first / prune.SEAL
+    old_seal = json.loads(seal_path.read_text(encoding='utf-8'))
+    if stale_claim:
+        old_seal['files']['resume.xlsx'][1] = '0' * 64
+        seal_path.write_text(json.dumps(old_seal), encoding='utf-8')
     second_run = deepcopy(original)
     second_run['records'][0]['sections'][0]['fields'][0]['value'] = 'REPLACED SYNTHETIC'
     coretax.save_output(second_run, second)
@@ -1998,13 +2004,16 @@ def test_repeat_publication_refreshes_only_verified_cleanup_claims(tmp_path, mon
     assert output.publish_workbooks(second_run, second, downloads, second_id,
                                     overwrite=True, expected_outputs=snapshot) == final
     new_seal = json.loads((first / prune.SEAL).read_text(encoding='utf-8'))
-    assert new_seal['files'] != old_seal['files']
+    if stale_claim:
+        assert new_seal['files']['resume.xlsx'] == old_seal['files']['resume.xlsx']
+    else:
+        assert new_seal['files'] != old_seal['files']
     assert {key: value for key, value in new_seal.items() if key != 'files'} == {
         key: value for key, value in old_seal.items() if key != 'files'
     }
     for ordinal, path in enumerate((first, second)):
         os.utime(path, (1_700_000_000 + ordinal,) * 2)
     published = {name: (final / name).read_bytes() for name in new_seal['files']}
-    assert prune.prune_published_jobs(root, downloads, 1, exclude=second_id) == 1
-    assert not first.exists() and second.is_dir()
+    assert prune.prune_published_jobs(root, downloads, 1, exclude=second_id) == int(not stale_claim)
+    assert first.exists() is stale_claim and second.is_dir()
     assert {name: (final / name).read_bytes() for name in published} == published

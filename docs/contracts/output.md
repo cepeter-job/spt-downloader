@@ -52,6 +52,13 @@ exactly one with a matching SPT receipt for its display label. Corrupt scope
 evidence and ambiguous roots require explicit resolution. Leave existing
 display labels and historical paths in place.
 
+After a verified COMPLETE replacement, refresh matching private cleanup
+seal file claims only for the exact displaced bytes and verified installed
+versions. Keep the original job's identity, run and source tree proofs.
+Previously stale claims without a matching replacement, unknown edits,
+incomplete runs and recovery material remain protected. A failed or
+interrupted refresh retains the private capture; it never deletes output.
+
 SPT may publish into a year folder containing independent tool outputs.
 Exclude those tool folders and historical runs from canonical SPT workbook
 inventory. Inspect matching historical SPT receipts and their declared PDF

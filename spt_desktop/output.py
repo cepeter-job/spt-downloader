@@ -1040,7 +1040,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
             for item in (entry.original, entry.removed):
                 if item is not None:
                     item.close()
-    return target, journal.notice
+    return target, journal.notice, new_states
 
 
 @diagnostics.traced('publish')
@@ -1155,9 +1155,17 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 retain_recovery = True
                 _include_directories(directories, recovery)
                 guard.include(directories)
-                result, recovery_notice = _replace_selected(run, downloads, snapshot, staging, recovery,
+                result, recovery_notice, installed = _replace_selected(run, downloads, snapshot, staging, recovery,
                     check_cancel, guard, directories, source=source)
                 retain_recovery = False
+                if run['complete'] is True:
+                    # Only a committed, verified replacement supplies old/new proof.
+                    from .job_pruning import refresh_replaced_output_claims
+                    prior = {**snapshot['workbooks'], **snapshot['attachments'], **snapshot.get('json', {})}
+                    try:
+                        refresh_replaced_output_claims(source, job_id, result, downloads, prior, installed)
+                    except (OSError, ValueError, RecursionError, TimeoutError) as error:
+                        diagnostics.record('jobs.seal_failed', reason='error', error=error, level='WARNING')
                 return result
             if existing_outputs(run, downloads) is not None:
                 raise FileExistsError('An export appeared during publication; overwrite consent is required')
