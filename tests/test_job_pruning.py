@@ -1968,3 +1968,43 @@ def test_candidate_large_run_metadata_budget(tmp_path, monkeypatch):
     preview = prune.preview_published_jobs(root, downloads, keep=1)
     assert preview['scan_complete'] and preview['candidate_ids'] == (folder.name,)
     assert folder.is_dir() and newest.is_dir()
+
+
+
+def test_repeat_publication_refreshes_only_verified_cleanup_claims(tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    import coretax
+    from spt_desktop import output
+    from support_runs import fixture_run
+
+    root = tmp_path / 'workspace'
+    downloads = tmp_path / 'Downloads'
+    first_id, second_id = '1' * 32, '2' * 32
+    first = root / 'jobs' / first_id
+    second = root / 'jobs' / second_id
+    original = fixture_run()
+    monkeypatch.setattr(prune, '_windows', lambda: True)
+    monkeypatch.setattr('spt_desktop.paths.downloads_folder', lambda: downloads)
+    coretax.save_output(original, first)
+    final = output.publish_workbooks(original, first, downloads, first_id)
+    assert prune.seal_completed_job(root, first_id, original, final, downloads)
+    old_seal = json.loads((first / prune.SEAL).read_text(encoding='utf-8'))
+    second_run = deepcopy(original)
+    second_run['records'][0]['sections'][0]['fields'][0]['value'] = 'REPLACED SYNTHETIC'
+    coretax.save_output(second_run, second)
+
+    snapshot = output.existing_outputs(second_run, downloads)
+    assert output.publish_workbooks(second_run, second, downloads, second_id,
+                                    overwrite=True, expected_outputs=snapshot) == final
+    new_seal = json.loads((first / prune.SEAL).read_text(encoding='utf-8'))
+    assert new_seal['files'] != old_seal['files']
+    assert {key: value for key, value in new_seal.items() if key != 'files'} == {
+        key: value for key, value in old_seal.items() if key != 'files'
+    }
+    for ordinal, path in enumerate((first, second)):
+        os.utime(path, (1_700_000_000 + ordinal,) * 2)
+    published = {name: (final / name).read_bytes() for name in new_seal['files']}
+    assert prune.prune_published_jobs(root, downloads, 1, exclude=second_id) == 1
+    assert not first.exists() and second.is_dir()
+    assert {name: (final / name).read_bytes() for name in published} == published
