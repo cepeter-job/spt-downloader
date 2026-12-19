@@ -828,7 +828,7 @@ def _timed_first_page_operation(stage, ordinal, max_page_size, observer=None):
 
 
 
-def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
+def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
     scope = _FIRST_PAGE_TIMING_SCOPE.get()
     with (_timed_first_page_operation('first_overlay_wait', *scope)
           if scope is not None else nullcontext()):
@@ -843,6 +843,10 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
         # the shorter legacy budget.
         page.locator('.p-datatable-loading-overlay:visible,.p-blockui:visible').first.wait_for(
             state='hidden', timeout=timeout_ms)
+    if not settle:
+        # Callers either verify panel readiness next or already observed a
+        # paginator marker change before this overlay wait.
+        return
     with (_timed_first_page_operation('first_settle_wait', *scope)
           if scope is not None else nullcontext()):
         page.wait_for_timeout(180)
@@ -2675,7 +2679,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     failure_stage = 'tab_click'
                     tab.evaluate('(e)=>e.click()')
                     failure_stage = 'idle_wait'
-                    wait_idle(page)
+                    wait_idle(page, settle=False)
                     failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
