@@ -14,11 +14,13 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          mpn_reviewed_filter_shape, mpn_parent_filters_match,
                          DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches,
-                         mpn_list_first_detail_query, CURRENT_SOURCE_PINS)
+                         mpn_list_first_detail_query, CURRENT_SOURCE_PINS,
+                         MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
 
+# Prior reviewed Accounting bundle retained for compatible acquisition and held evidence.
 SOURCE_PINS = {
     '/accounting/id-ID/main.fedea3c4d025195e.js': '7a76f131ac13b124087c4c968154d0f73c26a92069dc8d6dd59791f908d4bdf1',
     '/accounting/id-ID/vendor.5900c4ddec796b87.js': 'b876e4421e8d8caa81b98928f23e672e5da7069fa7ab30ab14318b5f3726af5c',
@@ -188,6 +190,9 @@ class AccountingUI:
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
+        self.period_probe_enabled = False
+        self.period_probe_query = None
+        # The wire can report 25 rows; the operator override requests only 10 or 50.
         self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
                                  if direct_api else None)
         if self.direct_list_size not in (None, '10', '50'):
@@ -1152,9 +1157,10 @@ class AccountingUI:
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
-        if period_probe and (terminal_probe or kind != 'list' or not getattr(self, 'period_probe_enabled', False)
+        if period_probe and (terminal_probe or kind != 'list' or not self.period_probe_enabled
+                             or self.period_probe_query is None
                              or type(query.get('First')) is not int or query['First'] < 0
-                             or query['First'] % 50
+                             or query['First'] % MPN_PROBE_PAGE_SIZE
                              or query != {**self.period_probe_query, 'First': query['First']}):
             raise MpnSafetyError('MPN experimental period probe query is unproved')
         if previous is not None and previous.get('experimental_anchor') and not (
@@ -1200,7 +1206,7 @@ class AccountingUI:
             if (self.source_pending or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
-            expected_origin = ('period-probe-diagnostic-v1' if period_probe else
+            expected_origin = (PROBE_ORIGIN if period_probe else
                                TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
             if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):

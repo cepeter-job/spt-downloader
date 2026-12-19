@@ -36,7 +36,8 @@ from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, ORIGIN, SUBMITTED_END
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_json import validate_detail_source
-from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX,
+                                    dispose_owned_document)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -2817,11 +2818,7 @@ class ListObserver:
 
     def _release_document(self):
         document, self._document = self._document, None
-        if document is not None:
-            try:
-                document.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass  # Cleanup never records browser exception material.
+        dispose_owned_document(document)
 
     def _fail_navigation(self):
         self.navigation_failed = True

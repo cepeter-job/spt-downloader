@@ -25,12 +25,16 @@ DEBIT_NONZERO_INVENTORY = 'debit-nonzero-v1'
 DEBIT_SCOPES = (DEBIT_INVENTORY, DEBIT_NONZERO_INVENTORY)
 DIRECT_API_TRANSPORT = 'direct-api-v1'
 DIRECT_LIST_FIRST_TRANSPORT = 'direct-list-first-v1'
+# Reviewed current Accounting bundle; required for the list-first bootstrap.
 CURRENT_SOURCE_PINS = {
     '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
     '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
+PROBE_ORIGIN = 'period-probe-diagnostic-v1'
+MPN_PAGE_SIZES = (10, 25, 50)
+MPN_PROBE_PAGE_SIZE = 50
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
 ROW_KEYS = ('record_id', 'header_id', 'period_code', 'period_label', 'transaction_date',
             'posting_date', 'transaction_number', 'accounting_type', 'accounting_detail',
@@ -140,7 +144,7 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
     if mode not in ('fixed-v1', 'frontier-v1'):
         raise MpnSafetyError('MPN original page total mode is unknown')
     if (not isinstance(payload, dict) or type(first) is not int or first < 0
-            or type(size) is not int or size not in (10, 25, 50) or first % size
+            or type(size) is not int or size not in MPN_PAGE_SIZES or first % size
             or previous is not None and (type(previous) is not int or previous < 0)):
         raise MpnSafetyError('MPN original page position/size is invalid')
     total = source_integer(payload.get('TotalRecords'))
@@ -167,7 +171,7 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
 def rounded_terminal_total(payload, first, size, previous):
     # The rounded bound is relative to the actual approved page size.
     # A first-page short/empty candidate still needs an independent probe.
-    if (type(first) is not int or first < 0 or type(size) is not int or size not in (10, 25, 50)
+    if (type(first) is not int or first < 0 or type(size) is not int or size not in MPN_PAGE_SIZES
             or first % size or (previous is not None if first == 0 else
                                 type(previous) is not int or previous != first + 1)
             or not isinstance(payload, dict)
@@ -182,7 +186,7 @@ def rounded_terminal_total(payload, first, size, previous):
 def validate_terminal_probe(payload, first, size, actual):
     # A single aligned next-page read, never a row-bearing continuation.
     # Metadata may be zero, exact, or rounded without a continuation bit.
-    if (type(first) is not int or type(size) is not int or size not in (10, 25, 50)
+    if (type(first) is not int or type(size) is not int or size not in MPN_PAGE_SIZES
             or first < size or first % size or type(actual) is not int
             or not (first - size <= actual < first)
             or actual == first - size and first != size
@@ -242,9 +246,9 @@ def mpn_experimental_anchor_matches(request, baseline):
     scope = DEBIT_NONZERO_INVENTORY
     if (not isinstance(request, dict) or not isinstance(baseline, dict)
             or type(baseline.get('First')) is not int or baseline['First'] != 0
-            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in (10, 25, 50)
+            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in MPN_PAGE_SIZES
             or type(request.get('First')) is not int or request['First'] < 0
-            or type(request.get('Rows')) is not int or request['Rows'] not in (10, 25, 50)
+            or type(request.get('Rows')) is not int or request['Rows'] not in MPN_PAGE_SIZES
             or request['First'] % request['Rows']
             or not mpn_parent_filters_match(baseline, inventory_scope=scope)):
         return False
@@ -786,7 +790,7 @@ def _reconcile_held(run, readers):
             raise MpnSafetyError('MPN terminal role is unsupported')
         if (set(request) != {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
                 or type(request['First']) is not int or request['First'] < 0
-                or type(request['Rows']) is not int or request['Rows'] not in (10, 25, 50)
+                or type(request['Rows']) is not int or request['Rows'] not in MPN_PAGE_SIZES
                 or request['First'] % request['Rows'] or role is None and request['First'] > total
                 or type(request['LanguageId']) is not str or request['LanguageId'] not in REQUEST_LANGUAGES
                 or type(request['SortOrder']) is not int or request['SortOrder'] != -1
