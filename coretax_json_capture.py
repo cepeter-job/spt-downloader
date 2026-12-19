@@ -1884,8 +1884,8 @@ class DetailJsonCapture:
         else:
             return None
 
-        # Projection and replay already require one full snapshot across all
-        # catalog originals. Enforce the same agreement before paging L3-B.
+        # Check byte agreement before paging L3-B. Provider-bound projection
+        # and replay verify the full snapshot again from the original packets.
         original = None
         for sequence in observed:
             body = self._l3b_take_packet(url, None, 'GET', deadline, check_cancel, sequence=sequence)
