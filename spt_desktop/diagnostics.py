@@ -274,7 +274,7 @@ ENUMS = {
         'no_visible_extra', 'nested_in_reviewed_table', 'reviewed_grid_extra',
         'other_form_owner', 'mixed_owners'}),
     'corporate_observer_stage': frozenset({'build', 'tabs', 'tab', 'panel', 'form',
-        'l3', 'l11a', 'l1d', 'l8', 'l7', 'l11c', 'grid', 'induk'}),
+        'l3', 'l11a', 'l1a', 'l1d', 'l8', 'l7', 'l11c', 'grid', 'induk'}),
     # Bounded, value-free refusal reasons so every corporate observer gate
     # names itself instead of collapsing into one silent fallback. Mirrors the
     # reviewed L3/L11-A reason contracts; never carries tab text or source bytes.

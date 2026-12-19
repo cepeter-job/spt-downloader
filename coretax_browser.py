@@ -79,11 +79,14 @@ GROUP_JS = r'''(element) => {
 
 CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  const panel=table.closest('.p-tabview-panel');
- const form=table.closest('rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
+ const form=table.closest('rshshr-citr-l1a-form,rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
  if(!panel || !form || form.closest('.p-tabview-panel')!==panel) return null;
- const expectedForm=name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
+ const expectedForm=name==='L1-A'?'rshshr-citr-l1a-form':name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
  if(form.localName!==expectedForm) return null;
  const roles={
+  'rsh-citr-l1a-grid1':['L1-A','A. LAPORAN LABA RUGI'],
+  'rsh-citr-l1a-grid2':['L1-A','B. LAPORAN POSISI KEUANGAN'],
+  'rsh-citr-l1a-grid3':['L1-A','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid1':['L1-D','A. LAPORAN LABA RUGI'],
   'rsh-citr-l1d-grid2':['L1-D','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid3':['L1-D','B. LAPORAN POSISI KEUANGAN'],
@@ -117,7 +120,7 @@ CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  if(components.length!==1) return null;
  const component=components[0], role=roles[component];
  if(role[0]!==name || groups[0]!==role[1]) return null;
- if(['L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
+ if(['L1-A','L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
  if(name==='L11-A' && (component==='rsh-citr-l11a-grid4'?
     groups.length!==2 || groups[1]!=='IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA':groups.length!==1)) return null;
  if(name==='L11-B' && (component==='rsh-citr-l11b-form-grid3'?groups.length!==1:
@@ -2209,7 +2212,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     """
     enabled = [form['name'] for form in forms or ()
                if isinstance(form, dict) and not form.get('disabled')
-               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-D', 'L11-B')
+               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-A', 'L1-D', 'L11-B')
                     # Isolated contract fixtures may omit the Induk proof;
                     # the production registry never permits that omission.
                     or form.get('name') == 'Induk' and 'projection' in form)]
@@ -2224,7 +2227,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
         l6_projection_complete, l10a_projection_complete, l3_projection_complete,
         l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
         l7_projection_complete, l8_projection_complete, l11c_projection_complete, l10c_projection_complete,
-        l2_projection_complete, l1d_projection_complete, l11b_projection_complete)
+        l2_projection_complete, l1a_projection_complete, l1d_projection_complete, l11b_projection_complete)
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2250,7 +2253,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
                              'Induk': induk_projection_complete, 'L7': l7_projection_complete,
                              'L8': l8_projection_complete, 'L11-C': l11c_projection_complete,
                              'L10-C': l10c_projection_complete, 'L2': l2_projection_complete,
-                             'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
+                             'L1-A': l1a_projection_complete, 'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
                 complete = validator(sections[0], reports[0], contracts.get(name),
                     decoded.get('coverage'), provenance.get('events'), binding,
                     primary_sequence=provenance.get('primary_sequence'))
@@ -2262,7 +2265,7 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
 # Complete display inventory; L10-B and L10-D have separate non-display
 # custody contracts. L1-B has only a reviewed disabled/inert profile.
 _CORPORATE_REVIEWED_FORMS = frozenset((
-    'Induk', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'Induk', 'L1-A', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-C', 'L11-A', 'L11-B', 'L11-C'))
 
 
@@ -2612,7 +2615,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
                                   status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                if financial_required and name in ('L1-D', 'L9'):
+                if financial_required and name in ('L1-A', 'L1-D', 'L9'):
                     structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
                     if structure:
                         captured['source_structure'] = structure
