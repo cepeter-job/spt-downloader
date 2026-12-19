@@ -533,8 +533,28 @@ def test_iter_bodies_is_lazy_lossless_and_rejects_changed_next_file(tmp_path):
         assert first['body'] == RAW
         assert first['payload']['Payload']['ReturnSheetRecordIdentifier'] == RECORD
         assert first['context']['sha256'] == hashlib.sha256(RAW).hexdigest()
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(JsonSafetyError, match='Private response bytes changed'):
             next(stream)
+
+
+def test_iter_bodies_sanitizes_reference_read_error(tmp_path, monkeypatch):
+    module = capture_module()
+    from coretax_json import JsonSafetyError
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page)
+        capture.bind_detail_page(page)
+        capture.drain()
+
+        def denied(_path):
+            raise PermissionError('synthetic private path')
+
+        monkeypatch.setattr(module, 'locked_file', denied)
+        with pytest.raises(JsonSafetyError, match='Private capture references cannot be safely resolved') as exc:
+            next(capture.iter_bodies())
+        assert exc.value.__suppress_context__ is True
+        assert 'synthetic private path' not in str(exc.value)
 
 
 def test_stop_during_lazy_iteration_does_not_read_next_body(tmp_path):

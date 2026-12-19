@@ -15,9 +15,8 @@ from spt_desktop.json_policy import (
 )
 from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
 
-
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 PPH21_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
                        'EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS')
 PPH21_MODEL_REFERENCE_URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/RETURN_SHEET_MODEL'

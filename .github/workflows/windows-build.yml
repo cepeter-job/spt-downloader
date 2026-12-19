@@ -94,8 +94,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.14'
-          checksum: '7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595'
+          version: '0.13.16'
+          checksum: '26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -134,9 +134,9 @@ jobs:
           from pathlib import Path
           root = Path(os.environ['RUNNER_TEMP'])
           typed = root / 'quality_negative_type.py'
-          typed.write_text('def example(value: int) -> int:\n    return "wrong"\n', encoding='utf-8')
+          typed.write_text('from spt_desktop.event_messages import valid_message_code\nvalid_message_code([], "export")\n', encoding='utf-8')
           result = subprocess.run(['.quality/bin/python', '-m', 'mypy', '--strict', '--no-incremental', str(typed)], capture_output=True, text=True)
-          assert result.returncode == 1 and '[return-value]' in result.stdout, 'Typing regression was not rejected'
+          assert result.returncode == 1 and 'quality_negative_type.py:2:' in result.stdout and '[arg-type]' in result.stdout, 'Invalid event boundary was not rejected'
           unsafe = root / 'quality_negative_security.py'
           unsafe.write_text('import pickle\npickle.loads(b"synthetic")\n', encoding='utf-8')
           result = subprocess.run(['.quality/bin/python', '-m', 'bandit', '-f', 'json', str(unsafe)], capture_output=True, text=True)
@@ -157,6 +157,9 @@ jobs:
       - name: Check undefined Python names with pinned Ruff
         id: lint
         run: .venv/bin/python -m ruff check --output-format github .
+      - name: Check Coretax origin and exception-binding lint
+        id: lint-coretax
+        run: .venv/bin/python -m ruff check --output-format github --select F811,F841 coretax_browser.py coretax_json_capture.py
       - name: Run portable synthetic tests serially
         id: tests
         env:
@@ -226,8 +229,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.14'
-          checksum: '6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113'
+          version: '0.13.16'
+          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -343,8 +346,8 @@ jobs:
       - name: Set up pinned uv and audit dependency cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.14'
-          checksum: '6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113'
+          version: '0.13.16'
+          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
           cache-python: true
@@ -424,8 +427,8 @@ jobs:
       - name: Set up pinned uv, build wheel cache and managed Python cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.14'
-          checksum: '6590eab7ee7abf178b34ac8213e3b9ecff61c79c04a4f84cc381481cd0269113'
+          version: '0.13.16'
+          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true

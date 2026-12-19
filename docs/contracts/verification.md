@@ -6,6 +6,23 @@
 
 - Full PR/main-push validation uses eight isolated Windows shards and restored caches. Manual dispatch defaults to eight and retains serial, two, four and six as explicit alternatives; four is the rollback benchmark. Docs-only and scheduled audit-only routing remain unchanged. Six/eight use the reviewed local median timing seed; two/four retain their fixed routing. Every selected mode requires complete Windows inventory/coverage/package gates. Per-node timing is diagnostic synthetic metadata, not evidence of a pass. Refresh timing weights only with complete reviewed measurements.
 
+## Isolated worker and bootstrap verification
+
+The Windows parent-coverage threshold is not a measurement of isolated Python
+process branches. Review the following synthetic checks separately from the
+parent coverage percentage; the source and frozen execution reports are the
+authority for the process boundaries they exercise.
+
+| Scenario | Existing evidence to check |
+| --- | --- |
+| Cold setup and ready-runtime reuse | tests/test_desktop_runtime.py: managed hashed dependency setup and re-verification without reinstall |
+| Setup failure and no ready marker | tests/test_desktop_runtime.py: failed dependency setup and import-verification failure |
+| Worker Stop before browser/capture | tests/test_desktop_worker.py: cancel before capture; no checkpoint written |
+| Owned process-tree cancellation and cleanup | tests/test_packaged_runtime.py: packaged cancellation probe closes the real owned process tree |
+| Exact runtime-report identity | tests/test_packaged_runtime.py: matching report required; stale bytes and incomplete execution refused |
+
+These checks are not an isolated-child branch coverage percentage.
+
 ## Change and merge discipline
 
 - Tool configuration has one owner per policy: pytest/mypy settings
