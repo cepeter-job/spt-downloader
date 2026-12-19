@@ -67,11 +67,11 @@ def test_presentation_vocabularies_stay_aligned():
     assert TAXES.keys() == _GROUP_ROUTES.keys()
 
 
-def test_coretax_clients_use_the_same_reviewed_origin():
-    import coretax_browser
-    import coretax_json
-    import coretax_mpn
+def test_browser_json_and_mpn_share_the_reviewed_coretax_origin():
+    from coretax_browser import ORIGIN as BROWSER_ORIGIN
+    from coretax_json import ORIGIN as JSON_ORIGIN
+    from coretax_mpn import ORIGIN as MPN_ORIGIN
     from coretax_portal_request import CORETAX_ORIGIN
 
-    assert coretax_browser.ORIGIN is coretax_json.ORIGIN is coretax_mpn.ORIGIN is CORETAX_ORIGIN
+    assert BROWSER_ORIGIN is JSON_ORIGIN is MPN_ORIGIN is CORETAX_ORIGIN
     assert CORETAX_ORIGIN == 'https://coretax.intranet.pajak.go.id'

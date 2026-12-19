@@ -32,12 +32,12 @@ from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
 from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
-                          adapt_inventory_page, read_inventory_page, validate_inventory_rows)
+                          adapt_inventory_page, read_inventory_page, validate_detail_source,
+                          validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
-from coretax_json import validate_detail_source
-from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
-from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
+                                    CORETAX_SESSION_PREFIX)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,

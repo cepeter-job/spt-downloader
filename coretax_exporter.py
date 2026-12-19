@@ -607,7 +607,7 @@ def read_workbook_proof(workbook):
 
 
 def checked_title_plan(records, title_plan, *, presentation=True):
-    """Reject a record/form title mismatch before any workbook is saved."""
+    """Require one title group per record and one title per form before saving."""
     if len(records) != len(title_plan) or any(
             len(titles) != len(record_forms(record, presentation=presentation))
             for record, titles in zip(records, title_plan, strict=True)):
