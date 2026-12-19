@@ -288,15 +288,60 @@ def test_faktur_completed_checkpoint_stays_retired_if_index_cannot_be_removed(tm
     assert list(resumed.iterdir()) == []
 
 
+def test_faktur_checkpoint_lease_failure_blocks_without_advancing(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+
+    def deny_lock(_fd):
+        raise BlockingIOError('synthetic busy lease')
+
+    monkeypatch.setattr(faktur_checkpoint, '_lock', deny_lock)
+    with pytest.raises(faktur_checkpoint.FakturCheckpointUnavailable) as caught:
+        with open_checkpoint(source, ('synthetic-scope', NPWP, 2025), resume=True):
+            pytest.fail('busy lease must not yield a checkpoint')
+    assert isinstance(caught.value.__cause__, BlockingIOError)
+    assert not list((tmp_path / 'faktur-checkpoints').glob('*.json'))
+
+
+def test_faktur_checkpoint_retirement_double_failure_warns(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    root = tmp_path / 'diagnostics'
+    with open_checkpoint(source, ('synthetic-scope', NPWP, 2025), resume=False) as checkpoint:
+        checkpoint.prepare([], 1024, lambda: None)
+        unlink = Path.unlink
+
+        def deny_marker(path, *args, **kwargs):
+            if path == checkpoint.marker:
+                raise PermissionError('synthetic busy marker')
+            return unlink(path, *args, **kwargs)
+
+        def deny_write(_path, _data):
+            raise PermissionError('synthetic busy manifest')
+
+        monkeypatch.setattr(Path, 'unlink', deny_marker)
+        monkeypatch.setattr(faktur_checkpoint, '_atomic_checkpoint', deny_write)
+        with session(root, 'worker', level='INFO', job_id=JOB):
+            checkpoint.retire()
+
+    log, = (root / 'logs').glob('*.jsonl')
+    rows = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    warning, = [row for row in rows if row['event'] == 'faktur.checkpoint_retire_failed']
+    assert warning['level'] == 'WARNING'
+    assert warning['operation'] == 'faktur'
+    assert checkpoint.marker.is_file()
+
+
 @pytest.mark.parametrize('persistent', [False, True])
-def test_faktur_checkpoint_index_retries_only_bounded_sharing_errors(tmp_path, monkeypatch, persistent):
+@pytest.mark.parametrize('destination', ['index', 'manifest'])
+def test_faktur_checkpoint_retries_only_bounded_sharing_errors(tmp_path, monkeypatch, persistent, destination):
     source = tmp_path / 'jobs' / JOB / 'faktur'
     source.mkdir(parents=True)
     install = faktur_checkpoint._atomic_checkpoint
     attempts = []
 
     def install_with_sharing_error(path, data):
-        if path.parent.name == 'faktur-checkpoints':
+        if (path.parent.name == 'faktur-checkpoints') == (destination == 'index'):
             attempts.append(path)
             if len(attempts) == 1 or persistent:
                 error = OSError('synthetic sharing violation')

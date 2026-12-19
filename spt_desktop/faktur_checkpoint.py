@@ -24,7 +24,7 @@ _SHARING_ERRORS = {32, 33}
 
 
 class FakturCheckpointUnavailable(OSError):
-    """A prior attempt's index could not be safely advanced."""
+    """The checkpoint could not be safely opened or persisted."""
 
 
 @contextmanager
@@ -44,7 +44,10 @@ def open_checkpoint(source, scope, *, resume):
         except FileExistsError:
             fd = _open_record(lease)
         try:
-            _lock(fd)
+            try:
+                _lock(fd)
+            except OSError as error:
+                raise FakturCheckpointUnavailable('Unable to lock Faktur checkpoint') from error
             previous = _read_record(marker) if resume else None
             yield FakturCheckpoint(marker, binding, source, previous)
         finally:
@@ -66,7 +69,7 @@ def _read_record(path):
     return record if isinstance(record, dict) else None
 
 
-def _advance_index(path, record, check_cancel):
+def _persist_checkpoint(path, record, check_cancel):
     for delay in (*_SHARING_RETRY_DELAYS, None):
         check_cancel()
         try:
@@ -74,7 +77,7 @@ def _advance_index(path, record, check_cancel):
             return
         except OSError as error:
             if delay is None or getattr(error, 'winerror', None) not in _SHARING_ERRORS:
-                raise FakturCheckpointUnavailable('Unable to update Faktur checkpoint index') from error
+                raise FakturCheckpointUnavailable('Unable to persist Faktur checkpoint') from error
             time.sleep(delay)
 
 
@@ -111,7 +114,7 @@ def _restore_pair(origin, destination, names, expected, max_bytes, check_cancel)
     finally:
         if not restored:
             for target in created:
-                target.unlink()
+                target.unlink(missing_ok=True)
 
 
 class FakturCheckpoint:
@@ -126,8 +129,8 @@ class FakturCheckpoint:
         self._restore_previous(pairs, max_bytes, check_cancel)
         # Until the copies are ready, a stopped resume leaves the prior attempt usable.
         check_cancel()
-        self._save()
-        _advance_index(self.marker, {'scope': self.record['scope'], 'job': self.record['job']}, check_cancel)
+        self._save(check_cancel)
+        _persist_checkpoint(self.marker, {'scope': self.record['scope'], 'job': self.record['job']}, check_cancel)
         return self.record['name'], self.record['files'].copy()
 
     def _restore_previous(self, pairs, max_bytes, check_cancel):
@@ -160,11 +163,11 @@ class FakturCheckpoint:
         self.record['files'].update(digests)
         self._save()
 
-    def _save(self):
+    def _save(self, check_cancel=lambda: None):
         data = json.dumps(self.record, ensure_ascii=False, indent=2).encode('utf-8')
         if len(data) > _MAX_METADATA:
             raise ValueError('Faktur checkpoint exceeds its metadata bound')
-        _atomic_checkpoint(self.manifest, self.record)
+        _persist_checkpoint(self.manifest, self.record, check_cancel)
 
     def retire(self):
         try:

@@ -1945,3 +1945,9 @@ Perbedaan latensi antarbatch nyata; tidak ada bukti bahwa overhead
 seluruhnya berasal dari satu fungsi atau jaringan. Pertahankan verifikasi
 per baris. Ukur guard browser, parsing, dan pembacaan daftar secara
 terpisah sebelum usulan optimisasi berikutnya.
+
+## Kegagalan pembersihan checkpoint Faktur
+
+Event `faktur.checkpoint_retire_failed` menandai kegagalan menghapus indeks
+checkpoint sekaligus kegagalan menonaktifkan manifest. Workbook yang sudah
+diterbitkan tetap berlaku; gunakan unduhan baru tanpa melanjutkan checkpoint.
