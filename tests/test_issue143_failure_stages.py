@@ -490,11 +490,11 @@ def test_pinned_corporate_build_refuses_unseen_required_grid_tab(monkeypatch, mi
     import coretax_corporate
 
     # A synthetic pin standing in for the reviewed 525 asset: the always-present
-    # (non data-conditional) forms are contractual. L4/L7/L10-A/L10-B/L10-C/
+    # (non data-conditional) forms are contractual. L1-A/L4/L7/L10-A/L10-B/L10-C/
     # L10-D/L11-A/L11-C are data-conditional and are tolerated as absent when
     # the return lacks them.
     monkeypatch.setattr(coretax_corporate, 'CIT_SOURCE_SHA256', 'c' * 64)
-    data_conditional = {'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B', 'L10-C',
+    data_conditional = {'L1-A', 'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B', 'L10-C',
                         'L10-D', 'L11-A', 'L11-C'}
     required = [name for name in coretax_corporate.FORMS
                 if name not in data_conditional and name != missing]
@@ -520,7 +520,8 @@ def test_pinned_corporate_build_accepts_data_conditional_absent_inventory(monkey
         forms, inspected = _observe_with_tabs(
             monkeypatch, [False] + [True] * (len(captions) - 1), captions)
         assert forms is not None
-        assert 'Induk' in {item['name'] for item in forms}
+        names = {item['name'] for item in forms}
+        assert 'Induk' in names and 'L1-A' not in names
         assert inspected == ['Induk']
 
 

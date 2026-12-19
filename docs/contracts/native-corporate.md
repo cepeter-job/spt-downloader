@@ -385,6 +385,21 @@ nonnull Index, other envelope extras and Result-only payloads stay unsupported.
 This does not change any row's Index, local row numbering, ten-row request
 contract or generic corporate grid Index requirements.
 
+## Submitted BC01 L1-A
+
+The native path uses the same-return original CurrentFormData only. Scope is the
+submitted Rupiah View with current Induk BC01, false IsMigrated, literal null
+PreviousFormData and matching original/header identity. The owned enabled tab,
+fresh component lifetime and three loaded provider pins are mandatory. All three
+L1-A grids must match their inspected accordion owners, headers, unspanned
+body shape and single footer. Native output preserves the 47/33/29 body slots,
+reported totals, fiscal display masks, literal correction-code order and the
+difference between absent, null and zero numeric leaves in provenance.
+Unreviewed shapes and arithmetic contradictions remain unsupported. Observe
+no additional L1-A endpoint and preserve the whole-record fallback rules.
+An absent L1-A tab needs no placeholder or projection: the original root must
+be absent or null. A data-bearing root without the owned tab still refuses.
+
 ## Component lifetimes, L1-D and catalog ordering
 
 Optional `component_lifetime` evidence belongs to the capture manifest only.

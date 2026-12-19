@@ -43,7 +43,7 @@ EVENTS = frozenset({
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
     'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
-    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
+    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.l4_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
     'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift', 'build.partial_refreshed',
@@ -100,7 +100,7 @@ _KKP_DROPDOWN_LABELS = {
 }
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
 _CORPORATE_FORM_NAMES = frozenset({
-    'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'Induk', 'L1-A', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
@@ -274,7 +274,7 @@ ENUMS = {
         'no_visible_extra', 'nested_in_reviewed_table', 'reviewed_grid_extra',
         'other_form_owner', 'mixed_owners'}),
     'corporate_observer_stage': frozenset({'build', 'tabs', 'tab', 'panel', 'form',
-        'l3', 'l11a', 'l1d', 'l8', 'l7', 'l11c', 'grid', 'induk'}),
+        'l3', 'l11a', 'l1a', 'l1d', 'l8', 'l7', 'l11c', 'grid', 'induk'}),
     # Bounded, value-free refusal reasons so every corporate observer gate
     # names itself instead of collapsing into one silent fallback. Mirrors the
     # reviewed L3/L11-A reason contracts; never carries tab text or source bytes.

@@ -1324,8 +1324,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     # Null omissions are proven inert only as exact nulls; data keys below
     # validate type, range and relation before any value is recorded.
     omitted = []
+    owned_l1a = any(path == ('L1aFormData',) and section.get('name') == 'L1-A' and not section.get('disabled') for path, section in paths)
     for key, value in list(root.items()):
-        if key in _CIT_NULL_OMISSIONS:
+        if key in _CIT_NULL_OMISSIONS and not (key == 'L1aFormData' and owned_l1a):
             if value is not None:
                 raise _UnsupportedMetadata('unverified_corporate_null_omission_value')
             omitted.append(key)
@@ -1417,7 +1418,7 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     evidence = []
     for key, value in root.items():
         if (key not in _CIT_CONTROLS and key not in _CIT_METADATA_KEYS
-                and key not in _CIT_NULL_OMISSIONS):
+                and (key not in _CIT_NULL_OMISSIONS or key == 'L1aFormData' and owned_l1a)):
             # A null data-conditional form root with no observed path is inert:
             # the SPA omits the tab and serializes the root as an explicit
             # null. A data-bearing root still requires its observed path.

@@ -10,7 +10,7 @@ from uuid import uuid4
 from playwright.sync_api import Error as PlaywrightError
 
 from coretax_corporate_projection import (
-    _L3_FOOTER_SPANS, _L3_HEADERS, _active_grid_payload, _l3_integer, _l3_usd_exact,
+    _L3_B_TAX_TYPE_BARE_LABELS, _L3_FOOTER_SPANS, _L3_HEADERS, _active_grid_payload, _l3_integer, _l3_usd_exact,
     _number, _project_corporate_catalog, project_l3_domestic_row,
 )
 from coretax_json import (
@@ -125,6 +125,14 @@ def native_l3b_first_page_matches(display, rows, captured, labels):
                 and value[3] == 'PPh Pasal 23' and isinstance(expected, list)
                 and len(expected) == 8 and expected[3] == 'ARTICLE23'):
             value[3] = 'ARTICLE23'
+        # The saved seed also has rows whose exact bare source alias is rendered
+        # unchanged. Require its expected current catalog binding first; this
+        # accommodation is for comparison only, not the native workbook.
+        raw_kind = row['TaxType']
+        code = _L3_B_TAX_TYPE_BARE_LABELS.get(raw_kind) if type(raw_kind) is str else None
+        if (code is not None and value[3] == labels.get(code) == f'PPh {raw_kind}'
+                and isinstance(expected, list) and len(expected) == 8 and expected[3] == raw_kind):
+            value[3] = raw_kind
         if value != expected:
             return False
     return True
