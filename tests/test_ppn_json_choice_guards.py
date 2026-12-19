@@ -16,6 +16,10 @@ from test_ppn_json_surface import CHOICES
 from test_ppn_json_vat_balance import raw_source as balance_source
 
 
+_PREVIOUS_L2_SHA256 = 'b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45'
+_ROTATED_L2_SHA256 = '4ef7ccc65e5cc7beaecb6df3fcdbdbeeaa32b3c7ad0779fc27e60ff9a63a8093'
+
+
 def raw_source(choice='FAST_REFUND'):
     return {'ReturnSheetModel': 'AMENDMENT', 'AskedTo': choice,
         'VATUnderOrOverPaidDueToAmendment': {'VAT': -1},
@@ -325,16 +329,16 @@ def test_complete_native_packet_choice_reaches_final_compact_saved_workbook(tmp_
     finally:
         book.close()
 
-@pytest.mark.parametrize('choice,approved,clears,eligible', [
-    ('CARRY_FORWARD', True, False, True),
-    ('CARRY_FORWARD', False, False, False),
-    ('CARRY_FORWARD', True, True, False),
-    ('FAST_REFUND', True, False, False),
-    ('FORWARD_REFUND', True, False, False),
-    (None, True, False, False),
+@pytest.mark.parametrize('build_digest', [_PREVIOUS_L2_SHA256, _ROTATED_L2_SHA256],
+                         ids=['previous-l2', 'rotated-l2'])
+@pytest.mark.parametrize('choice,clears,eligible', [
+    ('CARRY_FORWARD', False, True),
+    ('CARRY_FORWARD', True, False),
+    ('FAST_REFUND', False, False),
+    ('FORWARD_REFUND', False, False),
+    (None, False, False),
 ])
-def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, approved, clears, eligible):
-    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(build_digest, choice, clears, eligible):
     source = raw_source(choice)
     source['ExportTangibleTaxableGoods']['SellingPrice'] = 0
     source['A1FormListOfExportTaxableGoodsOrServices']['Total'] = 0
@@ -344,8 +348,7 @@ def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, 
     before = deepcopy(source)
     clock = {'attempt': 'a' * 32, 'start_ms': 1767200400000, 'end_ms': 1767200400001,
              'timezone': 'Asia/Jakarta'}
-    args = dict(clock_interval=clock, period_year=_corporate_json('2025'),
-                build_digest=_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 if approved else '0' * 64)
+    args = dict(clock_interval=clock, period_year=_corporate_json('2025'), build_digest=build_digest)
     if eligible:
         result = project(source, **args)
         assert result['value'] == 'CARRY_FORWARD'
@@ -358,7 +361,7 @@ def test_active_calendar_only_admits_reviewed_carry_forward_fixed_point(choice, 
     assert source == before
 
 def test_reviewed_active_calendar_passes_complete_native_adapter():
-    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, MAIN_SOURCE, TAX_SOURCES, _masa_pins
+    from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES, _masa_pins
     from coretax_masa_observer import _masa_builds
     from coretax_corporate import _DISCOVER_PIN_JS
     from coretax_build_pins import load_build_pins, local_pins_path, resolve_role_url
@@ -366,8 +369,8 @@ def test_reviewed_active_calendar_passes_complete_native_adapter():
     case = amend_case()
     reviewed = _masa_pins('PPN')
     old = TAX_SOURCES['PPN']
-    rotated = old.rsplit('/', 1)[0] + '/640.' + 'a' * 16 + '.js'
-    live = {MAIN_SOURCE: reviewed[MAIN_SOURCE], rotated: _PPN_CARRY_FORWARD_FIXED_POINT_SHA256}
+    rotated = old.rsplit('/', 1)[0] + '/640.7b42caa8d7799323.js'
+    live = {MAIN_SOURCE: reviewed[MAIN_SOURCE], rotated: _ROTATED_L2_SHA256}
     assert reviewed[old] != live[rotated] and not local_pins_path().exists()
 
     class Page:
@@ -401,7 +404,7 @@ def test_reviewed_active_calendar_passes_complete_native_adapter():
     assert result['eligible'], result['reason']
     fields = [f for f in result['sections'][0]['fields'] if f['field'] == 'AskedTo']
     assert [f['value'] for f in fields] == ['CARRY_FORWARD']
-    assert any(e.get('build_sha256') == _PPN_CARRY_FORWARD_FIXED_POINT_SHA256
+    assert any(e.get('build_sha256') == _ROTATED_L2_SHA256
                for e in result['provenance']['bindings'])
 
 @pytest.mark.parametrize('tax,missing_role', [('PPN', 'main'), ('PPN', 'l2'), ('PPh Unifikasi', 'l3')])
@@ -433,7 +436,7 @@ def test_masa_refresh_refuses_fetch_only_assets(tax, missing_role):
     ('CARRY_FORWARD', False, True, 4133980800000, 'clock_out_of_range'),  # 2101-01-01 UTC
 ])
 def test_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choice, clears, approved, start_ms, expected):
-    from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, diagnostics
+    from coretax_masa_bindings import diagnostics
     seen = []
     monkeypatch.setattr(diagnostics, 'record', lambda event, **fields: seen.append((event, fields)))
     source = raw_source(choice)
@@ -446,7 +449,7 @@ def test_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choice, clea
              'timezone': 'Asia/Jakarta'}
     with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
         project(source, clock_interval=clock, period_year=_corporate_json('2025'),
-                build_digest=_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 if approved else '0' * 64)
+                build_digest=_ROTATED_L2_SHA256 if approved else '0' * 64)
     assert seen == [('ppn.calendar_gate', {'ppn_calendar_gate': expected})]
     assert diagnostics._safe_fields({'ppn_calendar_gate': expected, 'value': 'private'}) == {
         'ppn_calendar_gate': expected}
