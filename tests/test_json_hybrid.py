@@ -449,3 +449,59 @@ def test_dom_request_does_not_silently_reuse_json_sections_from_a_different_mode
         assert result['complete'] is True
         assert len(second.dom_calls) == 1 and result['records'][0]['sections'] == DOM_SECTIONS
         assert result['records'][0]['detail_source']['used'] == 'dom'
+
+
+@pytest.mark.parametrize('missing_grid', [False, True], ids=['native-detail', 'dom-detail-fallback'])
+def test_verified_primary_financial_statement_reaches_attachment_discovery(tmp_path, monkeypatch, missing_grid):
+    form = corpus.current_form()
+    document = {
+        'DocumentId': 'SYNTHETIC_FINANCIAL_ID',
+        'DocumentAggregateIdentifier': 'SYNTHETIC_FINANCIAL_AGGREGATE',
+        'DocumentType': 'FinancialStatement',
+        'FileName': 'synthetic-financial.pdf',
+        'CreationDate': '2025-01-01',
+    }
+    form['FinancialStatement'] = [document]
+    form['OtherDocuments'] = [dict(document, FileName='synthetic-unrelated.pdf')]
+    case = Scenario(tmp_path, monkeypatch, raw=corpus.primary(form)['body'])
+    if missing_grid:
+        case.forms[0]['grids'] = [{
+            'name': 'SYNTHETIC UNLOADED GRID',
+            'endpoint': corpus.ORIGIN + '/returnsheet/api/loadcit/l9-table-1-grid',
+            'pages': [{'request_json': {'First': 0}, 'offset': 0}],
+        }]
+    result = case.collect()
+    assert result['complete'] is True
+    assert result['records'][0]['detail_source']['used'] == ('dom' if missing_grid else 'json')
+    assert len(case.pdf_calls) == 1
+    assert case.pdf_calls[0].get('financial_statement') == {
+        'document_url': corpus.FRAME_URL, 'filenames': ('synthetic-financial.pdf',),
+    }
+    assert 'financial_statement' not in result['records'][0]['detail_source']
+    assert case.page.body_responses[0].reads == 1
+    case.assert_closed()
+
+
+@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response'])
+def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monkeypatch, bad_source):
+    form = corpus.current_form()
+    document = {
+        'DocumentId': 'SYNTHETIC_ID',
+        'DocumentAggregateIdentifier': 'SYNTHETIC_AGGREGATE',
+        'DocumentType': 'FinancialStatement',
+        'FileName': 'synthetic-financial.pdf',
+        'CreationDate': '2025-01-01',
+    }
+    form['FinancialStatement'] = {
+        'empty': [], 'duplicate': [document, dict(document, DocumentId='SYNTHETIC_ID_2')],
+        'failed-response': [document],
+    }[bad_source]
+    wire = json.loads(corpus.primary(form)['body'])
+    if bad_source == 'failed-response':
+        wire['IsSuccessful'] = False
+    case = Scenario(tmp_path, monkeypatch, raw=json.dumps(wire).encode())
+    result = case.collect()
+    assert result['complete'] is True
+    assert len(case.pdf_calls) == 1
+    assert 'financial_statement' not in case.pdf_calls[0]
+    case.assert_closed()
