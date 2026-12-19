@@ -279,6 +279,31 @@ def _l4_forms():
     return forms, grid_url, footer_url
 
 
+@pytest.mark.parametrize('opinion', [None, {}, []])
+def test_l4_footer_preserves_totals_when_audit_opinion_is_null(opinion):
+    from support_json_corpus import RECORD_ID, source_row
+    form = _l4_packets()
+    form['AuditOpinion'] = opinion
+    forms, grid_url, footer_url = _l4_forms()
+    bodies = [primary_with_outer_periods(form),
+              packet({'IsSuccessful': True, 'ErrorCode': 0,
+                      'Payload': {'Data': [source_row()], 'TotalRecords': 1, 'Index': None}}, 2,
+                     endpoint=grid_url,
+                     request={'ReturnSheetRecordId': RECORD_ID, 'First': 0, 'Rows': 10}),
+              packet({'IsSuccessful': True, 'ErrorCode': 0,
+                      'Payload': {'TaxBase': Number('100'), 'TaxBaseUsd': Number('0.0'),
+                                  'IncomeTax': Number('7'), 'IncomeTaxUsd': Number('0.0')}}, 3,
+                     endpoint=footer_url, request={'ReturnSheetRecordId': RECORD_ID})]
+    result = adapt(bodies, forms=forms)
+    if opinion is None:
+        eligible(result)
+        audit = result['provenance']['corporate_metadata']['AuditOpinion']
+        assert audit == {'count': 0, 'types': [], 'rows': [['/AuditOpinion', 'null', None]]}
+    else:
+        assert not result['eligible']
+        assert 'unverified_corporate_document_metadata' in result['reason']
+
+
 def test_l4_footer_reconciles_with_stored_totals():
     from support_json_corpus import RECORD_ID, source_row
     form = _l4_packets()

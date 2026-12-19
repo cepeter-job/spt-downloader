@@ -1395,6 +1395,14 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         if name not in root:
             continue
         value = root[name]
+        if name == 'AuditOpinion' and value is None:
+            # Submitted returns without an audit-opinion document retain an
+            # explicit null as source evidence, not as a document or PDF.
+            item_rows = []
+            _corporate_rows(value, (name,), item_rows)
+            metadata_rows.extend(item_rows)
+            metadata[name] = {'count': 0, 'types': [], 'rows': item_rows}
+            continue
         items = [value] if name == 'AuditOpinion' else value
         if not isinstance(items, list) or len(items) > 32:
             raise _UnsupportedMetadata('unverified_corporate_document_metadata')

@@ -71,6 +71,28 @@ def test_l1a_keeps_three_tables_masks_and_sparse_currency_controls():
     assert evidence[('L1aFormData', 'L1aAssets', 'AC1123')] == 'missing'
 
 
+def test_l1a_admits_observed_account_strings_without_losing_source_type():
+    raw = source()
+    original = project(raw)['tables']
+    for node in raw['L1aTreeData']:
+        node['Data']['AccountCode'] = str(node['Data']['AccountCode'])
+    raw['L1aTreeTotalRow']['AccountCode'] = '4800'
+    result = project(raw)
+    assert result['tables'] == original
+    accounts = [item for item in result['provenance'] if item['path'][-1] == 'AccountCode']
+    assert len(accounts) == len(CODES) + 1
+    assert {item['type'] for item in accounts} == {'string'}
+    assert {item['value'] for item in accounts} == {str(code) for code in (*CODES, 4800)}
+
+
+@pytest.mark.parametrize('bad', ['04002', ' 4002', '4002.0', '４００２', True, 4002.0])
+def test_l1a_refuses_noncanonical_account_codes(bad):
+    raw = source()
+    raw['L1aTreeData'][-1]['Data']['AccountCode'] = bad
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l1a_account'):
+        project(raw)
+
+
 @pytest.mark.parametrize('fault', ['duplicate', 'unknown_balance_code', 'bad_total', 'unsafe_number'])
 def test_l1a_refuses_unsupported_original(fault):
     raw = source()

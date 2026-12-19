@@ -6971,9 +6971,11 @@ def project_l1a(form):
         return result
 
     def verify_node(data, *, footer=False):
+        # Submitted BC01 returns can carry canonical account identifiers as
+        # JSON strings. Keep the original token type in provenance.
         if (not isinstance(data, dict)
                 or set(data) - {*_L1A_TREE_FIELDS, 'AccountCode', 'Description', 'RowOptions'}
-                or type(data.get('AccountCode')) is not _CorporateNumber
+                or type(data.get('AccountCode')) not in (str, _CorporateNumber)
                 or not re.fullmatch(r'[1-9][0-9]{3}', data['AccountCode'])
                 or type(data.get('Description')) is not str or not data['Description'].strip()):
             raise _UnsupportedMetadata('unsupported_corporate_l1a_account')
