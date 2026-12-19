@@ -383,6 +383,8 @@ def run_period_probe(page, run, folder, *, max_pages, check_cancel=None):
                                      'period-in-50','period-suffix-50')) else 'NOT_PROVEN')
         except (MpnUnsupported, MpnSafetyError, PlaywrightError, OSError) as error:
             report.update(status='NOT_PROVEN', failed_phase=phase, failure_type=type(error).__name__)
+        if check_cancel:
+            check_cancel()
         try:
             _atomic_checkpoint(root / 'summary.json', report)
         except OSError as error:
@@ -517,7 +519,7 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
             result = scan(ui, wanted, plan, directory, scoped=True, max_pages=max_pages,
                           baseline_query=query, baseline_pins=value['source_pins'],
                           candidate_rule=alternative_rule('in',plan['codes'],run['year']),
-                          catalog_sha256=catalog_sha)
+                          catalog_sha256=catalog_sha, check_cancel=check_cancel)
         if not result['match']:
             raise MpnUnsupported('MPN guarded IN inventory does not match the all-years witness')
         receipt = json.loads((directory/'diagnostic-receipt.json').read_text(encoding='utf-8'))
