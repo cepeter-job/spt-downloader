@@ -2807,7 +2807,7 @@ class DetailJsonCapture:
                     context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
                 yield {'body': raw, 'payload': payload, 'context': context}
                 del raw, payload
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError):
             raise JsonSafetyError('Private capture references cannot be safely resolved') from None
 
     def close(self):

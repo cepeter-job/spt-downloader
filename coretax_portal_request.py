@@ -1,5 +1,6 @@
 """In-page transport for reviewed Coretax operations. Credentials stay in the browser."""
 
+CORETAX_ORIGIN = 'https://coretax.intranet.pajak.go.id'
 CORETAX_SESSION_PREFIX = 'cats-angular-clientuser:'
 
 # Mirrors the Coretax browser transport. Callers own the exact route, method,

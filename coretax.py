@@ -25,7 +25,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from coretax_transport import system_ca_manager
 from coretax_exporter import (validate_scope, validate_export_run, export_split_workbooks,
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
-                             workbook_proof, read_workbook_proof, workbook_sheet_titles,
+                             workbook_proof, read_workbook_proof, workbook_sheet_titles, checked_title_plan,
                              export_workbook)
 from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
                              bind_mpn_taxpayer, collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
@@ -201,7 +201,8 @@ def write_folder_resume(run, existing, destination):
                 title_plan = workbook_sheet_titles(records, legacy=True, presentation=False)
             if {title for titles in title_plan for title in titles} != actual:
                 raise ValueError('Retained workbook names differ from its physical proof')
-        for record, titles in zip(records, title_plan):
+        title_plan = checked_title_plan(records, title_plan, presentation=selected)
+        for record, titles in zip(records, title_plan, strict=True):
             targets[ordinals[id(record)]] = (filename, titles[0])
     export_workbook(combined, destination, include_details=False, detail_targets=targets)
     verify_workbook(destination, combined, include_details=False)

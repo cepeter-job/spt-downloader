@@ -606,9 +606,18 @@ def read_workbook_proof(workbook):
         raise ValueError('Workbook scope/PDF proof cannot be verified') from error
 
 
+def checked_title_plan(records, title_plan, *, presentation=True):
+    """Reject a record/form title mismatch before any workbook is saved."""
+    if len(records) != len(title_plan) or any(
+            len(titles) != len(record_forms(record, presentation=presentation))
+            for record, titles in zip(records, title_plan, strict=True)):
+        raise ValueError('Workbook title plan does not match selected records and forms')
+    return title_plan
+
+
 def _export_form_workbook(run, path):
     reports = []
-    title_plan = workbook_sheet_titles(run['records'])
+    title_plan = checked_title_plan(run['records'], workbook_sheet_titles(run['records']))
     taxes = {record['meta']['Jenis Pajak'] for record in run['records']}
     tax = next(iter(taxes)) if len(taxes) == 1 else None
     if tax == 'PPh Pasal 21/26':
@@ -625,9 +634,9 @@ def _export_form_workbook(run, path):
         templates = {}
     wb.properties.identifier = json.dumps(workbook_proof(run), ensure_ascii=False,
                                           sort_keys=True, allow_nan=False)
-    for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan), 1):
+    for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan, strict=True), 1):
         for form_index, (title, (form, sections)) in enumerate(
-                zip(titles, record_forms(record)), 1):
+                zip(titles, record_forms(record), strict=True), 1):
             if not record.get('sections'):
                 # Option C: never publish a normal-looking empty form. Say what
                 # happened on the sheet, and report it as PARTIAL with a reason.
@@ -691,13 +700,14 @@ def _export_form_workbook(run, path):
 
 
 def export_workbook(run, path, *, include_details=True, detail_targets=None, resume_file=None,
-                    include_administration=True):
+                    include_administration=True) -> list[dict] | None:
     """Write the validated run's administration or selected form workbook to path.
 
     Keep identifiers/source periods as literal text and preserve mapping audit
     results. Forms-only mode requires selected records. Invalid scope/content
     raises before writing; the caller owns staging, collision checks, byte
-    verification and publication. A written workbook does not certify COMPLETE."""
+    verification and publication. A written workbook does not certify COMPLETE.
+    Return mapping reports for forms-only exports, or None for administration."""
     validate_export_run(run)
     if not include_administration:
         if not include_details or not run['records']:
@@ -858,14 +868,15 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                         cell.hyperlink = value
                         cell.font = Font(color=BLUE, underline='single')
                 ar += 1
-    title_groups = workbook_sheet_titles(records, reserved=wb.sheetnames) if include_details else []
+    title_groups = (checked_title_plan(records, workbook_sheet_titles(records, reserved=wb.sheetnames))
+                    if include_details else [])
     for ordinal, record in enumerate(records, 1):
         meta = record['meta']
         url = record.get('detail_url', '')
         if include_details:
             title_label, scope_label = detail_labels(run, record)
             titles = title_groups[ordinal - 1]
-            for form_index, (sheet_title, (_, sections)) in enumerate(zip(titles, record_forms(record)), 1):
+            for form_index, (sheet_title, (_, sections)) in enumerate(zip(titles, record_forms(record), strict=True), 1):
                 detail = wb.create_sheet(sheet_title)
                 setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A6')
                 band(detail, 1, title_label, 12)
@@ -919,8 +930,10 @@ def export_split_workbooks(run, folder, *, mapping_reports=None):
     validate_export_run(run)
     folder = Path(folder)
     groups = workbook_groups(run)
-    for records in groups.values():
+    title_plans = {}
+    for filename, records in groups.items():
         validate_excel_value(type_scope_description(run, records[0]['meta']['Jenis Pajak']), 'type scope description')
+        title_plans[filename] = checked_title_plan(records, workbook_sheet_titles(records))
     targets = {}
     reports = []
     files = {'resume.xlsx': folder / 'resume.xlsx'}
@@ -932,7 +945,8 @@ def export_split_workbooks(run, folder, *, mapping_reports=None):
         export_mpn_workbook(run, files[mpn_name])
     ordinals = {id(record): index for index, record in enumerate(run['records'], 1)}
     for filename, records in groups.items():
-        for record, titles in zip(records, workbook_sheet_titles(records)):
+        titles_for_records = title_plans[filename]
+        for record, titles in zip(records, titles_for_records, strict=True):
             global_ordinal = ordinals[id(record)]
             targets[global_ordinal] = (filename, titles[0])
         group_run = {**run, 'records': records,
