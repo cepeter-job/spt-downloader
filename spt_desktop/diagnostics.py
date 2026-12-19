@@ -43,7 +43,7 @@ EVENTS = frozenset({
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate', 'corporate.l11a_catalog_timing',
     'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
-    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
+    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.l4_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
     'corporate.l4_catalog_timing', 'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift', 'build.partial_refreshed',

@@ -142,14 +142,16 @@ Do not apply Python Unicode whitespace rules, Unicode normalization, case
 folding, or this projection to other columns, native JSON output or DOM
 checkpoints. Log only the count of changed projected names per page.
 
-## L10-A/L11-A direct page acquisition (experimental, follow-up to #469)
+## L10-A/L11-A/L4 direct page acquisition (experimental, follow-up to #469)
 
 Only the existing fresh Corporate CLI JSON-first opt-in may use the
-five exact online grid endpoints: L10-A and L11-A tables 1, 2, 3, 5.
+six exact online grid endpoints: L10-A, L4 and L11-A tables 1, 2, 3, 5.
 Keep current build/owner/visibility/provider bindings and downstream
 native/held-replay contracts unchanged; the offline L11-A table remains
 primary DTO evidence. Require exactly one original natural POST, exact
-reviewed unfiltered 10/50 query, in-range aligned offset, stable total,
+reviewed unfiltered query (10/50 for L10-A/L11-A; the reviewed
+10/25/50/100/250/500 sizes plus the selected period's PeriodYear for L4),
+in-range aligned offset, stable total,
 canonical page cardinality, same selected return, owned visible table,
 and same document/locale/timezone. Reuse that page even if it is last;
 derive only First for missing offsets. Never dispatch to fix an overflow

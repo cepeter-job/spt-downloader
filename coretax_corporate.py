@@ -2633,8 +2633,13 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     if table.count() != 1:
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
-                    if name == 'L10-A' and getattr(capture, 'l3b_api_first', False):
+                    direct = getattr(capture, 'l3b_api_first', False)
+                    if name == 'L10-A' and direct:
                         if l10a_before is None or not capture.acquire_reviewed_grid(
+                                table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
+                            return unavailable()
+                    elif name == 'L4' and direct:
+                        if not capture.acquire_reviewed_grid(
                                 table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
                             return unavailable()
                     elif not _turn_grid(page, table, max_pages, check_cancel, restore_first=name == 'L9'):
