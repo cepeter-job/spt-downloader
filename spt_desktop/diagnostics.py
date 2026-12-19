@@ -100,7 +100,7 @@ _KKP_DROPDOWN_LABELS = {
 }
 # Fixed corporate sheet names; the only tokens a missing-forms diagnostic may carry.
 _CORPORATE_FORM_NAMES = frozenset({
-    'Induk', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'Induk', 'L1-A', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((

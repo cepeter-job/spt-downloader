@@ -2764,7 +2764,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # tab with an omitted JSON root would not produce an uncovered
             # evidence row, so downstream evidence matching alone cannot
             # prove completeness.
-            data_conditional = {'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
+            data_conditional = {'L1-A', 'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
                                 'L10-C', 'L10-D', 'L11-A', 'L11-C'}
             missing = set(FORMS) - data_conditional - names
             # Reviewed-build integrity only, deliberately NOT a completeness

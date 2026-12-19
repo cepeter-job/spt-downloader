@@ -397,6 +397,8 @@ reported totals, fiscal display masks, literal correction-code order and the
 difference between absent, null and zero numeric leaves in provenance.
 Unreviewed shapes and arithmetic contradictions remain unsupported. Observe
 no additional L1-A endpoint and preserve the whole-record fallback rules.
+An absent L1-A tab needs no placeholder or projection: the original root must
+be absent or null. A data-bearing root without the owned tab still refuses.
 
 ## Component lifetimes, L1-D and catalog ordering
 
