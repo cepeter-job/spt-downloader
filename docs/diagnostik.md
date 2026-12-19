@@ -140,7 +140,7 @@ Pesan exception, chain, locals, baris kode, path lengkap, URL, NPWP, tahun/nama 
 
 Detail Faktur memakai label tetap `faktur_boundary` untuk membedakan
 pembukaan browser, halaman login, sesi background, menu portal, formulir
-pencarian, capture, penutupan browser, dan publikasi. Gunakan
+pencarian, capture, penutupan browser, dan publikasi. Di dalam fase publikasi: `pub_copy` menyalin+memverifikasi CSV ke staging, `workbook` menulis xlsx, `pub_finalize` menghitung fingerprint workbook dan menghapus CSV staging untuk run lengkap, `pub_replace` memasang output ke folder yang sudah ada (consent, displacement, recovery), `pub_cleanup` membersihkan staging; induk `publish` mencakup seluruh fase. Gunakan
 `faktur_search_phase` jika kegagalan terjadi saat pencarian. Untuk kegagalan
 browser, `operation.failed` mencatat tahap utama, termasuk ketika penutupan
 browser menghasilkan error tambahan. Label dan frame sumber yang disanitasi

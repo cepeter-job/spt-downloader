@@ -765,12 +765,13 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
         try:
             _include_directories(directories, staging)
             guard.include(directories)
-            for name in files:
-                check_cancel()
-                with locked_file(source / name):
-                    states[name] = _copy_verified(source / name, staging / name)
-                    if states[name][-1] != digests[name]:
-                        raise ValueError('Invoice CSV changed after capture')
+            with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_copy'):
+                for name in files:
+                    check_cancel()
+                    with locked_file(source / name):
+                        states[name] = _copy_verified(source / name, staging / name)
+                        if states[name][-1] != digests[name]:
+                            raise ValueError('Invoice CSV changed after capture')
             if not audit_only:
                 from .faktur import FakturIncomplete
                 from .faktur_excel import write_faktur_workbook
@@ -789,18 +790,20 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
                 except (FakturIncomplete, OSError):
                     workbook_path.unlink(missing_ok=True)
                 else:
-                    states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
-                    if complete:
-                        for name in files:
-                            check_cancel()
-                            if name != FAKTUR_AUDIT_NAME:
-                                (staging / name).unlink()
-                                del states[name]
+                    with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_finalize'):
+                        states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
+                        if complete:
+                            for name in files:
+                                check_cancel()
+                                if name != FAKTUR_AUDIT_NAME:
+                                    (staging / name).unlink()
+                                    del states[name]
             check_cancel()
             _check_directories(directories)
             if replacing:
-                _replace_faktur_output(staging, final, prior, states, guard, directories,
-                                       check_cancel, confirm_replacement)
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_replace'):
+                    _replace_faktur_output(staging, final, prior, states, guard, directories,
+                                           check_cancel, confirm_replacement)
                 return final, audit_only
             _release_tree(staging, guard, directories)
             _move_no_replace(staging, final)
@@ -822,7 +825,8 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
             return final, audit_only
         finally:
             if not retain_staging:
-                _remove_owned(staging, identity, guard, directories)
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_cleanup'):
+                    _remove_owned(staging, identity, guard, directories)
 
 
 @dataclass
