@@ -140,7 +140,7 @@ NPWP 16 digit dan nama WP diambil dari halaman kasus EWS. Tata letak Informasi P
 
 Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan `102024-092025` berarti 2024. Jika label Periode kasus tidak ada, gunakan `taxYear` dari `result.excelfiles.ewsfiles` yang terikat pada kasus yang sama. Daftar harus terisi dan setiap baris, termasuk baris tanpa file atau baris dengan jenis pajak yang tidak didukung, harus memiliki tahun bilangan bulat 1900–2100 yang sama. Label Periode kosong, tidak valid, atau bertentangan tetap memblokir pekerjaan. Periode di tabel Kertas Kerja berlaku untuk masing-masing baris.
 
-Seperti Detail Faktur, gunakan folder hasil SPT terbaru setelah validasi NPWP, tahun dan dasar tahun dari resume.xlsx. Jika belum ada, buat run mandiri berakhiran -kkp-ews. Hasil setiap job diterbitkan di `Downloads/NPWP - Nama WP/Tahun/<run>/KKP EWS/<job-id>/` tanpa menimpa hasil terdahulu. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
+Seperti Detail Faktur, gunakan resolver NPWP dan tahun bersama, dengan pemeriksaan scope resume.xlsx bila tersedia. Hasil diterbitkan di `Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Retry PARTIAL memeriksa monitor dan membandingkan file lama dengan unduhan dari kasus EWS yang sama. Publikasi hanya menambah file yang belum ada dan memperbarui monitor. Hasil COMPLETE tetap dilindungi. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
 Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
 diverifikasi (tidak membuat folder SPT kosong). File yang disimpan dinamai sesuai label `Masa Pajak` dari `taxPeriodCode` (dengan pembeda jenis pajak/nomor urut bila dalam satu folder ada masa yang sama, atau mempertahankan `originFile` yang tervalidasi bila `taxPeriodCode` kosong/tidak terbaca), sedangkan monitor BIFF8 `monitor.xls` (`no`, `file name`, `Jenis Pajak`, `Masa Pajak`) tetap mencatat nama asli `originFile` untuk file asli `.xlsm`
 yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan dan unggahan KKP tetap dilakukan oleh
@@ -192,10 +192,13 @@ memerlukan pengujian EXE dari revisi yang sama.
 
 Jika mode background memerlukan login manual, worker memverifikasi sesi yang
 baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
-memakai folder SPT terverifikasi dengan NPWP dan tahun yang sama jika tersedia.
-Run faktur tersendiri memakai folder bertanggal dengan akhiran `-faktur`, di
-luar pemilihan target penggantian workbook SPT. Jika nama belum terverifikasi
-dan belum ada hasil SPT, hanya audit PARTIAL yang dipublikasikan.
+memakai folder tahun berdasarkan NPWP yang sama, di subfolder Detail Faktur.
+Nama portal bukan kunci identitas. Resolver memakai kembali satu root NPWP yang
+ada; untuk duplikasi, hanya satu root dengan label terbukti oleh resume.xlsx
+SPT yang sah dapat dipilih. Bukti scope historis dibaca tanpa dipindahkan.
+Jika nama belum terverifikasi dan tidak ada bukti SPT yang sesuai, hanya audit
+PARTIAL yang dipublikasikan. Penggabungan serta perubahan label folder lama
+memerlukan migrasi terverifikasi tersendiri.
 
 ## Bukti JSON SPT
 
@@ -203,8 +206,8 @@ Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang
 dideklarasikan record terpilih di `json/<nama SPT>/<ordinal>/<attempt>/` dalam folder hasil
 SPT untuk CLI dan penyimpanan job privat. Publikasi desktop baru ke Downloads
 hanya berisi Excel dan PDF; bukti JSON asli tetap diverifikasi dan disimpan di
-job privat. Jika hasil lama memiliki folder JSON, aplikasi membuat folder
-hasil baru tanpa menghapus bukti lama. Metadata job mencatat
+job privat. Jika run historis memiliki folder JSON, bukti lama dipertahankan.
+Konflik JSON di folder tahun kanonis menolak publikasi tanpa menghapus bukti lama. Metadata job mencatat
 `desktop_output_policy=workbooks-pdfs-v1`; job lama tetap dapat dipulihkan.
 Nama tetap folder bukti privat adalah
 `PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, dan `PPN`; jenis lain memakai
@@ -582,11 +585,11 @@ Publikasi lokal oleh `coretax.save_output` mengikuti urutan berikut:
 4. Buat backup, lalu bandingkan digest berkas staging dan hasil setiap pemindahan. Sebelum menyatakan selesai, verifikasi ulang keseluruhan workbook terpasang dan byte `run.json` saat backup masih tersedia. Pengecualian direktori staging hanya boleh mengarah ke `.spt-export-*` milik folder itu sendiri.
 5. Bila penggantian atau verifikasi akhir gagal, coba rollback. Pertahankan staging/backup bila publikasi atau pemulihan tidak selesai. Jalur CLI ini tidak menjamin transaksi atomik lintas beberapa file ketika proses mati atau listrik padam; journal pemulihan proses mati merupakan tanggung jawab jalur desktop.
 
-Unduhan PDF keuangan baru memakai nama file datar `LK_<record-key>_<document-key>.pdf` langsung berdampingan dengan Excel di folder hasil, tanpa subfolder `attachments`. Kunci record dan dokumen menjaga keunikan lintas SPT; `relative_path` tetap menjadi target tautan dan deklarasi byte yang sama, tanpa mengubah penyalin atau writer Excel. Proof/capture lama dengan path bersubfolder tetap dapat dibaca tanpa ditulis ulang; bila unduhan datar baru bertemu hasil lama dengan PDF bersubfolder, validasi semua deklarasi COMPLETE lama lalu pilih folder hasil baru, bukan memindahkan file lama.
+Unduhan PDF keuangan baru memakai nama file datar `LK_<record-key>_<document-key>.pdf` langsung berdampingan dengan Excel di folder hasil, tanpa subfolder `attachments`. Kunci record dan dokumen menjaga keunikan lintas SPT; `relative_path` tetap menjadi target tautan dan deklarasi byte yang sama, tanpa mengubah penyalin atau writer Excel. Proof/capture lama dengan path bersubfolder tetap dapat dibaca tanpa ditulis ulang; bila unduhan datar baru bertemu hasil lama dengan PDF bersubfolder, validasi semua deklarasi COMPLETE lama sebelum publikasi ke folder tahun kanonis, tanpa memindahkan file lama. Konflik pada folder kanonis ditolak.
 
 Desktop menyalin set Excel serta PDF COMPLETE yang dideklarasikan ke staging di Downloads, mencocokkan SHA-256 setiap salinan dan memegang stream PDF yang diverifikasi, lalu memverifikasi ulang workbook sebelum publikasi. Target baru memakai folder final baru; target lama mengganti hanya file terpilih melalui journal/rollback native. Path harus tetap berada dalam Downloads hasil Known Folder setelah resolusi; junction/symlink tidak boleh mengalihkan publikasi ke luar tujuan. JSON pemulihan dan profil tetap berada di LocalAppData.
 
-Hasil gabungan lama tetap dibaca melalui proof/header/index/Audit fisik serta tautan resume yang cocok; scope yang salah ditolak. Untuk layout lama yang terverifikasi, desktop memilih folder baru tanpa mengganti workbook/PDF lama; CLI meminta folder baru bila set nama berbeda. Pada target dengan layout terpisah yang lolos pemeriksaan, resume mengindeks workbook lama yang sah bersama hasil baru; COMPLETE job tetap hanya untuk pilihan saat ini, bukan bukti file lama diunduh ulang. Penggantian resume saja tidak meminta consent. Penggantian file SPT/PDF terpilih tetap meminta consent; worker tidak mencantumkan resume pada daftar consent tersebut. Snapshot folder/file, fingerprint, revalidation, native directory guards, Stop dan rollback tetap berlaku pada jalur otomatis. Penolakan consent membatalkan seluruh publikasi dan tidak memperbarui resume.
+Hasil gabungan lama tetap dibaca melalui proof/header/index/Audit fisik serta tautan resume yang cocok; scope yang salah ditolak. Untuk layout run historis yang terverifikasi, desktop memilih folder tahun kanonis tanpa mengganti workbook/PDF lama; CLI meminta folder baru bila set nama berbeda. Konflik layout, identitas periode atau JSON lama pada folder tahun kanonis ditolak dan hasil baru dipertahankan di job privat. Pada target dengan layout terpisah yang lolos pemeriksaan, resume mengindeks workbook lama yang sah bersama hasil baru; COMPLETE job tetap hanya untuk pilihan saat ini, bukan bukti file lama diunduh ulang. Penggantian resume saja tidak meminta consent. Penggantian file SPT/PDF terpilih tetap meminta consent; worker tidak mencantumkan resume pada daftar consent tersebut. Snapshot folder/file, fingerprint, revalidation, native directory guards, Stop dan rollback tetap berlaku pada jalur otomatis. Penolakan consent membatalkan seluruh publikasi dan tidak memperbarui resume.
 
 Bila ID SPT yang sama sudah berada pada nama workbook dengan periode literal berbeda, desktop memvalidasi seluruh scope, tautan indeks dan deklarasi PDF COMPLETE lama lalu memilih folder baru. File lama tetap utuh; resume baru hanya mengindeks hasil job baru, termasuk status PARTIAL yang sebenarnya. Identitas jenis pajak/model yang berubah atau bukti fisik lama yang tidak valid tetap ditolak. Jalur ini tidak menyamakan dua periode dan tidak mengendurkan consent untuk penggantian nama file yang sama; lihat [bukti alias periode](period-metadata-conflict.md).
 
