@@ -38,6 +38,10 @@
   <string id="worker.kkp_ews.controller_cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews.invalid">Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews.scope_locked">resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.</string>
+  <string id="worker.kkp_ews.scope_changed">Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.</string>
+  <string id="worker.kkp_ews.existing_output">Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.</string>
+  <string id="worker.kkp_ews.existing_unverified">File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.</string>
   <string id="worker.kkp_ews.catalog">Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.taxpayer">NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.</string>
   <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>

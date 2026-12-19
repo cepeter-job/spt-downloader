@@ -392,6 +392,99 @@ def _seal_completed_job(root, job_id, run, final, downloads):
     return True
 
 
+
+def refresh_replaced_output_claims(source, job_id, final, downloads, before, after):
+    """Refresh private cleanup seals after a verified publication transaction.
+
+    Match only bytes actually displaced by this transaction. This is not a
+    retrofit for receipts made stale before the transaction, and never prunes
+    or changes publication files. A later prune still verifies the source,
+    identity, retention policy and every published file under native custody.
+    """
+    if not _windows() or not _JOB.fullmatch(job_id):
+        return
+    source = Path(source).absolute()
+    jobs = source.parent
+    if source.name != job_id or jobs.name != 'jobs' or not before:
+        return
+    from .paths import downloads_folder
+    if Path(downloads).absolute() != downloads_folder().absolute():
+        return
+    final = _inside_downloads(final, downloads)
+    deadline = time.monotonic() + 15
+    changed = {name: ([old[-3], old[-1]], [after[name][-3], after[name][-1]])
+               for name, old in before.items() if name in after and old != after[name]}
+    if not changed:
+        return
+    with DirectoryGuard() as output_guard, ExitStack() as outputs:
+        verified = {}
+        for name, (prior, current) in changed.items():
+            path = _published_target(final, name)
+            output_guard.include(_checked_ancestors(path.parent))
+            stream = outputs.enter_context(locked_file(path))
+            info = os.fstat(stream.fileno())
+            if ((*_identity(info), info.st_size, info.st_mtime_ns, current[1]) != after[name]
+                    or _hash_held_output(stream, deadline=deadline) != current):
+                return
+            verified[name] = prior, current
+
+        with os.scandir(jobs) as entries:
+            candidates = []
+            for entry in entries:
+                _check_deadline(deadline)
+                if len(candidates) >= 4096:
+                    raise ValueError('Job inventory exceeds the safety bound')
+                candidates.append(entry.name)
+        for name in candidates:
+            _check_deadline(deadline)
+            if name == job_id or not _JOB.fullmatch(name):
+                continue
+            job = jobs / name
+            try:
+                with DirectoryGuard() as source_guard:
+                    source_guard.include(_checked_ancestors(job))
+                    seal_path = job / SEAL
+                    seal, fingerprint = _read_json_fingerprinted(seal_path, deadline=deadline)
+                    if (not isinstance(seal, dict)
+                            or set(seal) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
+                                             'tree_sha256', 'output', 'files'}
+                            or type(seal['schema']) is not int or seal['schema'] != 1
+                            or seal['job_id'] != name or seal['output'] != str(final)
+                            or not isinstance(seal['files'], dict)
+                            or not 0 < len(seal['files']) <= _LIMIT):
+                        continue
+                    replacements = {file: new for file, (old, new) in verified.items()
+                                    if seal['files'].get(file) == old}
+                    if not replacements:
+                        continue
+                    seal['files'].update(replacements)
+                    _write_refreshed_seal(seal_path, seal, fingerprint, deadline)
+            except (FileNotFoundError, ValueError, OSError, RecursionError):
+                # A partial capture, unsafe path, or locked/changed receipt
+                # still must not become eligible through another publication.
+                continue
+
+
+def _write_refreshed_seal(path, receipt, fingerprint, deadline):
+    # The exclusive sidecar is part of the normal source inventory until retired,
+    # preventing another process from treating an in-flight refresh as sealed.
+    data = json.dumps(receipt, ensure_ascii=True, sort_keys=True).encode('ascii')
+    if len(data) > _MAX_SEAL_BYTES:
+        return
+    temporary = path.with_name(SEAL + '.refresh.tmp')
+    # Exclusive creation serializes cooperating refreshes of this seal.
+    stream = temporary.open('xb')
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _matches_fingerprint(path, fingerprint, deadline=deadline):
+            temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _published_target(final, name):
     if (not isinstance(name, str) or not name or len(name) > 1024
             or '\\' in name or ':' in name):
