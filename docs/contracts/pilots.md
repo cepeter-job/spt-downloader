@@ -123,6 +123,12 @@ alias with the literal branch, accept unknown codes, rewrite DOM, change native
 projection, or relax exact comparisons of any other cell, order or footer.
 Record only a per-page aggregate literal-branch count.
 
+The production API-first seed comparator also accepts an exact bare Pasal 22
+or Pasal 23 caption when the same raw row carries that bare alias and the fresh
+catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
+row order must still match exactly. The workbook keeps the catalog caption;
+the optional direct parity pilot's literal-code branch is unchanged.
+
 ## Additional L3-B parity diagnostics
 
 For L3-B row mismatches, compare first mismatched row and its unique visible
