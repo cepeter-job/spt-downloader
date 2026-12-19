@@ -140,6 +140,19 @@ def controlled_worker(tmp_path,monkeypatch):
     ctl.close()
 
 
+def test_mpn_scoped_only_launch_is_explicit(tmp_path, monkeypatch):
+    controller = module('controller').JobController(tmp_path, lambda _event: None)
+    starts = []
+    monkeypatch.setattr(controller, '_start_worker',
+                        lambda arguments, *_: starts.append(arguments))
+    with pytest.raises(ValueError, match='Unduh MPN'):
+        controller.start('0000000000000001', '2025', mpn_scoped_only=True)
+    controller.start('0000000000000001', '2025', mpn_only=True)
+    controller.start('0000000000000001', '2025', mpn_only=True, mpn_scoped_only=True)
+    assert starts[0][-1:] == ['--mpn-only']
+    assert starts[1] == [*starts[0], '--mpn-scoped-only']
+
+
 def test_complete_is_held_until_exit_and_owned_cleanup(controlled_worker):
     import time
     ctl,child,state,events=controlled_worker

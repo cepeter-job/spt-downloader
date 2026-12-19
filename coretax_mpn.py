@@ -756,6 +756,7 @@ def _reconcile_held(run, readers, scoped_context=None):
     direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     inventory_scope = value.get('inventory_scope')
     scoped_only = value.get('year_scope_mode') == SCOPED_ONLY_MODE
+    scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
 
     def list_filters(request):
         if scoped_only:
@@ -845,10 +846,11 @@ def _reconcile_held(run, readers, scoped_context=None):
             raise MpnSafetyError('MPN list page follows rounded tail without probe')
         if scoped_only and kind == 'list':
             if (binding.get('origin') != SCOPED_POST_ORIGIN or not list_filters(request)
-                    or request['First'] != 0 and headers and (
+                    or not scoped_list_first and request['First'] != 0 and headers and (
                         observed_detail_parent not in detail_offsets
                         or detail_offsets[observed_detail_parent][0] != detail_offsets[observed_detail_parent][1])):
                 raise MpnSafetyError('MPN scoped-only native list lacks its reviewed bootstrap')
+            direct_list_started = scoped_list_first
         elif direct_api:
             direct = binding.get('origin') == DIRECT_POST_ORIGIN
             if direct:
@@ -922,7 +924,7 @@ def _reconcile_held(run, readers, scoped_context=None):
                             or identifier in scoped_context['year_fingerprints']
                             and scoped_context['year_fingerprints'][identifier] != fingerprint):
                         raise MpnSafetyError('MPN scoped-only held parent period/identity changed')
-                    if not headers and (not scoped_context['year_rows']
+                    if not headers and not scoped_list_first and (not scoped_context['year_rows']
                             or identifier != scoped_context['year_rows'][0]['RecordId']):
                         raise MpnSafetyError('MPN scoped-only first held parent differs from observed bootstrap')
                 if role == 'rounded-tail-v1' and identifier in header_hashes:
@@ -978,7 +980,7 @@ def _reconcile_held(run, readers, scoped_context=None):
     if scoped_only and complete and (
             scoped_context is None
             or any(header_hashes.get(key) != digest for key, digest in scoped_context['year_fingerprints'].items())
-            or headers and observed_detail_parent != next(iter(headers))
+            or headers and not scoped_list_first and observed_detail_parent != next(iter(headers))
             or {key:header_hashes[key] for key,header in headers.items()
                 if header['PeriodCode'] in scoped_context['controls']} != scoped_context['selected_control']):
         raise MpnSafetyError('MPN scoped-only held inventory/observed detail coverage is incomplete')

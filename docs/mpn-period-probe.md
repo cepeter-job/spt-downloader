@@ -166,18 +166,27 @@ not a new default:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
 
+In Windows, open **Tools → Unduh MPN**, enter the NPWP and year, and check
+**Ambil hanya tahun pilihan (uji coba)**. The choice applies to that download.
+To explicitly retry with all-years acquisition, start another download with
+the option unchecked.
+
 Use page size 50. The initial owned all-years page is a bootstrap only;
 no full all-years inventory is captured. From the original PERIOD catalog,
-read notIn (known codes minus positive controls), notIn (all valid
-known codes), and isNull. Require matching original positive-control
-fingerprints and complete empty unknown/null inventories. Then capture
-native IN pages as the actual parent inventory, with a separate origin,
-strict identity/pagination checks and exact positive-control year overlap.
-One completed observed in-year Detail Transaksi is reused before direct
-detail reads; its parent must be the first scoped parent. If this parent
-is not on the first owned bootstrap page, if no positive control can be
-established, or if any guard fails, remain PARTIAL. Empty selected year
-can complete with a known out-of-year bootstrap and complete empty IN.
+read notIn (all known codes except the selected year and an observed
+out-of-year control when available), notIn (all valid known codes), and
+isNull. Require matching original positive-control fingerprints and
+complete empty unknown/null inventories. The native IN parent inventory
+must exactly match the selected-year parents and fingerprints from the
+inverse query. Both queries use independently verified pagination.
+
+When the observed first page contains an in-year parent, its completed
+Detail Transaksi is reused and that parent must be first in the scoped
+list. If the initial page contains only other years, the current pinned
+Accounting provider uses the reviewed list-first detail query on each
+parent from the verified scoped page. An unreviewed provider or failed
+guard leaves the result PARTIAL. An empty selected year requires both
+queries to agree. Existing v1 receipts retain their original replay rules.
 A completely empty bootstrap refuses because the control cannot be proved.
 No automatic fallback, browser storage manipulation or source rewriting.
 

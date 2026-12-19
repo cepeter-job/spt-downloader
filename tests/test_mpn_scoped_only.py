@@ -57,7 +57,7 @@ def test_positive_control_not_just_nonempty(case):
     elif case=='changed':
         actual[next(iter(actual))]='changed'
     elif case=='extra_control_code':
-        periods[next(iter(periods))]='02022025'
+        periods[next(iter(periods))]='04042024'
     elif case=='unknown':
         name='not-in-known'
     else:
@@ -66,28 +66,51 @@ def test_positive_control_not_just_nonempty(case):
         validate_scoped_guard(name,ctx,actual,periods)
 
 
-@pytest.mark.parametrize('case',['match','empty','false_empty','unknown','null','missing','missing_late','duplicate','foreign','late_anchor'])
+def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
+    from test_mpn import TAXPAYER
+    run=scope_run()
+    run['mpn']={'taxpayer_id':TAXPAYER}
+    query={**snapshot([])['request'],'Rows':50}
+    original=packet(parents()[1:50],0,50)
+    current=scoped_bootstrap_context(run,query,original,catalog())
+    assert current['allow_list_first_detail']
+    assert set(current['plan']['codes']) <= set(current['controls'])
+    legacy=scoped_bootstrap_context(run,query,original,catalog(),proof_format='scoped-only-in-v1')
+    assert not legacy['allow_list_first_detail']
+    assert legacy['controls']==['01012024']
+
+
+@pytest.mark.parametrize('case',['match','empty','false_empty','unknown','null','missing','missing_late',
+                                'duplicate','foreign','late_anchor','late_unreviewed','missing_no_anchor'])
 def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,case):
+    from coretax_mpn import DIRECT_POST_ORIGIN, mpn_list_first_detail_query
     from coretax_mpn_browser import collect_mpn
     from coretax_mpn_export import export_mpn_workbook, verify_mpn_workbook
     from test_mpn_capture_browser import portal
     from openpyxl import load_workbook
     rows=parents()
-    if case in ('empty','late_anchor'):
+    first_page_outside_year=case in ('empty','late_anchor','late_unreviewed','missing_no_anchor')
+    if first_page_outside_year:
         rows[0]['PeriodCode']='01012024'
         if case=='empty':
             rows[50]['PeriodCode']='01012024'
     root=tmp_path/'job'
     root.mkdir()
     requests=[]
-    with portal(browser,monkeypatch,direct_case='success',reference_labels=True,
+    with portal(browser,monkeypatch,direct_case='later_year_parent' if first_page_outside_year else 'success',
+                reference_labels=True,
                 delayed_page_size=True,size50=True,catalog_response=json.loads(catalog())) as (page,metrics):
         monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
+        if case=='late_unreviewed':
+            from coretax_mpn_ui import CURRENT_SOURCE_PINS
+            monkeypatch.setattr('coretax_mpn_ui.SOURCE_PINS',CURRENT_SOURCE_PINS)
+            monkeypatch.setattr('coretax_mpn_ui.CURRENT_SOURCE_PINS',{'other-provider':'0'*64})
         def route(route):
             q=route.request.post_data_json
             rule=next((f for f in q['Filters'] if f['PropertyName']=='PeriodCode'),None)
             if rule is None:
-                if case in ('empty','late_anchor') and q['Rows']==50:
+                if first_page_outside_year and q['Rows']==50:
+                    assert q['First']==0
                     route.fulfill(body=packet(rows[:50],0,51),content_type='application/json')
                 else:
                     route.fallback()
@@ -98,7 +121,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 data=[r for r in rows if r['PeriodCode'] in rule['Value']]
                 if case=='missing':
                     data=data[1:]
-                elif case=='missing_late':
+                elif case in ('missing_late','missing_no_anchor'):
                     data=data[:-1]
                 elif case=='duplicate':
                     data.append(data[-1])
@@ -128,17 +151,25 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             collect_mpn(page,run,root,direct_api=True,scoped_only=True)
         value=run['mpn']
         assert value['year_scope_mode']=='scoped-only-in-v1'
-        assert run['complete'] is (case in ('match','empty'))
+        assert run['complete'] is (case in ('match','empty','late_anchor'))
         assert all(q['First']==0 for q in metrics['list'] if not any(
             f['PropertyName']=='PeriodCode' for f in q['Filters']))
-        if case in ('match','empty'):
-            assert value['headers']==(2 if case=='match' else 0)
-            assert len(value['rows'])==(2 if case=='match' else 0)
-            assert len(metrics['detail'])==(2 if case=='match' else 0)
+        if case in ('match','empty','late_anchor'):
+            expected={'match':2,'empty':0,'late_anchor':1}[case]
+            assert value['headers']==len(value['rows'])==len(metrics['detail'])==expected
             assert all(b['origin']==SCOPED_POST_ORIGIN for b in value['bindings'] if b['kind']=='list')
             with mpn_custody(run,root):
                 export_mpn_workbook(run,tmp_path/'scoped.xlsx')
             verify_mpn_workbook(run,tmp_path/'scoped.xlsx')
+            if case=='late_anchor':
+                detail=next(b for b in value['bindings'] if b['kind']=='detail')
+                parent=rows[50]['RecordId']
+                assert detail['origin']==DIRECT_POST_ORIGIN
+                assert detail['request']==mpn_list_first_detail_query(parent,detail['request']['LanguageId'])
+                detail['request']['Rows']=25
+                with pytest.raises(MpnSafetyError):
+                    with mpn_custody(run,root):
+                        pass
             if case=='match':
                 # A fresh ordinary all-years run with the same synthetic provider.
                 base_root=tmp_path/'baseline'
@@ -171,6 +202,8 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             assert not value['inventory_complete']
             if case in ('false_empty','unknown','null'):
                 assert not any(mode=='in' for mode,_ in requests)
+            if case in ('late_unreviewed','missing_no_anchor'):
+                assert not metrics['detail']
 
 
 @pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],

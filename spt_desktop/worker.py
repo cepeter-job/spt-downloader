@@ -42,7 +42,8 @@ def playwright_factory():
     return sync_playwright()
 
 
-def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=None,detail_source='dom',account=None,mpn_only=False):
+def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
+            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
 
     Validate literal scope/job identity, obtain operator selection/overwrite
@@ -98,7 +99,7 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
                            'started_at': datetime.now().astimezone().isoformat()}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
                                       on_progress=progress.mpn, check_cancel=check_cancel,
-                                      direct_api=True)
+                                      direct_api=True, scoped_only=mpn_scoped_only)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
                     inventory_options = {}
@@ -517,8 +518,11 @@ def main(argv=None):
     tool.add_argument('--faktur', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
+    parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
+    if args.mpn_scoped_only and not args.mpn_only:
+        parser.error('--mpn-scoped-only requires --mpn-only')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
     if not (args.kkp or args.kkp_ews):
@@ -594,6 +598,7 @@ def _authorized(args):
         source_options['account']=args.account or ''
         if args.mpn_only:
             source_options['mpn_only'] = True
+        source_options['mpn_scoped_only'] = args.mpn_scoped_only
         return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
                        emit,cancelled.is_set,requests=requests,**source_options)
 

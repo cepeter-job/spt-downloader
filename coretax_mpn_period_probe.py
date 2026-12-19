@@ -771,11 +771,12 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
 
 # Native scoped-only is explicitly opt-in while positive live null/malformed
 # examples remain unavailable. It never falls back after a failed guard.
-SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
+LEGACY_SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
+SCOPED_ONLY_FORMAT = 'scoped-only-in-v2'
 SCOPED_GUARDS = ('not-in-known-control', 'not-in-known', 'is-null')
 
 
-def scoped_bootstrap_context(run, request, raw, catalog_raw):
+def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCOPED_ONLY_FORMAT):
     """Derive all predicates from an owned first-page witness and catalog."""
     if (not isinstance(request, dict) or request.get('First') != 0
             or type(request.get('First')) is not int or request.get('Rows') != 50
@@ -819,6 +820,10 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw):
     controls = [min(subset) for subset in (observed & selected,observed - selected) if subset]
     if not controls:
         raise MpnUnsupported('MPN scoped-only positive control unavailable')
+    if proof_format == SCOPED_ONLY_FORMAT:
+        # The inverse query witnesses every selected-year row, even when
+        # the ordinary first page contains only other years.
+        controls = sorted(selected.union(controls))
     control_rows = {key:digest for key,(code,digest) in parents.items() if code in controls}
     def rule(mode,value):
         return {'PropertyName':'PeriodCode','MatchMode':mode,'Value':value,
@@ -834,6 +839,7 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw):
             'catalog_sha256':hashlib.sha256(catalog_raw).hexdigest(),
             'controls':controls,'control_rows':control_rows,'rules':rules,
             'year_rows':year_rows,
+            'allow_list_first_detail':proof_format == SCOPED_ONLY_FORMAT and not year_rows,
             'year_fingerprints':{row['RecordId']:_source_digest(row) for row in year_rows}}
 
 
@@ -862,8 +868,8 @@ def scoped_guard_query(context,name):
 def prepare_scoped_only(ui,private,max_pages,guard):
     """Bootstrap one observed in-year detail, then establish exclusion guards.
 
-    Do not page the unfiltered grid. Nonempty selected inventory without an
-    observed first-page in-year anchor refuses instead of inventing a detail.
+    Do not page the unfiltered grid. When the observed page contains only
+    other years, the pinned list-first detail transport uses the scoped page.
     """
     ui._freeze_catalog()
     if ui.reference_raw is None:
@@ -960,7 +966,7 @@ def scoped_inventory_pages(ui,context,max_pages):
             digest=_source_digest(row)
             if identifier in context['year_fingerprints'] and context['year_fingerprints'][identifier]!=digest:
                 raise MpnSafetyError('MPN scoped-only observed parent changed')
-            if not actual and identifier!=anchor:
+            if not actual and identifier != anchor and not context['allow_list_first_detail']:
                 raise MpnUnsupported('MPN scoped-only first detail bootstrap unavailable')
             actual[identifier]=digest
             if row['PeriodCode'] in selected_controls:
@@ -989,7 +995,8 @@ def scoped_inventory_pages(ui,context,max_pages):
 
 def validate_scoped_only_proof(proof):
     if (not isinstance(proof,dict) or set(proof)!={'format','catalog_sha256','source_pins','bootstrap','guards'}
-            or proof['format']!=SCOPED_ONLY_FORMAT or type(proof['catalog_sha256']) is not str
+            or proof['format'] not in (LEGACY_SCOPED_ONLY_FORMAT, SCOPED_ONLY_FORMAT)
+            or type(proof['catalog_sha256']) is not str
             or not re.fullmatch(r'[0-9a-f]{64}',proof['catalog_sha256'])
             or not isinstance(proof['source_pins'],dict) or not proof['source_pins']
             or not isinstance(proof['guards'],dict) or set(proof['guards'])!=set(SCOPED_GUARDS)):
@@ -1039,7 +1046,7 @@ def hold_scoped_only_proof(run,root,readers,stack,guard,check_cancel=None):
     raw=stream.read(MAX_BODY+1)
     if len(raw)!=item['bytes'] or hashlib.sha256(raw).hexdigest()!=item['sha256']:
         raise MpnSafetyError('MPN scoped-only bootstrap bytes changed')
-    context=scoped_bootstrap_context(run,item['request'],raw,catalog)
+    context=scoped_bootstrap_context(run,item['request'],raw,catalog,proof_format=proof['format'])
     held=[(item,stream)]
     for name in SCOPED_GUARDS:
         if any(p.name.casefold()==name and p.name!=name for p in directory.iterdir()):
