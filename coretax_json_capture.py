@@ -1825,7 +1825,7 @@ class DetailJsonCapture:
             self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
         return raw
 
-    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0):
+    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0, sequence=None):
         # Exactly one finished, nonredirected response from the existing owned
         # observer. Do not infer custody from the in-page fetch return.
         while time.monotonic() < deadline:
@@ -1835,7 +1835,8 @@ class DetailJsonCapture:
                 return None
             matches = [item for item in self.request_observations()
                        if item['url'] == url and item['method'] == method
-                       and item['request_json'] == query and item['sequence'] > after]
+                       and item['request_json'] == query and item['sequence'] > after
+                       and (sequence is None or item['sequence'] == sequence)]
             if len(matches) > 1:
                 return None
             if matches:
@@ -1862,6 +1863,38 @@ class DetailJsonCapture:
                                    and len(raw) <= 4 * 1024 * 1024) else None
             self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
         return None
+
+    def _l3b_take_catalog(self, deadline, check_cancel):
+        from coretax_json import CORPORATE_L3_REFERENCE_URLS
+
+        url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
+
+        def sequences():
+            return sorted(item['sequence'] for item in self.request_observations()
+                          if item['url'] == url and item['method'] == 'GET' and item['request_json'] is None)
+
+        while time.monotonic() < deadline:
+            self._cancel(check_cancel)
+            if self._reasons:
+                return None
+            observed = sequences()
+            if observed:
+                break
+            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
+        else:
+            return None
+
+        # Projection and replay already require one full snapshot across all
+        # catalog originals. Enforce the same agreement before paging L3-B.
+        original = None
+        for sequence in observed:
+            body = self._l3b_take_packet(url, None, 'GET', deadline, check_cancel, sequence=sequence)
+            if body is None:
+                return None
+            if original is not None and body != original:
+                raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
+            original = body
+        return original if not self._reasons and sequences() == observed else None
 
     def acquire_l9_group(self, table, record, endpoint, group, selector, index, max_pages,
                          check_cancel, deadline):
@@ -2322,8 +2355,7 @@ class DetailJsonCapture:
             _L3_HEADERS, _L3_FOOTER_SPANS, _l3_integer, _l3_usd_exact, _number,
             _project_corporate_catalog,
         )
-        from coretax_json import (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
-                                 CORPORATE_L3_REFERENCE_URLS, _UnsupportedMetadata)
+        from coretax_json import CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _UnsupportedMetadata
         from coretax_l3b_pilot import (
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
             native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
@@ -2468,7 +2500,7 @@ class DetailJsonCapture:
             if footer is None:
                 return False
             gate = 'catalog_packet'
-            catalog = take(CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES'], None, 'GET')
+            catalog = self._l3b_take_catalog(min(deadline, time.monotonic() + _NATIVE_REQUEST_MS / 1000), check_cancel)
             if catalog is None:
                 return False
             gate = 'clock'

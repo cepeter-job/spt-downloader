@@ -8,7 +8,11 @@ The separate opt-in fresh owned CLI path --spt-badan-only --detail-source
 json-first --l3b-api-first preserves the corporate-l3-v1 original-body
 contract. Verify the observed first-page query, exact DOM seed, row count,
 headers, footer spans and two domestic amounts against the held original
-grid/footer/catalog packets before dispatch. Derive only First from the
+grid/footer/catalog packets before dispatch. For the exact tax-type catalog
+GET, preserve each observed original response and require byte-for-byte
+agreement before using the earliest sequence. Changed catalog snapshots are
+fatal. Each grid and footer request still requires a unique response.
+Derive only First from the
 observed query (Rows=10); do not promote the comparison pilot's Rows=500
 to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
 acquisition, inspect the owned paginator and observed initial query, choose
