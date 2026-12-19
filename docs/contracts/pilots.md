@@ -174,7 +174,11 @@ whole-return fallback, never mixed publication or implicit passive retry.
 The existing zero-total null Data exception applies only to L10-A.
 Direct L4 does not admit a zero-total null Data seed. Keep the existing
 absent-form proof or whole-return fallback; do not broaden empty L4 admission.
-Keep the existing projection and reference catalog checks. Diagnostics are counts/timing
+Populated L4 supports submitted Normal and Amendment NNN returns when the
+listed model and original current-form packet agree and both comparison
+snapshots are explicitly null. Amendments require the original observed
+catalogs; active catalog reacquisition remains Normal-only. Identity, owned
+View, all-page and footer checks are unchanged. Diagnostics are counts/timing
 only, without source values or credentials.
 
 Live benchmark baseline #469 exact 74586a3: 340.50871 s total, 197.55756 s

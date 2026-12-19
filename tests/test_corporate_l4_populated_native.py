@@ -97,6 +97,65 @@ def test_populated_original_pages_and_both_catalogs_project_without_mutation():
     assert all(e['path'][0] != ROOT for e in entries if e['response_sequence'] == 4)
 
 
+@pytest.mark.parametrize('defect', [None, 'listed-model', 'outer-model', 'previous',
+    'last-submitted', 'missing-comparison', 'visibility', 'catalog-reacquisition'])
+def test_populated_amendment_binds_current_form_and_six_original_pages(defect):
+    raw, forms = original_packets(), populated_bindings()
+    record = selected('Amendment 002')
+    value = json.loads(raw[0]['body'])
+    payload = value['Payload']
+    current = json.loads(payload['CurrentFormData'])
+    current[ROOT].update(TotalTaxBase=54000, TotalFinalIncomeTaxPayable=1080)
+    payload.update(ReturnSheetModel='AMENDMENT', CurrentFormData=corpus.wire(current))
+    if defect == 'listed-model':
+        record['source_fields']['ReturnSheetModel'] = 'Amendment 003'
+    elif defect == 'outer-model':
+        payload['ReturnSheetModel'] = 'NORMAL'
+    elif defect == 'previous':
+        payload['PreviousFormData'] = '{}'
+    elif defect == 'last-submitted':
+        payload['LastSubmittedFormData'] = '{}'
+    elif defect == 'missing-comparison':
+        del payload['LastSubmittedFormData']
+    proof = forms[1]['projection']
+    if defect == 'visibility':
+        proof['visibility_binding'] = 'unverified'
+    elif defect == 'catalog-reacquisition':
+        proof['kind'] = projection.L4_REACQUIRED_KIND
+
+    values = [retain_packet_custody(primary_packet(value), raw[0])]
+    pages = []
+    for first in range(0, 54, 10):
+        query = request(First=first)
+        pages.append({'offset': first, 'request_json': query})
+        values.append(retain_packet_custody(packet({'IsSuccessful': True, 'Payload': {
+            'TotalRecords': 54, 'Data': [ROW] * min(10, 54 - first), 'Index': None}},
+            len(values) + 1, GRID, query), raw[0]))
+    forms[1]['grids'][0]['pages'] = pages
+    values.append(retain_packet_custody(packet({'IsSuccessful': True,
+        'Payload': footer(TaxBase=54000, IncomeTax=1080)}, len(values) + 1, FOOTER,
+        forms[1]['dependencies'][0]['request_json']), raw[0]))
+    for index, endpoint in enumerate(REFS.values()):
+        sequence = len(values) + 1
+        proof['references'][index]['sequences'] = [sequence]
+        values.append(retain_packet_custody(packet(json.loads(raw[index + 4]['body']),
+            sequence, endpoint, None, method='GET'), raw[0]))
+    if defect == 'catalog-reacquisition':
+        for item in values:
+            item['context']['corporate_reference_providers']['l4_acquisition'] = {
+                REFS[KINDS[-1]]: len(values)}
+
+    decoded = adapt_corporate_detail(iter(values), record, corpus.SCOPE, forms)
+    if defect:
+        assert not decoded['eligible'] and decoded['sections'] == []
+    else:
+        assert decoded['eligible'] and decoded['coverage']['complete'], decoded['reason']
+        assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)
+        tables = next(section['tables'] for section in decoded['sections'] if section['name'] == 'L4')
+        assert [table['body_row_count'] for table in tables] == [54, 2]
+        assert all(table['complete'] and table['footer'] for table in tables)
+
+
 @pytest.mark.parametrize('case', ['missing-ref', 'failed-ref', 'wrong-sequence', 'duplicate-sequence',
     'bool-sequence', 'wrong-method', 'wrong-type', 'wrong-label', 'null-label', 'missing-pin',
     'wrong-pin', 'wrong-locale', 'wrong-timezone', 'no-lifetime', 'previous', 'model'])

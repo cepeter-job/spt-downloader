@@ -4121,8 +4121,12 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
         route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
             str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
+        # Submitted Amendment NNN is source-proven for the current View with
+        # observed original catalogs. Active catalog reacquisition remains
+        # Normal-only, matching its browser-side owner gate.
         if (proof['route'] != route or proof['locale'] != 'id-ID' or proof['timezone'] != 'Asia/Jakarta'
-                or event.get('component_lifetime') is None or literal != 'Normal'
+                or event.get('component_lifetime') is None or (reacquired and model != 'NORMAL')
+                or proof['visibility_binding'] != 'current-induk-enabled-v1'
                 or fields.get('ReturnSheetTypeCode') != 'ICT_RCITR'
                 or fields.get('ReturnSheetModel') != literal
                 or 'Induk' not in [f['name'] for f in observed_forms[:observed_forms.index(binding)]]
