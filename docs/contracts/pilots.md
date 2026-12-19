@@ -166,6 +166,8 @@ selected page binding; never retry an uncertain request. The 120-second
 L11-A budget is shared across four grids: exhaustion can cause recoverable
 whole-return fallback, never mixed publication or implicit passive retry.
 The existing zero-total null Data exception applies only to L10-A.
+Direct L4 does not admit a zero-total null Data seed. Keep the existing
+absent-form proof or whole-return fallback; do not broaden empty L4 admission.
 Keep the existing projection and reference catalog checks. Diagnostics are counts/timing
 only, without source values or credentials.
 

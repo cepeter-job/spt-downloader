@@ -2051,7 +2051,7 @@ class DetailJsonCapture:
                                duration_ms=(time.monotonic() - started) * 1000)
 
     def acquire_reviewed_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
-        """Acquire missing L10-A/L11-A pages from one admitted natural seed.
+        """Acquire missing L4/L10-A/L11-A pages from one admitted natural seed.
 
         Never change a paginator or invent a query. The same existing projection
         and checkpoint contracts consume the original observed packets.
@@ -2065,9 +2065,9 @@ class DetailJsonCapture:
         from coretax_l3b_pilot import _payload, _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
-        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1),
-                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2)}
-        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5)
+        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1),
+                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1)}
+        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1)
             for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
         role = roles.get(endpoint)
         owner, complete, pages, total = None, False, 0, None
@@ -2085,7 +2085,7 @@ class DetailJsonCapture:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count = role
+            form_selector, grid_selector, table_count, _ = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2128,10 +2128,8 @@ class DetailJsonCapture:
                     or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
                 return False
             if endpoint == CORPORATE_L4_GRID_URL:
-                period = record.get('source_fields', {}).get('TaxPeriodCode')
-                if period is None:
-                    return False
-                seed = _l4_reviewed_query(query, self.record_id, query.get('First'), period)
+                # _reviewed_url already proved an exact annual period.
+                seed = _l4_reviewed_query(query, self.record_id, query.get('First'), '0112' + scope[1])
             else:
                 seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
                                                       reason='unsupported_direct_grid_query')
@@ -2225,8 +2223,7 @@ class DetailJsonCapture:
                 'corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
                 else 'corporate.l4_direct_acquisition' if endpoint == CORPORATE_L4_GRID_URL
                 else 'corporate.l11a_direct_acquisition',
-                table_ordinal=(1 if role and role[2] in (1, 2) else
-                    next((i+1 for i, selector in enumerate(_L11A_OWNERS) if role and selector == role[1]), None)),
+                table_ordinal=role[3] if role is not None else None,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 

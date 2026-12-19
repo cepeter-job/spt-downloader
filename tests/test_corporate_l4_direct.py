@@ -20,8 +20,9 @@ def prepare(page):
 
 
 class DirectL4(L4Fixture):
-    def __init__(self, browser, monkeypatch, *, total=31, defect=None):
+    def __init__(self, browser, monkeypatch, *, total=31, seed_first=0, defect=None):
         self.total, self.direct_defect, self.direct = total, defect, []
+        self.seed_first = seed_first
         super().__init__(browser, monkeypatch, defect=defect)
         self.grid_raw = {}
         for first in range(0, total, 10):
@@ -31,6 +32,9 @@ class DirectL4(L4Fixture):
 
     def document(self):
         source = super().document()
+        assert "window.l4Started=true;moveL4(0);" in source
+        source = source.replace("window.l4Started=true;moveL4(0);",
+                                f"window.l4Started=true;moveL4({self.seed_first});")
         if self.direct_defect == 'unreviewed-query':
             source = source.replace(';req.First=first;', ';req.First=first;req.SortField="Name";')
         return source
@@ -58,9 +62,12 @@ class DirectL4(L4Fixture):
         return super().route(route)
 
 
-@pytest.mark.parametrize('total,expected', [(12, [10]), (31, [10, 20, 30])])
-def test_l4_direct_uses_seed_once_and_original_replay(browser, tmp_path, monkeypatch, total, expected):
-    fixture = DirectL4(browser, monkeypatch, total=total)
+@pytest.mark.parametrize('total,seed_first,expected', [
+    (12, 0, [10]), (12, 10, [0]), (31, 0, [10, 20, 30]),
+])
+def test_l4_direct_uses_seed_once_and_original_replay(
+        browser, tmp_path, monkeypatch, total, seed_first, expected):
+    fixture = DirectL4(browser, monkeypatch, total=total, seed_first=seed_first)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path,
                                l3b_api_first=True) as capture:
@@ -87,7 +94,9 @@ def test_l4_direct_uses_seed_once_and_original_replay(browser, tmp_path, monkeyp
         fixture.close()
 
 
-@pytest.mark.parametrize('defect', ['http', 'auth', 'changed-total', 'short', 'page-cap', 'unreviewed-query'])
+@pytest.mark.parametrize('defect', [
+    'http', 'auth', 'changed-total', 'short', 'page-cap', 'unreviewed-query', 'missing-period',
+])
 def test_l4_direct_refusal_never_claims_native(browser, tmp_path, monkeypatch, defect):
     fixture = DirectL4(browser, monkeypatch, total=31, defect=defect)
     try:
@@ -95,6 +104,8 @@ def test_l4_direct_refusal_never_claims_native(browser, tmp_path, monkeypatch, d
                                l3b_api_first=True) as capture:
             page = open_selected(fixture, capture)
             prepare(page)
+            if defect == 'missing-period':
+                fixture.record['source_fields'].pop('TaxPeriodCode')
 
             def observe():
                 return observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
@@ -108,7 +119,8 @@ def test_l4_direct_refusal_never_claims_native(browser, tmp_path, monkeypatch, d
             manifest = capture.drain()
             if defect == 'auth':
                 assert 'authorization-rejected' in manifest['reasons']
-            assert fixture.direct == ([] if defect in ('page-cap', 'unreviewed-query') else [10])
+            assert fixture.direct == (
+                [] if defect in ('page-cap', 'unreviewed-query', 'missing-period') else [10])
             assert page.evaluate('window.forbiddenClicks') == 0
     finally:
         fixture.close()

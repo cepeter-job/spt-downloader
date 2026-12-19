@@ -4380,12 +4380,11 @@ def _l10a_reviewed_query(query, record_id, offset, *, size=None):
 _L4_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
 
 
-def _l4_reviewed_query(query, record_id, offset, period, *, size=None):
+def _l4_reviewed_query(query, record_id, offset, period):
     """Admit the exact observed L4 unfiltered read and one stable page size."""
     if (not isinstance(query, dict) or type(offset) is not int or offset < 0
             or type(period) is not str or not re.fullmatch(r'0112[0-9]{4}', period)
             or type(query.get('Rows')) is not int or query['Rows'] not in _L4_REVIEWED_GRID_SIZES
-            or size is not None and query['Rows'] != size
             or offset % query['Rows']):
         raise _UnsupportedMetadata('unsupported_corporate_l4_page_request')
     expected = {'ReturnSheetRecordId': record_id, 'LanguageId': 'id-ID', 'First': offset,
