@@ -335,7 +335,7 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
             progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
             return 2
         if complete and checkpoint is not None:
-            checkpoint.finish()
+            checkpoint.retire()
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2

@@ -18,6 +18,7 @@ from coretax_exporter import export_workbook
 from spt_desktop import controller, faktur, worker
 from spt_desktop import faktur_excel
 from spt_desktop.faktur import FakturIncomplete, _validate_csv
+from spt_desktop.faktur_checkpoint import open_checkpoint
 from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
 from spt_desktop.faktur_excel import write_faktur_workbook
@@ -159,13 +160,15 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     ('different-year', set()),
     ('different-taxpayer', set()),
     ('invalid-checkpoint', set()),
+    ('missing-job', set()),
+    ('name-change', set()),
 ])
 def test_faktur_resume_reuses_only_complete_verified_pairs(
         tmp_path, monkeypatch, owned_browser, mode, skipped):
     root = tmp_path / 'workspace'
     queried = []
     downloads = []
-    state = {'interrupt': True, 'account': 'synthetic-account'}
+    state = {'interrupt': True, 'account': 'synthetic-account', 'name': 'SYNTHETIC'}
 
     def search(_page, _npwp, _year, month, role, _check_cancel):
         queried.append((month, role))
@@ -174,8 +177,8 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
                 raise faktur.FakturSearchInterrupted('request')
             raise CaptureCancelled('synthetic interruption')
         if month == '01' or (month, role) == ('02', '2'):
-            return 'SYNTHETIC', [None] * 8
-        return 'SYNTHETIC', None
+            return state['name'], [None] * 8
+        return state['name'], None
 
     def download(_page, _token, _caption, route, destination, check_cancel, *, npwp, year, month, role):
         check_cancel()
@@ -206,8 +209,9 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     if mode == 'different-account':
         state['account'] = 'other-synthetic-account'
     if mode == 'invalid-checkpoint':
-        marker, = (root / 'jobs').glob('.faktur-*.json')
-        marker.write_bytes(b'invalid JSON')
+        (original.parent / 'faktur-checkpoint.json').write_bytes(b'invalid JSON')
+    if mode == 'missing-job':
+        original.parent.rename(tmp_path / 'removed-job')
     state['interrupt'] = False
     queried.clear()
     downloads.clear()
@@ -221,6 +225,14 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
         def request(self, kind, payload, _percent):
             confirmations.append((kind, Path(payload['folder']).name))
             return {'overwrite': True}
+
+    if mode == 'name-change':
+        state['name'] = 'SYNTHETIC RENAMED'
+        assert worker.run_faktur(NPWP, 2025, root, next_job, 'msedge', events.append, lambda: False, resume=True) == 1
+        assert queried == [('02', '1')]
+        assert (original / '2025-01-Penjual-Faktur.csv').is_file()
+        queried.clear()
+        next_job = 'c' * 32
 
     assert worker.run_faktur(next_npwp, next_year, root, next_job, 'msedge', events.append, lambda: False,
                              resume=mode != 'fresh', requests=ApproveReplacement()) == 0
@@ -242,7 +254,38 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     assert sum('Dilanjutkan dari checkpoint terverifikasi' in line for line in audit) == len(skipped)
     assert events[-1]['status'] == 'COMPLETE'
     previous_scope_retained = mode in {'different-account', 'different-year', 'different-taxpayer'}
-    assert len(list((root / 'jobs').glob('.faktur-*.json'))) == int(previous_scope_retained)
+    assert len(list((root / 'faktur-checkpoints').glob('*.json'))) == int(previous_scope_retained)
+
+
+def test_faktur_completed_checkpoint_stays_retired_if_index_cannot_be_removed(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    scope = ('synthetic-scope', NPWP, 2025)
+    pair = ('2025-01-Penjual-Faktur.csv', INVOICE)
+    files = {name: hashlib.sha256(INVOICE_BYTES).hexdigest() for name in pair}
+    with open_checkpoint(source, scope, resume=False) as checkpoint:
+        checkpoint.prepare([pair], 1024, lambda: None)
+        for name in pair:
+            (source / name).write_bytes(INVOICE_BYTES)
+        checkpoint.record_pair('SYNTHETIC', files)
+
+        marker, = (tmp_path / 'faktur-checkpoints').glob('*.json')
+        unlink = Path.unlink
+
+        def deny_index_removal(path, *args, **kwargs):
+            if path == marker:
+                raise PermissionError('synthetic sharing violation')
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'unlink', deny_index_removal)
+        checkpoint.retire()
+
+    assert marker.is_file()
+    resumed = tmp_path / 'jobs' / ('b' * 32) / 'faktur'
+    resumed.mkdir(parents=True)
+    with open_checkpoint(resumed, scope, resume=True) as checkpoint:
+        assert checkpoint.prepare([pair], 1024, lambda: None) == ('', {})
+    assert list(resumed.iterdir()) == []
 
 
 @pytest.mark.parametrize('failure', ['visible', 'manual-needed', 'unbound'])

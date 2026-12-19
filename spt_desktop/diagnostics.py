@@ -55,7 +55,7 @@ EVENTS = frozenset({
     'publish.rollback', 'gui.callback_failed', 'gui.poll_failed', 'gui.failed', 'update.check',
     'settings.failed', 'checkpoint.reused', 'auth.state', 'auth.result', 'auth.request_blocked',
     'faktur.csv_header_rejected', 'faktur.csv_encoding_rejected', 'faktur.result_shape', 'faktur.result_cell_shape',
-    'faktur.header_shape', 'faktur.header_cell_shape',
+    'faktur.header_shape', 'faktur.header_cell_shape', 'faktur.checkpoint_retire_failed',
     'catalog.checkpoint', 'catalog.read', 'catalog.validation', 'capture.panel_timeout', 'search.result',
     'kkp.dropdown', 'kkp.verifier_route', 'kkp.inventory_difference',
     'kkp.grid_readiness', 'kkp.result_read_refresh', 'kkp.grid_timing', 'kkp.row_timing',

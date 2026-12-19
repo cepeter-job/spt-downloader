@@ -844,6 +844,8 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel, *, checkpoi
         try:
             observed_name, cells = _search(page, npwp, year, month, role, check_cancel)
             if taxpayer_name and observed_name and observed_name != taxpayer_name:
+                if checkpoint is not None:
+                    checkpoint.retire()
                 raise FakturRefused('Appportal taxpayer name changed within the run')
             taxpayer_name = taxpayer_name or observed_name
             if cells is None:
