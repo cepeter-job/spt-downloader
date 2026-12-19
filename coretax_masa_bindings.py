@@ -385,8 +385,11 @@ def _ppn_facility_clears(form, evidence):
     return not 1 <= turnover <= 4200000000
 
 
-# Positively matched deployed L2 static asset, reviewed 2026-12-09.
-_PPN_CARRY_FORWARD_FIXED_POINT_SHA256 = 'b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45'
+# Positively matched L2 component bytes reviewed for this fixed point.
+_PPN_CARRY_FORWARD_FIXED_POINT_DIGESTS = (
+    'b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45',
+    '4ef7ccc65e5cc7beaecb6df3fcdbdbeeaa32b3c7ad0779fc27e60ff9a63a8093',
+)
 
 
 def _calendar_refused(reason):
@@ -396,7 +399,7 @@ def _calendar_refused(reason):
     raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
 
 
-def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_point_refusal):
+def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_point_refusal, build_digest):
     initial = _observed_ppn_number(form, ('ExportTangibleTaxableGoods', 'SellingPrice'), evidence)
     final = _observed_ppn_number(form, ('A1FormListOfExportTaxableGoodsOrServices', 'Total'), evidence)
     if initial != 0 and final != 0:
@@ -436,7 +439,7 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_
         evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
                          'clock_interval': dict(clock_interval),
                          'rule': 'active-calendar-carry-forward-fixed-point',
-                         'build_sha256': _PPN_CARRY_FORWARD_FIXED_POINT_SHA256})
+                         'build_sha256': build_digest})
         return 'active_calendar_carry_forward_fixed_point'
     evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
                      'clock_interval': dict(clock_interval), 'rule': 'calendar-inactive-throughout-attempt'})
@@ -446,8 +449,8 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_
 def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None, build_digest=None):
     """Resolve reviewed submitted-choice paths without a DOM checked-state read.
 
-    Potential calendar-dependent carry-forward overrides remain unsupported
-    unless a response-bound short circuit proves they cannot execute.
+    Calendar-dependent branches need a source-bound short circuit or the
+    exact reviewed carry-forward fixed point.
     """
     if clock_interval is not None:
         clock_interval = _capture_clock_interval(clock_interval,
@@ -485,10 +488,12 @@ def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None, 
     fixed_point_refusal = (
         'stored_choice_other' if choice != 'CARRY_FORWARD' else
         'facility_null_write' if clears else
-        'build_unreviewed' if build_digest != _PPN_CARRY_FORWARD_FIXED_POINT_SHA256 else None
+        'build_unreviewed' if build_digest not in _PPN_CARRY_FORWARD_FIXED_POINT_DIGESTS else None
     )
-    rule = _ppn_calendar_blocker(form, evidence, clock_interval=clock_interval, period_year=period_year,
-                                 fixed_point_refusal=fixed_point_refusal)
+    rule = _ppn_calendar_blocker(
+        form, evidence, clock_interval=clock_interval, period_year=period_year,
+        fixed_point_refusal=fixed_point_refusal, build_digest=build_digest,
+    )
     if clears:
         if choice == 'FORWARD_REFUND':
             raise _UnsupportedMetadata('unverified_ppn_forward_refund_clear_event')
