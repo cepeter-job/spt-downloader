@@ -76,6 +76,12 @@ previous files untouched; a partial result never replaces a complete one.
 
 ## Financial PDF source and action bindings
 
+A successful, scope-bound corporate primary capture may corroborate one PDF name from
+`FinancialStatement` against a unique bound Induk POST control on the exact same detail URL.
+Missing, ambiguous or mismatched evidence retains DOM discovery. This in-memory hint grants
+no request authority, does not filter controls, and is not stored in detail-source metadata.
+`pdf_discovery_source` records only `financial_statement` or `dom`.
+
 Financial PDFs are limited to ordinary inspected read-only links or the reviewed existing-document POST exposed by the FinancialStatement grid on the verified selected corporate Induk. POST support requires a verified Service-Worker-blocked owned context, matching loaded source pins, an inspected bound Unduh control, exact same-origin download route, final selected taxpayer identity and a single authenticated request; capture and abort the application request before one bounded stream replay. Do not broaden general POST permissions, guess document identifiers or retain authentication headers in diagnostics/checkpoints. Preserve explicit record/scope declarations, size/signature/hash checks, byte custody, cancellation and relative links; metadata alone is not a downloaded PDF. Publish only declared COMPLETE PDFs, never unrelated files in the job folder. Unsupported controls and failed downloads remain PARTIAL; do not invent API endpoints or remote generation actions. See docs/pdf-keuangan-post.md for the reviewed source contract.
 
 Modern financial discovery is a separate, coupled header/action profile, not

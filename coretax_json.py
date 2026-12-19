@@ -1530,7 +1530,22 @@ def _corporate_catalog_fingerprint(value):
     return digest.digest()
 
 
-def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) -> dict:
+def _financial_statement_hint(root, document_url):
+    """Return one PDF name from metadata already validated by the primary decoder."""
+    documents = root.get('FinancialStatement')
+    if not isinstance(documents, list) or len(documents) != 1:
+        return None
+    item = documents[0]
+    name = item['FileName']
+    if (item['DocumentType'] != 'FinancialStatement' or name != name.strip()
+            or not name.lower().endswith('.pdf') or len(name) <= 4
+            or any(char in '/\\:' or ord(char) < 32 or ord(char) == 127 for char in name)):
+        return None
+    return {'document_url': document_url, 'filenames': (name,)}
+
+
+def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
+                           accept_financial_statement=None) -> dict:
     """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
 
     Observed UI paths and exact request/offset bindings are trusted caller input,
@@ -1547,6 +1562,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
     query_counts, catalog_snapshots = {}, {}
     attempt, primary_hash, total_bytes = None, None, 0
     primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
+    financial_statement = None
     grid_packets = {}
     supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
     if not supported_tax:
@@ -1666,6 +1682,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                     primary_hash = ctx['sha256']
                     roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance)
                     primary_source = (root, payload, event)
+                    if success and supported_tax and accept_financial_statement is not None:
+                        financial_statement = _financial_statement_hint(root, ctx['frame_url'])
                     coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows
                     wrapper_rows = []
                     for field, value in envelope.items():
@@ -1840,6 +1858,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                 provenance['projections'] = projected
         except _UnsupportedMetadata as error:
             reasons.append(str(error))
+    if financial_statement is not None and accept_financial_statement is not None:
+        accept_financial_statement(financial_statement)
     if reasons:
         return {'eligible': False, 'reason': ','.join(dict.fromkeys(reasons)), 'sections': [],
                 'coverage': coverage, 'provenance': provenance}

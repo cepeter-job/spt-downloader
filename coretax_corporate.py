@@ -2801,7 +2801,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
         return unavailable(error)
 
 
-def capture_financial(page, *, record, folder, check_cancel=None):
+def capture_financial(page, *, record, folder, check_cancel=None, financial_statement=None):
     from coretax_browser import _check_cancel, wait_idle
     from coretax_attachments import download_financial_attachments
     _check_cancel(check_cancel)
@@ -2812,7 +2812,8 @@ def capture_financial(page, *, record, folder, check_cancel=None):
             'errors':[{'object':'Induk/Laporan Keuangan','message':'No unique inspected corporate Induk'}]}
     candidates[0].click()
     wait_idle(page)
-    attachments = download_financial_attachments(page,record,folder,check_cancel=check_cancel)
+    options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+    attachments = download_financial_attachments(page, record, folder, check_cancel=check_cancel, **options)
     _check_cancel(check_cancel)
     errors = [{'object':'Induk/Laporan Keuangan','message':'Financial PDF control is unsupported or incomplete'}
               for item in attachments if item['status']!='COMPLETE']

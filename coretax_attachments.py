@@ -345,7 +345,18 @@ def _financial_url(page_url, control):
 
 
 @diagnostics.traced('pdf')
-def download_financial_attachments(page, record, folder, check_cancel=None):
+def _discovery_source(page_url, controls, statement):
+    # Corroboration only: JSON grants no control or outbound request authority.
+    if isinstance(statement, dict) and statement.get('document_url') == page_url and len(controls) == 1:
+        control = controls[0]
+        name = control.get('filename')
+        if (control.get('method') == 'POST' and control.get('document_url') == page_url
+                and isinstance(name, str) and statement.get('filenames') == (name,)):
+            return 'financial_statement'
+    return 'dom'
+
+
+def download_financial_attachments(page, record, folder, check_cancel=None, *, financial_statement=None):
     """Return byte/hash metadata for observed PDFs; never swallow Stop.
 
     The caller must invoke this on the inspected visible corporate Induk and
@@ -381,9 +392,10 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
             _verify_page(page, record)
             scanned = page.evaluate(_SCAN)
             _cancel(check_cancel)
-        for observation in scanned['observations']:
-            diagnostics.record('pdf.discovery', phase='pdf', **observation)
         controls = [item for item in scanned['controls'] if item['label'].strip() in _LABELS]
+        discovery_source = _discovery_source(page.url, controls, financial_statement)
+        for observation in scanned['observations']:
+            diagnostics.record('pdf.discovery', phase='pdf', pdf_discovery_source=discovery_source, **observation)
         if not controls:
             diagnostics.record('pdf.partial', phase='pdf', level='WARNING')
             return [_partial('', 'No supported financial PDF control was observed')]
