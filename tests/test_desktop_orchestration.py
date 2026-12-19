@@ -71,6 +71,7 @@ def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkey
                             requests=SimpleNamespace(request=unexpected), mpn_only=True)
 
     assert result == 0 and state['mpn_captured']
+    assert state['mpn_direct_api'] is True
     assert state['browser_closed'] and state['driver_closed']
     assert messages[-1]['status'] == 'COMPLETE'
     output = Path(messages[-1]['output'])
