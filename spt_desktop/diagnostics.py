@@ -484,7 +484,7 @@ ENUMS = {
     'faktur_csv_second_separator': frozenset({'none', 'multiple', 'comma', 'semicolon', 'tab', 'pipe'}),
     'faktur_boundary': frozenset({'browser_launch', 'login_page', 'login_wait', 'portal_menu', 'module_menu',
         'module_ready', 'session_read', 'session_restore', 'session_check', 'capture', 'browser_close', 'publish',
-        'workbook'}),
+        'workbook', 'pub_copy', 'pub_finalize', 'pub_replace', 'pub_cleanup'}),
     'cli_browser_mode': frozenset({'owned', 'reused'}),
     'cli_auth_mode': frozenset({'existing_session', 'manual'}),
     'cli_navigation_attempt': frozenset({'initial', 'after_signin'}),

@@ -2905,11 +2905,9 @@ class ListObserver:
                 self._binding_document = False
                 if self.navigation_failed:
                     self._release_document()
-            elif document is not None:
-                try:
-                    document.dispose()
-                except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                    pass  # A stale callback owns only its own returned handle.
+            else:
+                # A stale callback owns only its own returned handle.
+                dispose_owned_document(document)
 
     def _grid_request(self, request, url):
         try:
