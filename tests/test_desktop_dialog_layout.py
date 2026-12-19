@@ -398,6 +398,19 @@ def open_overwrite(active_app, payload=None):
     return app._interaction['dialog']
 
 
+@pytest.mark.parametrize('operation', ['faktur', 'kkp_ews'])
+def test_overwrite_consent_opens_for_tool_result_jobs(active_app, operation):
+    root, app, controller = active_app
+    controller.operation = operation
+    app.on_event(consent_event(controller, 'selection'))
+    settle(root)
+    assert app._interaction is None
+    dialog = open_overwrite(active_app)
+    assert dialog.winfo_exists() and app._interaction['key'][1] == 'overwrite'
+    app._close_interaction()
+    assert not dialog.winfo_exists()
+
+
 @pytest.mark.parametrize('folder', [None, '', ' \t\n', 7, False, [], {}])
 def test_blank_or_nonstring_folder_never_opens_confirmation(active_app, folder):
     root, app, controller = active_app

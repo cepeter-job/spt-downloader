@@ -18,8 +18,7 @@ import xlrd
 from support_isolated_browser import browser as browser, context as context
 from spt_desktop import kkp_ews
 from spt_desktop.auth import AuthBlocked
-from spt_desktop.paths import (KKP_EWS_FOLDERS, SPT_EXPORT_FOLDER, kkp_ews_scope,
-                               kkp_ews_output, valid_kkp_ews_output)
+from spt_desktop.paths import KKP_EWS_FOLDERS, kkp_ews_output, kkp_ews_scope, valid_kkp_ews_output
 from spt_desktop.kkp_ews import (
     EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads,
 )
@@ -200,19 +199,22 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
         assert sheet.colinfo_map[3].width >= 15 * 256
 
 
-@pytest.mark.parametrize('second_forbidden', [False, True])
+@pytest.mark.parametrize('second_status', [200, 403, 503])
 @pytest.mark.parametrize('headless', [False, True])
-def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_forbidden, headless):
+def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path, monkeypatch, second_status, headless):
     expected_document = _case([
         _row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN, period='01122025'),
         _row('PPh Pasal 21', PPH21, period='01012025'),
     ])
     book = _book()
     requests = []
+    second_forbidden = second_status == 403
+    second_attempts = 0
     token = 'Bearer synthetic-test-session'
     context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': quote(token), 'url': URL}])
 
     def serve(route):
+        nonlocal second_attempts
         request = route.request
         if request.url == URL:
             route.fulfill(body='<div>NPWP:0000000000000001</div><div>Nama WP:Synthetic WP</div><div>Periode:102024-092025</div><section role="tabpanel" aria-label="Kertas Kerja">KKP</section>',
@@ -225,10 +227,12 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
             route.fulfill(body=json.dumps(expected_document), content_type='application/json')
         elif (parts.path == '/api/v1/download-file'
               and query.get('filename', [None])[0] in (BADAN, PPH21)):
-            if second_forbidden and query['filename'] == [PPH21]:
-                route.fulfill(status=403)
-            else:
-                route.fulfill(body=book, content_type='application/octet-stream')
+            if query['filename'] == [PPH21]:
+                second_attempts += 1
+                if second_attempts == 1 and second_status != 200:
+                    route.fulfill(status=second_status)
+                    return
+            route.fulfill(body=book, content_type='application/octet-stream')
         else:
             route.abort()
 
@@ -249,7 +253,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     location = Path(terminal['output'])
     assert launches == [headless]
     assert valid_kkp_ews_output(location, tmp_path, 'b' * 32)
-    assert location.parents[2] == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
+    assert location.parent == tmp_path / '0000000000000001 - Synthetic WP' / '2024'
     saved_badan = location / 'SPT Badan' / 'Januari - Desember 2025.xlsm'
     assert saved_badan.read_bytes() == book
     if sys.platform == 'win32':
@@ -270,10 +274,11 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
         sheet = monitor.sheet_by_index(0)
         assert [sheet.row_values(i) for i in range(sheet.nrows)] == expected_rows
+    second_request = ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token)
     assert requests == [
         ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
         ('GET', '/api/v1/download-file', {'filename': [BADAN], 'typeField': ['ORIGINAL']}, token),
-        ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token),
+        *([second_request] * (2 if second_status == 503 else 1)),
     ]
 
 
@@ -342,7 +347,7 @@ def test_worker_resolves_year_before_download(context, tmp_path, monkeypatch, ca
     else:
         assert status == 0
         assert events[-1]['status'] == 'COMPLETE'
-        assert Path(events[-1]['output']).parents[2] == downloads / '0000000000000001 - Synthetic WP' / str(year)
+        assert Path(events[-1]['output']).parent == downloads / '0000000000000001 - Synthetic WP' / str(year)
         assert requests == [('GET', case.detail_path), ('GET', '/api/v1/download-file')]
 
 
@@ -355,11 +360,11 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
     existing.mkdir(parents=True)
     monitor = existing / 'monitor.xls'
     monitor.write_bytes(b'previous run')
-    with pytest.raises(OSError):
+    with pytest.raises(EwsRefused, match='existing_output'):
         collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
                     tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope)
     assert monitor.read_bytes() == b'previous run'
-    assert list(scope.iterdir()) == [existing.parents[1]]
+    assert list(scope.iterdir()) == [existing]
 
 
 
@@ -502,10 +507,14 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
         assert not valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
 
-def test_controller_output_layout_rejects_empty_or_unexpected_entries(tmp_path):
+@pytest.mark.parametrize('legacy', [False, True])
+def test_controller_output_layout_rejects_empty_or_unexpected_entries(tmp_path, legacy):
     job = '1' * 32
     scope = _scope(tmp_path)
-    output = kkp_ews_output(scope, job)
+    if legacy:
+        output = scope / '20251201-100000-000000-111111111111-kkp-ews' / 'KKP EWS' / job
+    else:
+        output = kkp_ews_output(scope, job)
     output.mkdir(parents=True)
     (output / 'monitor.xls').touch()
     assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
@@ -671,8 +680,7 @@ def test_all_five_types_publish_originals_and_monitor(tmp_path):
     )
     assert (saved, total) == (6, 6)
     assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope.parent)
-    assert SPT_EXPORT_FOLDER.fullmatch(output.parents[1].name) is None
-    assert output.name == '4' * 32
+    assert output == scope / 'KKP EWS'
     populated = {'SPT Badan': 1, 'SPT PPh 21': 2, 'SPT PPh 23': 1, 'SPT PPh 4 ayat 2': 1, 'SPT PPN': 1}
     assert {entry.name for entry in output.iterdir()} == set(populated) | {'monitor.xls'}
     assert {name: len(list((output / name).glob('*.xlsm'))) for name in populated} == populated
@@ -903,7 +911,7 @@ def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
         lambda: None, lambda *args: None, scope=year,
     )
     assert (saved, total) == (1, 1)
-    assert output.parents[2] == year
+    assert output.parent == year
     assert valid_kkp_ews_output(output, tmp_path, '6' * 32, taxpayer)
     other = tmp_path / '0000000000000002 - Other WP'
     other.mkdir()
@@ -931,12 +939,12 @@ def test_automatic_scope_uses_same_taxpayer_sanitization_as_spt(tmp_path):
     }) == tmp_path / '0000000000000001 - Synthetic _ WP' / '2024'
 
 
-def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basis='period'):
+def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basis='period', taxpayer_name='Synthetic WP'):
     from coretax import export_workbook
     result = year_folder / name
     result.mkdir(parents=True)
     export_workbook({'npwp': npwp, 'year': year, 'year_basis': basis,
-                     'taxpayer_name': 'Synthetic WP', 'complete': True,
+                     'taxpayer_name': taxpayer_name, 'complete': True,
                      'records': [], 'errors': [], 'audit': []},
                     result / 'resume.xlsx', include_details=False)
     return result
@@ -944,29 +952,298 @@ def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basi
 
 def test_ews_reuses_same_verified_spt_destination_as_faktur(tmp_path):
     scope = _scope(tmp_path)
-    # EWS may have a different display spelling; exact NPWP + year + basis,
-    # as proven by the existing SPT workbook, determine the actual folder.
     actual = tmp_path / '0000000000000001 - Existing WP' / '2025'
-    older = _existing_spt(actual, '20251201-100000-000000-abcd')
-    newest = _existing_spt(actual, '20251202-100000-000000-efgh')
+    older = _existing_spt(actual, '20251201-100000-000000-abcd', taxpayer_name='Existing WP')
+    newest = _existing_spt(actual, '20251202-100000-000000-efgh', taxpayer_name='Existing WP')
     previous = (newest / 'resume.xlsx').read_bytes()
-    existing_faktur = newest / 'Detail Faktur' / ('a' * 32)
-    existing_faktur.mkdir(parents=True)
+    existing_faktur = actual / 'Detail Faktur'
+    existing_faktur.mkdir()
     marker = existing_faktur / 'Audit_Faktur.csv'
     marker.write_bytes(b'unchanged')
-    for job in ('7' * 32, '8' * 32):
-        destination, saved, total = collect_ews(
-            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
-            lambda name, path: path.write_bytes(_book()), tmp_path, job,
-            lambda: None, lambda *args: None, scope=scope,
-        )
-        assert destination == newest / 'KKP EWS' / job
-        assert (saved, total) == (1, 1)
-        assert valid_kkp_ews_output(destination, tmp_path, job)
+    destination, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+        lambda name, path: path.write_bytes(_book()), tmp_path, '7' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert destination == actual / 'KKP EWS'
+    assert (saved, total) == (1, 1)
+    assert valid_kkp_ews_output(destination, tmp_path, '7' * 32)
+    with pytest.raises(FileExistsError, match='replacement consent'):
+        collect_ews(EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+                    lambda *_: pytest.fail('Existing output must be retained'),
+                    tmp_path, '8' * 32, lambda: None, lambda *args: None, scope=scope)
     assert (newest / 'resume.xlsx').read_bytes() == previous
     assert marker.read_bytes() == b'unchanged'
     assert not (older / 'KKP EWS').exists()
-    assert len(list((newest / 'KKP EWS').iterdir())) == 2
+    assert not (newest / 'KKP EWS').exists()
+    assert not (scope / 'KKP EWS').exists()
+
+
+def test_partial_retry_verifies_and_keeps_original_workbook(tmp_path):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 2)
+    original = result / 'SPT Badan' / BADAN
+    previous = original.stat()
+    assert original.read_bytes() == body
+
+    retried, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (retried, saved, total) == (result, 2, 2)
+    assert original.read_bytes() == body
+    assert (original.stat().st_ino, original.stat().st_mtime_ns) == (previous.st_ino, previous.st_mtime_ns)
+    assert (result / 'SPT PPh 21' / PPH21).read_bytes() == body
+    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
+        sheet = monitor.sheet_by_index(0)
+        assert sheet.col_values(1) == ['file name', BADAN, PPH21]
+
+
+@pytest.mark.parametrize('decision', ['approve', 'decline', 'partial', 'install_failure'])
+def test_repeat_complete_ews_replaces_only_after_consent_and_restores_on_failure(tmp_path, monkeypatch, decision):
+    from coretax_browser import CaptureCancelled
+    from spt_desktop import output
+
+    case = EwsCase.parse(URL)
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    scope = _scope(tmp_path)
+    old = _book()
+    new = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                         '<sheets><sheet name="Changed" sheetId="1"/></sheets></workbook>')
+
+    def publish(save, **options):
+        return collect_ews(case, inventory, save, tmp_path, 'b' * 32, lambda: None,
+                           lambda *args: None, scope=scope, **options)
+
+    path, saved, total = publish(lambda name, target: target.write_bytes(old))
+    assert (saved, total) == (2, 2)
+    workbook = path / 'SPT Badan' / BADAN
+    previous = {file.relative_to(path): (file.stat().st_ino, file.read_bytes())
+                for file in path.rglob('*') if file.is_file()}
+    asked = []
+
+    def confirm(folder, files):
+        assert folder == path
+        assert {Path(name) for name in files} == previous.keys()
+        assert workbook.read_bytes() == old
+        asked.append(True)
+        return decision != 'decline'
+
+    def save(name, target):
+        if decision == 'partial' and name == PPH21:
+            raise EwsRefused('response')
+        target.write_bytes(new)
+
+    move = output._move_no_replace
+
+    def move_with_failure(source, destination):
+        if decision == 'install_failure' and destination == path and source.name.startswith('.spt-kkp-ews-'):
+            raise OSError('synthetic publish failure')
+        move(source, destination)
+
+    monkeypatch.setattr(output, '_move_no_replace', move_with_failure)
+    if decision == 'approve':
+        assert publish(save, confirm_replacement=confirm) == (path, 2, 2)
+        assert workbook.read_bytes() == new
+        assert (path / 'SPT PPh 21' / PPH21).read_bytes() == new
+    else:
+        error = {'decline': CaptureCancelled, 'partial': EwsRefused, 'install_failure': OSError}[decision]
+        with pytest.raises(error):
+            publish(save, confirm_replacement=confirm)
+        assert {file.relative_to(path): (file.stat().st_ino, file.read_bytes())
+                for file in path.rglob('*') if file.is_file()} == previous
+    assert asked == ([] if decision == 'partial' else [True])
+    assert tuple(scope.iterdir()) == (path,)
+
+
+def test_repeat_complete_ews_refuses_output_changed_after_consent(tmp_path):
+    case = EwsCase.parse(URL)
+    inventory = _case([_row('PPh Badan', BADAN)])
+    scope = _scope(tmp_path)
+    old = _book()
+    new = _book(workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                         '<sheets><sheet name="Changed" sheetId="1"/></sheets></workbook>')
+    path, saved, total = collect_ews(
+        case, inventory, lambda name, target: target.write_bytes(old),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 1)
+    workbook = path / 'SPT Badan' / BADAN
+
+    def confirm(folder, files):
+        assert folder == path
+        workbook.write_bytes(old + b'external edit')
+        return True
+
+    with pytest.raises(EwsRefused):
+        collect_ews(case, inventory, lambda name, target: target.write_bytes(new),
+                    tmp_path, 'c' * 32, lambda: None, lambda *args: None, scope=scope,
+                    confirm_replacement=confirm)
+
+    assert workbook.read_bytes() == old + b'external edit'
+    assert tuple(scope.iterdir()) == (path,)
+
+
+@pytest.mark.parametrize('kind, reason', [
+    ('changed_bytes', 'existing_output'),
+    ('source_unavailable', 'existing_unverified'),
+    ('reparse', 'existing_output'),
+])
+def test_partial_retry_refuses_unverifiable_original_and_preserves_result(tmp_path, monkeypatch, kind, reason):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, _, _ = collect_ews(EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+                               lambda: None, lambda *args: None, scope=scope)
+    original = result / 'SPT Badan' / BADAN
+    if kind == 'changed_bytes':
+        original.write_bytes(_book(
+            workbook='<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                     '<sheets><sheet name="Edited" sheetId="1"/></sheets></workbook>',
+        ))
+    workbook_before = original.read_bytes()
+    monitor_before = (result / 'monitor.xls').read_bytes()
+
+    def recheck(name, path):
+        if kind == 'source_unavailable':
+            raise EwsRefused('transport')
+        if kind == 'reparse':
+            pytest.fail('Must refuse a reparse point before downloading')
+        path.write_bytes(body)
+
+    with monkeypatch.context() as patch:
+        if kind == 'reparse':
+            lstat = Path.lstat
+
+            def reparse(candidate, *args, **kwargs):
+                actual = lstat(candidate, *args, **kwargs)
+                if candidate == original:
+                    return SimpleNamespace(st_mode=actual.st_mode, st_size=actual.st_size,
+                                           st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return actual
+
+            patch.setattr(Path, 'lstat', reparse)
+        with pytest.raises(EwsRefused, match=reason):
+            collect_ews(EwsCase.parse(URL), inventory, recheck, tmp_path, 'b' * 32,
+                        lambda: None, lambda *args: None, scope=scope)
+    assert original.read_bytes() == workbook_before
+    assert (result / 'monitor.xls').read_bytes() == monitor_before
+    assert not (result / 'SPT PPh 21').exists()
+
+
+def test_ews_retries_sharing_violation_in_scope_discovery(tmp_path, monkeypatch):
+    from spt_desktop import output
+
+    scope = _scope(tmp_path)
+    _existing_spt(scope, '20251202-100000-000000-abcd')
+    resolve = output._attachment_scope_folder
+    attempts = []
+    monkeypatch.setattr(kkp_ews.time, 'sleep', lambda delay: None)
+
+    def sharing_violation(*args, **kwargs):
+        attempts.append(None)
+        if len(attempts) == 1:
+            error = PermissionError(13, 'synthetic sharing violation')
+            error.winerror = 32
+            raise error
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(output, '_attachment_scope_folder', sharing_violation)
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+        lambda name, path: path.write_bytes(_book()), tmp_path, 'a' * 32,
+        lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (1, 1)
+    assert len(attempts) >= 2
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows workbook file sharing')
+def test_ews_can_read_resume_while_another_user_process_has_write_access(tmp_path):
+    scope = _scope(tmp_path)
+    receipt = _existing_spt(scope, '20251202-100000-000000-abcd') / 'resume.xlsx'
+    before = receipt.read_bytes()
+    # A writable handle models the share contract of an editor without
+    # depending on Office, an administrator account, or private fixtures.
+    with receipt.open('r+b'):
+        _, saved, total = collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]),
+            lambda name, path: path.write_bytes(_book()), tmp_path, 'a' * 32,
+            lambda: None, lambda *args: None, scope=scope,
+        )
+    assert (saved, total) == (1, 1)
+    assert receipt.read_bytes() == before
+
+
+def test_retry_reconciles_workbooks_added_before_monitor_refresh(tmp_path):
+    inventory = _case([_row('PPh Badan', BADAN), _row('PPh Pasal 21', PPH21)])
+    body = _book()
+
+    def first(name, path):
+        if name == PPH21:
+            raise EwsRefused('response')
+        path.write_bytes(body)
+
+    scope = _scope(tmp_path)
+    result, _, _ = collect_ews(EwsCase.parse(URL), inventory, first, tmp_path, 'a' * 32,
+                               lambda: None, lambda *args: None, scope=scope)
+    already_added = result / 'SPT PPh 21' / PPH21
+    already_added.parent.mkdir()
+    already_added.write_bytes(body)
+    identity = already_added.stat().st_ino
+    _, saved, total = collect_ews(
+        EwsCase.parse(URL), inventory, lambda name, path: path.write_bytes(body),
+        tmp_path, 'b' * 32, lambda: None, lambda *args: None, scope=scope,
+    )
+    assert (saved, total) == (2, 2)
+    assert already_added.stat().st_ino == identity
+    assert already_added.read_bytes() == body
+    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
+        assert monitor.sheet_by_index(0).col_values(1) == ['file name', BADAN, PPH21]
+
+
+def test_transient_original_response_retries_once_and_preserves_exact_name(tmp_path, monkeypatch):
+    requests = []
+    monkeypatch.setattr(kkp_ews.time, 'sleep', lambda delay: None)
+
+    def save(name, path):
+        requests.append(name)
+        if len(requests) == 1:
+            raise EwsRefused('transient_response')
+        path.write_bytes(_book())
+
+    log_root = tmp_path / 'diagnostics'
+    job = 'a' * 32
+    with kkp_ews.diagnostics.session(log_root, 'worker', level='INFO') as session:
+        _, saved, total = collect_ews(
+            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN)]), save,
+            tmp_path, job, lambda: None, lambda *args: None, scope=_scope(tmp_path),
+        )
+        assert session.flush()
+    assert (saved, total) == (1, 1)
+    assert requests == [BADAN, BADAN]
+    raw = '\n'.join(path.read_text(encoding='utf-8') for path in (log_root / 'logs').glob('diag-*.jsonl'))
+    retries = [json.loads(line) for line in raw.splitlines() if 'kkp_ews.download_retry' in line]
+    assert [(row['ordinal'], row['kkp_ews_failure']) for row in retries] == [(1, 'transient_response')]
+    assert URL not in raw and BADAN not in raw and job not in raw
 
 
 @pytest.mark.parametrize('wrong', [
@@ -1262,6 +1539,57 @@ def test_download_body_read_uses_separate_timeout_from_request_headers(
         assert not destination.exists()
 
 
+def test_worker_ews_replacement_consent_uses_the_private_channel(tmp_path, monkeypatch):
+    asked = []
+
+    class Channel:
+        def request(self, kind, payload, percent):
+            asked.append((kind, payload, percent))
+            return {'overwrite': True}
+
+    class Reader:
+        def __init__(self, page, case, check_cancel, job_id=None):
+            pass
+
+        def inventory(self):
+            return []
+
+        def case_scope(self, downloads, inventory=None):
+            return {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+                    'taxpayer_name': 'Synthetic WP'}
+
+        def save(self, name, destination):
+            raise AssertionError('collect_ews is stubbed')
+
+    def collect(case, inventory, save, downloads, job_id, check_cancel, progress, *, scope,
+                before_publish, catalog, unblock, on_unblock_failed, confirm_replacement):
+        assert confirm_replacement is not None
+        assert confirm_replacement(downloads / 'SPT Badan', ['SPT Badan/Januari - Desember 2025.xlsm']) is True
+        return downloads / 'SPT Badan', 1, 1
+
+    page = SimpleNamespace()
+    context = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+    monkeypatch.setattr(kkp_ews, 'temporary_profile', lambda root, name: nullcontext(tmp_path))
+    monkeypatch.setattr(kkp_ews, 'system_ca_manager', lambda playwright: playwright)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *a, **kw: None)
+    monkeypatch.setattr(kkp_ews, 'EwsReader', Reader)
+    monkeypatch.setattr(kkp_ews, 'load_catalog', lambda root: {})
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
+    events = []
+    assert kkp_ews.run_kkp_ews(
+        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=Channel()) == 0
+    assert len(asked) == 1
+    kind, payload, percent = asked[0]
+    assert (kind, payload) == ('overwrite', {'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
+                                             'folder': str(tmp_path / 'SPT Badan')})
+    assert type(percent) is int and 0 <= percent < 100
+    assert events[-1]['status'] == 'COMPLETE'
+
+
 @pytest.mark.parametrize('payload', [
     {'url': URL, 'account': '', 'unblock': 'true'},
     {'url': URL, 'account': '', 'unblock': 1},
@@ -1350,8 +1678,10 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
 
     events = []
     records.clear()
-    scope = _scope(tmp_path / 'worker-out')
-    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path / 'worker-out')
+    worker_downloads = tmp_path / 'worker-out'
+    worker_downloads.mkdir()
+    scope = _scope(worker_downloads)
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: worker_downloads)
     monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
     monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _case([_row('PPh Badan', BADAN, period='01122025')]))
     monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
@@ -1371,6 +1701,10 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
 
     # PARTIAL runs also disclose unblock failures instead of silently dropping the warning.
     events.clear()
+    partial_downloads = tmp_path / 'partial-out'
+    partial_downloads.mkdir()
+    scope = _scope(partial_downloads)
+    monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: partial_downloads)
     monkeypatch.setattr(
         EwsReader, 'inventory',
         lambda reader: _case([
@@ -1510,6 +1844,17 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
         return error
 
     book = _book()
+
+    def publish(job_digit, rows, *, unblock=False):
+        downloads = tmp_path / f'downloads-{job_digit}'
+        downloads.mkdir()
+        return collect_ews(
+            EwsCase.parse(URL), _case(rows), lambda name, path: path.write_bytes(book),
+            downloads, job_digit * 32, lambda: None, lambda *args: None,
+            scope=_scope(downloads), unblock=unblock,
+        )
+
+    badan = [_row('PPh Badan', BADAN, period='01122025')]
     sleeps = []
     monkeypatch.setattr(kkp_ews.time, 'sleep', sleeps.append)
     real_move = output_windows.move_no_replace
@@ -1531,11 +1876,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
         return real_move(source, target)
 
     monkeypatch.setattr(output_windows, 'move_no_replace', flaky_move)
-    folder, saved, total = collect_ews(
-        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
-        lambda name, path: path.write_bytes(book), tmp_path, '1' * 32,
-        lambda: None, lambda *args: None, scope=_scope(tmp_path),
-    )
+    folder, saved, total = publish('1', badan)
     assert (saved, total) == (1, 1)
     assert (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == book
     assert (file_attempts, dir_attempts) == (2, 3)
@@ -1591,11 +1932,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
 
     monkeypatch.setattr(output_windows, 'move_no_replace', real_move)
     monkeypatch.setattr(output_windows, 'remove_zone_identifier', denied_unblock)
-    folder, saved, total = collect_ews(
-        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
-        lambda name, path: path.write_bytes(book), tmp_path, '2' * 32,
-        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
-    )
+    folder, saved, total = publish('2', badan, unblock=True)
     assert (saved, total) == (1, 1)
     assert unblock_attempts == 1 and not sleeps
 
@@ -1611,11 +1948,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
         return True
 
     monkeypatch.setattr(output_windows, 'remove_zone_identifier', flaky_unblock)
-    folder, saved, total = collect_ews(
-        EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
-        lambda name, path: path.write_bytes(book), tmp_path, '4' * 32,
-        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
-    )
+    folder, saved, total = publish('4', badan, unblock=True)
     assert (saved, total) == (1, 1)
     assert unblock_attempts == 2 and sleeps == [kkp_ews._UNBLOCK_RETRY_DELAYS[0]]
 
@@ -1630,11 +1963,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
 
     four_rows = [_row('PPh Pasal 21', f'pph21-{m:02d}.xlsm', period=f'{m:02d}{m:02d}2025') for m in range(1, 5)]
     monkeypatch.setattr(output_windows, 'remove_zone_identifier', locked_unblock)
-    folder, saved, total = collect_ews(
-        EwsCase.parse(URL), _case(four_rows),
-        lambda name, path: path.write_bytes(book), tmp_path, '5' * 32,
-        lambda: None, lambda *args: None, scope=_scope(tmp_path), unblock=True,
-    )
+    folder, saved, total = publish('5', four_rows, unblock=True)
     assert (saved, total) == (4, 4)
     expected_retries = kkp_ews._MAX_UNBLOCK_RETRY_FAILURES
     assert unblock_attempts == expected_retries * (len(kkp_ews._UNBLOCK_RETRY_DELAYS) + 1) + 1
@@ -1666,11 +1995,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
     with monkeypatch.context() as patch:
         patch.setattr(Path, 'mkdir', flaky_mkdir)
         patch.setattr(Path, 'open', flaky_open)
-        folder, saved, total = collect_ews(
-            EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
-            lambda name, path: path.write_bytes(book), tmp_path, '6' * 32,
-            lambda: None, lambda *args: None, scope=_scope(tmp_path),
-        )
+        folder, saved, total = publish('6', badan)
     assert (saved, total) == (1, 1)
     assert (mkdir_attempts, monitor_attempts) == (2, 2)
     assert sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0], kkp_ews._LOCK_RETRY_DELAYS[0]]
@@ -1691,17 +2016,19 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
             raise CaptureCancelled('stop during final publish move')
 
     monkeypatch.setattr(output_windows, 'move_no_replace', lock_final_move)
-    scope_cancel = _scope(tmp_path / 'cancel-final')
+    cancelled_downloads = tmp_path / 'cancel-final'
+    cancelled_downloads.mkdir()
+    scope_cancel = _scope(cancelled_downloads)
     with pytest.raises(CaptureCancelled):
         collect_ews(
             EwsCase.parse(URL), _case([_row('PPh Badan', BADAN, period='01122025')]),
-            lambda name, path: path.write_bytes(book), tmp_path / 'cancel-final', '7' * 32,
+            lambda name, path: path.write_bytes(book), cancelled_downloads, '7' * 32,
             cancel_during_final_move, lambda *args: None, scope=scope_cancel,
         )
     assert final_dir_attempts == 1
     assert sleeps == [kkp_ews._LOCK_RETRY_DELAYS[0]]
     assert not list(scope_cancel.glob('.spt-kkp-ews-*'))
-    assert not list(scope_cancel.rglob('7' * 32))
+    assert not (scope_cancel / 'KKP EWS').exists()
 
     # Module constant _TRANSIENT_WINDOWS_ERRORS is resolved dynamically per call.
     sleeps.clear()

@@ -1,6 +1,5 @@
 """Offline invoice UI fixture with distinct listing and detail CSV downloads."""
 import csv
-from datetime import datetime
 import hashlib
 from urllib.parse import parse_qs, urlsplit
 
@@ -263,8 +262,7 @@ def test_invoice_publication_refuses_a_csv_changed_after_capture(tmp_path):
     downloads = tmp_path / 'Downloads'
     job = 'a' * 32
     scope = {'npwp': NPWP, 'year': 2025, 'year_basis': 'period', 'taxpayer_name': 'SYNTHETIC'}
-    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
-    final = downloads / f'{NPWP} - SYNTHETIC' / '2025' / f'{stamp}-{job[:12]}-faktur' / 'Detail Faktur' / job
+    final = downloads / f'{NPWP} - SYNTHETIC' / '2025' / 'Detail Faktur'
 
     with pytest.raises(ValueError, match='changed after capture'):
         publish_faktur(source, downloads, job, checksums, lambda: None, scope=scope)

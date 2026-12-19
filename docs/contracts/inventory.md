@@ -64,6 +64,14 @@ or capture/PDF/job completion and adds no output metadata fields.
 
 ## Initial detail-list restoration
 
+For a submitted return at verified offset zero, a visually enabled Previous
+button is a contradiction unless the same owned response remains current
+and every row in the single owned visible table has a unique, nonempty
+receipt number matching the response exactly in order. The control is
+never clicked for this exception. Missing or ambiguous evidence still
+refuses capture; filter, row identity, metadata and View checks still apply.
+
+
 Initial detail-list restoration may repeat its same inspected list navigation
 once only for `ListResponseTimeout`, the absent-fresh-response RuntimeError
 subtype. Keep each existing 60-second navigation/45-second response bound, a new
