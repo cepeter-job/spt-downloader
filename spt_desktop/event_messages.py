@@ -185,6 +185,9 @@ MESSAGES = {
     "terminal.faktur_auth.resume_account": MessageSpec(
         "worker.terminal.faktur_auth.resume_account", "terminal", "finished", "BLOCKED", "faktur", "none",
         "Lanjutkan unduhan faktur memerlukan login Appportal tersimpan di background.", (), False),
+    "terminal.faktur_checkpoint_unavailable": MessageSpec(
+        "worker.terminal.faktur_checkpoint_unavailable", "terminal", "finished", "BLOCKED", "faktur", "none",
+        "Checkpoint faktur tidak dapat diperbarui.", (), False),
     "terminal.faktur_error": MessageSpec(
         "worker.terminal.faktur_error", "terminal", "finished", "ERROR", "faktur", "none",
         "Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.", (), False),

@@ -15,7 +15,7 @@ from playwright.sync_api import Error as BrowserError
 
 from coretax_browser import CaptureCancelled
 from coretax_exporter import export_workbook
-from spt_desktop import controller, faktur, worker
+from spt_desktop import controller, faktur, faktur_checkpoint, worker
 from spt_desktop import faktur_excel
 from spt_desktop.faktur import FakturIncomplete, _validate_csv
 from spt_desktop.faktur_checkpoint import open_checkpoint
@@ -286,6 +286,33 @@ def test_faktur_completed_checkpoint_stays_retired_if_index_cannot_be_removed(tm
     with open_checkpoint(resumed, scope, resume=True) as checkpoint:
         assert checkpoint.prepare([pair], 1024, lambda: None) == ('', {})
     assert list(resumed.iterdir()) == []
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_faktur_checkpoint_index_retries_only_bounded_sharing_errors(tmp_path, monkeypatch, persistent):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    install = faktur_checkpoint._atomic_checkpoint
+    attempts = []
+
+    def install_with_sharing_error(path, data):
+        if path.parent.name == 'faktur-checkpoints':
+            attempts.append(path)
+            if len(attempts) == 1 or persistent:
+                error = OSError('synthetic sharing violation')
+                error.winerror = 32
+                raise error
+        install(path, data)
+
+    monkeypatch.setattr(faktur_checkpoint, '_atomic_checkpoint', install_with_sharing_error)
+    with open_checkpoint(source, ('synthetic-scope', NPWP, 2025), resume=False) as checkpoint:
+        if persistent:
+            with pytest.raises(faktur_checkpoint.FakturCheckpointUnavailable):
+                checkpoint.prepare([], 1024, lambda: None)
+        else:
+            assert checkpoint.prepare([], 1024, lambda: None) == ('', {})
+    assert len(attempts) == (4 if persistent else 2)
+    assert attempts[0].is_file() is not persistent
 
 
 @pytest.mark.parametrize('failure', ['visible', 'manual-needed', 'unbound'])

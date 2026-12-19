@@ -23,7 +23,7 @@ from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      authenticate_faktur, capture_faktur, faktur_browser_step,
                      faktur_checkpoint_scope, open_faktur)
-from .faktur_checkpoint import open_checkpoint
+from .faktur_checkpoint import FakturCheckpointUnavailable, open_checkpoint
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
@@ -356,6 +356,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.finished(False, None, status='ERROR',
                           message='Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.')
         return 1
+    except FakturCheckpointUnavailable:
+        progress.finished(False, None, status='BLOCKED', message='Checkpoint faktur tidak dapat diperbarui.')
+        return 3
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')

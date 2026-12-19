@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 
 from coretax_browser import _atomic_checkpoint
 from . import diagnostics
@@ -18,6 +19,12 @@ _MAX_METADATA = 32 * 1024
 _MANIFEST = 'faktur-checkpoint.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
+_SHARING_RETRY_DELAYS = (0.1, 0.2, 0.4)
+_SHARING_ERRORS = {32, 33}
+
+
+class FakturCheckpointUnavailable(OSError):
+    """A prior attempt's index could not be safely advanced."""
 
 
 @contextmanager
@@ -57,6 +64,18 @@ def _read_record(path):
     except (OSError, ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def _advance_index(path, record, check_cancel):
+    for delay in (*_SHARING_RETRY_DELAYS, None):
+        check_cancel()
+        try:
+            _atomic_checkpoint(path, record)
+            return
+        except OSError as error:
+            if delay is None or getattr(error, 'winerror', None) not in _SHARING_ERRORS:
+                raise FakturCheckpointUnavailable('Unable to update Faktur checkpoint index') from error
+            time.sleep(delay)
 
 
 def _restore_pair(origin, destination, names, expected, max_bytes, check_cancel):
@@ -108,7 +127,7 @@ class FakturCheckpoint:
         # Until the copies are ready, a stopped resume leaves the prior attempt usable.
         check_cancel()
         self._save()
-        _atomic_checkpoint(self.marker, {'scope': self.record['scope'], 'job': self.record['job']})
+        _advance_index(self.marker, {'scope': self.record['scope'], 'job': self.record['job']}, check_cancel)
         return self.record['name'], self.record['files'].copy()
 
     def _restore_previous(self, pairs, max_bytes, check_cancel):
