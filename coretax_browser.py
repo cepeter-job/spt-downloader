@@ -4633,6 +4633,66 @@ def _verify_restored_metadata(page, run, record, current_meta, api_record, folde
     record['period_equivalence'] = {**proof, 'catalog_file': name}
 
 
+_RESTORED_RECEIPTS_JS = r"""owner => {
+ const visible=e=>e.isConnected && !!e.getClientRects().length &&
+     !['hidden','collapse'].includes(getComputedStyle(e).visibility);
+ const tables=[...document.querySelectorAll('.main-content table')].filter(visible);
+ if(tables.length!==1 || !visible(owner))return null;
+ const t=tables[0];
+ if((t.closest('p-table')||t.parentElement)!==owner)return null;
+ const headers=[...(t.tHead?.rows[0]?.cells??[])];
+ if(headers.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))return null;
+ const value=cell=>{
+   const copy=cell.cloneNode(true);
+   copy.querySelectorAll('.p-column-title,button,input,svg,script,style').forEach(e=>e.remove());
+   return (copy.textContent??'').replace(/\s+/g,' ').trim();
+ };
+ const columns=headers.flatMap((cell,i)=>value(cell)==='Nomor Bukti Penerimaan'?[i]:[]);
+ if(columns.length!==1)return null;
+ const rows=[...t.tBodies].flatMap(body=>[...body.rows]).filter(
+     row=>visible(row)&&!row.classList.contains('p-datatable-emptymessage'));
+ if(rows.length>500)return null;
+ return rows.map(row=>row.cells.length===headers.length&&
+     [...row.cells].every(cell=>cell.colSpan===1&&cell.rowSpan===1)?
+     value(row.cells[columns[0]]):null);
+}"""
+
+
+def _first_page_receipts_match(container, observer, response, taxpayer_id, check_cancel):
+    """Prove rendered row identity without trusting stale paginator controls."""
+    rows = response['rows']
+    if (response['first'] != 0 or not 0 < len(rows) <= 500
+            or len(rows) != min(response['total'], response['page_size'])):
+        return False
+
+    def still_current():
+        # wait() returns a shallow copy of the latest owned response.
+        latest = observer.latest
+        return (latest is not None and latest.get('sequence') == response['sequence']
+                and latest.get('rows') is rows)
+
+    _check_cancel(check_cancel)
+    validate_inventory_rows(rows, taxpayer_id)
+    api = [row.get('BpsNo') for row in response['rows']]
+    if any(not isinstance(value, str) or not value.strip() for value in api):
+        return False
+    api = [' '.join(value.split()) for value in api]
+    if len(set(api)) != len(api):
+        return False
+    observer._check_state()
+    if not still_current():
+        return False
+    try:
+        dom = container.evaluate(_RESTORED_RECEIPTS_JS)
+    except PlaywrightError:
+        _check_cancel(check_cancel)
+        observer._check_state()
+        return False
+    _check_cancel(check_cancel)
+    observer._check_state()
+    return still_current() and dom == api
+
+
 def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel, *, history=None):
     """Restore only the inventoried page through the owned list observer.
 
@@ -4686,7 +4746,10 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
             previous = _list_paginator(container, '.p-paginator-prev:not([disabled]):not(.p-disabled)')
             if previous is not None:
                 previous.dispose()
-                raise RuntimeError('Enabled Previous contradicts verified first page')
+                if (record.get('source_status') != 'SPT Dilaporkan'
+                        or not _first_page_receipts_match(
+                            container, observer, current_response, taxpayer_id, check_cancel)):
+                    raise RuntimeError('Enabled Previous contradicts verified first page')
         return current_response
     finally:
         container.dispose()
