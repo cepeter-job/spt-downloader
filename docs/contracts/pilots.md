@@ -8,7 +8,11 @@ The separate opt-in fresh owned CLI path --spt-badan-only --detail-source
 json-first --l3b-api-first preserves the corporate-l3-v1 original-body
 contract. Verify the observed first-page query, exact DOM seed, row count,
 headers, footer spans and two domestic amounts against the held original
-grid/footer/catalog packets before dispatch. Derive only First from the
+grid/footer/catalog packets before dispatch. For the exact tax-type catalog
+GET, preserve each observed original response and require byte-for-byte
+agreement before using the earliest sequence. Changed catalog snapshots are
+fatal. Each grid and footer request still requires a unique response.
+Derive only First from the
 observed query (Rows=10); do not promote the comparison pilot's Rows=500
 to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
 acquisition, inspect the owned paginator and observed initial query, choose
@@ -137,3 +141,34 @@ of the expected DOM name, and happens before full exact comparison.
 Do not apply Python Unicode whitespace rules, Unicode normalization, case
 folding, or this projection to other columns, native JSON output or DOM
 checkpoints. Log only the count of changed projected names per page.
+
+## L10-A/L11-A direct page acquisition (experimental, follow-up to #469)
+
+Only the existing fresh Corporate CLI JSON-first opt-in may use the
+five exact online grid endpoints: L10-A and L11-A tables 1, 2, 3, 5.
+Keep current build/owner/visibility/provider bindings and downstream
+native/held-replay contracts unchanged; the offline L11-A table remains
+primary DTO evidence. Require exactly one original natural POST, exact
+reviewed unfiltered 10/50 query, in-range aligned offset, stable total,
+canonical page cardinality, same selected return, owned visible table,
+and same document/locale/timezone. Reuse that page even if it is last;
+derive only First for missing offsets. Never dispatch to fix an overflow
+seed, change a paginator, retry an uncertain response or add a transport.
+Bound each form to 120 s shared across its online grids, 8 s/request,
+4 MiB response, existing attempt limits and min(max_pages,1000).
+Every direct result must match a unique original captured response byte
+for byte. Stop, authorization, identity, a changed total within a query and
+original-byte contradictions are fatal, not DOM fallback. A driver
+error may decline optional acquisition after rechecking Stop and the
+selected page binding; never retry an uncertain request. The 120-second
+L11-A budget is shared across four grids: exhaustion can cause recoverable
+whole-return fallback, never mixed publication or implicit passive retry.
+The existing zero-total null Data exception applies only to L10-A.
+Keep the existing projection and reference catalog checks. Diagnostics are counts/timing
+only, without source values or credentials.
+
+Live benchmark baseline #469 exact 74586a3: 340.50871 s total, 197.55756 s
+observation, 14.08965 s projection, 38.08552 s export/verification, 525
+original responses, full native JSON publication (L3-B 4654, L9 184,
+L10-A 31, L11-A 285). Compare like-for-like scope and output; do not treat
+an unmeasured prospective reduction as live performance evidence.

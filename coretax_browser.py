@@ -2403,7 +2403,8 @@ def _l9_dom_count_matches(table, total):
     rows, footer = table.get('rows'), table.get('footer', [])
     return (table.get('complete') is True
             and type(table.get('body_row_count')) is int and table['body_row_count'] == total
-            and type(table.get('source_total')) is int and table['source_total'] == total
+            and ((type(table.get('source_total')) is int and table['source_total'] == total)
+                 or (total == 0 and 'source_total' not in table))
             and isinstance(rows, list) and isinstance(footer, list)
             and len(rows) == total + len(footer) and rows[total:] == footer)
 
@@ -2512,6 +2513,26 @@ def _recover_l9_dom_table(page, table, structure, check_cancel):
     return table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure
 
 
+def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
+                        max_pages, check_cancel, max_page_size):
+    if _l9_dom_count_matches(captured, expected):
+        return captured
+    try:
+        if _recover_l9_dom_table(page, table, structure, check_cancel):
+            retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
+                                  max_page_size=max_page_size)
+            if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
+                retry['source_structure'] = structure
+                if _l9_dom_count_matches(retry, expected):
+                    return retry
+    except (PlaywrightError, _DeadlineExpired):
+        # Recovery is best-effort; retain prior evidence but never mask Stop.
+        _check_cancel(check_cancel)
+    captured['complete'] = False
+    captured['warning'] = 'L9 DOM count contradicts verified original response'
+    return captured
+
+
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
                    l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None):
     pilot = nullcontext(l3b_comparison)
@@ -2594,18 +2615,9 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     if name == 'L9' and l9_expected_totals:
                         role = _l9_dom_role(structure)
                         expected = l9_expected_totals.get(role)
-                        if expected is not None and not _l9_dom_count_matches(captured, expected):
-                            try:
-                                recovered = _recover_l9_dom_table(page, table, structure, check_cancel)
-                            except (PlaywrightTimeoutError, _DeadlineExpired):
-                                recovered = False
-                            if recovered:
-                                retry = capture_table(page, table, i + 1, max_pages,
-                                                      check_cancel=check_cancel, max_page_size=max_page_size)
-                                if table.evaluate(CORPORATE_STRUCTURE_JS, name) == structure:
-                                    retry['source_structure'] = structure
-                                    if _l9_dom_count_matches(retry, expected):
-                                        captured = retry
+                        if expected is not None:
+                            captured = _retry_l9_dom_table(page, table, structure, captured, expected,
+                                                           i + 1, max_pages, check_cancel, max_page_size)
                 if is_l3b and l3b_comparison is not None:
                     try:
                         captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
