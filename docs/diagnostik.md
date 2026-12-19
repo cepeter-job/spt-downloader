@@ -1309,6 +1309,8 @@ Ketika observer PPh21 menolak native coverage (`forms_unavailable`), `pph21.obse
 
 Ketika observer Masa menolak native coverage (`forms_unavailable`), `masa.observer_gate` mencatat gate konkret yang mengembalikan `None` dari kategori tetap: `unsupported_tax`, `build_digest`, `tab_set`, `tab_disabled`, `panel`, `form_root`, `fields`, `grid_structure`, `table_shape`, `total`, `reference`, `catalog`, atau `evaluation_error`. Ini hanya kategori gate — tanpa nilai, offset, identitas, atau payload.
 
+Jika adapter PPN menolak proyeksi pilihan kompensasi karena bukti kalender, `ppn.calendar_gate` mencatat satu kategori tetap pada `ppn_calendar_gate`, yaitu `clock_or_year_missing`, `clock_out_of_range`, `threshold_crossed`, `facility_null_write`, `stored_choice_other`, atau `build_unreviewed`. Jika interval melintasi ambang kalender, `threshold_crossed` didahulukan dari alasan penolakan fixed point. Event ini hanya memuat kategori, tanpa nilai, offset, identitas, atau payload. Alasan penolakan yang tersimpan tetap `unbound_ppn_carry_forward_calendar`.
+
 Ketika digest build live tidak ada di allowlist terreview `resources/build-pins.json`, `build.unfamiliar_build` mencatat `build_source` (`main`, `article`, `ppn_chunk`, `unifikasi_chunk`) tanpa URL/digest/nilai. Pins adalah data terreview berversi; file hilang/rusak membuat allowlist kosong (fail-closed ke DOM). Update pin = perubahan satu JSON dalam PR terreview dengan bukti pengukuran live, bukan edit konstanta tersebar.
 
 Gate Corporate yang mendeteksi drift mencari kandidat filename dari referensi

@@ -425,6 +425,7 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_
     active = [date.year > year or date.year == year and date.month > end for date in dates]
     if any(active):
         if not all(active):
+            # Report the threshold crossing before any fixed-point refusal.
             _calendar_refused('threshold_crossed')
         if fixed_point_refusal is not None:
             _calendar_refused(fixed_point_refusal)

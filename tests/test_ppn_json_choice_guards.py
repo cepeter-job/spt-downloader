@@ -76,11 +76,15 @@ def test_invariant_amendment_choice_needs_both_export_stages_and_facility_proven
             ('FacilityRegisters', 0), ('TaxPeriod',), ('BookkeepingPeriodEnd',)} <= paths
 
 
-def test_final_a1_export_does_not_hide_earlier_calendar_override():
+def test_final_a1_export_does_not_hide_earlier_calendar_override(monkeypatch):
+    from coretax_masa_bindings import diagnostics
+    seen = []
+    monkeypatch.setattr(diagnostics, 'record', lambda event, **fields: seen.append((event, fields)))
     source = raw_source()
     source['ExportTangibleTaxableGoods']['SellingPrice'] = 0
-    with pytest.raises(_UnsupportedMetadata):
+    with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
         project(source)
+    assert seen == [('ppn.calendar_gate', {'ppn_calendar_gate': 'clock_or_year_missing'})]
 
 
 @pytest.mark.parametrize('model', ['NORMAL', 'AMENDMENT'])
@@ -421,12 +425,14 @@ def test_masa_refresh_refuses_fetch_only_assets(tax, missing_role):
     assert not local_pins_path().exists()
 
 
-@pytest.mark.parametrize('choice,clears,approved,expected', [
-    ('CARRY_FORWARD', False, False, 'build_unreviewed'),
-    ('CARRY_FORWARD', True, True, 'facility_null_write'),
-    ('FAST_REFUND', False, True, 'stored_choice_other'),
+@pytest.mark.parametrize('choice,clears,approved,start_ms,expected', [
+    ('CARRY_FORWARD', False, False, 1767200400000, 'build_unreviewed'),
+    ('CARRY_FORWARD', True, True, 1767200400000, 'facility_null_write'),
+    ('FAST_REFUND', False, True, 1767200400000, 'stored_choice_other'),
+    ('FAST_REFUND', False, False, 1767200399999, 'threshold_crossed'),
+    ('CARRY_FORWARD', False, True, 4133980800000, 'clock_out_of_range'),  # 2101-01-01 UTC
 ])
-def test_active_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choice, clears, approved, expected):
+def test_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choice, clears, approved, start_ms, expected):
     from coretax_masa_bindings import _PPN_CARRY_FORWARD_FIXED_POINT_SHA256, diagnostics
     seen = []
     monkeypatch.setattr(diagnostics, 'record', lambda event, **fields: seen.append((event, fields)))
@@ -436,7 +442,7 @@ def test_active_calendar_refusal_exposes_only_fixed_predicate(monkeypatch, choic
     if clears:
         source.update(TaxPeriod='12122025', FacilityRegisters=[])
         source['TotalDeliveryOfGoodsAndServices']['SellingPrice'] = 0
-    clock = {'attempt': 'a' * 32, 'start_ms': 1767200400000, 'end_ms': 1767200400001,
+    clock = {'attempt': 'a' * 32, 'start_ms': start_ms, 'end_ms': start_ms + 1,
              'timezone': 'Asia/Jakarta'}
     with pytest.raises(_UnsupportedMetadata, match='unbound_ppn_carry_forward_calendar'):
         project(source, clock_interval=clock, period_year=_corporate_json('2025'),
