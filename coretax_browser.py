@@ -844,9 +844,8 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
         page.locator('.p-datatable-loading-overlay:visible,.p-blockui:visible').first.wait_for(
             state='hidden', timeout=timeout_ms)
     if not settle:
-        # Tab/panel callers follow this wait with an explicit event wait
-        # (_wait_tab_panel or a paginator marker change), so the fixed settle
-        # only adds latency.
+        # Callers either verify panel readiness next or already observed a
+        # paginator marker change before this overlay wait.
         return
     with (_timed_first_page_operation('first_settle_wait', *scope)
           if scope is not None else nullcontext()):

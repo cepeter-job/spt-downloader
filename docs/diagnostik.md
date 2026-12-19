@@ -568,8 +568,7 @@ handle, **bukan otomatis waktu jaringan**. Pada jalur baru, `*_probe`
 mengisolasi waktu inspeksi marker + kontrol native yang sebelumnya ikut
 `other`; `*_click` mencakup validasi ulang dan pemanggilan click.
 `*_overlay_wait` menunggu loading overlay global tanpa jeda stabilisasi
-180 ms karena pemanggil tab/panel sudah menunggu event berikutnya
-(`_wait_tab_panel` atau perubahan marker); `*_marker_wait` menggunakan
+180 ms setelah perubahan marker paginator teramati; `*_marker_wait` menggunakan
 pemeriksaan tiap 100 ms. Tidak boleh menyimpulkan latensi backend secara
 langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
 event (kecuali `other`/`total`). Semua tahap tetap direkam saat refusal,
@@ -598,8 +597,8 @@ durasi renderer untuk pemisahan residual transport),
 `first_overlay_wait` (wait global hidden yang sudah ada, timeout
 `TABLE_OVERLAY_TIMEOUT_MS` 120.000 ms untuk kesiapan tabel; pemanggil non-tabel
 tetap memakai `TABLE_OVERLAY_LEGACY_TIMEOUT_MS` 45.000 ms), dan
-`first_settle_wait` (jeda Playwright 180 ms yang
-sudah ada, hanya jika wait pertama sukses). Setiap event memiliki
+`first_settle_wait` (jeda Playwright 180 ms yang sudah ada, hanya jika wait
+pertama sukses dan `settle` aktif; jalur First tetap memakai default `settle=True`). Setiap event memiliki
 `table_first_page_outcome=returned|raised`,
 `duration_ms`, `table_rpc_thread_cpu_ms` dan ordinal form/tabel.
 Waktu `first_overlay_wait` adalah waktu host Python,
