@@ -101,6 +101,12 @@ def test_first_idle_not_logged_when_session_disabled(tmp_path):
     assert not records(tmp_path)
 
 
+def test_wait_idle_settle_false_skips_the_fixed_settle():
+    page = FakeFirstWaitPage()
+    browser.wait_idle(page, timeout_ms=browser.TABLE_OVERLAY_TIMEOUT_MS, settle=False)
+    assert page.calls == expected_calls(False)[:-1]
+
+
 def test_first_idle_diagnostic_is_scoped_and_fails_closed(tmp_path):
     page = FakeFirstWaitPage()
     with d.session(tmp_path, 'worker') as log:

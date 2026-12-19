@@ -399,7 +399,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     if tab.inner_text().strip() != caption:
         return None
     tab.click()
-    wait_idle(page)
+    wait_idle(page, settle=False)
     verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
     panel = _wait_tab_panel(view, tab, caption, check_cancel,
                             initial_panel_id=initial_id or None)
@@ -490,7 +490,7 @@ def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False,
 
         if not timed(direction + '_marker_wait', marker_change):
             return False
-        timed(direction + '_overlay_wait', lambda: wait_idle(page))
+        timed(direction + '_overlay_wait', lambda: wait_idle(page, settle=False))
         return True
 
     def reset_to_first():

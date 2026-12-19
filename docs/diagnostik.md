@@ -567,9 +567,11 @@ adalah residual nonnegatif termasuk pemeriksaan host dan pembuangan
 handle, **bukan otomatis waktu jaringan**. Pada jalur baru, `*_probe`
 mengisolasi waktu inspeksi marker + kontrol native yang sebelumnya ikut
 `other`; `*_click` mencakup validasi ulang dan pemanggilan click.
-`*_overlay_wait` tetap mempertahankan waktu stabilisasi 180 ms per
-transisi; `*_marker_wait` menggunakan pemeriksaan tiap 100 ms. Tidak
-boleh menyimpulkan latensi backend secara langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
+`*_overlay_wait` menunggu loading overlay global tanpa jeda stabilisasi
+180 ms karena pemanggil tab/panel sudah menunggu event berikutnya
+(`_wait_tab_panel` atau perubahan marker); `*_marker_wait` menggunakan
+pemeriksaan tiap 100 ms. Tidak boleh menyimpulkan latensi backend secara
+langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
 event (kecuali `other`/`total`). Semua tahap tetap direkam saat refusal,
 Stop maupun exception sepanjang owner awal berhasil diperoleh, tanpa mengubah
 aksi atau deadline. Event ini dipakai bersama urutan
