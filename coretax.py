@@ -723,7 +723,7 @@ def parser():
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--l3b-api-first', action='store_true',
-                     help='Experimental native L3-B direct page acquisition with whole-return verified DOM fallback')
+                     help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',

@@ -97,7 +97,8 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
                            'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan.',
                            'started_at': datetime.now().astimezone().isoformat()}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
-                                      on_progress=progress.mpn, check_cancel=check_cancel)
+                                      on_progress=progress.mpn, check_cancel=check_cancel,
+                                      direct_api=True)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
                     inventory_options = {}
