@@ -77,6 +77,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             parent['PeriodCode'] = header['PeriodCode'] if ordinal == (50 if size50 else 10) and not rounded_terminal else '01012024'
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
+    if direct_case == 'later_year_parent':
+        header['PeriodCode'] = '01012024'
     if direct_case == 'credit_row':
         parents[10]['TransactionType'] = 'Credit'
     if direct_case == 'zero_row':
@@ -85,6 +87,9 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
                 else snapshot([] if empty else parents)['raw'])
     if rounded_terminal:
         list_raw = list_raw.replace(b'"Payload":{', b'"Payload":{"Index":null,', 1)
+    if direct_case == 'later_year_parent':
+        # The first API-only detail needs an original caption for this range.
+        detail['PeriodCode'] = '01032025'
     detail_raw = snapshot([positive, detail], kind='detail', parent=HEADER)['raw']
     main = r'''
     let searches=0;
@@ -264,7 +269,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     vendor = b'/* Synthetic vendor only; no portal source or taxpayer data. */'
     pins = {'/accounting/id-ID/main.synthetic.js': hashlib.sha256(main).hexdigest(),
             '/accounting/id-ID/vendor.synthetic.js': hashlib.sha256(vendor).hexdigest()}
-    if direct_case in ('success', 'mixed_providers'):
+    if direct_case in ('success', 'later_year_parent', 'mixed_providers'):
         if direct_case == 'mixed_providers':
             paths = list(pins)
             monkeypatch.setattr(ui, 'SOURCE_PINS', {paths[0]: pins[paths[0]], 'synthetic-old-vendor': 'a' * 64})
@@ -272,6 +277,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
                                 {'synthetic-new-main': 'b' * 64, paths[1]: pins[paths[1]]})
         else:
             monkeypatch.setattr(ui, 'CURRENT_SOURCE_PINS', pins)
+            if direct_case == 'later_year_parent':
+                monkeypatch.setattr('coretax_mpn.CURRENT_SOURCE_PINS', pins)
     else:
         monkeypatch.setattr(ui, 'SOURCE_PINS', pins)
     html = '''<!doctype html><html lang="id-ID"><head>
@@ -471,8 +478,11 @@ def test_real_ui_uses_full_dom_or_whole_detail_json_without_losing_source_precis
 
 
 
-@pytest.mark.parametrize('case', ['success', 'short_page', 'wrong_parent', 'no_session', 'mixed_providers', 'credit_row', 'zero_row'])
-def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize(('case', 'detail_source'), [
+    ('success', 'dom'), ('success', 'json-first'), ('short_page', 'dom'), ('wrong_parent', 'dom'),
+    ('no_session', 'dom'), ('mixed_providers', 'dom'), ('credit_row', 'dom'), ('zero_row', 'dom'),
+])
+def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_path, monkeypatch, case, detail_source):
     from coretax_mpn import MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
 
@@ -480,9 +490,9 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
         run = scope_run()
         if case in ('wrong_parent', 'credit_row', 'zero_row'):
             with pytest.raises(MpnSafetyError):
-                collect_mpn(page, run, tmp_path, direct_api=True)
+                collect_mpn(page, run, tmp_path, direct_api=True, detail_source=detail_source)
         else:
-            collect_mpn(page, run, tmp_path, direct_api=True)
+            collect_mpn(page, run, tmp_path, direct_api=True, detail_source=detail_source)
 
         assert not page.evaluate('Boolean(window.syntheticNext)')
         assert metrics['unknown'] == 0
@@ -496,7 +506,9 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
             assert run['complete'] and capture['status'] == 'COMPLETE'
             assert capture['headers'] == 11
             assert capture['inventory_scope'] == 'debit-nonzero-v1'
-            assert [row['source'] for row in capture['rows']] == ['dom', 'json']
+            assert capture['detail_source'] == detail_source
+            first_source = 'dom' if detail_source == 'dom' else 'json'
+            assert [row['source'] for row in capture['rows']] == [first_source, 'json']
             assert [row['amount'] for row in capture['rows']] == ['-1250.501', '-1250.501']
             assert [(entry['kind'], entry['request']['First'])
                     for entry in capture['bindings'] if entry.get('origin') == 'direct-post-v1'] == [
@@ -512,6 +524,68 @@ def test_direct_api_uses_owned_search_and_view_to_read_later_pages(browser, tmp_
                     pass
         else:
             assert not run['complete'] and run['mpn']['status'] == 'PARTIAL'
+
+@pytest.mark.parametrize('provider',['current','old','missing_catalog'])
+def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_path, monkeypatch, provider):
+    from types import SimpleNamespace
+    from coretax_mpn import DIRECT_API_TRANSPORT, MpnSafetyError, mpn_custody
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn_ui import REFERENCE_PATH
+    from test_mpn_reference_acquisition import catalog_bytes
+
+    with portal(browser, monkeypatch, direct_case='later_year_parent') as (page, metrics):
+        if provider == 'old':
+            from coretax_mpn_ui import CURRENT_SOURCE_PINS
+            monkeypatch.setattr('coretax_mpn_ui.SOURCE_PINS', CURRENT_SOURCE_PINS)
+            monkeypatch.setattr('coretax_mpn_ui.CURRENT_SOURCE_PINS', {'synthetic-other': '0'*64})
+        catalog = json.loads(catalog_bytes())
+        period = next(group for group in catalog['Payload'] if group['ReferenceDataType'] == 'PERIOD')
+        period['Details'].append({**period['Details'][0], 'Code': '01032025',
+                                  'CodeDescription': 'Januari - Maret 2025'})
+        calls = []
+        def get(url, **kwargs):
+            calls.append(url)
+            return SimpleNamespace(status=503 if provider=='missing_catalog' else 200,
+                                   url=url, body=lambda: json.dumps(catalog).encode(), dispose=lambda:None)
+        monkeypatch.setattr(page.context.request,'get',get)
+        run = scope_run()
+        collect_mpn(page, run, tmp_path, direct_api=True)
+        capture = run['mpn']
+        assert not page.evaluate('Boolean(window.syntheticNext)')
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10]
+        assert calls == ([] if provider=='old' else [ORIGIN + REFERENCE_PATH])
+        if provider != 'current':
+            assert not run['complete'] and capture['status']=='PARTIAL'
+            assert metrics['detail']==[]
+            return
+        assert capture['rows'][0]['period_label']=='Januari - Maret 2025'
+        assert any(b.get('origin')=='adapter-get-v1' for b in capture['bindings'])
+        assert run['complete'] and capture['status'] == 'COMPLETE'
+        assert capture['headers'] == 11
+        assert [row['source'] for row in capture['rows']] == ['json']
+        assert not page.evaluate('Boolean(window.syntheticNext)')
+        assert [q['First'] for q in metrics['list'] if q['First']] == [10]
+        assert len(metrics['detail']) == 1
+        with mpn_custody(run, tmp_path):
+            pass
+        detail = next(b for b in capture['bindings'] if b['kind'] == 'detail')
+        detail['request']['Rows'] = 25
+        with pytest.raises(MpnSafetyError, match='direct detail query'):
+            with mpn_custody(run, tmp_path):
+                pass
+        detail['request']['Rows'] = 10
+        pins = capture['source_pins']
+        capture['source_pins'] = {path: ('1' if digest[0]!='1' else '2')+digest[1:]
+                                  for path,digest in pins.items()}
+        with pytest.raises(MpnSafetyError, match='reviewed provider pair'):
+            with mpn_custody(run, tmp_path):
+                pass
+        capture['source_pins'] = pins
+        capture['capture_transport'] = DIRECT_API_TRANSPORT
+        with pytest.raises(MpnSafetyError, match='completed observed bootstrap'):
+            with mpn_custody(run, tmp_path):
+                pass
+
 
 def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(browser, tmp_path, monkeypatch):
     from types import SimpleNamespace

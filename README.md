@@ -320,11 +320,34 @@ Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
 yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
 Jika berbeda, program mencoba satu reset paginator yang terinspeksi
 (First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
+Grup kosong dengan total API nol boleh tanpa total paginator DOM jika
+baris isi benar-benar kosong dan tabel lengkap; total yang bertentangan
+tetap ditolak. Error Playwright saat recovery mempertahankan bukti PARTIAL.
 Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
 dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
 ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
 pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
 menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
+
+Pada mode eksperimen yang sama, L10-A dan empat grid online L11-A
+menggunakan request awal yang benar-benar terobservasi dan mengambil
+hanya halaman kanonik yang belum tersedia melalui API baca dalam
+dokumen yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang.
+Mode ini tidak mengubah ukuran halaman atau posisi paginator, tidak
+mencampur JSON dan DOM, serta tetap memakai kontrak proyeksi asli.
+Seed yang tidak sesuai kontrak, termasuk offset di luar total, tidak
+mengotorisasi request langsung; penolakan yang dapat dipulihkan tetap
+menggunakan fallback seluruh SPT. Total sumber yang berubah dalam satu
+query adalah kontradiksi fatal, bukan fallback. Empat grid online L11-A
+berbagi anggaran 120 detik; jika habis, fallback berlaku untuk seluruh SPT.
+Default DOM dan jalur pasif tanpa flag tidak berubah.
+
+Baseline live native #469 pada commit 74586a3: 340,51 detik end-to-end,
+525 original responses, L3-B 4.654, L9 184, L10-A 31, L11-A 285 record.
+Bandingkan run berikutnya dengan scope dan konfigurasi yang sama,
+termasuk jumlah request, waktu akuisisi per form, projection, export,
+serta hasil verifikasi seluruh SPT. Jangan klaim penghematan hanya
+berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 

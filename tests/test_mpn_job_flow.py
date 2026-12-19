@@ -11,11 +11,11 @@ from support_runs import fixture_run
 from support_selected_capture import synthetic_browser
 
 
-def capture_result(run, *, complete=True):
+def capture_result(run, *, complete=True, detail_source='dom'):
     from coretax_mpn import require_mpn
     before = run['complete']
     run['complete'] = False
-    value = require_mpn(run, 'dom')
+    value = require_mpn(run, detail_source)
     value.update(status='COMPLETE' if complete else 'PARTIAL', inventory_complete=complete,
                  details_complete=complete)
     run['complete'] = before and complete
@@ -23,7 +23,8 @@ def capture_result(run, *, complete=True):
 
 
 @pytest.mark.parametrize('mpn_complete', [True, False])
-def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_complete):
+@pytest.mark.parametrize('detail_source', ['dom', 'json-first'])
+def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_complete, detail_source):
     from spt_desktop import worker
     state = {}
     synthetic_browser(worker, monkeypatch, state)
@@ -34,15 +35,18 @@ def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_comple
     def mpn(page, data, folder, **kwargs):
         assert not state.get('browser_closed') and not state.get('driver_closed')
         assert not data['records']
+        assert kwargs['direct_api'] is True
+        assert kwargs['detail_source'] == detail_source
         kwargs['check_cancel']()
         kwargs['on_progress'](0, 0, 0)
-        return capture_result(data, complete=mpn_complete)
+        return capture_result(data, complete=mpn_complete, detail_source=detail_source)
 
     monkeypatch.setattr(worker, 'collect_mpn', mpn)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     events = []
     result = worker.run_job(scope['npwp'], 2025, tmp_path / 'root', 'synthetic-mpn-flow',
-                            'msedge', True, events.append, lambda: False, requests=object(), mpn_only=True)
+                            'msedge', True, events.append, lambda: False, requests=object(),
+                            mpn_only=True, detail_source=detail_source)
     assert result == (0 if mpn_complete else 2)
     assert state['browser_closed'] and state['driver_closed']
     assert events[-1]['status'] == ('COMPLETE' if mpn_complete else 'PARTIAL')
