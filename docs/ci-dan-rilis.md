@@ -299,14 +299,14 @@ Instalasi runtime/test/build memakai `uv pip sync --require-hashes --only-binary
 
 Actions dipin dengan commit SHA penuh. Checkout tidak menyimpan kredensial Git. Job tes/build memakai token baca. Job `attest` pada push `main` mendapat `id-token: write` dan `attestations: write`; job `cleanup` sesudah gate mendapat `contents: write` serta akses baca PR. Secret penandatanganan penerbit tidak tersedia pada run PR.
 
-Bootstrap `setup-uv` juga memeriksa SHA-256 arsip upstream **uv 0.13.9** yang
+Bootstrap `setup-uv` juga memeriksa SHA-256 arsip upstream **uv 0.13.16** yang
 ditinjau, selain pin action dan versi. Nilai berasal dari
-[release upstream](https://github.com/astral-sh/uv/releases/tag/0.13.9):
+[release upstream](https://github.com/astral-sh/uv/releases/tag/0.13.16):
 
 | Runner | Arsip | SHA-256 |
 | --- | --- | --- |
-| Ubuntu x64 | `uv-x86_64-unknown-linux-gnu.tar.gz` | `a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5` |
-| Windows x64 | `uv-x86_64-pc-windows-msvc.zip` | `edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb` |
+| Ubuntu x64 | `uv-x86_64-unknown-linux-gnu.tar.gz` | `26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806` |
+| Windows x64 | `uv-x86_64-pc-windows-msvc.zip` | `340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351` |
 
 Pembaruan uv harus meninjau versi dan kedua digest bersama. Binary uv yang dibundel
 tetap berasal dari paket build yang terkunci dengan hash dan diperiksa versinya.

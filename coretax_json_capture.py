@@ -2051,7 +2051,7 @@ class DetailJsonCapture:
                                duration_ms=(time.monotonic() - started) * 1000)
 
     def acquire_reviewed_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
-        """Acquire missing L10-A/L11-A pages from one admitted natural seed.
+        """Acquire missing L4/L10-A/L11-A pages from one admitted natural seed.
 
         Never change a paginator or invent a query. The same existing projection
         and checkpoint contracts consume the original observed packets.
@@ -2059,14 +2059,15 @@ class DetailJsonCapture:
         from playwright.sync_api import Error as PlaywrightError
 
         from coretax_corporate_projection import (_reviewed_unfiltered_grid_query,
-            _active_grid_payload, _L11A_OWNERS)
+            _l4_reviewed_query, _active_grid_payload, _L11A_OWNERS)
         from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
-                                  _UnsupportedMetadata, _corporate_integer)
+                                  CORPORATE_L4_GRID_URL, _UnsupportedMetadata, _corporate_integer)
         from coretax_l3b_pilot import _payload, _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
-        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1)}
-        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5)
+        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1),
+                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1)}
+        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1)
             for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
         role = roles.get(endpoint)
         owner, complete, pages, total = None, False, 0, None
@@ -2084,7 +2085,7 @@ class DetailJsonCapture:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count = role
+            form_selector, grid_selector, table_count, _ = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2126,8 +2127,12 @@ class DetailJsonCapture:
             if (not isinstance(query, dict) or initial['method'] != 'POST'
                     or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
                 return False
-            seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
-                                                  reason='unsupported_direct_grid_query')
+            if endpoint == CORPORATE_L4_GRID_URL:
+                # _reviewed_url already proved an exact annual period.
+                seed = _l4_reviewed_query(query, self.record_id, query.get('First'), '0112' + scope[1])
+            else:
+                seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
+                                                      reason='unsupported_direct_grid_query')
 
             def take(q, after):
                 return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic()+8),
@@ -2214,10 +2219,11 @@ class DetailJsonCapture:
                     owner.dispose()
                 except Exception:
                     diagnostics.record('corporate.direct_grid_cleanup_failed', level='WARNING')
-            diagnostics.record('corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
-                               else 'corporate.l11a_direct_acquisition',
-                table_ordinal=(1 if role and role[2] == 1 else
-                    next((i+1 for i, selector in enumerate(_L11A_OWNERS) if role and selector == role[1]), None)),
+            diagnostics.record(
+                'corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
+                else 'corporate.l4_direct_acquisition' if endpoint == CORPORATE_L4_GRID_URL
+                else 'corporate.l11a_direct_acquisition',
+                table_ordinal=role[3] if role is not None else None,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 
@@ -2807,7 +2813,7 @@ class DetailJsonCapture:
                     context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
                 yield {'body': raw, 'payload': payload, 'context': context}
                 del raw, payload
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError):
             raise JsonSafetyError('Private capture references cannot be safely resolved') from None
 
     def close(self):

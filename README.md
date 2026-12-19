@@ -329,10 +329,12 @@ ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
 pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
 menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
 
-Pada mode eksperimen yang sama, L10-A dan empat grid online L11-A
+Pada mode eksperimen yang sama, L10-A, L4, dan empat grid online L11-A
 menggunakan request awal yang benar-benar terobservasi dan mengambil
 hanya halaman kanonik yang belum tersedia melalui API baca dalam
 dokumen yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang.
+Query L4 juga harus membawa PeriodYear dari masa pajak terpilih dan
+ukuran halaman asli 10/25/50/100/250/500; ukuran lain tetap ditolak.
 Mode ini tidak mengubah ukuran halaman atau posisi paginator, tidak
 mencampur JSON dan DOM, serta tetap memakai kontrak proyeksi asli.
 Seed yang tidak sesuai kontrak, termasuk offset di luar total, tidak

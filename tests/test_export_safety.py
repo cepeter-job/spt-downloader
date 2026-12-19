@@ -56,7 +56,7 @@ def test_supported_excel_numbers_round_trip_unchanged(tmp_path, value):
     run = fixture_run()
     run['records'][0]['sections'][0]['fields'][0]['value'] = value
     path = tmp_path / 'report.xlsx'
-    app.export_workbook(run, path)
+    assert app.export_workbook(run, path) is None
 
     wb = load_workbook(path)
     try:
@@ -287,3 +287,27 @@ def test_duplicate_identifier_with_changed_submission_date_is_not_silently_merge
 
     with pytest.raises(ValueError, match='Conflicting source metadata'):
         app.deduplicate_inventory([original, other])
+
+
+@pytest.mark.parametrize('include_administration', [True, False])
+@pytest.mark.parametrize('drift', ['missing_record', 'extra_record', 'missing_form', 'extra_form'])
+def test_misaligned_title_plan_never_replaces_workbook(tmp_path, monkeypatch, include_administration, drift):
+    plan = {'missing_record': [], 'extra_record': [['Induk'], ['Extra']],
+            'missing_form': [[]], 'extra_form': [['Induk', 'Extra']]}[drift]
+    monkeypatch.setattr(app, 'workbook_sheet_titles', lambda *args, **kwargs: plan)
+    path = tmp_path / 'existing.xlsx'
+    path.write_bytes(b'synthetic original')
+    with pytest.raises(ValueError, match='Workbook title plan'):
+        app.export_workbook(fixture_run(), path, include_administration=include_administration)
+    assert path.read_bytes() == b'synthetic original'
+
+
+def test_forms_only_export_returns_mapping_reports(tmp_path):
+    path = tmp_path / 'forms.xlsx'
+    reports = app.export_workbook(fixture_run(), path, include_administration=False)
+    assert isinstance(reports, list) and reports
+    wb = load_workbook(path, read_only=True)
+    try:
+        assert 'Induk' in wb.sheetnames
+    finally:
+        wb.close()
