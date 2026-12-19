@@ -68,9 +68,10 @@ def test_real_capture_and_decoder_supply_json_sections_without_dom_value_capture
         for packet in real_stream(capture, *args, **kwargs):
             packets.append(packet['context']['sha256'])
             yield packet
-    def adapt(bodies, record, scope, observed_forms):
+    def adapt(bodies, record, scope, observed_forms, *, accept_financial_statement=None):
         adapted.append((record, scope, deepcopy(observed_forms)))
-        return real_adapter(bodies, record=record, scope=scope, observed_forms=observed_forms)
+        return real_adapter(bodies, record=record, scope=scope, observed_forms=observed_forms,
+                            accept_financial_statement=accept_financial_statement)
     monkeypatch.setattr(DetailJsonCapture, 'iter_bodies', stream)
     monkeypatch.setattr(native, 'adapt_corporate_detail', adapt)
     monkeypatch.setattr(driver, 'adapt_corporate_detail', adapt, raising=False)
