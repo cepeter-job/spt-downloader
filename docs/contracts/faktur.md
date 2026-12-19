@@ -87,6 +87,35 @@ synthetic tests and exact-build live acceptance must establish their own
 evidence for the direct transport. The
 Coretax login, selection, workbook, and publication contracts remain separate.
 
+## Explicit continuation
+
+Only **Lanjutkan unduhan faktur sebelumnya** reads an existing checkpoint.
+The worker binds reuse to the Appportal account proved by a successful saved
+login in its owned background browser, the exact NPWP/year, and the reviewed
+search filters and contract version. Manual or visible login can still capture
+fresh data and supplies no checkpoint account proof.
+
+One private workspace index points to the latest attempt for that scope.
+Keep names and file digests with the owning job. A new fresh attempt starts
+a new checkpoint. A scope lease serializes checkpoint writers through
+publication and the OS releases it on worker exit.
+Persist a pair atomically after verifying both CSVs. During continuation,
+copy a pair from the prior private job only when both exact files still match
+their stored digests. Keep original names and bytes. A missing, unreadable,
+changed or incomplete pair is searched again in full. Empty results and month
+hints never skip a search. Old jobs without a valid marker supply no checkpoint
+evidence. Downloads workbooks, audits and CSVs supply no checkpoint proof.
+
+Carry verified pairs into the current attempt before starting any search.
+If all 24 pairs are reusable, rebuild the result from previously authorized
+local files after same-account login without a redundant portal search.
+Mark the retained audit rows LENGKAP with a continuation note. Apply all
+existing name, Stop, workbook verification and overwrite checks. A contradictory
+taxpayer name refuses the run and invalidates the checkpoint while preserving
+the original files. A completed publication retires the checkpoint. A stopped
+or PARTIAL attempt retains its private files and may be continued while its
+checkpoint and original files are available.
+
 ## CSV encoding
 
 Faktur capture and workbook generation share strict encoding and CSV layout

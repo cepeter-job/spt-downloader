@@ -45,6 +45,8 @@ Setelah unduhan, `Faktur Gabungan.xlsx` memuat tab **Faktur Pembelian** dan **Fa
 
 Pada hasil `COMPLETE`, aplikasi membaca kembali Excel dan memverifikasi barisnya sebelum menerbitkan workbook dan `Audit_Faktur.csv` saja ke folder hasil. Hasil `PARTIAL` tetap menyertakan CSV faktur dan detail yang berhasil diunduh sesuai pemeriksaan identitas hasil.
 
+Jika unduhan terhenti, buka kembali **Unduh detail faktur**, masukkan NPWP dan tahun yang sama, lalu centang **Lanjutkan unduhan faktur sebelumnya**. Gunakan login Appportal tersimpan yang sama dan aktifkan **Jalankan browser di background**. Aplikasi memakai ulang masa dan peran yang kedua CSV-nya lolos pemeriksaan checkpoint, lalu mencari ulang semua kombinasi lainnya, termasuk hasil kosong sebelumnya. Audit menandai hasil yang dilanjutkan. Biarkan opsi ini kosong untuk mengambil semua data dari Appportal.
+
 **Jalankan browser di background** juga berlaku untuk Detail Faktur. Jika login manual diperlukan, jendela browser hanya dipakai untuk login dan aplikasi memverifikasi sesi background sebelum memulai pencarian. **Hapus login** menghapus kedua username dan password bersama dari penyimpanan aplikasi.
 
 ### Log diagnostik untuk bugfixing
