@@ -147,7 +147,15 @@ Pesan exception, chain, locals, baris kode, path lengkap, URL, NPWP, tahun/nama 
 
 Detail Faktur memakai label tetap `faktur_boundary` untuk membedakan
 pembukaan browser, halaman login, sesi background, menu portal, formulir
-pencarian, capture, penutupan browser, dan publikasi. Gunakan
+pencarian, capture, penutupan browser, dan publikasi. Di dalam fase publikasi:
+- `pub_copy`: salin dan verifikasi CSV ke staging.
+- `workbook`: tulis workbook XLSX.
+- `pub_finalize`: hitung fingerprint workbook dan hapus CSV staging untuk run lengkap.
+- `pub_replace`: tunggu persetujuan pengguna, lalu pasang output dan tangani recovery.
+  Durasi ini mencakup waktu tunggu pengguna, bukan hanya I/O.
+- `pub_cleanup`: bersihkan staging.
+
+Induk `publish` mencakup seluruh fase. Gunakan
 `faktur_search_phase` jika kegagalan terjadi saat pencarian. Untuk kegagalan
 browser, `operation.failed` mencatat tahap utama, termasuk ketika penutupan
 browser menghasilkan error tambahan. Label dan frame sumber yang disanitasi
@@ -1442,9 +1450,15 @@ di dalam `detail`, bukan tambahan waktu yang boleh dijumlahkan kembali.
 
 `pdf.discovery` mencatat jumlah tabel lampiran/kontrol, kategori kontrol
 (`anchor`, `button`, `input`, `other`, `none`), keberadaan href/handler sebagai boolean,
-dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`). Tidak ada
-nama file, href, HTML, label bebas, atau isi lampiran dalam event. Hasil ini
-tidak memberi izin klik tambahan: kontrol yang belum didukung tetap PARTIAL.
+dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`).
+Untuk baris yang mengamati kontrol, `pdf_discovery_source` bernilai
+`financial_statement` hanya untuk tombol POST yang didukung metadata Corporate
+`FinancialStatement` yang cocok: dokumen harus membawa kode `DocumentType` live
+`CIT_DOC_001` (unggahan lain bernomor lain, misalnya AuditOpinion `CIT_DOC_003`).
+Kontrol lain, termasuk input filter dan tombol di tabel lain, tetap bernilai `dom`.
+Baris `no_control` tidak memuat field ini. Event tidak memuat nama file, href,
+HTML, label bebas, atau isi lampiran. Izin klik tetap mengikuti binding kontrol
+yang sudah diperiksa. Kontrol yang belum didukung tetap PARTIAL.
 Capture lama tanpa struktur kontrol tidak dapat dipakai untuk menebak endpoint.
 
 ## Batas penyimpanan dan kegagalan
@@ -1945,3 +1959,12 @@ Perbedaan latensi antarbatch nyata; tidak ada bukti bahwa overhead
 seluruhnya berasal dari satu fungsi atau jaringan. Pertahankan verifikasi
 per baris. Ukur guard browser, parsing, dan pembacaan daftar secara
 terpisah sebelum usulan optimisasi berikutnya.
+
+## Kegagalan pembersihan checkpoint Faktur
+
+Event `faktur.checkpoint_retire_failed` menandai kegagalan menghapus indeks
+checkpoint sekaligus kegagalan menonaktifkan manifest. Aplikasi menolak
+melanjutkan dari job yang memiliki penanda pensiun privat
+`faktur-checkpoint.retired`. Workbook yang sudah diterbitkan tetap berlaku.
+Jika penanda juga tidak dapat ditulis, jalankan browser terlihat untuk
+mengambil ulang semua kombinasi dari Appportal.

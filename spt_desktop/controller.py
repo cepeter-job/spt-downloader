@@ -156,7 +156,8 @@ class JobController:
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         npwp, year = validate_job_scope(npwp, year)
-        job_id = self._start_worker(['--npwp', npwp, '--year', str(year), '--faktur'], browser, headless, 'faktur')
+        arguments = ['--npwp', npwp, '--year', str(year), '--faktur']
+        job_id = self._start_worker(arguments, browser, headless, 'faktur')
         self._faktur_scope = (npwp, year)
         return job_id
 

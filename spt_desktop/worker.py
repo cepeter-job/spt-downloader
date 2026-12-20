@@ -21,7 +21,9 @@ from .events import Progress
 from .event_messages import annotate_message
 from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
-                     authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
+                     authenticate_faktur, capture_faktur, faktur_browser_step,
+                     faktur_checkpoint_scope, open_faktur)
+from .faktur_checkpoint import FakturCheckpointUnavailable, open_checkpoint
 from . import diagnostics
 from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
@@ -273,6 +275,7 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication',
               'percent': progress.percent, 'message': 'Selesaikan login Appportal di browser aplikasi.'})
 
+    checkpoint_resources = contextlib.ExitStack()
     try:
         npwp, year = validate_scope(npwp, year)
         if not re.fullmatch(r'[0-9a-f]{32}', job_id):
@@ -282,8 +285,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         source.mkdir(parents=True, exist_ok=False)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
             with _faktur_browser(playwright, profile, browser, headless, check_cancel) as (context, page):
+                account = None
                 try:
-                    open_faktur(page, login_required, check_cancel, headless=headless)
+                    account = open_faktur(page, login_required, check_cancel, headless=headless)
                 except FakturManualLogin:
                     with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
                             playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
@@ -300,10 +304,17 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                         finally:
                             del cookies
                     open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
+                checkpoint = None
+                options = {}
+                if headless and account:
+                    binding = faktur_checkpoint_scope(account, npwp, year)
+                    check_cancel()
+                    checkpoint = checkpoint_resources.enter_context(open_checkpoint(source, binding))
+                    options['checkpoint'] = checkpoint
                 progress.faktur(0, 24)
                 with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
                     complete, digests, taxpayer_name = capture_faktur(
-                        page, source, npwp, year, progress.faktur, check_cancel)
+                        page, source, npwp, year, progress.faktur, check_cancel, **options)
         check_cancel()
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
@@ -318,6 +329,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         if not (final / FAKTUR_WORKBOOK_NAME).is_file():
             progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
             return 2
+        if complete and checkpoint is not None:
+            checkpoint.retire()
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2
@@ -338,10 +351,15 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.finished(False, None, status='ERROR',
                           message='Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.')
         return 1
+    except FakturCheckpointUnavailable:
+        progress.finished(False, None, status='BLOCKED', message='Checkpoint faktur tidak dapat diperbarui.')
+        return 3
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
         return 1
+    finally:
+        checkpoint_resources.close()
 
 
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):

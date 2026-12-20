@@ -347,6 +347,9 @@ def test_unavailable_search_option_prevents_dispatch(context):
 
 
 @pytest.mark.parametrize(('raw', 'error'), [
+    pytest.param(b'Kind,Amount\n' + b'A,1\n' * 2100 + b'B\0,2\n', 'did not deliver a CSV', id='late-nul'),
+    pytest.param(('Kind,Amount\n' + 'A,1\n' * 1100 + 'B\0,2\n').encode('utf-16'),
+                 'did not deliver a CSV', id='late-nul-utf16'),
     pytest.param(b'', 'did not deliver a CSV', id='empty'),
     pytest.param(b'\xef\xbb\xbf \r\n\t', 'did not deliver a CSV', id='blank-after-bom'),
     pytest.param(b'<b>synthetic; error</b>', 'did not deliver a CSV', id='html'),
@@ -368,6 +371,7 @@ def test_invalid_csv_is_refused_without_changing_its_bytes(tmp_path, raw, error)
 
 @pytest.mark.parametrize('raw', [
     pytest.param(b'\xff\xfe' + 'Kind\tAmount\r\nSynthetic\t1\r\n'.encode('utf-16-le'), id='utf16-tab'),
+    pytest.param(b'sep=;\rKind;Amount\rSynthetic;1\r', id='declared-cr'),
     pytest.param(b'Kind|Amount\r\nSynthetic|1\r\n', id='pipe'),
     pytest.param(b'sep=|\r\nKind|Amount\r\nSynthetic|1\r\n', id='declared-pipe'),
     pytest.param(b'"Faktur Penjualan"\r\n\r\nKind;Amount\r\nSynthetic;1\r\n', id='known-title'),
@@ -550,3 +554,62 @@ def test_download_deadline_covers_fetch_chunks_and_validation(tmp_path, monkeypa
         assert chunks == [[0, 8]]
     else:
         assert sum(length for _, length in chunks) == len(raw)
+
+
+@pytest.mark.parametrize('interrupt', [CaptureCancelled, faktur.FakturTransferInterrupted])
+def test_stop_or_deadline_before_reading_csv_continuation(interrupt):
+    def lines():
+        yield '"first line\n'
+        pytest.fail('Read another physical line after interruption')
+
+    interrupted = False
+
+    def check():
+        if interrupted:
+            raise interrupt('synthetic')
+
+    checked = faktur._checked_csv_lines(lines(), check)
+    assert next(checked) == '"first line\n'
+    interrupted = True
+    with pytest.raises(interrupt):
+        next(checked)
+
+
+def test_stop_during_multiline_csv_record(tmp_path):
+    path = tmp_path / 'synthetic.csv'
+    path.write_bytes(b'Kind,Amount\n"line one\nline two\nline three",1\n')
+    reading = False
+    checks = 0
+
+    def check():
+        nonlocal checks
+        if reading:
+            checks += 1
+            if checks == 3:
+                raise CaptureCancelled()
+
+    with faktur.open_faktur_csv(path, '', check=check) as (_, records):
+        reading = True
+        with pytest.raises(CaptureCancelled):
+            next(records)
+
+
+@pytest.mark.parametrize('stop', [True, False])
+def test_stop_precedes_legacy_line_refusal(tmp_path, stop):
+    path = tmp_path / 'synthetic.csv'
+    path.write_bytes(b'NO_FAKTUR,Item\n1,"caf\xe9\nsecond\x01"\n')
+    reading = False
+    checks = 0
+
+    def check():
+        nonlocal checks
+        if reading:
+            checks += 1
+            if stop and checks == 4:  # After reading the second physical line.
+                raise CaptureCancelled()
+
+    expected = pytest.raises(CaptureCancelled) if stop else pytest.raises(FakturIncomplete, match='encoding')
+    with expected, faktur.open_faktur_csv(path, 'Detil Objek Faktur', check=check) as (_, records):
+        reading = True
+        next(records)
+    assert checks == 4

@@ -48,6 +48,11 @@ or cookie export are needed for capture.
 Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
+Read separator directives using the same CR, LF or CRLF boundaries as the
+CSV reader. Reject decoded NUL characters anywhere in the payload, not just
+in the header sample. Check Stop and any download deadline before and after
+reading each physical CSV line, including continuations of multiline records.
+For Windows-1252, check Stop before screening each decoded line for controls.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
 For verified named destinations, build one `Faktur Gabungan.xlsx` workbook
@@ -86,6 +91,40 @@ Keep HTML, tokens, attachment names, and taxpayer values out of logs. Hosted
 synthetic tests and exact-build live acceptance must establish their own
 evidence for the direct transport. The
 Coretax login, selection, workbook, and publication contracts remain separate.
+
+## Automatic continuation
+
+**Unduh detail faktur** automatically checks for a private checkpoint after
+the worker proves the Appportal account through a successful saved login in
+its owned background browser. Reuse also requires the exact NPWP/year,
+reviewed search filters and contract version. Manual or visible login
+searches all combinations without reading or advancing the checkpoint.
+Version `faktur-v2` requires full-stream decoded NUL validation. Older
+checkpoints trigger fresh capture because their file digests carry no proof
+of that validation.
+
+One private workspace index points to the latest attempt for that scope.
+Keep names and file digests with the owning job. If no eligible checkpoint
+exists, search all 24 combinations. A scope lease serializes checkpoint
+writers through publication and the OS releases it on worker exit.
+Persist a pair atomically after verifying both CSVs. During continuation,
+copy a pair from the prior private job only when both exact files still match
+their stored digests. Keep original names and bytes. A missing, unreadable,
+changed or incomplete pair is searched again in full. Empty results and month
+hints never skip a search. Old jobs without a valid marker supply no checkpoint
+evidence. Downloads workbooks, audits and CSVs supply no checkpoint proof.
+
+Carry verified pairs into the current attempt before starting any search.
+If all 24 pairs are reusable, rebuild the result from previously authorized
+local files after same-account login without a redundant portal search.
+Mark the retained audit rows LENGKAP with a continuation note. Apply all
+existing name, Stop, workbook verification and overwrite checks. A contradictory
+taxpayer name refuses the run and invalidates the checkpoint while preserving
+the original files. A completed publication retires the checkpoint. A private
+retirement marker in the owning job rules out reuse even if sharing locks
+prevent index removal and manifest invalidation. A stopped or PARTIAL attempt
+retains its private files and may be continued while its checkpoint and
+original files are available.
 
 ## CSV encoding
 
