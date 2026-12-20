@@ -1,6 +1,8 @@
 """Windows executable entrypoint; runtime preparation starts only from Mulai."""
 import argparse
+import gc
 import json
+from functools import wraps
 from pathlib import Path
 import platform
 import struct
@@ -31,6 +33,30 @@ def require(condition, description):
         raise SelfTestFailure('GUI self-test failed: ' + description)
 
 
+def _finalize_tk_objects_on_gui_thread(function):
+    """Collect the self-test's Tk objects on the calling thread, not a sink thread."""
+    @wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except BaseException as error:
+            # A traceback keeps the failed self-test's frame (and its Tk
+            # variables) alive; release those locals before collecting.
+            frame = error.__traceback__
+            while frame is not None:
+                if frame.tb_frame is not sys._getframe():
+                    try:
+                        frame.tb_frame.clear()
+                    except RuntimeError:
+                        pass
+                frame = frame.tb_next
+            raise
+        finally:
+            gc.collect()
+    return call
+
+
+@_finalize_tk_objects_on_gui_thread
 def self_test(report=None):
     class SyntheticController:
         # Injection proves that constructing/rendering the GUI never prepares a worker.
