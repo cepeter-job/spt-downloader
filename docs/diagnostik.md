@@ -1818,6 +1818,14 @@ itu; katalog dapat kemudian diperoleh oleh adapter yang sudah disetujui dengan
 origin `adapter-get-v1` di bukti privat. Jangan menyimpulkan kegagalan katalog
 hanya dari event pasif tersebut.
 
+`mpn.reference_guard_failed` dicatat saat pemeriksaan Document di sekitar
+akuisisi katalog referensi tetap gagal sampai batas transaksi lima detik
+habis. `mpn_guard_error` hanya `timeout` (evaluasi Document melewati batas
+waktunya) atau `other`. Percobaan ulang di
+dalam transaksi yang sama tidak mengubah bukti kepemilikan: setiap
+percobaan tetap memeriksa ulang owner, scope, dan provider sebelum dan
+sesudah RPC. Event ini tidak memuat pesan exception, selector, atau nilai.
+
 ## Diagnostik pembersihan job
 
 `jobs.incomplete_cleanup` dicatat sekali setelah konfirmasi penghapusan manual

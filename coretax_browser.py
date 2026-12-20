@@ -37,7 +37,7 @@ from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
-                                    CORETAX_SESSION_PREFIX)
+                                    CORETAX_SESSION_PREFIX, dispose_owned_document)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -2839,11 +2839,7 @@ class ListObserver:
 
     def _release_document(self):
         document, self._document = self._document, None
-        if document is not None:
-            try:
-                document.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass  # Cleanup never records browser exception material.
+        dispose_owned_document(document)
 
     def _fail_navigation(self):
         self.navigation_failed = True
@@ -2913,11 +2909,9 @@ class ListObserver:
                 self._binding_document = False
                 if self.navigation_failed:
                     self._release_document()
-            elif document is not None:
-                try:
-                    document.dispose()
-                except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                    pass  # A stale callback owns only its own returned handle.
+            else:
+                # A stale callback owns only its own returned handle.
+                dispose_owned_document(document)
 
     def _grid_request(self, request, url):
         try:

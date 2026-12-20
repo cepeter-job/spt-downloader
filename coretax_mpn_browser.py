@@ -17,7 +17,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
                          DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
-                         mpn_experimental_anchor_matches)
+                         mpn_experimental_anchor_matches, MPN_PAGE_SIZES, PROBE_ORIGIN)
+from coretax_portal_request import dispose_owned_document
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
@@ -100,11 +101,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
 
     def _release_document(self):
         document, self._document = self._document, None
-        if document is not None:
-            try:
-                document.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass
+        dispose_owned_document(document)
 
     def _same_document(self):
         self._stop()
@@ -212,7 +209,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if data[key] != (self.taxpayer_id if kind == 'list' else self.parent_id):
             raise MpnSafetyError('MPN grid request contradicts its owned identity')
         first, size = source_integer(data['First']), source_integer(data['Rows'])
-        if (size not in (10, 25, 50) or first % size
+        if (size not in MPN_PAGE_SIZES or first % size
                 or type(data['LanguageId']) is not str or data['LanguageId'] not in REQUEST_LANGUAGES
                 or data['SortField'] != ('PostingDate' if kind == 'list' else 'TransactionDate')
                 or type(data['SortOrder']) is not MpnNumber or str(data['SortOrder']) != '-1'
@@ -324,7 +321,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 and self._document is not None and action is not None and action is self._action
                 and action['attempt'] is attempt and action['request'] is request
                 and posted['First'] == 0 and posted['Rows'] == total
-                and posted['Rows'] in (10, 25, 50)
+                and posted['Rows'] in MPN_PAGE_SIZES
                 and 0 <= len(rows) < total and 'Index' in payload and payload['Index'] is None
                 and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
             return False
@@ -479,7 +476,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                     and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
                     and previous['first'] + previous['page_size'] == posted['First']
                     and len(previous['rows']) == previous['page_size'] == posted['Rows']
-                    and posted['Rows'] in (10, 25, 50)
+                    and posted['Rows'] in MPN_PAGE_SIZES
                     and previous['total'] == posted['First'] + 1
                     and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
                     and normalized_mpn_query(posted) == normalized_mpn_query(previous['request'])
@@ -526,7 +523,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             if self.direct_action is not None and self.direct_action['request'] is request:
                 self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
             if diagnostic_probe:
-                self.latest[kind]['origin'] = 'period-probe-diagnostic-v1'
+                self.latest[kind]['origin'] = PROBE_ORIGIN
                 self.latest[kind]['diagnostic_only'] = True
             if terminal_role is not None:
                 self.latest[kind]['terminal_role'] = terminal_role
@@ -675,7 +672,7 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
     actual_total = (rounded_terminal_total(payload, first, size, total) if rounded else
                     validate_page_total(payload, first, size, total, mode=total_mode))
     rows = payload.get('Data')
-    if (type(size) is not int or size not in (10, 25, 50) or snapshot.get('first') != first
+    if (type(size) is not int or size not in MPN_PAGE_SIZES or snapshot.get('first') != first
             or actual_total != snapshot.get('total') or snapshot.get('total_mode', 'fixed-v1') != total_mode
             or not isinstance(rows, list) or not rounded and len(rows) != min(size, max(0, actual_total - first))
             or not all(isinstance(row, dict) for row in rows)
@@ -741,6 +738,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
     canonical_bytes = 0
     last_checkpoint = time.monotonic()
 
+    def clear_unproved_year_inventory():
+        if year_scoped and 'year_scope_proof' not in value:
+            value['inventory_complete'] = False
+
     def checkpoint():
         from coretax_browser import _atomic_checkpoint
         stop()
@@ -752,7 +753,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     def evidence(snapshot, kind):
         nonlocal budget
         stop()
-        if snapshot.get('diagnostic_only') or snapshot.get('origin') == 'period-probe-diagnostic-v1':
+        if snapshot.get('diagnostic_only') or snapshot.get('origin') == PROBE_ORIGIN:
             raise MpnSafetyError('MPN experimental period probe cannot enter evidence')
         raw = snapshot['raw']
         decode_mpn(raw)
@@ -1002,8 +1003,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             diagnostics.record('mpn.guarded_year_scope_verified', pages=len(proof['pages']),
                                mpn_actual_rows=proof['parents'])
     except MpnSafetyError as error:
-        if year_scoped and 'year_scope_proof' not in value:
-            value['inventory_complete'] = False
+        clear_unproved_year_inventory()
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -1014,8 +1014,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
         checkpoint()
         raise
     except (MpnUnsupported, PlaywrightError) as error:
-        if year_scoped and 'year_scope_proof' not in value:
-            value['inventory_complete'] = False
+        clear_unproved_year_inventory()
         if ui is not None:
             retain_after_failure()
         diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
@@ -1024,13 +1023,11 @@ No partial DOM page is combined with another source. Raw pages stay private.
         value['status'] = 'PARTIAL'
         value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
     except KeyboardInterrupt:
-        if year_scoped and 'year_scope_proof' not in value:
-            value['inventory_complete'] = False
+        clear_unproved_year_inventory()
         value['status'] = 'PARTIAL'
         raise
     stop()
-    if year_scoped and 'year_scope_proof' not in value:
-        value['inventory_complete'] = False
+    clear_unproved_year_inventory()
     run['complete'] = spt_complete and value['status'] == 'COMPLETE'
     checkpoint()
     return run
