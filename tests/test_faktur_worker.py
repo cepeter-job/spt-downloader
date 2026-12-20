@@ -151,7 +151,7 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
 
 
 @pytest.mark.parametrize(('mode', 'skipped'), [
-    ('resume', {('01', '1'), ('01', '2')}),
+    ('automatic', {('01', '1'), ('01', '2')}),
     ('published-partial', {('01', '1'), ('01', '2')}),
     ('fresh', set()),
     ('damaged', {('01', '2')}),
@@ -234,8 +234,9 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
         queried.clear()
         next_job = 'c' * 32
 
+    resume_options = {} if mode == 'automatic' else {'resume': mode != 'fresh'}
     assert worker.run_faktur(next_npwp, next_year, root, next_job, 'msedge', events.append, lambda: False,
-                             resume=mode != 'fresh', requests=ApproveReplacement()) == 0
+                             requests=ApproveReplacement(), **resume_options) == 0
     assert confirmations == ([('overwrite', 'Detail Faktur')] if mode == 'published-partial' else [])
     assert queried == [(f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')
                        if (f'{month:02d}', role) not in skipped]
