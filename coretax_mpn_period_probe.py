@@ -50,12 +50,14 @@ def period_rule(codes):
             'Value': codes[0] if len(codes) == 1 else list(codes)}
 
 
-def held_scope_inventory(run, readers):
+def held_scope_inventory(run, readers, check_cancel=None):
     """Derive the candidate query and conservative coverage from held originals."""
     value = run['mpn']
     bindings = {b['path']: b for b in value['bindings']}
     parents, catalog, first_query = {}, None, None
     for item, stream in readers:
+        if check_cancel:
+            check_cancel()
         stream.seek(0)
         raw = stream.read(MAX_BODY + 1)
         binding = bindings[item['path']]
@@ -89,7 +91,7 @@ def baseline(run, folder, check_cancel=None):
     if not run.get('complete') or value.get('status') != 'COMPLETE':
         raise MpnUnsupported('MPN period probe requires a complete baseline')
     with mpn_custody(run, folder, check_cancel=check_cancel) as readers:
-        return held_scope_inventory(run, readers)[:5]
+        return held_scope_inventory(run, readers, check_cancel)[:5]
 
 
 def page_contract(payload, first, size, previous, mode):
@@ -290,6 +292,8 @@ def run_period_probe(page, run, folder, *, max_pages, check_cancel=None):
             root.mkdir(exist_ok=False)
             guard.include(_mpn_directories(root))
         except OSError as error:
+            if check_cancel:
+                check_cancel()
             # Never publish into a directory this probe did not create and pin.
             report.update(status='NOT_PROVEN', failed_phase='output_setup',
                           failure_type=type(error).__name__)
@@ -428,7 +432,8 @@ def hold_year_scope_proof(run, root, readers, stack, guard, check_cancel=None):
     """
     proof = run['mpn']['year_scope_proof']
     validate_year_scope_proof(proof)
-    plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(run, readers)
+    plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(
+        run, readers, check_cancel)
     if (missing or proof['catalog_sha256'] != catalog_sha
             or proof['source_pins'] != run['mpn']['source_pins']):
         raise MpnSafetyError('MPN scoped catalog/unknown-period coverage is unproved')
@@ -508,7 +513,8 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
     baseline_value = {k:v for k,v in value.items() if k not in ('year_scope_mode','year_scope_proof')}
     baseline_run = {**run, 'complete': True, 'mpn': {**baseline_value, 'status': 'COMPLETE'}}
     with mpn_custody(baseline_run, folder, check_cancel=check_cancel) as readers:
-        plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(baseline_run, readers)
+        plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(
+            baseline_run, readers, check_cancel)
     if missing:
         raise MpnUnsupported('MPN guarded scope has unknown or uncatalogued in-scope parents')
     directory = Path(folder)/'mpn'/value['attempt']/'year-scope'
