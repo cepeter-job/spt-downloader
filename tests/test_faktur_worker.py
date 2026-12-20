@@ -311,12 +311,18 @@ def test_faktur_checkpoint_lease_failure_blocks_without_advancing(tmp_path, monk
     assert not list((tmp_path / 'faktur-checkpoints').glob('*.json'))
 
 
-def test_faktur_checkpoint_retirement_double_failure_warns(tmp_path, monkeypatch):
+def test_faktur_checkpoint_cannot_resume_after_retirement_cleanup_fails(tmp_path, monkeypatch):
     source = tmp_path / 'jobs' / JOB / 'faktur'
     source.mkdir(parents=True)
     root = tmp_path / 'diagnostics'
-    with open_checkpoint(source, ('synthetic-scope', NPWP, 2025)) as checkpoint:
-        checkpoint.prepare([], 1024, lambda: None)
+    scope = ('synthetic-scope', NPWP, 2025)
+    pair = ('2025-01-Penjual-Faktur.csv', INVOICE)
+    digests = {name: hashlib.sha256(INVOICE_BYTES).hexdigest() for name in pair}
+    with open_checkpoint(source, scope) as checkpoint:
+        checkpoint.prepare([pair], 1024, lambda: None)
+        for name in pair:
+            (source / name).write_bytes(INVOICE_BYTES)
+        checkpoint.record_pair('SYNTHETIC', digests)
         unlink = Path.unlink
 
         def deny_marker(path, *args, **kwargs):
@@ -327,10 +333,11 @@ def test_faktur_checkpoint_retirement_double_failure_warns(tmp_path, monkeypatch
         def deny_write(_path, _data):
             raise PermissionError('synthetic busy manifest')
 
-        monkeypatch.setattr(Path, 'unlink', deny_marker)
-        monkeypatch.setattr(faktur_checkpoint, '_atomic_checkpoint', deny_write)
-        with session(root, 'worker', level='INFO', job_id=JOB):
-            checkpoint.retire()
+        with monkeypatch.context() as locked_files:
+            locked_files.setattr(Path, 'unlink', deny_marker)
+            locked_files.setattr(faktur_checkpoint, '_atomic_checkpoint', deny_write)
+            with session(root, 'worker', level='INFO', job_id=JOB):
+                checkpoint.retire()
 
     log, = (root / 'logs').glob('*.jsonl')
     rows = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
@@ -338,6 +345,13 @@ def test_faktur_checkpoint_retirement_double_failure_warns(tmp_path, monkeypatch
     assert warning['level'] == 'WARNING'
     assert warning['operation'] == 'faktur'
     assert checkpoint.marker.is_file()
+    assert json.loads(checkpoint.manifest.read_text(encoding='utf-8'))['files'] == digests
+
+    next_source = tmp_path / 'jobs' / ('b' * 32) / 'faktur'
+    next_source.mkdir(parents=True)
+    with open_checkpoint(next_source, scope) as next_checkpoint:
+        assert next_checkpoint.prepare([pair], 1024, lambda: None) == ('', {})
+    assert not list(next_source.iterdir())
 
 
 @pytest.mark.parametrize('persistent', [False, True])

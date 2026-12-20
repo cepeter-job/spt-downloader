@@ -112,9 +112,11 @@ local files after same-account login without a redundant portal search.
 Mark the retained audit rows LENGKAP with a continuation note. Apply all
 existing name, Stop, workbook verification and overwrite checks. A contradictory
 taxpayer name refuses the run and invalidates the checkpoint while preserving
-the original files. A completed publication retires the checkpoint. A stopped
-or PARTIAL attempt retains its private files and may be continued while its
-checkpoint and original files are available.
+the original files. A completed publication retires the checkpoint. A private
+retirement marker in the owning job rules out reuse even if sharing locks
+prevent index removal and manifest invalidation. A stopped or PARTIAL attempt
+retains its private files and may be continued while its checkpoint and
+original files are available.
 
 ## CSV encoding
 

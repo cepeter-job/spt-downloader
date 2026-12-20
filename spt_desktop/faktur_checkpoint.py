@@ -17,6 +17,7 @@ from .profile_lifecycle import _lock, _open_record, _ordinary
 
 _MAX_METADATA = 32 * 1024
 _MANIFEST = 'faktur-checkpoint.json'
+_RETIRED = 'faktur-checkpoint.retired'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _SHARING_RETRY_DELAYS = (0.1, 0.2, 0.4)
@@ -146,6 +147,14 @@ class FakturCheckpoint:
                 guard.include(_checked_ancestors(prior))
             except (OSError, ValueError):
                 return
+            try:
+                (prior.parent / _RETIRED).lstat()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return
+            else:
+                return
             record = _read_record(prior.parent / _MANIFEST)
             if (record is None or record.get('scope') != scope or record.get('job') != job
                     or not isinstance(record.get('name'), str) or not isinstance(record.get('files'), dict)
@@ -170,6 +179,14 @@ class FakturCheckpoint:
         _persist_checkpoint(self.manifest, self.record, check_cancel)
 
     def retire(self):
+        # Fence reuse independently of sharing locks on the existing index and manifest.
+        fence_error = None
+        try:
+            (self.manifest.parent / _RETIRED).touch(exist_ok=False)
+        except FileExistsError:
+            pass
+        except OSError as error:
+            fence_error = error
         try:
             self.marker.unlink(missing_ok=True)
         except OSError:
@@ -178,4 +195,5 @@ class FakturCheckpoint:
             try:
                 _atomic_checkpoint(self.manifest, {'scope': self.record['scope'], 'job': self.record['job']})
             except OSError as error:
-                diagnostics.record('faktur.checkpoint_retire_failed', level='WARNING', operation='faktur', error=error)
+                diagnostics.record('faktur.checkpoint_retire_failed', level='WARNING', operation='faktur',
+                                   error=fence_error or error)
