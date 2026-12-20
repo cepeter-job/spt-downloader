@@ -618,6 +618,8 @@ def _csv_encoding(stream, caption, check):
             check()
         chunk = stream.read(_CHUNK)
         text = decoder.decode(chunk, final=not chunk)
+        if '\0' in text:
+            raise FakturIncomplete('The portal did not deliver a CSV document')
         if legacy_candidate and not text.isascii():
             invalid_utf8 |= re.search(r'[\udc80-\udcff]', text) is not None
             valid_non_ascii |= re.search(r'[\x80-\ud7ff\ue000-\U0010ffff]', text) is not None
@@ -640,8 +642,9 @@ def _csv_layout(sample, caption, encoding):
     delimiters = _CSV_DELIMITERS
     directive_present = prefix[:4].casefold() == 'sep='
     if directive_present:
-        directive, _, text = prefix.partition('\n')
-        delimiter = directive[4:].rstrip('\r')
+        lines = StringIO(prefix, newline='')
+        delimiter = lines.readline()[4:].rstrip('\r\n')
+        text = lines.read()
         if delimiter not in delimiters:
             raise FakturIncomplete('The portal CSV separator could not be recognized')
         delimiters = (delimiter,)
@@ -701,6 +704,8 @@ def _faktur_csv_records(raw, caption, check):
         stream = TextIOWrapper(raw, encoding=encoding, newline='')
         try:
             lines = stream if encoding != 'cp1252' else _legacy_detail_lines(stream)
+            if check is not None:
+                lines = _checked_csv_lines(lines, check)
             if directive_present:
                 next((line for line in lines if line.strip()), None)
             records = csv.reader(lines, delimiter=delimiter, strict=True)
@@ -719,6 +724,13 @@ def _faktur_csv_records(raw, caption, check):
         raise FakturIncomplete('The portal CSV encoding could not be verified') from error
     except csv.Error as error:
         raise FakturIncomplete('The portal CSV records could not be read') from error
+
+
+def _checked_csv_lines(lines, check):
+    # One logical CSV record can span many physical lines.
+    for line in lines:
+        check()
+        yield line
 
 
 def _legacy_detail_lines(stream):

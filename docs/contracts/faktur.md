@@ -48,6 +48,9 @@ or cookie export are needed for capture.
 Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
+Read separator directives using the same CR, LF or CRLF boundaries as the
+CSV reader. Reject decoded NUL characters anywhere in the payload, not just
+in the header sample. Check Stop between physical lines of multiline records.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
 For verified named destinations, build one `Faktur Gabungan.xlsx` workbook
