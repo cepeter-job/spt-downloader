@@ -78,6 +78,8 @@ previous files untouched; a partial result never replaces a complete one.
 
 A successful, scope-bound corporate primary capture may corroborate one PDF name from
 `FinancialStatement` against a unique bound Induk POST control on the exact same detail URL.
+The document must carry the live FinancialStatement `DocumentType` code `CIT_DOC_001`; other
+uploads are numbered differently (AuditOpinion is `CIT_DOC_003`) and retain DOM discovery.
 Missing, ambiguous or mismatched evidence retains DOM discovery. This in-memory hint grants
 no request authority, does not filter controls, and is not stored in detail-source metadata.
 `pdf_discovery_source` records `financial_statement` only on the observation for the

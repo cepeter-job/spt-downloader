@@ -1530,6 +1530,9 @@ def _corporate_catalog_fingerprint(value):
     return digest.digest()
 
 
+_FINANCIAL_STATEMENT_DOCUMENT_TYPE = 'CIT_DOC_001'
+
+
 def _financial_statement_hint(root, document_url):
     """Return one PDF name from metadata already validated by the primary decoder."""
     documents = root.get('FinancialStatement')
@@ -1537,7 +1540,10 @@ def _financial_statement_hint(root, document_url):
         return None
     item = documents[0]
     name = item['FileName']
-    if (item['DocumentType'] != 'FinancialStatement' or name != name.strip()
+    # Live FinancialStatement documents carry CIT_DOC_001; other uploads are
+    # numbered differently (AuditOpinion is CIT_DOC_003), so the code is the
+    # slot discriminator.
+    if (item['DocumentType'] != _FINANCIAL_STATEMENT_DOCUMENT_TYPE or name != name.strip()
             or not name.lower().endswith('.pdf') or len(name) <= 4
             or any(char in '/\\:' or ord(char) < 32 or ord(char) == 127 for char in name)):
         return None

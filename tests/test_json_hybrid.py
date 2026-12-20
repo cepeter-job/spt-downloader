@@ -458,7 +458,7 @@ def test_verified_primary_financial_statement_reaches_attachment_discovery(tmp_p
     document = {
         'DocumentId': 'SYNTHETIC_FINANCIAL_ID',
         'DocumentAggregateIdentifier': 'SYNTHETIC_FINANCIAL_AGGREGATE',
-        'DocumentType': 'FinancialStatement',
+        'DocumentType': 'CIT_DOC_001',
         'FileName': 'synthetic-financial.pdf',
         'CreationDate': '2025-01-01',
     }
@@ -483,13 +483,14 @@ def test_verified_primary_financial_statement_reaches_attachment_discovery(tmp_p
     case.assert_closed()
 
 
-@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response', 'path', 'non-pdf', 'other-type'])
+@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response', 'path', 'non-pdf',
+                                        'audit-opinion', 'other-numbered'])
 def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monkeypatch, bad_source):
     form = corpus.current_form()
     document = {
         'DocumentId': 'SYNTHETIC_ID',
         'DocumentAggregateIdentifier': 'SYNTHETIC_AGGREGATE',
-        'DocumentType': 'FinancialStatement',
+        'DocumentType': 'CIT_DOC_001',
         'FileName': 'synthetic-financial.pdf',
         'CreationDate': '2025-01-01',
     }
@@ -498,7 +499,8 @@ def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monke
         'failed-response': [document],
         'path': [dict(document, FileName='synthetic/synthetic-financial.pdf')],
         'non-pdf': [dict(document, FileName='synthetic-financial.xlsx')],
-        'other-type': [dict(document, DocumentType='OtherDocument')],
+        'audit-opinion': [dict(document, DocumentType='CIT_DOC_003')],
+        'other-numbered': [dict(document, DocumentType='CIT_DOC_002')],
     }[bad_source]
     wire = json.loads(corpus.primary(form)['body'])
     if bad_source == 'failed-response':
