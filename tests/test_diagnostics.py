@@ -1222,6 +1222,9 @@ def test_pilot_label_rpc_stage_accepts_only_exact_diagnostic_enum(tmp_path):
 def test_gui_host_cpu_start_marker_is_immutable_and_exact(
         tmp_path, monkeypatch, value, enabled):
     d = diagnostics()
+    # Finalize unreachable Tk objects on the test/UI thread, before a writer
+    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    gc.collect()
     private = 'SYNTHETIC_PRIVATE_ENVIRONMENT_CONTENT'
     if value is None:
         monkeypatch.delenv('SPT_DIAG_HOST_CPU', raising=False)
