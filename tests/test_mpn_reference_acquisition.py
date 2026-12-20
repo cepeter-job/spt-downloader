@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
 from coretax_mpn import MpnSafetyError, MpnUnsupported, ORIGIN, require_mpn, validate_mpn
 from coretax_mpn_ui import AccountingUI, REFERENCE_PATH, SOURCE_PINS
@@ -65,7 +65,8 @@ def acquisition_ui():
     context = SimpleNamespace(_spt_financial_route_policy='service_workers_blocked',
                               request=SimpleNamespace(get=get))
     ui.page = SimpleNamespace(context=context, url=ui.url,
-                              locator=lambda _: SimpleNamespace(evaluate=evaluate))
+                              locator=lambda _: SimpleNamespace(evaluate=evaluate),
+                              wait_for_timeout=lambda _: None)
     ui.list_owner = InspectedControls()
     expected = list(ui._header_projection(header))
     expected[0:2] = ['Synthetic accounting label', 'Synthetic detail label']
@@ -339,6 +340,47 @@ def test_original_fatal_json_refusal_survives_later_recoverable_disposal_failure
     response.dispose = lambda: setattr(ui.observer, 'failed', True)
     with pytest.raises(MpnSafetyError, match='safe original JSON'):
         ui._acquire_reference(ui.list_snapshot)
+
+
+def test_transient_locator_timeout_retries_inside_the_same_transaction():
+    ui, header, _, calls, _, _, disposed = acquisition_ui()
+    attempts = []
+    base = ui.page.locator
+    def locator(selector):
+        inner = base(selector)
+        def evaluate(expression, document, **kwargs):
+            attempts.append(kwargs['timeout'])
+            if len(attempts) == 1:
+                raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
+            return inner.evaluate(expression, document, **kwargs)
+        return SimpleNamespace(evaluate=evaluate)
+    ui.page.locator = locator
+    ui._prepare_header_catalog(header)
+    assert len(calls) == 1 and len(attempts) == 6
+    assert ui.reference_raw == catalog_bytes() and disposed == [True]
+
+
+def test_persistent_locator_timeout_records_guard_diagnostic_and_refuses(tmp_path, monkeypatch):
+    import coretax_mpn_ui as module
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    ui, _, _, calls, _, _, _ = acquisition_ui()
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    attempts = []
+    def evaluate(expression, document, **kwargs):
+        attempts.append(kwargs['timeout'])
+        clock[0] += 1.0
+        raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
+    ui.page.locator = lambda _: SimpleNamespace(evaluate=evaluate)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(MpnUnsupported):
+            ui._acquire_reference(ui.list_snapshot)
+        assert log.flush()
+    assert not calls and len(attempts) > 1
+    events = [row for row in records(tmp_path) if row['event'] == 'mpn.reference_guard_failed']
+    assert len(events) == 1 and events[0]['mpn_guard_error'] == 'timeout'
+    assert set(events[0]).isdisjoint({'error', 'message', 'selector', 'url'})
 
 
 @pytest.mark.parametrize('failure', [MpnUnsupported, MpnSafetyError])

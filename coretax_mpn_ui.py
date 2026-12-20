@@ -841,6 +841,10 @@ class AccountingUI:
                     raise MpnSafetyError('MPN experimental Search anchor is unproved')
                 # This grid can retain stale DOM pagination. Its response is
                 # diagnostic only; no DOM rows or original inventory admitted.
+                # Wait for the owned grid owner exactly like the production
+                # branch so the renderer finishes the anchor response before
+                # any later owned RPC (reference acquisition) starts.
+                self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
                 self.list_snapshot = snapshot
                 break
             self.list_owner = self._ready_one('acc-balance-sheet-light-grid ui-grid p-table')
@@ -965,14 +969,25 @@ class AccountingUI:
             if time.monotonic() >= deadline:
                 raise MpnUnsupported('MPN reference acquisition deadline exceeded')
         local()
-        try:
-            state = self.page.locator('html').evaluate(
-                '(e,d) => ({same:e.ownerDocument===d, scripts:[...document.scripts]'
-                '.filter(s=>s.isConnected).map(s=>s.src)})', document,
-                timeout=min(1000, max(1, int((deadline-time.monotonic())*1000))))
-        except PlaywrightError:
-            local()
-            raise MpnUnsupported('MPN reference acquisition Document is unreadable') from None
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                state = self.page.locator('html').evaluate(
+                    '(e,d) => ({same:e.ownerDocument===d, scripts:[...document.scripts]'
+                    '.filter(s=>s.isConnected).map(s=>s.src)})', document,
+                    timeout=min(1000, max(1, int(remaining*1000))))
+                break
+            except PlaywrightError as error:
+                # The renderer can still be painting an owned response; one
+                # late locator reply is not proof the Document is unreadable.
+                # Retry inside the same five-second transaction.
+                if time.monotonic() >= deadline:
+                    diagnostics.record('mpn.reference_guard_failed', level='WARNING',
+                                       mpn_guard_error=('timeout' if isinstance(error, PlaywrightTimeoutError)
+                                                        else 'other'))
+                    raise MpnUnsupported('MPN reference acquisition Document is unreadable') from None
+                local()
+                self.page.wait_for_timeout(100)
         local()
         if not isinstance(state, dict) or state.get('same') is not True:
             raise MpnSafetyError('MPN reference acquisition Document changed')
