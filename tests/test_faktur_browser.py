@@ -104,8 +104,8 @@ def attachment_name(kind, role, month='01', npwp=NPWP):
     return f'{prefix}_{npwp}_tahun_2025{month}_{role_name}_semua.csv'
 
 
-@pytest.mark.parametrize('saved', [True, False])
-def test_open_faktur_authenticates_then_uses_the_portal_menu(context, monkeypatch, saved):
+@pytest.mark.parametrize(('saved', 'headless'), [(True, False), (False, False), (True, True)])
+def test_open_faktur_authenticates_then_uses_the_portal_menu(context, monkeypatch, saved, headless):
     requests, reads, prompts = [], [], []
 
     def handle(route):
@@ -144,8 +144,9 @@ document.querySelector('form').onsubmit = async (event) => {
         if not saved:
             page.goto(HOME)
 
-    faktur.open_faktur(page, login_required, lambda: None)
-    assert page.locator('#btnSrc').is_visible() and prompts == [True]
+    account = faktur.open_faktur(page, login_required, lambda: None, headless=headless)
+    assert account == ('SYNTHETIC_PORTAL_USER' if headless else None)
+    assert page.locator('#btnSrc').is_visible() and prompts == ([] if headless else [True])
     assert reads == ([('SPTDownloader:login:' + SITE, False), ('SPTDownloader:login:' + SATU, True)] if saved else [])
     assert requests == ([{'username': ['SYNTHETIC_PORTAL_USER'],
                           'password': ['SYNTHETIC_SHARED_PASSWORD']}] if saved else [])
