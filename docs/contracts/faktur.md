@@ -48,6 +48,11 @@ or cookie export are needed for capture.
 Preserve the original bytes of both downloads. Recognize logical CSV
 headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
+Read separator directives using the same CR, LF or CRLF boundaries as the
+CSV reader. Reject decoded NUL characters anywhere in the payload, not just
+in the header sample. Check Stop and any download deadline before and after
+reading each physical CSV line, including continuations of multiline records.
+For Windows-1252, check Stop before screening each decoded line for controls.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.
 For verified named destinations, build one `Faktur Gabungan.xlsx` workbook
@@ -94,6 +99,9 @@ the worker proves the Appportal account through a successful saved login in
 its owned background browser. Reuse also requires the exact NPWP/year,
 reviewed search filters and contract version. Manual or visible login
 searches all combinations without reading or advancing the checkpoint.
+Version `faktur-v2` requires full-stream decoded NUL validation. Older
+checkpoints trigger fresh capture because their file digests carry no proof
+of that validation.
 
 One private workspace index points to the latest attempt for that scope.
 Keep names and file digests with the owning job. If no eligible checkpoint
