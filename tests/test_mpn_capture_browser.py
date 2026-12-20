@@ -587,12 +587,25 @@ def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_
                 pass
 
 
-def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(browser, tmp_path, monkeypatch):
+@pytest.mark.parametrize('additional_html', [False, True])
+def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(
+        browser, tmp_path, monkeypatch, additional_html):
     from types import SimpleNamespace
     from coretax_mpn import mpn_custody
     from coretax_mpn_browser import collect_mpn
-    from coretax_mpn_ui import REFERENCE_PATH
+    from coretax_mpn_ui import AccountingUI, REFERENCE_PATH
     from test_mpn_reference_acquisition import catalog_bytes
+    if additional_html:
+        acquire = AccountingUI._acquire_reference
+
+        def acquire_with_ambiguous_html(ui, snapshot):
+            # A second HTML element makes a strict selector unusable while the
+            # retained Document and its connected provider scripts stay intact.
+            ui.page.evaluate("() => document.body.append(document.createElement('html'))")
+            assert ui.page.locator('html').count() == 2
+            return acquire(ui, snapshot)
+
+        monkeypatch.setattr(AccountingUI, '_acquire_reference', acquire_with_ambiguous_html)
     with portal(browser, monkeypatch, reference_labels=True) as (page, metrics):
         calls, disposed = [], []
         def get(url, **kwargs):
