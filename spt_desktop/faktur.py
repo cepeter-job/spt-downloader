@@ -202,7 +202,7 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
 
 
 def faktur_checkpoint_scope(account, npwp, year):
-    return ('faktur-v1', _SEARCH, account, npwp, year, _ROLES, _PKPM, _STATUS, _KASUS)
+    return ('faktur-v2', _SEARCH, account, npwp, year, _ROLES, _PKPM, _STATUS, _KASUS)
 
 
 _FILTERS_JS = '''(filters) => filters.every(([id, value]) => {
@@ -622,14 +622,13 @@ def _csv_encoding(stream, caption, check):
         (b'\xef\xbb\xbf', b'\xff\xfe', b'\xfe\xff'))
     decoder = codecs.getincrementaldecoder(encoding)(
         errors='surrogateescape' if legacy_candidate else 'strict')
-    invalid_utf8 = valid_non_ascii = False
+    invalid_utf8 = valid_non_ascii = contains_nul = False
     while True:
         if check is not None:
             check()
         chunk = stream.read(_CHUNK)
         text = decoder.decode(chunk, final=not chunk)
-        if '\0' in text:
-            raise FakturIncomplete('The portal did not deliver a CSV document')
+        contains_nul |= '\0' in text
         if legacy_candidate and not text.isascii():
             invalid_utf8 |= re.search(r'[\udc80-\udcff]', text) is not None
             valid_non_ascii |= re.search(r'[\x80-\ud7ff\ue000-\U0010ffff]', text) is not None
@@ -639,7 +638,11 @@ def _csv_encoding(stream, caption, check):
     if invalid_utf8:
         if valid_non_ascii:
             raise UnicodeError('Mixed invoice CSV encoding')
+        if contains_nul:
+            raise UnicodeError('Legacy invoice CSV contains control characters')
         return 'cp1252'
+    if contains_nul:
+        raise FakturIncomplete('The portal did not deliver a CSV document')
     return encoding
 
 

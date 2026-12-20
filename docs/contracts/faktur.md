@@ -97,6 +97,9 @@ the worker proves the Appportal account through a successful saved login in
 its owned background browser. Reuse also requires the exact NPWP/year,
 reviewed search filters and contract version. Manual or visible login
 searches all combinations without reading or advancing the checkpoint.
+Version `faktur-v2` requires full-stream decoded NUL validation. Older
+checkpoints trigger fresh capture because their file digests carry no proof
+of that validation.
 
 One private workspace index points to the latest attempt for that scope.
 Keep names and file digests with the owning job. If no eligible checkpoint
