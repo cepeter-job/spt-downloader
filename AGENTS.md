@@ -21,7 +21,7 @@ Start with the [code map](docs/peta-kode.md) and read **only the relevant sectio
 
 Keep source custody, projection, mapping, PDF completion and publication as separate gates. Preserve private checkpoints and original evidence; do not fabricate values, promote PARTIAL, or rewrite historical results to pass verification. Follow the [output and recovery contracts](docs/contracts/output.md) and the applicable mapping/capture contracts in the index.
 
-Faktur continuation is explicit and reuses only verified private CSV pairs bound to the same authenticated account and search scope. Preserve fresh-run capture and all publication gates. See the [Faktur contract](docs/contracts/faktur.md#explicit-continuation).
+Faktur automatically resumes verified private CSV pairs from interrupted jobs for the same authenticated account and search scope. Preserve fresh capture when checkpoint proof is unavailable and keep all publication gates. See the [Faktur contract](docs/contracts/faktur.md#automatic-continuation).
 
 ## Desktop boundaries
 

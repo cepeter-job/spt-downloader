@@ -87,18 +87,18 @@ synthetic tests and exact-build live acceptance must establish their own
 evidence for the direct transport. The
 Coretax login, selection, workbook, and publication contracts remain separate.
 
-## Explicit continuation
+## Automatic continuation
 
-Only **Lanjutkan unduhan faktur sebelumnya** reads an existing checkpoint.
-The worker binds reuse to the Appportal account proved by a successful saved
-login in its owned background browser, the exact NPWP/year, and the reviewed
-search filters and contract version. Manual or visible login can still capture
-fresh data and supplies no checkpoint account proof.
+**Unduh detail faktur** automatically checks for a private checkpoint after
+the worker proves the Appportal account through a successful saved login in
+its owned background browser. Reuse also requires the exact NPWP/year,
+reviewed search filters and contract version. Manual or visible login
+searches all combinations without reading or advancing the checkpoint.
 
 One private workspace index points to the latest attempt for that scope.
-Keep names and file digests with the owning job. A new fresh attempt starts
-a new checkpoint. A scope lease serializes checkpoint writers through
-publication and the OS releases it on worker exit.
+Keep names and file digests with the owning job. If no eligible checkpoint
+exists, search all 24 combinations. A scope lease serializes checkpoint
+writers through publication and the OS releases it on worker exit.
 Persist a pair atomically after verifying both CSVs. During continuation,
 copy a pair from the prior private job only when both exact files still match
 their stored digests. Keep original names and bytes. A missing, unreadable,

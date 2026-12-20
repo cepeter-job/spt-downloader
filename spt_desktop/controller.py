@@ -147,13 +147,11 @@ class JobController:
         if mpn_only:arguments.append('--mpn-only')
         return self._start_worker(arguments,browser,headless,'export')
 
-    def start_faktur(self, npwp, year, browser='msedge', headless=True, *, resume=False):
+    def start_faktur(self, npwp, year, browser='msedge', headless=True):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         npwp, year = validate_job_scope(npwp, year)
         arguments = ['--npwp', npwp, '--year', str(year), '--faktur']
-        if resume:
-            arguments.append('--faktur-resume')
         job_id = self._start_worker(arguments, browser, headless, 'faktur')
         self._faktur_scope = (npwp, year)
         return job_id

@@ -261,7 +261,7 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
                     raise
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None, resume=False):
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None):
     diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
@@ -274,14 +274,11 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
               'percent': progress.percent, 'message': 'Selesaikan login Appportal di browser aplikasi.'})
 
     checkpoint_resources = contextlib.ExitStack()
-    resume_login = 'Lanjutkan unduhan faktur memerlukan login Appportal tersimpan di background.'
     try:
         npwp, year = validate_scope(npwp, year)
         if not re.fullmatch(r'[0-9a-f]{32}', job_id):
             raise ValueError('Invalid invoice job identifier')
         check_cancel()
-        if resume and not headless:
-            raise AuthBlocked(resume_login)
         source = Path(root) / 'jobs' / job_id / 'faktur'
         source.mkdir(parents=True, exist_ok=False)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
@@ -290,8 +287,6 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                 try:
                     account = open_faktur(page, login_required, check_cancel, headless=headless)
                 except FakturManualLogin:
-                    if resume:
-                        raise AuthBlocked(resume_login) from None
                     with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
                             playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
                         authenticate_faktur(login_page, login_required, check_cancel, manual_only=True)
@@ -307,14 +302,12 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                         finally:
                             del cookies
                     open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
-                if resume and not account:
-                    raise AuthBlocked(resume_login)
                 checkpoint = None
                 options = {}
-                if account:
+                if headless and account:
                     binding = faktur_checkpoint_scope(account, npwp, year)
                     check_cancel()
-                    checkpoint = checkpoint_resources.enter_context(open_checkpoint(source, binding, resume=resume))
+                    checkpoint = checkpoint_resources.enter_context(open_checkpoint(source, binding))
                     options['checkpoint'] = checkpoint
                 progress.faktur(0, 24)
                 with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
@@ -542,13 +535,10 @@ def main(argv=None):
     tool = parser.add_mutually_exclusive_group()
     tool.add_argument('--mpn-only', action='store_true')
     tool.add_argument('--faktur', action='store_true')
-    parser.add_argument('--faktur-resume', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
-    if args.faktur_resume and not args.faktur:
-        return 1
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
     if not (args.kkp or args.kkp_ews):
@@ -620,7 +610,7 @@ def _authorized(args):
                            emit, check_cancel, requests)
         if args.faktur:
             return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible, requests=requests, resume=getattr(args, 'faktur_resume', False))
+                              headless=not args.visible, requests=requests)
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
         if args.mpn_only:

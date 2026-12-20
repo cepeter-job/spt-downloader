@@ -28,7 +28,7 @@ class FakturCheckpointUnavailable(OSError):
 
 
 @contextmanager
-def open_checkpoint(source, scope, *, resume):
+def open_checkpoint(source, scope):
     """Serialize attempts for an exact scope, including publication."""
     source = Path(source).absolute()
     binding = hashlib.sha256(json.dumps(scope, separators=(',', ':')).encode()).hexdigest()
@@ -48,7 +48,7 @@ def open_checkpoint(source, scope, *, resume):
                 _lock(fd)
             except OSError as error:
                 raise FakturCheckpointUnavailable('Unable to lock Faktur checkpoint') from error
-            previous = _read_record(marker) if resume else None
+            previous = _read_record(marker)
             yield FakturCheckpoint(marker, binding, source, previous)
         finally:
             # The OS also closes the lease when the worker is stopped forcibly.
