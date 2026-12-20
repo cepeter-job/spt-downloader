@@ -193,5 +193,10 @@ def test_financial_statement_discovery_keeps_the_guarded_post(
     assert wire[0]['body'] == {'DocumentId': DOCUMENT, 'TaxpayerAggregateIdentifier': TAXPAYER}
     from test_diagnostics import records
     discovery = [item for item in records(tmp_path / 'diagnostics') if item['event'] == 'pdf.discovery']
-    assert discovery and {item['pdf_discovery_source'] for item in discovery} == {expected_source}
+    # Three grids each expose a filter and a button. Only the bound button matches.
+    assert len(discovery) == 6
+    matched = [item for item in discovery
+               if item['binding_state'] == 'bound' and item['control_kind'] == 'button']
+    assert len(matched) == 1 and matched[0]['pdf_discovery_source'] == expected_source
+    assert all(item['pdf_discovery_source'] == 'dom' for item in discovery if item is not matched[0])
     assert filename not in str(discovery)

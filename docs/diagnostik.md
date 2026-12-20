@@ -1452,8 +1452,9 @@ di dalam `detail`, bukan tambahan waktu yang boleh dijumlahkan kembali.
 (`anchor`, `button`, `input`, `other`, `none`), keberadaan href/handler sebagai boolean,
 dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`).
 Untuk baris yang mengamati kontrol, `pdf_discovery_source` bernilai
-`financial_statement` jika hasil pemindaian DOM didukung metadata Corporate
-`FinancialStatement` yang cocok, dan `dom` jika hanya didukung pemindaian DOM.
+`financial_statement` hanya untuk tombol POST yang didukung metadata Corporate
+`FinancialStatement` yang cocok. Kontrol lain, termasuk input filter dan tombol
+di tabel lain, tetap bernilai `dom`.
 Baris `no_control` tidak memuat field ini. Event tidak memuat nama file, href,
 HTML, label bebas, atau isi lampiran. Izin klik tetap mengikuti binding kontrol
 yang sudah diperiksa. Kontrol yang belum didukung tetap PARTIAL.

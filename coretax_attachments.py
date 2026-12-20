@@ -124,11 +124,15 @@ _SCAN = r'''() => {
     const tables = [...root.querySelectorAll('table')].filter(visible)
         .filter(table=>attachmentTable(table) || modernAttachmentTable(table));
     const observations = [];
+    // Keep diagnostic correlation separate from the replay-checked control.
+    const observationIndex = new Map();
+    let postObservation = null;
     for (const table of tables) {
         const candidates = [...table.querySelectorAll('a,button,input,[role="button"]')]
             .filter(visible).filter(el=>el.closest('table')===table);
         const bound = !!tableLabel(table);
         for (const el of candidates.length ? candidates : [null]) {
+            if (el) observationIndex.set(el, observations.length);
             observations.push({attachment_tables: tables.length, candidate_controls: candidates.length,
                 control_kind: el ? ({A:'anchor',BUTTON:'button',INPUT:'input'}[el.tagName]||'other') : 'none',
                 binding_state: !el ? 'no_control' : bound ? 'bound' : 'unbound',
@@ -189,6 +193,8 @@ _SCAN = r'''() => {
                     {value: new WeakMap(), configurable: true});
                 const nodes = window._spt_financial_nodes;
                 if (!nodes.has(button)) nodes.set(button, crypto.randomUUID());
+                // Consumed only when there is exactly one supported control.
+                postObservation = observationIndex.get(button);
                 controls.push({label, method: 'POST', document_url: window.location.href,
                     button_index: [...root.querySelectorAll('button')].indexOf(button),
                     identity: nodes.get(button), row_text: row.innerText,
@@ -199,7 +205,7 @@ _SCAN = r'''() => {
     if (!tables.length && !controls.length) observations.push({attachment_tables: 0,
         candidate_controls: 0, control_kind: 'none', binding_state: 'no_control',
         href_present: false, handler_present: false});
-    return {controls, observations};
+    return {controls, observations, postObservation};
 }'''.replace('__LABELS__', json.dumps(sorted(_LABELS)))
 
 _START = r'''async ({key, url, limit, timeout, document_url, method='GET', body, headers}) => {
@@ -395,9 +401,10 @@ def download_financial_attachments(page, record, folder, check_cancel=None, *, f
             _cancel(check_cancel)
         controls = [item for item in scanned['controls'] if item['label'].strip() in _LABELS]
         discovery_source = _discovery_source(page.url, controls, financial_statement)
-        for observation in scanned['observations']:
+        for index, observation in enumerate(scanned['observations']):
             if observation['binding_state'] != 'no_control':
-                observation = {**observation, 'pdf_discovery_source': discovery_source}
+                source = discovery_source if index == scanned.get('postObservation') else 'dom'
+                observation = {**observation, 'pdf_discovery_source': source}
             diagnostics.record('pdf.discovery', phase='pdf', **observation)
         if not controls:
             diagnostics.record('pdf.partial', phase='pdf', level='WARNING')
