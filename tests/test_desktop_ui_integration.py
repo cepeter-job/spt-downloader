@@ -279,6 +279,9 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
     assert dialog.title() == copy_text(tool)
     assert not controller.starts and not controller.faktur_starts
+    if tool == 'tools.faktur':
+        body = dialog.winfo_children()[0]
+        assert all(widget.winfo_class() != 'TCheckbutton' for widget in body.winfo_children())
     button = tool_buttons(dialog)[copy_text(tool)]
     button.invoke()
     root.update()
