@@ -124,7 +124,8 @@ def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
 
 
 @pytest.mark.parametrize('case',['match','empty','false_empty','unknown','null','missing','missing_late',
-                                'duplicate','foreign','late_anchor','late_unreviewed','missing_no_anchor'])
+                                'duplicate','foreign','late_anchor','late_blank_classification',
+                                'late_unreviewed','missing_no_anchor'])
 def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,case):
     from coretax_mpn import DIRECT_POST_ORIGIN, mpn_list_first_detail_query
     from coretax_mpn_browser import collect_mpn
@@ -132,7 +133,9 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
     from test_mpn_capture_browser import portal
     from openpyxl import load_workbook
     rows=parents()
-    first_page_outside_year=case in ('empty','late_anchor','late_unreviewed','missing_no_anchor')
+    blank_classification = case == 'late_blank_classification'
+    first_page_outside_year=case in ('empty','late_anchor','late_unreviewed','missing_no_anchor') or blank_classification
+    completes = case in ('match', 'empty', 'late_anchor') or blank_classification
     if first_page_outside_year:
         rows[0]['PeriodCode']='01012024'
         if case=='empty':
@@ -147,7 +150,8 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
         detail_period['CodeDescription']='Januari - Maret 2025'
     with portal(browser,monkeypatch,direct_case='later_year_parent' if first_page_outside_year else 'success',
                 reference_labels=True,
-                delayed_page_size=True,size50=True,catalog_response=references) as (page,metrics):
+                delayed_page_size=True,size50=True,catalog_response=references,
+                blank_detail_classification=blank_classification) as (page,metrics):
         monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
         if case=='late_unreviewed':
             from coretax_mpn_ui import CURRENT_SOURCE_PINS
@@ -157,8 +161,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             q=route.request.post_data_json
             rule=next((f for f in q['Filters'] if f['PropertyName']=='PeriodCode'),None)
             if rule is None:
-                if first_page_outside_year and q['Rows']==50:
-                    assert q['First']==0
+                if first_page_outside_year and q['Rows'] == 50 and q['First'] == 0:
                     route.fulfill(body=packet(rows[:50],0,51),content_type='application/json')
                 else:
                     route.fallback()
@@ -199,16 +202,41 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             collect_mpn(page,run,root,direct_api=True,scoped_only=True)
         value=run['mpn']
         assert value['year_scope_mode'] == SCOPED_ONLY_MODE
-        assert run['complete'] is (case in ('match','empty','late_anchor')), (value['audit'], metrics['detail'])
+        assert run['complete'] is completes, (value['audit'], metrics['detail'])
         assert all(q['First']==0 for q in metrics['list'] if not any(
             f['PropertyName']=='PeriodCode' for f in q['Filters']))
-        if case in ('match','empty','late_anchor'):
-            expected={'match':2,'empty':0,'late_anchor':1}[case]
+        if completes:
+            expected = {'match': 2, 'empty': 0}.get(case, 1)
             assert value['headers']==len(value['rows'])==len(metrics['detail'])==expected
             assert all(b['origin']==SCOPED_POST_ORIGIN for b in value['bindings'] if b['kind']=='list')
             with mpn_custody(run,root):
                 export_mpn_workbook(run,tmp_path/'scoped.xlsx')
             verify_mpn_workbook(run,tmp_path/'scoped.xlsx')
+            if blank_classification:
+                # The negative payment is exported with blank classifications.
+                # Its positive top-up is still covered by the captured originals.
+                assert value['coverage'] == {'excluded': 1, 'unresolved': 0, 'duplicates': 0}
+                row, = value['rows']
+                assert row['amount'] == '-1250.501'
+                assert (row['accounting_type'], row['accounting_detail']) == ('', '')
+                workbook = load_workbook(tmp_path / 'scoped.xlsx', read_only=True)
+                try:
+                    assert workbook['MPN']['F5'].value is None
+                    assert workbook['MPN']['G5'].value is None
+                    assert workbook['MPN'].max_row == 5
+                finally:
+                    workbook.close()
+
+                baseline = scope_run()
+                baseline_root = tmp_path / 'all-years'
+                baseline_root.mkdir()
+                collect_mpn(page, baseline, baseline_root, direct_api=True)
+                assert baseline['complete']
+                assert baseline['mpn']['rows'] == value['rows']
+                with mpn_custody(baseline, baseline_root):
+                    export_mpn_workbook(baseline, tmp_path / 'baseline.xlsx')
+                verify_mpn_workbook(baseline, tmp_path / 'baseline.xlsx')
+
             if case=='late_anchor':
                 detail=next(b for b in value['bindings'] if b['kind']=='detail')
                 parent=rows[50]['RecordId']

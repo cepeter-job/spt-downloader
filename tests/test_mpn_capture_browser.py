@@ -25,7 +25,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            parent_detail_display=None, dialog_close_delay=0,
            period_clear_in_grid=False, ambiguous_period_clear=False,
            duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False,
-           direct_case=None, rounded_terminal=False, warm_search_first=None, warm_reset=None, size50=False):
+           direct_case=None, rounded_terminal=False, warm_search_first=None, warm_reset=None, size50=False,
+           blank_detail_classification=False):
     import coretax_mpn_ui as ui
     monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE', '10')
     list_headers = ['Aksi', 'Tanggal Transaksi', 'Tanggal Posting', 'Jenis Pencatatan',
@@ -46,6 +47,10 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     positive.update(RecordId='00000000-0000-4000-8000-000000000004')
     from coretax_mpn import MpnNumber
     positive['Amount'] = MpnNumber('40')
+    if blank_detail_classification:
+        detail.update(AccountingTypeCode=None, AccountingTypeDetailCode=None,
+                      HeaderAccountingTypeCode=header['AccountingTypeCode'],
+                      HeaderAccountingTypeDetailCode=header['AccountingTypeDetailCode'])
     if foreign:
         detail['HeaderRecordId'] = '00000000-0000-4000-8000-000000000099'
     parents = [header]

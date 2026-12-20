@@ -62,6 +62,20 @@ def test_zero_and_positive_details_are_excluded(amount):
     assert adapter().project_payment(header, detail, year=2025) is None
 
 
+@pytest.mark.parametrize('amount', ['-25.00', '25.00'])
+def test_detail_null_classifications_do_not_copy_the_parent_codes_without_proof(amount):
+    header, detail = payment_source(amount=amount)
+    header.update(AccountingTypeCode='OtherTaxReturn', AccountingTypeDetailCode='DBP')
+    detail.update(AccountingTypeCode=None, AccountingTypeDetailCode=None,
+                  HeaderAccountingTypeCode='OtherTaxReturn', HeaderAccountingTypeDetailCode='DBP')
+
+    if amount.startswith('-'):
+        with pytest.raises(adapter().MpnUnsupported):
+            adapter().project_payment(header, detail, year=2025)
+    else:
+        assert adapter().project_payment(header, detail, year=2025) is None
+
+
 def test_known_other_tax_year_is_excluded():
     header, detail = payment_source(header_period='12122024')
     assert adapter().project_payment(header, detail, year=2025) is None
