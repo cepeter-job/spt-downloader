@@ -50,7 +50,8 @@ headers with comma, semicolon, tab or pipe, an optional supported `sep=`
 directive, and at most one exact title matching the bound download control.
 Read separator directives using the same CR, LF or CRLF boundaries as the
 CSV reader. Reject decoded NUL characters anywhere in the payload, not just
-in the header sample. Check Stop between physical lines of multiline records.
+in the header sample. Check Stop and any download deadline before and after
+reading each physical CSV line, including continuations of multiline records.
 For Windows-1252, check Stop before screening each decoded line for controls.
 A missing or invalid payload leaves only that file incomplete and still
 allows its verified companion. An identity or route refusal remains fatal.

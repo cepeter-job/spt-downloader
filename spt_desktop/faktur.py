@@ -741,7 +741,13 @@ def _faktur_csv_records(raw, caption, check):
 
 def _checked_csv_lines(lines, check):
     # One logical CSV record can span many physical lines.
-    for line in lines:
+    iterator = iter(lines)
+    while True:
+        check()
+        line = next(iterator, None)
+        if line is None:
+            return
+        # Stop can also arrive during the read, before legacy screening.
         check()
         yield line
 

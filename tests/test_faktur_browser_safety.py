@@ -556,6 +556,25 @@ def test_download_deadline_covers_fetch_chunks_and_validation(tmp_path, monkeypa
         assert sum(length for _, length in chunks) == len(raw)
 
 
+@pytest.mark.parametrize('interrupt', [CaptureCancelled, faktur.FakturTransferInterrupted])
+def test_stop_or_deadline_before_reading_csv_continuation(interrupt):
+    def lines():
+        yield '"first line\n'
+        pytest.fail('Read another physical line after interruption')
+
+    interrupted = False
+
+    def check():
+        if interrupted:
+            raise interrupt('synthetic')
+
+    checked = faktur._checked_csv_lines(lines(), check)
+    assert next(checked) == '"first line\n'
+    interrupted = True
+    with pytest.raises(interrupt):
+        next(checked)
+
+
 def test_stop_during_multiline_csv_record(tmp_path):
     path = tmp_path / 'synthetic.csv'
     path.write_bytes(b'Kind,Amount\n"line one\nline two\nline three",1\n')
@@ -566,7 +585,7 @@ def test_stop_during_multiline_csv_record(tmp_path):
         nonlocal checks
         if reading:
             checks += 1
-            if checks == 2:
+            if checks == 3:
                 raise CaptureCancelled()
 
     with faktur.open_faktur_csv(path, '', check=check) as (_, records):
@@ -586,11 +605,11 @@ def test_stop_precedes_legacy_line_refusal(tmp_path, stop):
         nonlocal checks
         if reading:
             checks += 1
-            if stop and checks == 2:
+            if stop and checks == 4:  # After reading the second physical line.
                 raise CaptureCancelled()
 
     expected = pytest.raises(CaptureCancelled) if stop else pytest.raises(FakturIncomplete, match='encoding')
     with expected, faktur.open_faktur_csv(path, 'Detil Objek Faktur', check=check) as (_, records):
         reading = True
         next(records)
-    assert checks == 2
+    assert checks == 4
