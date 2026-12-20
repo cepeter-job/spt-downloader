@@ -25,6 +25,9 @@ _MODULE = '/portal/objekfakturct/'
 _SEARCH_PATH = 'objekfakturct/hasil_oracle.php'
 _SEARCH = APPPORTAL_ORIGIN + '/portal/' + _SEARCH_PATH
 _ROLES = (('1', 'Penjual', 'Faktur Penjualan'), ('2', 'Pembeli', 'Faktur Pembelian'))
+_PKPM = '1'
+_STATUS = '2'
+_KASUS = ''
 _STEP_NAMES = {'search': 'Pencarian', 'summary': 'Unduhan Faktur', 'detail': 'Unduhan Detil Objek Faktur'}
 _SEARCH_PHASE_NAMES = {'filters': 'pemeriksaan filter', 'request': 'pengiriman Cari',
                        'response': 'pemeriksaan respons'}
@@ -99,13 +102,13 @@ def _same_document(url, expected):
     return urlsplit(url)._replace(fragment='').geturl() == expected
 
 
-def _login_saved(page, check_cancel) -> bool:
+def _login_saved(page, check_cancel) -> str | None:
     if page.url != _LOGIN or _has_challenge(page) or page.locator('form').count() != 1:
-        return False
+        return None
     form = page.locator('form#loginform')
     try:
         if form.count() != 1:
-            return False
+            return None
         owner = form.element_handle(timeout=5000)
         verified = '''(form, action) => {
             if (!form.isConnected || location.href !== action.page || form.method !== 'post'
@@ -119,32 +122,32 @@ def _login_saved(page, check_cancel) -> bool:
         }'''
         binding = {'page': _LOGIN, 'submit': _LOGIN_ACTION}
         if not owner.evaluate(verified, binding):
-            return False
+            return None
         user = owner.query_selector('input[name="username"]')
         password = owner.query_selector('#passwordField')
         submit = owner.query_selector('#loginsub')
         if not all(control and control.is_visible() for control in (user, password, submit)):
-            return False
+            return None
         check_cancel()
         username = read_appportal_username()
         if username is None:
-            return False
+            return None
         login = read_login(LOGIN_ORIGIN)
         if login is None or not login.password or '\0' in login.password:
-            return False
+            return None
         for control, value in ((user, username), (password, login.password)):
             check_cancel()
             if _has_challenge(page) or not owner.evaluate(verified, binding):
-                return False
+                return None
             control.fill(value, timeout=5000)
         check_cancel()
         if not _has_challenge(page) and owner.evaluate(verified, binding):
             submit.click(timeout=5000)
-            return True
+            return username
     except (OSError, BrowserError):
         # Browser errors from fill can contain credentials. Leave sign-in visible.
-        return False
-    return False
+        return None
+    return None
 
 
 def _wait_home(page, timeout, check_cancel):
@@ -170,8 +173,10 @@ def authenticate_faktur(page, login_required, check_cancel, *, headless=False, r
     if not headless:
         login_required()
     with faktur_browser_step('login_wait'):
-        if not manual_only and _login_saved(page, check_cancel) and _wait_home(page, 20, check_cancel):
-            return
+        account = None if manual_only else _login_saved(page, check_cancel)
+        if account and _wait_home(page, 20, check_cancel):
+            # Only the noninteractive browser proves which account completed login.
+            return account if headless else None
         if not headless and _wait_home(page, 300, check_cancel):
             return
     if headless:
@@ -180,7 +185,7 @@ def authenticate_faktur(page, login_required, check_cancel, *, headless=False, r
 
 
 def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_session=False):
-    authenticate_faktur(page, login_required, check_cancel, headless=headless, reuse_session=reuse_session)
+    account = authenticate_faktur(page, login_required, check_cancel, headless=headless, reuse_session=reuse_session)
     check_cancel()
     # The direct PHP page has broken relative dependencies when loaded alone.
     # This menu inserts that same module under the working portal document.
@@ -193,6 +198,11 @@ def open_faktur(page, login_required, check_cancel, *, headless=False, reuse_ses
     with faktur_browser_step('module_ready'):
         page.locator('#btnSrc').wait_for(state='visible', timeout=15000)
     check_cancel()
+    return account
+
+
+def faktur_checkpoint_scope(account, npwp, year):
+    return ('faktur-v1', _SEARCH, account, npwp, year, _ROLES, _PKPM, _STATUS, _KASUS)
 
 
 _FILTERS_JS = '''(filters) => filters.every(([id, value]) => {
@@ -450,10 +460,10 @@ def _search(page, npwp, year, month, role, check_cancel):
     if not _same_document(page.url, _HOME):
         raise FakturRefused('Appportal document changed')
     # Only scopes that the loaded module offers may be requested.
-    filters = [['thpj', str(year)], ['masa', month], ['ddfaktur', role], ['ddpkpm', '1'], ['ddsts', '2']]
+    filters = [['thpj', str(year)], ['masa', month], ['ddfaktur', role], ['ddpkpm', _PKPM], ['ddsts', _STATUS]]
     # Same fields, order and empty kasus value as the module's own Cari request.
-    body = urlencode((('thpj', str(year)), ('masa', month), ('faktur', role), ('pkpm', '1'),
-                      ('npwp', npwp), ('kasus', ''), ('status', '2')))
+    body = urlencode((('thpj', str(year)), ('masa', month), ('faktur', role), ('pkpm', _PKPM),
+                      ('npwp', npwp), ('kasus', _KASUS), ('status', _STATUS)))
     phase = 'filters'
     try:
         if page.evaluate(_FILTERS_JS, filters) is not True:
@@ -822,33 +832,45 @@ def _download(page, token, caption, route, destination, check_cancel, *, npwp, y
             pending.unlink(missing_ok=True)
 
 
-def capture_faktur(page, source, npwp, year, progress, check_cancel):
+def capture_faktur(page, source, npwp, year, progress, check_cancel, *, checkpoint=None):
     """Search both roles per month; only a bound empty result counts as empty."""
     work = [(f'{month:02d}', *role) for month in range(1, 13) for role in _ROLES]
     audit = [(year, month, label) for month, _, label, _ in work]
+    filenames = [(f'{year}-{month}-{label}-Faktur.csv', f'{year}-{month}-{label}-Detail.csv')
+                 for _, month, label in audit]
     results = [('BELUM DIPROSES', '', '', '')] * len(work)
     digests = {}
     taxpayer_name = ''
-    for index, (month, role, label, caption) in enumerate(work):
+    if checkpoint is not None:
+        taxpayer_name, digests = checkpoint.prepare(filenames, _DOWNLOAD_LIMIT, check_cancel)
+        for index, (summary, detail) in enumerate(filenames):
+            if summary in digests and detail in digests:
+                results[index] = ('LENGKAP', summary, detail, 'Dilanjutkan dari checkpoint terverifikasi')
+    for index, (month, role, _, caption) in enumerate(work):
         check_cancel()
+        if results[index][0] == 'LENGKAP':
+            progress(index + 1, len(work))
+            continue
         summary = detail = ''
         step = 'search'
         try:
             observed_name, cells = _search(page, npwp, year, month, role, check_cancel)
             if taxpayer_name and observed_name and observed_name != taxpayer_name:
+                if checkpoint is not None:
+                    checkpoint.retire()
                 raise FakturRefused('Appportal taxpayer name changed within the run')
             taxpayer_name = taxpayer_name or observed_name
             if cells is None:
                 results[index] = ('KOSONG', '', '', '')
             else:
-                prefix = f'{year}-{month}-{label}'
+                summary_name, detail_name = filenames[index]
                 unavailable = []
                 detail_caption = 'Detil Objek Faktur'
                 summary_token = _bind_control(cells[6], 'tomawas1', caption)
                 detail_token = _bind_control(cells[7], 'tomawas2', detail_caption)
                 for step, token, action, route, name in (
-                        ('summary', summary_token, caption, 'download_oracle1.php', f'{prefix}-Faktur.csv'),
-                        ('detail', detail_token, detail_caption, 'download_oracle_detil.php', f'{prefix}-Detail.csv')):
+                        ('summary', summary_token, caption, 'download_oracle1.php', summary_name),
+                        ('detail', detail_token, detail_caption, 'download_oracle_detil.php', detail_name)):
                     try:
                         digests[name] = _download(page, token, action, route, source / name, check_cancel,
                                                   npwp=npwp, year=year, month=month, role=role)
@@ -863,6 +885,8 @@ def capture_faktur(page, source, npwp, year, progress, check_cancel):
                     else:
                         detail = name
                 results[index] = ('PARTIAL' if unavailable else 'LENGKAP', summary, detail, '. '.join(unavailable))
+                if checkpoint is not None and summary and detail:
+                    checkpoint.record_pair(taxpayer_name, {summary: digests[summary], detail: digests[detail]})
         except FakturIncomplete as error:
             check_cancel()
             diagnostics.record('capture.partial', level='WARNING', operation='faktur', faktur_step=step, error=error)
