@@ -13,10 +13,12 @@ import pytest
 from openpyxl import load_workbook
 from playwright.sync_api import Error as BrowserError
 
+from coretax_browser import CaptureCancelled
 from coretax_exporter import export_workbook
-from spt_desktop import controller, worker
+from spt_desktop import controller, faktur, faktur_checkpoint, worker
 from spt_desktop import faktur_excel
 from spt_desktop.faktur import FakturIncomplete, _validate_csv
+from spt_desktop.faktur_checkpoint import open_checkpoint
 from spt_desktop.diagnostics import session
 from spt_desktop.output import publish_faktur
 from spt_desktop.faktur_excel import write_faktur_workbook
@@ -146,6 +148,238 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
         ('progress', 'publish'), ('terminal', 'finished'),
     ]
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
+
+
+@pytest.mark.parametrize(('mode', 'skipped'), [
+    ('automatic', {('01', '1'), ('01', '2')}),
+    ('published-partial', {('01', '1'), ('01', '2')}),
+    ('legacy-files', set()),
+    ('damaged', {('01', '2')}),
+    ('missing', {('01', '1')}),
+    ('different-account', set()),
+    ('different-year', set()),
+    ('different-taxpayer', set()),
+    ('no-account-proof', set()),
+    ('visible-login', set()),
+    ('invalid-checkpoint', set()),
+    ('missing-job', set()),
+    ('name-change', set()),
+])
+def test_faktur_resume_reuses_only_complete_verified_pairs(
+        tmp_path, monkeypatch, owned_browser, mode, skipped):
+    root = tmp_path / 'workspace'
+    queried = []
+    downloads = []
+    state = {'interrupt': True, 'account': 'synthetic-account', 'name': 'SYNTHETIC'}
+
+    def search(_page, _npwp, _year, month, role, _check_cancel):
+        queried.append((month, role))
+        if state['interrupt'] and (month, role) == ('03', '1'):
+            if mode == 'published-partial':
+                raise faktur.FakturSearchInterrupted('request')
+            raise CaptureCancelled('synthetic interruption')
+        if month == '01' or (month, role) == ('02', '2'):
+            return state['name'], [None] * 8
+        return state['name'], None
+
+    def download(_page, _token, _caption, route, destination, check_cancel, *, npwp, year, month, role):
+        check_cancel()
+        downloads.append((month, role, route))
+        if state['interrupt'] and (month, role, route) == ('02', '2', 'download_oracle_detil.php'):
+            raise FakturIncomplete('synthetic missing detail')
+        value = '100' if state['interrupt'] else '200'
+        if route == 'download_oracle1.php':
+            destination.write_text('TAX_INVOICE_NUMBER,AMOUNT\n001,' + value + '\n', encoding='utf-8')
+        else:
+            destination.write_text('NO_FAKTUR,NAMA_BARANG_JASA\n001,SYNTHETIC\n', encoding='utf-8')
+        return _validate_csv(destination)
+
+    monkeypatch.setattr(worker, 'open_faktur', lambda *_args, **_kwargs: state['account'])
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(faktur, '_search', search)
+    monkeypatch.setattr(faktur, '_bind_control', lambda *_args: 'synthetic')
+    monkeypatch.setattr(faktur, '_download', download)
+    events = []
+    first_status = 2 if mode == 'published-partial' else 4
+    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == first_status
+    assert queried == [('01', '1'), ('01', '2'), ('02', '1'), ('02', '2'), ('03', '1')]
+    original = root / 'jobs' / JOB / 'faktur'
+    if mode == 'damaged':
+        (original / '2025-01-Penjual-Faktur.csv').write_bytes(b'tampered')
+    if mode == 'missing':
+        (original / '2025-01-Pembeli-Detail.csv').unlink()
+    if mode == 'different-account':
+        state['account'] = 'other-synthetic-account'
+    if mode == 'no-account-proof':
+        state['account'] = None
+    if mode == 'legacy-files':
+        (original.parent / 'faktur-checkpoint.json').unlink()
+    if mode == 'invalid-checkpoint':
+        (original.parent / 'faktur-checkpoint.json').write_bytes(b'invalid JSON')
+    if mode == 'missing-job':
+        original.parent.rename(tmp_path / 'removed-job')
+    state['interrupt'] = False
+    queried.clear()
+    downloads.clear()
+
+    next_job = 'b' * 32
+    next_year = 2026 if mode == 'different-year' else 2025
+    next_npwp = '0000000000000002' if mode == 'different-taxpayer' else NPWP
+    confirmations = []
+
+    class ApproveReplacement:
+        def request(self, kind, payload, _percent):
+            confirmations.append((kind, Path(payload['folder']).name))
+            return {'overwrite': True}
+
+    if mode == 'name-change':
+        state['name'] = 'SYNTHETIC RENAMED'
+        assert worker.run_faktur(NPWP, 2025, root, next_job, 'msedge', events.append, lambda: False) == 1
+        assert queried == [('02', '1')]
+        assert (original / '2025-01-Penjual-Faktur.csv').is_file()
+        queried.clear()
+        next_job = 'c' * 32
+
+    assert worker.run_faktur(next_npwp, next_year, root, next_job, 'msedge', events.append, lambda: False,
+                             headless=mode != 'visible-login', requests=ApproveReplacement()) == 0
+    assert confirmations == ([('overwrite', 'Detail Faktur')] if mode == 'published-partial' else [])
+    assert queried == [(f'{month:02d}', role) for month in range(1, 13) for role in ('1', '2')
+                       if (f'{month:02d}', role) not in skipped]
+    assert ('02', '2', 'download_oracle1.php') in downloads
+    assert ('02', '2', 'download_oracle_detil.php') in downloads
+    current = root / 'jobs' / next_job / 'faktur'
+    for role, label in [('1', 'Penjual'), ('2', 'Pembeli')]:
+        expected = '100' if ('01', role) in skipped else '200'
+        path = current / f'{next_year}-01-{label}-Faktur.csv'
+        assert path.read_text(encoding='utf-8').splitlines()[1] == f'001,{expected}'
+    audit = (current / AUDIT).read_text(encoding='utf-8-sig').splitlines()
+    assert len(audit) == 25
+    assert f'{next_npwp},{next_year},02,Penjual,KOSONG,,,' in audit
+    assert (f'{next_npwp},{next_year},02,Pembeli,LENGKAP,'
+            f'{next_year}-02-Pembeli-Faktur.csv,{next_year}-02-Pembeli-Detail.csv,') in audit
+    assert sum('Dilanjutkan dari checkpoint terverifikasi' in line for line in audit) == len(skipped)
+    assert events[-1]['status'] == 'COMPLETE'
+    previous_scope_retained = mode in {
+        'different-account', 'different-year', 'different-taxpayer', 'no-account-proof', 'visible-login',
+    }
+    assert len(list((root / 'faktur-checkpoints').glob('*.json'))) == int(previous_scope_retained)
+
+
+def test_faktur_completed_checkpoint_stays_retired_if_index_cannot_be_removed(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    scope = ('synthetic-scope', NPWP, 2025)
+    pair = ('2025-01-Penjual-Faktur.csv', INVOICE)
+    files = {name: hashlib.sha256(INVOICE_BYTES).hexdigest() for name in pair}
+    with open_checkpoint(source, scope) as checkpoint:
+        checkpoint.prepare([pair], 1024, lambda: None)
+        for name in pair:
+            (source / name).write_bytes(INVOICE_BYTES)
+        checkpoint.record_pair('SYNTHETIC', files)
+
+        marker, = (tmp_path / 'faktur-checkpoints').glob('*.json')
+        unlink = Path.unlink
+
+        def deny_index_removal(path, *args, **kwargs):
+            if path == marker:
+                raise PermissionError('synthetic sharing violation')
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'unlink', deny_index_removal)
+        checkpoint.retire()
+
+    assert marker.is_file()
+    resumed = tmp_path / 'jobs' / ('b' * 32) / 'faktur'
+    resumed.mkdir(parents=True)
+    with open_checkpoint(resumed, scope) as checkpoint:
+        assert checkpoint.prepare([pair], 1024, lambda: None) == ('', {})
+    assert list(resumed.iterdir()) == []
+
+
+def test_faktur_checkpoint_lease_failure_blocks_without_advancing(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+
+    def deny_lock(_fd):
+        raise BlockingIOError('synthetic busy lease')
+
+    monkeypatch.setattr(faktur_checkpoint, '_lock', deny_lock)
+    with pytest.raises(faktur_checkpoint.FakturCheckpointUnavailable) as caught:
+        with open_checkpoint(source, ('synthetic-scope', NPWP, 2025)):
+            pytest.fail('busy lease must not yield a checkpoint')
+    assert isinstance(caught.value.__cause__, BlockingIOError)
+    assert not list((tmp_path / 'faktur-checkpoints').glob('*.json'))
+
+
+def test_faktur_checkpoint_cannot_resume_after_retirement_cleanup_fails(tmp_path, monkeypatch):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    root = tmp_path / 'diagnostics'
+    scope = ('synthetic-scope', NPWP, 2025)
+    pair = ('2025-01-Penjual-Faktur.csv', INVOICE)
+    digests = {name: hashlib.sha256(INVOICE_BYTES).hexdigest() for name in pair}
+    with open_checkpoint(source, scope) as checkpoint:
+        checkpoint.prepare([pair], 1024, lambda: None)
+        for name in pair:
+            (source / name).write_bytes(INVOICE_BYTES)
+        checkpoint.record_pair('SYNTHETIC', digests)
+        unlink = Path.unlink
+
+        def deny_marker(path, *args, **kwargs):
+            if path == checkpoint.marker:
+                raise PermissionError('synthetic busy marker')
+            return unlink(path, *args, **kwargs)
+
+        def deny_write(_path, _data):
+            raise PermissionError('synthetic busy manifest')
+
+        with monkeypatch.context() as locked_files:
+            locked_files.setattr(Path, 'unlink', deny_marker)
+            locked_files.setattr(faktur_checkpoint, '_atomic_checkpoint', deny_write)
+            with session(root, 'worker', level='INFO', job_id=JOB):
+                checkpoint.retire()
+
+    log, = (root / 'logs').glob('*.jsonl')
+    rows = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    warning, = [row for row in rows if row['event'] == 'faktur.checkpoint_retire_failed']
+    assert warning['level'] == 'WARNING'
+    assert warning['operation'] == 'faktur'
+    assert checkpoint.marker.is_file()
+    assert json.loads(checkpoint.manifest.read_text(encoding='utf-8'))['files'] == digests
+
+    next_source = tmp_path / 'jobs' / ('b' * 32) / 'faktur'
+    next_source.mkdir(parents=True)
+    with open_checkpoint(next_source, scope) as next_checkpoint:
+        assert next_checkpoint.prepare([pair], 1024, lambda: None) == ('', {})
+    assert not list(next_source.iterdir())
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+@pytest.mark.parametrize('destination', ['index', 'manifest'])
+def test_faktur_checkpoint_retries_only_bounded_sharing_errors(tmp_path, monkeypatch, persistent, destination):
+    source = tmp_path / 'jobs' / JOB / 'faktur'
+    source.mkdir(parents=True)
+    install = faktur_checkpoint._atomic_checkpoint
+    attempts = []
+
+    def install_with_sharing_error(path, data):
+        if (path.parent.name == 'faktur-checkpoints') == (destination == 'index'):
+            attempts.append(path)
+            if len(attempts) == 1 or persistent:
+                error = OSError('synthetic sharing violation')
+                error.winerror = 32
+                raise error
+        install(path, data)
+
+    monkeypatch.setattr(faktur_checkpoint, '_atomic_checkpoint', install_with_sharing_error)
+    with open_checkpoint(source, ('synthetic-scope', NPWP, 2025)) as checkpoint:
+        if persistent:
+            with pytest.raises(faktur_checkpoint.FakturCheckpointUnavailable):
+                checkpoint.prepare([], 1024, lambda: None)
+        else:
+            assert checkpoint.prepare([], 1024, lambda: None) == ('', {})
+    assert len(attempts) == (4 if persistent else 2)
+    assert attempts[0].is_file() is not persistent
 
 
 @pytest.mark.parametrize(('approve', 'code', 'status'), [(True, 0, 'COMPLETE'), (False, 4, 'CANCELLED')])
@@ -474,7 +708,8 @@ def test_authorized_worker_refuses_invoice_stop_before_any_workspace_write(tmp_p
     assert not root.exists()
 
 
-def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('headless', [False, True])
+def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsys, headless):
     authorized = iter([json.dumps({'job_id': JOB, 'command': 'start'}) + '\n'])
     release_stdin = threading.Event()
 
@@ -487,7 +722,7 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
 
     def run_invoice(npwp, year, root, job_id, browser, emit, cancelled, *, headless, requests):
         assert not cancelled()
-        assert not headless
+        modes.append(headless)
         assert requests is not None
         assert (npwp, year, root, job_id, browser) == (NPWP, '2025', tmp_path, JOB, 'chrome')
         worker.Progress(job_id, emit).finished(False, None, status='BLOCKED')
@@ -500,14 +735,19 @@ def test_authorized_start_dispatches_invoice_runner(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(worker, 'run_faktur', run_invoice)
     monkeypatch.setattr(worker, 'run_job', unexpected_export)
 
+    modes = []
+    arguments = ['--npwp', NPWP, '--year', '2025', '--root', str(tmp_path),
+                 '--job-id', JOB, '--browser', 'chrome', '--faktur']
+    if not headless:
+        arguments.append('--visible')
     try:
-        assert worker.main(['--npwp', NPWP, '--year', '2025', '--root', str(tmp_path),
-                            '--job-id', JOB, '--browser', 'chrome', '--faktur', '--visible']) == 3
+        assert worker.main(arguments) == 3
     finally:
         release_stdin.set()
 
     terminal = controller.parse_event(capsys.readouterr().out, JOB, operation='faktur')
     assert terminal is not None and terminal['status'] == 'BLOCKED'
+    assert modes == [headless]
 
 
 def test_invoice_publication_rolls_back_stop_after_install(tmp_path):
@@ -686,7 +926,8 @@ def test_invoice_controller_starts_requested_mode_with_literal_validated_scope(t
     with pytest.raises(ValueError, match='NPWP'):
         instance.start_faktur(NPWP + ' ', '2025', 'chrome')
     assert instance.start_faktur(NPWP, '2025', 'chrome', headless) == JOB
-    assert launches == [(['--npwp', NPWP, '--year', '2025', '--faktur'], 'chrome', headless, 'faktur')]
+    expected = ['--npwp', NPWP, '--year', '2025', '--faktur']
+    assert launches == [(expected, 'chrome', headless, 'faktur')]
 
 
 @pytest.mark.parametrize(('location', 'audit_exists', 'exit_code', 'status'), [
