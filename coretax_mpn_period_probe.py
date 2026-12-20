@@ -335,6 +335,8 @@ def run_period_probe(page, run, folder, *, max_pages, check_cancel=None):
                 if empty is not None:
                     tested.append(empty)
                 phase = 'period-single-equals'
+                if check_cancel:
+                    check_cancel()
                 single_root = root / phase
                 single_root.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(single_root))
@@ -515,6 +517,8 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
     with mpn_custody(baseline_run, folder, check_cancel=check_cancel) as readers:
         plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(
             baseline_run, readers, check_cancel)
+    if check_cancel:
+        check_cancel()
     if missing:
         raise MpnUnsupported('MPN guarded scope has unknown or uncatalogued in-scope parents')
     directory = Path(folder)/'mpn'/value['attempt']/'year-scope'

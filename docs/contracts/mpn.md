@@ -399,7 +399,10 @@ First=0 and Rows=50 after the same owned diagnostic Search anchor, matching
 reviewed source pins and catalog, with no preparation rows admitted.
 For callback-aware scans, check Stop before starting a private page write.
 Keep the body and receipt checkpoint together once the write starts. Recheck
-Stop after guarded UI teardown before interpreting the scan or reading proof.
+Stop after baseline partition reads before setting up the single-period probe.
+For guarded scope, recheck Stop after baseline custody closes, before deciding
+coverage or starting UI setup, and after UI teardown, before interpreting the
+scan or reading proof.
 Safe same-taxpayer rejected experimental pages retain private diagnostic
 receipts; foreign-owner or unsafe bodies remain refused. Live availability
 and behavior of the first-page control remain to be established; synthetic
