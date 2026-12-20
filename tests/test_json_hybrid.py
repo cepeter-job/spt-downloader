@@ -483,7 +483,7 @@ def test_verified_primary_financial_statement_reaches_attachment_discovery(tmp_p
     case.assert_closed()
 
 
-@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response'])
+@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response', 'path', 'non-pdf', 'other-type'])
 def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monkeypatch, bad_source):
     form = corpus.current_form()
     document = {
@@ -496,6 +496,9 @@ def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monke
     form['FinancialStatement'] = {
         'empty': [], 'duplicate': [document, dict(document, DocumentId='SYNTHETIC_ID_2')],
         'failed-response': [document],
+        'path': [dict(document, FileName='synthetic/synthetic-financial.pdf')],
+        'non-pdf': [dict(document, FileName='synthetic-financial.xlsx')],
+        'other-type': [dict(document, DocumentType='OtherDocument')],
     }[bad_source]
     wire = json.loads(corpus.primary(form)['body'])
     if bad_source == 'failed-response':

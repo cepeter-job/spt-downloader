@@ -179,12 +179,15 @@ def test_financial_statement_discovery_keeps_the_guarded_post(
     statement = {'document_url': detail if same_document else detail + '#stale',
                  'filenames': (filename,)}
     module = attachments()
+    from coretax_corporate import capture_financial
+
     with module.diagnostics.session(tmp_path / 'diagnostics', 'worker') as log:
-        result = module.download_financial_attachments(
-            page, selected, tmp_path, financial_statement=statement)
+        result = capture_financial(
+            page, record=selected, folder=tmp_path, financial_statement=statement)
         assert log.flush()
 
-    downloaded(result, tmp_path)
+    assert result['capture_complete'] is True and result['errors'] == []
+    downloaded(result['attachments'], tmp_path)
     assert page.evaluate('window.syntheticClicks') == 1
     assert len(wire) == 1 and wire[0]['url'] == ENDPOINT
     assert wire[0]['body'] == {'DocumentId': DOCUMENT, 'TaxpayerAggregateIdentifier': TAXPAYER}
