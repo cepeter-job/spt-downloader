@@ -716,9 +716,9 @@ def _faktur_csv_records(raw, caption, check):
         raw.seek(0)
         stream = TextIOWrapper(raw, encoding=encoding, newline='')
         try:
-            lines = stream if encoding != 'cp1252' else _legacy_detail_lines(stream)
-            if check is not None:
-                lines = _checked_csv_lines(lines, check)
+            lines = _checked_csv_lines(stream, check) if check is not None else stream
+            if encoding == 'cp1252':
+                lines = _legacy_detail_lines(lines)
             if directive_present:
                 next((line for line in lines if line.strip()), None)
             records = csv.reader(lines, delimiter=delimiter, strict=True)

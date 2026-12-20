@@ -573,3 +573,25 @@ def test_stop_during_multiline_csv_record(tmp_path):
         reading = True
         with pytest.raises(CaptureCancelled):
             next(records)
+
+
+@pytest.mark.parametrize('stop', [True, False])
+def test_stop_precedes_legacy_line_refusal(tmp_path, stop):
+    path = tmp_path / 'synthetic.csv'
+    path.write_bytes(b'NO_FAKTUR,Item\n1,"caf\xe9\nsecond\x01"\n')
+    reading = False
+    checks = 0
+
+    def check():
+        nonlocal checks
+        if reading:
+            checks += 1
+            if stop and checks == 2:
+                raise CaptureCancelled()
+
+    expected = pytest.raises(CaptureCancelled) if stop else pytest.raises(FakturIncomplete, match='encoding')
+    with faktur.open_faktur_csv(path, 'Detil Objek Faktur', check=check) as (_, records):
+        reading = True
+        with expected:
+            next(records)
+    assert checks == 2
