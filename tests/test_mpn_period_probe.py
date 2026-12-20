@@ -451,7 +451,7 @@ def test_single_period_partitions_repeat_zero_offset_in_owned_document(browser,t
 
 
 @pytest.mark.parametrize('case', [
-    'match', 'catalog_gap', 'all_years_mismatch', 'partition_refused', 'no_match', 'stop_at_end',
+    'match', 'catalog_gap', 'all_years_mismatch', 'partition_refused', 'no_match', 'stop_at_end', 'stop_after_partitions',
 ])
 def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monkeypatch):
     """Exercise the coordinator without any live portal traffic."""
@@ -477,22 +477,27 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     })
     original = deepcopy(run)
     calls = []
+    opened = []
     stop_requested = False
 
     def check_cancel():
         if stop_requested:
             raise KeyboardInterrupt
 
-    expected_cancel = check_cancel if case == 'stop_at_end' else None
+    expected_cancel = check_cancel if case.startswith('stop_') else None
 
     @contextmanager
     def custody(current, directory, **kwargs):
+        nonlocal stop_requested
         assert kwargs.get('check_cancel') is expected_cancel
         assert current is run and directory == tmp_path
         yield [
             (bindings[0], BytesIO(catalog())),
             (bindings[1], BytesIO(first['raw'])),
         ]
+
+        if case == 'stop_after_partitions' and calls:
+            stop_requested = True
 
     @contextmanager
     def ui(page, candidate, directory, *, check_cancel=None):
@@ -501,6 +506,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
         assert candidate is not run
         assert candidate['mpn'] == {'inventory_scope': period_probe.DEBIT_NONZERO_INVENTORY}
         assert directory.is_dir()
+        opened.append(directory.name)
         try:
             yield object()
         finally:
@@ -539,10 +545,14 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
     monkeypatch.setattr(period_probe, 'scan', candidate_scan)
     root = tmp_path / 'mpn-period-probe'
-    if case == 'stop_at_end':
+    if expected_cancel:
         with pytest.raises(KeyboardInterrupt):
             period_probe.run_period_probe(None, run, tmp_path, max_pages=5, check_cancel=check_cancel)
-        assert [name for _, name, _ in calls][-1] == 'period-suffix-50'
+        if case == 'stop_after_partitions':
+            assert not (root / 'period-single-equals').exists()
+            assert opened == ['all-years-50']
+        else:
+            assert calls[-1][1] == 'period-suffix-50'
         assert run == original
         assert not (root / 'summary.json').exists()
         return
@@ -645,8 +655,10 @@ def test_catalog_and_suffix_refuse_same_out_of_bounds_year(year):
         period_probe.alternative_rule('suffix', [], year)
 
 
-@pytest.mark.parametrize('match', [True, False])
-def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkeypatch, match):
+@pytest.mark.parametrize('stop_at, match, missing', [
+    ('custody', True, 0), ('custody', True, 1), ('ui', True, 0), ('ui', False, 0),
+])
+def test_guarded_stop_after_context_exit(tmp_path, monkeypatch, stop_at, match, missing):
     from contextlib import contextmanager
 
     import coretax_mpn_ui as mpn_ui
@@ -659,6 +671,7 @@ def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkey
     original = deepcopy(run)
     (tmp_path / 'mpn' / 'synthetic').mkdir(parents=True)
     stopped = False
+    ui_opened = False
 
     def stop_callback():
         if stopped:
@@ -666,8 +679,9 @@ def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkey
 
     @contextmanager
     def ui(page, candidate, directory, *, check_cancel):
-        nonlocal stopped
+        nonlocal stopped, ui_opened
         assert check_cancel is stop_callback
+        ui_opened = True
         yield object()
         stopped = True
 
@@ -677,10 +691,13 @@ def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkey
 
     @contextmanager
     def custody(candidate, folder, *, check_cancel):
+        nonlocal stopped
         assert check_cancel is stop_callback
         yield []
+        if stop_at == 'custody':
+            stopped = True
 
-    inventory = ({'codes': ['01012025']}, {}, {}, 0, {}, 'synthetic')
+    inventory = ({'codes': ['01012025']}, {}, {}, missing, {}, 'synthetic')
     monkeypatch.setattr(period_probe, 'mpn_custody', custody)
     monkeypatch.setattr(period_probe, 'held_scope_inventory', lambda *a: inventory)
     monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
@@ -689,6 +706,9 @@ def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkey
     with pytest.raises(KeyboardInterrupt):
         period_probe.guarded_year_scope(None, run, tmp_path, max_pages=1, check_cancel=stop_callback)
     assert stopped and run == original
+    if stop_at == 'custody':
+        assert not (tmp_path / 'mpn' / 'synthetic' / 'year-scope').exists()
+        assert not ui_opened
 
 
 def test_baseline_stop_between_held_inventory_reads_closes_custody(tmp_path, monkeypatch):
