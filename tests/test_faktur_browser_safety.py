@@ -590,8 +590,7 @@ def test_stop_precedes_legacy_line_refusal(tmp_path, stop):
                 raise CaptureCancelled()
 
     expected = pytest.raises(CaptureCancelled) if stop else pytest.raises(FakturIncomplete, match='encoding')
-    with faktur.open_faktur_csv(path, 'Detil Objek Faktur', check=check) as (_, records):
+    with expected, faktur.open_faktur_csv(path, 'Detil Objek Faktur', check=check) as (_, records):
         reading = True
-        with expected:
-            next(records)
+        next(records)
     assert checks == 2
