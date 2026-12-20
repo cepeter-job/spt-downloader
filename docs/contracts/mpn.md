@@ -34,7 +34,10 @@ exception permits one adapter-owned GET of the exact four-type id-ID reference
 route when missing catalogs explain all parent reference mismatches. It requires
 the owned Service-Worker-blocked context, both loaded source pins, retained
 Document/attempt/literal ledger, original selected-scope unfiltered list and no
-pending admitted source. Keep one five-second transaction, eight MiB body,
+pending admitted source. Read the current Document identity and connected
+provider script URLs in one bounded page evaluation using the retained
+Document handle. Recheck ownership and the deadline around the read.
+Keep one five-second transaction, eight MiB body,
 zero redirects/retries, Stop and sticky source/identity failures. Never fetch for
 empty inventories, already sufficient raw-code bindings or known contradictions.
 Acquire before strict parent comparison; do not demote MpnSafetyError. Preserve

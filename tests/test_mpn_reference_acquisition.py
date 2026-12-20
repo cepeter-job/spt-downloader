@@ -58,14 +58,16 @@ def acquisition_ui():
     def get(url, **kwargs):
         calls.append((url, kwargs))
         return response
-    def evaluate(expression, document, **kwargs):
+    def wait_for_function(expression, *, arg, **kwargs):
         rpc.append(kwargs)
-        return {'same': document is ui.observer._document,
-                'scripts': [ORIGIN + path for path in SOURCE_PINS]}
+        return SimpleNamespace(
+            json_value=lambda: {'same': arg is ui.observer._document,
+                                'scripts': [ORIGIN + path for path in SOURCE_PINS]},
+            dispose=lambda: None)
     context = SimpleNamespace(_spt_financial_route_policy='service_workers_blocked',
                               request=SimpleNamespace(get=get))
     ui.page = SimpleNamespace(context=context, url=ui.url,
-                              locator=lambda _: SimpleNamespace(evaluate=evaluate),
+                              wait_for_function=wait_for_function,
                               wait_for_timeout=lambda _: None)
     ui.list_owner = InspectedControls()
     expected = list(ui._header_projection(header))
@@ -314,7 +316,7 @@ def test_invalid_passive_catalog_is_not_marked_as_accepted_private_bytes(tmp_pat
     ui.observer.close()
 
 
-@pytest.mark.parametrize('change', ['document', 'attempt', 'route', 'closed', 'providers'])
+@pytest.mark.parametrize('change', ['document', 'attempt', 'route', 'closed', 'providers', 'document_probe'])
 def test_disposal_reconciles_ownership_even_after_response_refusal(change):
     ui, _, _, _, _, response, _ = acquisition_ui()
     response.status = 503
@@ -328,7 +330,19 @@ def test_disposal_reconciles_ownership_even_after_response_refusal(change):
         elif change == 'closed':
             ui.closed = True
         else:
-            ui.page.locator = lambda _: SimpleNamespace(evaluate=lambda *a, **k: {'same': True, 'scripts': []})
+            wait_for_function = ui.page.wait_for_function
+
+            def changed_probe(*args, **kwargs):
+                probe = wait_for_function(*args, **kwargs)
+                state = probe.json_value()
+                if change == 'providers':
+                    state['scripts'] = []
+                else:
+                    state['same'] = False
+                probe.json_value = lambda: state
+                return probe
+
+            ui.page.wait_for_function = changed_probe
     response.dispose = dispose
     with pytest.raises(MpnSafetyError):
         ui._acquire_reference(ui.list_snapshot)
@@ -342,25 +356,22 @@ def test_original_fatal_json_refusal_survives_later_recoverable_disposal_failure
         ui._acquire_reference(ui.list_snapshot)
 
 
-def test_transient_locator_timeout_retries_inside_the_same_transaction():
+def test_transient_document_timeout_retries_inside_the_same_transaction():
     ui, header, _, calls, _, _, disposed = acquisition_ui()
     attempts = []
-    base = ui.page.locator
-    def locator(selector):
-        inner = base(selector)
-        def evaluate(expression, document, **kwargs):
-            attempts.append(kwargs['timeout'])
-            if len(attempts) == 1:
-                raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
-            return inner.evaluate(expression, document, **kwargs)
-        return SimpleNamespace(evaluate=evaluate)
-    ui.page.locator = locator
+    base = ui.page.wait_for_function
+    def wait_for_function(*args, **kwargs):
+        attempts.append(kwargs['timeout'])
+        if len(attempts) == 1:
+            raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
+        return base(*args, **kwargs)
+    ui.page.wait_for_function = wait_for_function
     ui._prepare_header_catalog(header)
     assert len(calls) == 1 and len(attempts) == 6
     assert ui.reference_raw == catalog_bytes() and disposed == [True]
 
 
-def test_persistent_locator_timeout_records_guard_diagnostic_and_refuses(tmp_path, monkeypatch):
+def test_persistent_document_timeout_records_guard_diagnostic_and_refuses(tmp_path, monkeypatch):
     import coretax_mpn_ui as module
     from spt_desktop import diagnostics
     from test_diagnostics import records
@@ -368,11 +379,11 @@ def test_persistent_locator_timeout_records_guard_diagnostic_and_refuses(tmp_pat
     clock = [100.0]
     monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
     attempts = []
-    def evaluate(expression, document, **kwargs):
+    def wait_for_function(*args, **kwargs):
         attempts.append(kwargs['timeout'])
         clock[0] += 1.0
         raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
-    ui.page.locator = lambda _: SimpleNamespace(evaluate=evaluate)
+    ui.page.wait_for_function = wait_for_function
     with diagnostics.session(tmp_path, 'cli') as log:
         with pytest.raises(MpnUnsupported):
             ui._acquire_reference(ui.list_snapshot)

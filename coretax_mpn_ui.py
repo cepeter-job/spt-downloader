@@ -972,15 +972,21 @@ class AccountingUI:
         while True:
             remaining = deadline - time.monotonic()
             try:
-                state = self.page.locator('html').evaluate(
-                    '(e,d) => ({same:e.ownerDocument===d, scripts:[...document.scripts]'
-                    '.filter(s=>s.isConnected).map(s=>s.src)})', document,
+                # The proof is about the retained Document. Evaluate in the
+                # page directly so a root selector cannot delay that proof.
+                observation = self.page.wait_for_function(
+                    'd => ({same:d===document, scripts:[...document.scripts]'
+                    '.filter(s=>s.isConnected).map(s=>s.src)})', arg=document,
                     timeout=min(1000, max(1, int(remaining*1000))))
+                try:
+                    local()
+                    state = observation.json_value()
+                finally:
+                    observation.dispose()
                 break
             except PlaywrightError as error:
-                # The renderer can still be painting an owned response; one
-                # late locator reply is not proof the Document is unreadable.
-                # Retry inside the same five-second transaction.
+                # Retry a failed observation inside the same five-second
+                # transaction, reconciling ownership and Stop before retrying.
                 if time.monotonic() >= deadline:
                     diagnostics.record('mpn.reference_guard_failed', level='WARNING',
                                        mpn_guard_error=('timeout' if isinstance(error, PlaywrightTimeoutError)

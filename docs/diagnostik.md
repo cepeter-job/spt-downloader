@@ -1814,8 +1814,8 @@ hanya dari event pasif tersebut.
 
 `mpn.reference_guard_failed` dicatat saat pemeriksaan Document di sekitar
 akuisisi katalog referensi tetap gagal sampai batas transaksi lima detik
-habis. `mpn_guard_error` hanya `timeout` (RPC locator melewati batas
-waktunya, misalnya renderer masih sibuk) atau `other`. Percobaan ulang di
+habis. `mpn_guard_error` hanya `timeout` (evaluasi Document melewati batas
+waktunya) atau `other`. Percobaan ulang di
 dalam transaksi yang sama tidak mengubah bukti kepemilikan: setiap
 percobaan tetap memeriksa ulang owner, scope, dan provider sebelum dan
 sesudah RPC. Event ini tidak memuat pesan exception, selector, atau nilai.
