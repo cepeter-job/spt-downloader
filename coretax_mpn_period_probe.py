@@ -60,9 +60,11 @@ def held_scope_inventory(run, readers, check_cancel=None):
     for item, stream in readers:
         if check_cancel:
             check_cancel()
+        binding = bindings[item['path']]
+        if binding['kind'] not in ('catalog', 'list'):
+            continue
         stream.seek(0)
         raw = stream.read(MAX_BODY + 1)
-        binding = bindings[item['path']]
         if binding['kind'] == 'catalog':
             catalog = raw
         elif binding['kind'] == 'list':
@@ -162,9 +164,10 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
     if scoped or candidate_rule is not None:
         initial['Filters'].append(deepcopy(candidate_rule) if candidate_rule is not None
                                   else period_rule(plan['codes']))
-    if request_byte_limit is not None and len(json.dumps(
-            initial, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > request_byte_limit:
-        raise MpnUnsupported('MPN experimental query byte budget exceeded')
+    if request_byte_limit is not None:
+        # Only First changes. Charge its actual width before each dispatch.
+        fixed_bytes = len(json.dumps(initial, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) - 1
+        receipt_remaining = COVERAGE_RECEIPT_QUERY_BUDGET
     ui.period_probe_enabled = True
     ui.period_probe_query = deepcopy(initial)
     collected, receipts = {}, []
@@ -177,6 +180,11 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
             if check_cancel:
                 check_cancel()
             query = {**initial, 'First': first}
+            if request_byte_limit is not None:
+                query_bytes = fixed_bytes + len(str(first))
+                if query_bytes > request_byte_limit or query_bytes > receipt_remaining:
+                    raise MpnUnsupported('MPN experimental query byte budget exceeded')
+                receipt_remaining -= query_bytes
             snapshot = ui._direct_page('list', query, ui.list_snapshot, period_probe=True)
             if check_cancel:
                 check_cancel()
@@ -583,9 +591,11 @@ def coverage_partition(run, readers, check_cancel=None):
     for item, stream in readers:
         if check_cancel:
             check_cancel()
+        kind = bindings[item['path']]['kind']
+        if kind not in ('catalog', 'list'):
+            continue
         stream.seek(0)
         raw = stream.read(MAX_BODY + 1)
-        kind = bindings[item['path']]['kind']
         if kind == 'catalog':
             _, inventory = captured_catalogs(decode_mpn(raw), include_codes=True)
             codes = inventory.get('PERIOD')
@@ -664,6 +674,14 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
         else:
             guard, stack = hold
         guard.include(_mpn_directories(directory))
+        # Check all numbered aliases in one pass, without retaining unrelated names.
+        for child in directory.iterdir():
+            if check_cancel:
+                check_cancel()
+            folded = child.name.casefold()
+            if (folded != child.name and re.fullmatch(r'[0-9]{6}\.json', folded)
+                    and 1 <= int(folded[:6]) <= len(pages)):
+                raise MpnSafetyError('MPN coverage evidence contains a case alias')
         for index, item in enumerate(pages, 1):
             if check_cancel:
                 check_cancel()
@@ -677,8 +695,6 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
                     or json.dumps(item['request'], sort_keys=True) != json.dumps(
                         {**initial, 'First': first}, sort_keys=True)):
                 raise MpnSafetyError('MPN coverage receipt query or position changed')
-            if any(child.name.casefold() == name.casefold() and child.name != name for child in directory.iterdir()):
-                raise MpnSafetyError('MPN coverage evidence contains a case alias')
             stream = stack.enter_context(locked_file(directory / name))
             raw = stream.read(MAX_BODY + 1)
             total_bytes += len(raw)

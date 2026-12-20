@@ -223,3 +223,48 @@ def test_live_candidate_probe_on_owned_browser_never_authorizes_scoped_only(brow
                 'not-in-year','not-in-known-control','not-in-known','is-null'))
         elif case=='false_empty':
             assert report['not-in-known-control']['status']=='MISMATCH'
+
+
+def test_partition_never_reads_detail_streams():
+    run, _, readers = witness(['01012025'])
+    run['mpn']['bindings'].append({'kind': 'detail', 'path': 'unused'})
+    readers.append(({'path': 'unused'}, object()))  # No seek or read methods.
+    assert probe.coverage_partition(run, readers)['all_count'] == 1
+
+
+@pytest.mark.parametrize('limit', ['request', 'receipt'])
+def test_scan_charges_offset_growth_before_dispatch(tmp_path, monkeypatch, limit):
+    run, rows, _ = witness(['01012025'])
+    calls = []
+
+    class UI:
+        taxpayer = TAXPAYER
+        reference_raw = catalog()
+
+        def open(self):
+            self.run = run
+            self.list_snapshot = snapshot(rows)
+
+        def _freeze_catalog(self):
+            pass
+
+        def _direct_page(self, kind, query, previous, *, period_probe):
+            calls.append(query['First'])
+            assert calls == [0]
+            return dict(request=query, first=0, page_size=50, raw=packet(rows, 0, 50),
+                        origin=probe.PROBE_ORIGIN, diagnostic_only=True)
+
+    initial = {**snapshot(rows)['request'], 'Rows': 50}
+    size = len(json.dumps(initial, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    if limit == 'receipt':
+        monkeypatch.setattr(probe, 'COVERAGE_RECEIPT_QUERY_BUDGET', 2 * size)
+    with pytest.raises(MpnUnsupported, match='query byte budget'):
+        probe.scan(UI(), {}, probe.period_plan(catalog(), run['year']), tmp_path,
+                   scoped=False, max_pages=2, request_byte_limit=size if limit == 'request' else size + 1)
+    assert calls == [0]
+
+
+def test_replay_rejects_case_alias_before_opening_pages(tmp_path):
+    (tmp_path / '000002.JSON').write_bytes(b'alias')
+    with pytest.raises(MpnSafetyError, match='case alias'):
+        probe.replay_coverage_pages({}, tmp_path, {'pages': [{}, {}]}, {}, {})
