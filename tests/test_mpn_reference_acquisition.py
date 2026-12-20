@@ -1,6 +1,7 @@
 """Synthetic bounded adapter GET; no live records or authentication material."""
 from copy import deepcopy
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -176,10 +177,9 @@ def test_unavailable_or_unsupported_acquisition_authorizes_no_binding(case):
 @pytest.mark.parametrize('stage', ['transport', 'body', 'dispose'])
 @pytest.mark.parametrize('terminal', ['stop', 'safety', 'document', 'attempt', 'deadline'])
 def test_callback_terminal_state_wins_on_successful_rpc_exit(monkeypatch, stage, terminal):
-    import coretax_mpn_ui as module
     ui, _, _, _, _, response, _ = acquisition_ui()
     clock = [100.0]
-    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
     def change():
         if terminal == 'stop':
             def cancelled():
@@ -372,12 +372,11 @@ def test_transient_document_timeout_retries_inside_the_same_transaction():
 
 
 def test_persistent_document_timeout_records_guard_diagnostic_and_refuses(tmp_path, monkeypatch):
-    import coretax_mpn_ui as module
     from spt_desktop import diagnostics
     from test_diagnostics import records
     ui, _, _, calls, _, _, _ = acquisition_ui()
     clock = [100.0]
-    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
     attempts = []
     def wait_for_function(*args, **kwargs):
         attempts.append(kwargs['timeout'])
