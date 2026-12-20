@@ -50,7 +50,7 @@ def test_experimental_page_contract_distinguishes_empty_and_rounded(size):
 
 
 @pytest.mark.parametrize('scoped', [False,True])
-@pytest.mark.parametrize('case', ['match','changed','extra','missing'])
+@pytest.mark.parametrize('case', ['match','changed','extra','missing','stop_before_write'])
 def test_experimental_scan_compares_complete_original_rows(tmp_path, scoped, case):
     run = scope_run()
     parents = source_rows(3)
@@ -82,6 +82,18 @@ def test_experimental_scan_compares_complete_original_rows(tmp_path, scoped, cas
             packet.update(request=query, page_size=50, origin='period-probe-diagnostic-v1', diagnostic_only=True)
             return packet
     ui = UI()
+    if case == 'stop_before_write':
+        def check_cancel():
+            if ui.calls:
+                raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            period_probe.scan(ui, expected, period_probe.period_plan(catalog(), 2025), tmp_path,
+                              scoped=scoped, max_pages=3, check_cancel=check_cancel)
+        assert len(ui.calls) == 1
+        assert not (tmp_path / '000001.json').exists()
+        assert not (tmp_path / 'diagnostic-receipt.json').exists()
+        return
     result = period_probe.scan(ui, expected, period_probe.period_plan(catalog(),2025),tmp_path,scoped=scoped,max_pages=3)
     assert result['match'] is (case == 'match')
     assert [q['First'] for q in ui.calls] == [0,50]
@@ -471,8 +483,11 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
         if stop_requested:
             raise KeyboardInterrupt
 
+    expected_cancel = check_cancel if case == 'stop_at_end' else None
+
     @contextmanager
     def custody(current, directory, **kwargs):
+        assert kwargs.get('check_cancel') is expected_cancel
         assert current is run and directory == tmp_path
         yield [
             (bindings[0], BytesIO(catalog())),
@@ -482,6 +497,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
     @contextmanager
     def ui(page, candidate, directory, *, check_cancel=None):
         nonlocal stop_requested
+        assert check_cancel is expected_cancel
         assert candidate is not run
         assert candidate['mpn'] == {'inventory_scope': period_probe.DEBIT_NONZERO_INVENTORY}
         assert directory.is_dir()
@@ -492,6 +508,7 @@ def test_probe_summary_keeps_experimental_results_separate(case, tmp_path, monke
                 stop_requested = True
 
     def candidate_scan(_ui, expected, plan, directory, **options):
+        assert options.get('check_cancel') is expected_cancel
         assert directory.is_dir()
         assert options['baseline_query'] == first['request']
         assert options['baseline_pins'] == original['mpn']['source_pins']
@@ -626,3 +643,49 @@ def test_catalog_and_suffix_refuse_same_out_of_bounds_year(year):
         period_probe.period_plan(b'invalid', year)
     with pytest.raises(MpnUnsupported, match='suffix year'):
         period_probe.alternative_rule('suffix', [], year)
+
+
+@pytest.mark.parametrize('match', [True, False])
+def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkeypatch, match):
+    from contextlib import contextmanager
+
+    import coretax_mpn_ui as mpn_ui
+
+    run = scope_run()
+    run.update(year=2025, mpn={
+        'inventory_complete': True, 'details_complete': True, 'audit': [],
+        'year_scope_mode': 'guarded-in-v1', 'source_pins': {}, 'attempt': 'synthetic',
+    })
+    original = deepcopy(run)
+    (tmp_path / 'mpn' / 'synthetic').mkdir(parents=True)
+    stopped = False
+
+    def stop_callback():
+        if stopped:
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def ui(page, candidate, directory, *, check_cancel):
+        nonlocal stopped
+        assert check_cancel is stop_callback
+        yield object()
+        stopped = True
+
+    def scan(*args, **kwargs):
+        assert kwargs['check_cancel'] is stop_callback
+        return {'match': match}
+
+    @contextmanager
+    def custody(candidate, folder, *, check_cancel):
+        assert check_cancel is stop_callback
+        yield []
+
+    inventory = ({'codes': ['01012025']}, {}, {}, 0, {}, 'synthetic')
+    monkeypatch.setattr(period_probe, 'mpn_custody', custody)
+    monkeypatch.setattr(period_probe, 'held_scope_inventory', lambda *a: inventory)
+    monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
+    monkeypatch.setattr(period_probe, 'scan', scan)
+    # No receipt: a premature read would raise FileNotFoundError instead.
+    with pytest.raises(KeyboardInterrupt):
+        period_probe.guarded_year_scope(None, run, tmp_path, max_pages=1, check_cancel=stop_callback)
+    assert stopped and run == original
