@@ -14,16 +14,18 @@ from coretax_mpn import (DEBIT_NONZERO_INVENTORY, MAX_BODY, MpnSafetyError, MpnU
                          _identity, _mpn_directories, _source_digest, captured_catalogs, decode_mpn,
                          mpn_custody, mpn_parent_filters_match, mpn_parent_matches_scope,
                          period_code_year, rounded_terminal_total, source_integer,
-                         validate_page_total, validate_terminal_probe)
+                         validate_page_total, validate_terminal_probe,
+                         LEGACY_SCOPED_ONLY_FORMAT, MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN,
+                         SCOPED_POST_ORIGIN, mpn_scoped_filters_match)
 from spt_desktop.output_windows import DirectoryGuard, locked_file
 
-PROBE_ORIGIN = 'period-probe-diagnostic-v1'
+_MIN_YEAR, _MAX_YEAR = 1900, 2100
 PROBE_BUDGET = 32 * 1024 * 1024
 
 
 def period_plan(raw, year):
     """Derive candidates from complete original PERIOD code inventory, not 12+1."""
-    if type(year) is not int or not 1900 <= year <= 2100:
+    if type(year) is not int or not _MIN_YEAR <= year <= _MAX_YEAR:
         raise MpnUnsupported('MPN period probe year is unsupported')
     labels, inventories = captured_catalogs(decode_mpn(raw), include_codes=True)
     all_codes = inventories.get('PERIOD')
@@ -40,6 +42,7 @@ def period_plan(raw, year):
 
 def period_rule(codes):
     """Candidate OR-equality serializer from SPT grid; Accounting unproved."""
+    # The experimental any-equals... spelling is not a production match mode.
     if not isinstance(codes, list) or not codes or len(codes) > 128:
         raise MpnUnsupported('MPN period probe candidate list is unsupported')
     if any(period_code_year(code) is None for code in codes) or len(set(codes)) != len(codes):
@@ -49,12 +52,14 @@ def period_rule(codes):
             'Value': codes[0] if len(codes) == 1 else list(codes)}
 
 
-def held_scope_inventory(run, readers):
+def held_scope_inventory(run, readers, check_cancel=None):
     """Derive the candidate query and conservative coverage from held originals."""
     value = run['mpn']
     bindings = {b['path']: b for b in value['bindings']}
     parents, catalog, first_query = {}, None, None
     for item, stream in readers:
+        if check_cancel:
+            check_cancel()
         stream.seek(0)
         raw = stream.read(MAX_BODY + 1)
         binding = bindings[item['path']]
@@ -88,7 +93,7 @@ def baseline(run, folder, check_cancel=None):
     if not run.get('complete') or value.get('status') != 'COMPLETE':
         raise MpnUnsupported('MPN period probe requires a complete baseline')
     with mpn_custody(run, folder, check_cancel=check_cancel) as readers:
-        return held_scope_inventory(run, readers)[:5]
+        return held_scope_inventory(run, readers, check_cancel)[:5]
 
 
 def page_contract(payload, first, size, previous, mode):
@@ -118,9 +123,11 @@ def compare(expected, actual):
 
 def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=None, baseline_pins=None,
          candidate_rule=None, prepared=False, expected_code=None, byte_limit=PROBE_BUDGET,
-         catalog_sha256=None, request_byte_limit=None, owned_bootstrap=False):
-    """Fresh owned Accounting UI, one bounded sequential diagnostic scan."""
+         catalog_sha256=None, request_byte_limit=None, owned_bootstrap=False, check_cancel=None):
+    """Use the owned Accounting UI for one bounded sequential diagnostic scan."""
     started = time.monotonic()
+    if check_cancel:
+        check_cancel()
     if owned_bootstrap:
         if (baseline_query is None or ui.pins != baseline_pins
                 or ui.observer.latest.get('list') is not ui.list_snapshot
@@ -151,7 +158,7 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
     initial = deepcopy(baseline_query if baseline_query is not None else ui.list_snapshot['request'])
     if initial['First'] != 0 or not mpn_parent_filters_match(initial, inventory_scope=DEBIT_NONZERO_INVENTORY):
         raise MpnSafetyError('MPN period probe initial scope changed')
-    initial['Rows'] = 50
+    initial['Rows'] = MPN_PROBE_PAGE_SIZE
     if scoped or candidate_rule is not None:
         initial['Filters'].append(deepcopy(candidate_rule) if candidate_rule is not None
                                   else period_rule(plan['codes']))
@@ -167,11 +174,15 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
     with DirectoryGuard() as guard:
         guard.include(_mpn_directories(directory))
         for index in range(min(max_pages, 1000)):
+            if check_cancel:
+                check_cancel()
             query = {**initial, 'First': first}
             snapshot = ui._direct_page('list', query, ui.list_snapshot, period_probe=True)
+            if check_cancel:
+                check_cancel()
             if (not snapshot.get('diagnostic_only') or snapshot.get('origin') != PROBE_ORIGIN
                     or snapshot['request'] != query or snapshot['first'] != first
-                    or snapshot['page_size'] != 50):
+                    or snapshot['page_size'] != MPN_PROBE_PAGE_SIZE):
                 raise MpnSafetyError('MPN experimental page binding changed')
             raw = snapshot['raw']
             body = decode_mpn(raw)
@@ -190,6 +201,8 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
             total_bytes += len(raw)
             if total_bytes > min(PROBE_BUDGET, byte_limit):
                 raise MpnUnsupported('MPN experimental byte cap reached')
+            if check_cancel:
+                check_cancel()
             name = f'{index+1:06d}.json'
             with (directory / name).open('xb') as stream:
                 stream.write(raw)
@@ -201,14 +214,16 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
             receipts.append(receipt)
             from coretax_browser import _atomic_checkpoint
             receipt_path = directory / 'diagnostic-receipt.json'
+            if check_cancel:
+                check_cancel()
             _atomic_checkpoint(receipt_path, {'pages': receipts})
             try:
                 receipt['literal_total'] = source_integer(payload['TotalRecords'])
                 if rounded:
-                    validate_terminal_probe(payload, first, 50, actual_count)
+                    validate_terminal_probe(payload, first, MPN_PROBE_PAGE_SIZE, actual_count)
                     state = 'empty-probe'
                 else:
-                    mode, previous, state = page_contract(payload, first, 50, previous, mode)
+                    mode, previous, state = page_contract(payload, first, MPN_PROBE_PAGE_SIZE, previous, mode)
                 for row in rows:
                     identifier = row.get('RecordId')
                     if (not _identity(identifier) or identifier in collected
@@ -224,13 +239,19 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
                 receipt['state'] = state
             except (MpnSafetyError, MpnUnsupported) as error:
                 receipt.update(state='rejected', failure_type=type(error).__name__)
-                raise
-            finally:
+                if check_cancel:
+                    check_cancel()
                 _atomic_checkpoint(receipt_path, {'pages': receipts})
+                raise
+            if check_cancel:
+                check_cancel()
+            _atomic_checkpoint(receipt_path, {'pages': receipts})
             ui.list_snapshot = snapshot
             actual_count += len(rows)
             if state in ('terminal', 'empty-probe'):
                 ui.finish()
+                if check_cancel:
+                    check_cancel()
                 result = compare(expected, collected)
                 result.update(pages=len(receipts), bytes=total_bytes, seconds=round(time.monotonic()-started, 2),
                               out_of_year=out_of_year, unknown_period=unknown_period,
@@ -240,18 +261,20 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
                 return result
             if state == 'rounded':
                 rounded = True
-                first += 50
+                first += MPN_PROBE_PAGE_SIZE
             else:
                 first += len(rows)
     raise MpnUnsupported('MPN experimental page cap reached')
 
 
-def baseline_partitions(run, folder, plan, wanted):
+def baseline_partitions(run, folder, plan, wanted, *, check_cancel=None):
     """Private exact per-code expected fingerprints, never published."""
     by_path = {b['path']: b for b in run['mpn']['bindings']}
     parts = {code: {} for code in plan['codes']}
-    with mpn_custody(run, folder) as readers:
+    with mpn_custody(run, folder, check_cancel=check_cancel) as readers:
         for item, stream in readers:
+            if check_cancel:
+                check_cancel()
             if by_path[item['path']]['kind'] != 'list':
                 continue
             stream.seek(0)
@@ -271,17 +294,19 @@ def alternative_rule(mode, codes, year):
     if mode == 'in':
         return {**period_rule(codes), 'MatchMode': 'in', 'Value': list(codes)}
     if mode == 'suffix':
-        if type(year) is not int or not 1900 <= year <= 2100:
+        if type(year) is not int or not _MIN_YEAR <= year <= _MAX_YEAR:
             raise MpnUnsupported('MPN suffix year unsupported')
         return {'PropertyName': 'PeriodCode', 'MatchMode': 'endsWith', 'Value': str(year),
                 'CaseSensitive': True, 'AsString': False}
     raise MpnUnsupported('MPN experimental operator unsupported')
 
 
-def run_period_probe(page, run, folder, *, max_pages):
+def run_period_probe(page, run, folder, *, max_pages, check_cancel=None):
     """Baseline remains COMPLETE; experimental results are isolated and explicit."""
     from coretax_mpn_ui import AccountingUI
     from coretax_browser import _atomic_checkpoint
+    if check_cancel:
+        check_cancel()
     root = Path(folder) / 'mpn-period-probe'
     report = {'format': 'mpn-period-probe-v1', 'production_scope_changed': False}
     with DirectoryGuard() as guard:
@@ -290,6 +315,8 @@ def run_period_probe(page, run, folder, *, max_pages):
             root.mkdir(exist_ok=False)
             guard.include(_mpn_directories(root))
         except OSError as error:
+            if check_cancel:
+                check_cancel()
             # Never publish into a directory this probe did not create and pin.
             report.update(status='NOT_PROVEN', failed_phase='output_setup',
                           failure_type=type(error).__name__)
@@ -297,20 +324,22 @@ def run_period_probe(page, run, folder, *, max_pages):
             return report
         phase = 'baseline'
         try:
-            plan, all_parents, wanted, missing, first_query = baseline(run, folder)
+            plan, all_parents, wanted, missing, first_query = baseline(run, folder, check_cancel=check_cancel)
             report.update(catalog_codes=plan['catalog_codes'], year_codes=len(plan['codes']),
                           unclassified_codes=plan['unclassified_codes'], missing_labels=plan['missing_labels'],
                           baseline_uncovered_parents=missing, baseline_parents=len(all_parents),
                           baseline_year_parents=len(wanted))
             def fresh(name, scoped, expected, rule=None):
+                if check_cancel:
+                    check_cancel()
                 directory = root / name
                 directory.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(directory))
                 probe_run = {**run, 'mpn': {'inventory_scope': DEBIT_NONZERO_INVENTORY}}
-                with AccountingUI(page, probe_run, directory) as ui:
+                with AccountingUI(page, probe_run, directory, check_cancel=check_cancel) as ui:
                     result = scan(ui, expected, plan, directory, scoped=scoped, max_pages=max_pages,
                                   baseline_query=first_query, baseline_pins=run['mpn']['source_pins'],
-                                  candidate_rule=rule)
+                                  candidate_rule=rule, check_cancel=check_cancel)
                 return {'status': 'MATCH' if result['match'] else 'MISMATCH', **result}
 
             phase = 'all-years-50'
@@ -321,7 +350,7 @@ def run_period_probe(page, run, folder, *, max_pages):
                 report['status'] = 'NOT_PROVEN'
                 report['period-or-50'] = {'status': 'BLOCKED_CATALOG_COVERAGE'}
             else:
-                parts = baseline_partitions(run, folder, plan, wanted)
+                parts = baseline_partitions(run, folder, plan, wanted, check_cancel=check_cancel)
                 # Test observed nonempty codes plus one empty candidate. This
                 # proves the union against this baseline, not all catalog codes.
                 tested = [code for code in plan['codes'] if parts[code]]
@@ -329,6 +358,8 @@ def run_period_probe(page, run, folder, *, max_pages):
                 if empty is not None:
                     tested.append(empty)
                 phase = 'period-single-equals'
+                if check_cancel:
+                    check_cancel()
                 single_root = root / phase
                 single_root.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(single_root))
@@ -336,8 +367,10 @@ def run_period_probe(page, run, folder, *, max_pages):
                 remaining_pages, remaining_bytes = 256, 64*1024*1024
                 try:
                     probe_run = {**run, 'mpn': {'inventory_scope': DEBIT_NONZERO_INVENTORY}}
-                    with AccountingUI(page, probe_run, single_root) as ui:
+                    with AccountingUI(page, probe_run, single_root, check_cancel=check_cancel) as ui:
                         for index, code in enumerate(tested):
+                            if check_cancel:
+                                check_cancel()
                             if remaining_pages <= 0 or remaining_bytes <= 0:
                                 raise MpnUnsupported('MPN experimental partition budget reached')
                             directory = single_root / f'{index+1:03d}'
@@ -348,7 +381,7 @@ def run_period_probe(page, run, folder, *, max_pages):
                                           max_pages=min(max_pages,remaining_pages), byte_limit=remaining_bytes,
                                           baseline_query=first_query, baseline_pins=run['mpn']['source_pins'],
                                           candidate_rule=period_rule([code]), expected_code=code,
-                                          prepared=index>0)
+                                          prepared=index>0, check_cancel=check_cancel)
                             partitions.append(result)
                             remaining_pages -= result['pages']
                             remaining_bytes -= result['bytes']
@@ -379,9 +412,10 @@ def run_period_probe(page, run, folder, *, max_pages):
                 report['status'] = ('MATCH' if any(report.get(name,{}).get('match') for name in
                                     ('period-single-equals','period-or-50','period-or-reversed-50',
                                      'period-in-50','period-suffix-50')) else 'NOT_PROVEN')
-                report['production_scope_changed'] = False
         except (MpnUnsupported, MpnSafetyError, PlaywrightError, OSError) as error:
             report.update(status='NOT_PROVEN', failed_phase=phase, failure_type=type(error).__name__)
+        if check_cancel:
+            check_cancel()
         try:
             _atomic_checkpoint(root / 'summary.json', report)
         except OSError as error:
@@ -405,7 +439,7 @@ def validate_year_scope_proof(proof):
                 or item['path'] != f'{index:06d}.json'
                 or type(item['sha256']) is not str or not re.fullmatch(r'[0-9a-f]{64}', item['sha256'])
                 or type(item['bytes']) is not int or not 0 < item['bytes'] <= MAX_BODY
-                or type(item['actual_rows']) is not int or not 0 <= item['actual_rows'] <= 50
+                or type(item['actual_rows']) is not int or not 0 <= item['actual_rows'] <= MPN_PROBE_PAGE_SIZE
                 or type(item['literal_total']) is not int or item['literal_total'] < 0
                 or not isinstance(item['request'], dict)
                 or item['state'] not in ('continue', 'rounded', 'terminal', 'empty-probe')):
@@ -423,12 +457,13 @@ def hold_year_scope_proof(run, root, readers, stack, guard, check_cancel=None):
     """
     proof = run['mpn']['year_scope_proof']
     validate_year_scope_proof(proof)
-    plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(run, readers)
+    plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(
+        run, readers, check_cancel)
     if (missing or proof['catalog_sha256'] != catalog_sha
             or proof['source_pins'] != run['mpn']['source_pins']):
         raise MpnSafetyError('MPN scoped catalog/unknown-period coverage is unproved')
     initial = deepcopy(query)
-    initial['Rows'] = 50
+    initial['Rows'] = MPN_PROBE_PAGE_SIZE
     initial['Filters'].append(alternative_rule('in', plan['codes'], run['year']))
     directory = root / 'mpn' / run['mpn']['attempt'] / 'year-scope'
     guard.include(_mpn_directories(directory))
@@ -460,10 +495,10 @@ def hold_year_scope_proof(run, root, readers, stack, guard, check_cancel=None):
                 or source_integer(payload.get('TotalRecords')) != item['literal_total']):
             raise MpnSafetyError('MPN scoped original literal metadata changed')
         if rounded:
-            validate_terminal_probe(payload, first, 50, len(actual))
+            validate_terminal_probe(payload, first, MPN_PROBE_PAGE_SIZE, len(actual))
             state = 'empty-probe'
         else:
-            mode, previous, state = page_contract(payload, first, 50, previous, mode)
+            mode, previous, state = page_contract(payload, first, MPN_PROBE_PAGE_SIZE, previous, mode)
         if state != item['state']:
             raise MpnSafetyError('MPN scoped original terminal state changed')
         for row in rows:
@@ -481,7 +516,7 @@ def hold_year_scope_proof(run, root, readers, stack, guard, check_cancel=None):
             closed = True
         elif state == 'rounded':
             rounded = True
-            first += 50
+            first += MPN_PROBE_PAGE_SIZE
         else:
             first += len(rows)
     if not closed or actual != wanted or proof['parents'] != len(actual):
@@ -503,7 +538,10 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
     baseline_value = {k:v for k,v in value.items() if k not in ('year_scope_mode','year_scope_proof')}
     baseline_run = {**run, 'complete': True, 'mpn': {**baseline_value, 'status': 'COMPLETE'}}
     with mpn_custody(baseline_run, folder, check_cancel=check_cancel) as readers:
-        plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(baseline_run, readers)
+        plan, _, wanted, missing, query, catalog_sha = held_scope_inventory(
+            baseline_run, readers, check_cancel)
+    if check_cancel:
+        check_cancel()
     if missing:
         raise MpnUnsupported('MPN guarded scope has unknown or uncatalogued in-scope parents')
     directory = Path(folder)/'mpn'/value['attempt']/'year-scope'
@@ -516,7 +554,9 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
             result = scan(ui, wanted, plan, directory, scoped=True, max_pages=max_pages,
                           baseline_query=query, baseline_pins=value['source_pins'],
                           candidate_rule=alternative_rule('in',plan['codes'],run['year']),
-                          catalog_sha256=catalog_sha)
+                          catalog_sha256=catalog_sha, check_cancel=check_cancel)
+        if check_cancel:
+            check_cancel()
         if not result['match']:
             raise MpnUnsupported('MPN guarded IN inventory does not match the all-years witness')
         receipt = json.loads((directory/'diagnostic-receipt.json').read_text(encoding='utf-8'))
@@ -531,22 +571,26 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
 # transport contract: a zero-row response alone cannot certify exclusion.
 COVERAGE_REQUEST_BUDGET = 256 * 1024
 COVERAGE_CODE_LIMIT = 10000
-COVERAGE_RESPONSE_BUDGET = 128 * 1024 * 1024
+COVERAGE_RESPONSE_BUDGET = PROBE_BUDGET
 COVERAGE_RECEIPT_QUERY_BUDGET = 8 * 1024 * 1024
 
 
-def coverage_partition(run, readers):
+def coverage_partition(run, readers, check_cancel=None):
     """Build independent expected partitions from the current held originals."""
-    plan, all_parents, wanted, missing, query, catalog_sha = held_scope_inventory(run, readers)
+    plan, all_parents, wanted, missing, query, catalog_sha = held_scope_inventory(run, readers, check_cancel)
     bindings = {b['path']: b for b in run['mpn']['bindings']}
     codes, parents = None, {}
     for item, stream in readers:
+        if check_cancel:
+            check_cancel()
         stream.seek(0)
         raw = stream.read(MAX_BODY + 1)
         kind = bindings[item['path']]['kind']
         if kind == 'catalog':
             _, inventory = captured_catalogs(decode_mpn(raw), include_codes=True)
-            codes = inventory['PERIOD']
+            codes = inventory.get('PERIOD')
+            if not codes:
+                raise MpnUnsupported('MPN coverage catalog inventory is unavailable')
         elif kind == 'list':
             for row in decode_mpn(raw)['Payload']['Data']:
                 parents[row['RecordId']] = row.get('PeriodCode')
@@ -638,7 +682,7 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
             stream = stack.enter_context(locked_file(directory / name))
             raw = stream.read(MAX_BODY + 1)
             total_bytes += len(raw)
-            if (total_bytes > PROBE_BUDGET or len(raw) != item['bytes']
+            if (total_bytes > COVERAGE_RESPONSE_BUDGET or len(raw) != item['bytes']
                     or hashlib.sha256(raw).hexdigest() != item['sha256']):
                 raise MpnSafetyError('MPN coverage original bytes changed')
             body = decode_mpn(raw)
@@ -650,10 +694,10 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
                     or source_integer(payload.get('TotalRecords')) != item['literal_total']):
                 raise MpnSafetyError('MPN coverage cardinality metadata changed')
             if rounded:
-                validate_terminal_probe(payload, first, 50, len(actual))
+                validate_terminal_probe(payload, first, MPN_PROBE_PAGE_SIZE, len(actual))
                 state = 'empty-probe'
             else:
-                mode, previous, state = page_contract(payload, first, 50, previous, mode)
+                mode, previous, state = page_contract(payload, first, MPN_PROBE_PAGE_SIZE, previous, mode)
             if item['state'] != state:
                 raise MpnSafetyError('MPN coverage original terminal state changed')
             for row in rows:
@@ -670,11 +714,13 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
                 closed = True
             elif state == 'rounded':
                 rounded = True
-                first += 50
+                first += MPN_PROBE_PAGE_SIZE
             else:
                 first += len(rows)
         if not closed:
             raise MpnSafetyError('MPN coverage original inventory lacks terminal proof')
+        if check_cancel:
+            check_cancel()
         result = {**compare(expected, actual), 'pages': len(pages), 'bytes': total_bytes}
         return (result, actual, periods, retained) if return_rows else result
 
@@ -687,19 +733,29 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
     """
     from coretax_mpn_ui import AccountingUI
     from coretax_browser import _atomic_checkpoint
+    if check_cancel:
+        check_cancel()
     root = Path(folder) / 'mpn-coverage-probe'
     report = {'format': 'mpn-coverage-probe-v1', 'status': 'NOT_PROVEN',
               'production_scope_changed': False, 'scoped_only_authorized': False}
-    phase = 'baseline'
     with DirectoryGuard() as guard:
         guard.include(_mpn_directories(root.parent))
+        if check_cancel:
+            check_cancel()
         root.mkdir(exist_ok=False)
         guard.include(_mpn_directories(root))
+
+        def write_summary():
+            if check_cancel:
+                check_cancel()
+            _atomic_checkpoint(root / 'summary.json', report)
+
+        phase = 'baseline'
         try:
             if not run.get('complete') or run['mpn']['status'] != 'COMPLETE':
                 raise MpnUnsupported('MPN coverage probe requires complete all-years originals')
             with mpn_custody(run, folder, check_cancel=check_cancel) as readers:
-                partition = coverage_partition(run, readers)
+                partition = coverage_partition(run, readers, check_cancel)
             report.update(baseline_parents=partition['all_count'],
                           baseline_year_parents=partition['wanted_count'],
                           baseline_uncovered_parents=partition['uncovered'],
@@ -711,7 +767,7 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
                           unknown_positive_observed=bool(partition['unknown']),
                           null_parents=len(partition['nulls']),
                           null_positive_observed=bool(partition['nulls']))
-            _atomic_checkpoint(root / 'summary.json', report)
+            write_summary()
             remaining = COVERAGE_RESPONSE_BUDGET
             for name, rule, expected in coverage_cases(partition):
                 if check_cancel:
@@ -721,7 +777,7 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
                 directory.mkdir(exist_ok=False)
                 guard.include(_mpn_directories(directory))
                 initial = deepcopy(partition['query'])
-                initial['Rows'] = 50
+                initial['Rows'] = MPN_PROBE_PAGE_SIZE
                 initial['Filters'].append(deepcopy(rule))
                 query_bytes = len(json.dumps(initial, ensure_ascii=False,
                                              separators=(',', ':')).encode('utf-8'))
@@ -735,7 +791,10 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
                                       baseline_query=partition['query'],
                                       baseline_pins=run['mpn']['source_pins'], candidate_rule=rule,
                                       catalog_sha256=partition['catalog_sha'],
-                                      byte_limit=remaining, request_byte_limit=COVERAGE_REQUEST_BUDGET)
+                                      byte_limit=remaining, request_byte_limit=COVERAGE_REQUEST_BUDGET,
+                                      check_cancel=check_cancel)
+                    if check_cancel:
+                        check_cancel()
                     receipt = json.loads((directory/'diagnostic-receipt.json').read_text(encoding='utf-8'))
                     held = replay_coverage_pages(run, directory, receipt, initial, expected, check_cancel)
                     if any(result[key] != value for key, value in held.items()):
@@ -746,10 +805,9 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
                 except (MpnUnsupported, PlaywrightError) as error:
                     report[name] = {'status': 'NOT_PROVEN', 'failure_type': type(error).__name__,
                                     'query_bytes': query_bytes}
-                finally:
-                    # Account for safely retained originals even when the scan was refused.
-                    remaining -= sum(path.stat().st_size for path in directory.glob('[0-9]*.json'))
-                    _atomic_checkpoint(root / 'summary.json', report)
+                # Account for safely retained originals even when the scan was refused.
+                remaining -= sum(path.stat().st_size for path in directory.glob('[0-9]*.json'))
+                write_summary()
             names = [name for name, _, _ in coverage_cases(partition)]
             report['status'] = ('MATCH' if all(report.get(name, {}).get('status') == 'MATCH'
                                                for name in names) else 'NOT_PROVEN')
@@ -764,14 +822,13 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
                 report['remaining_contracts'].append('unknown_code_positive_live_evidence')
         except (MpnUnsupported, MpnSafetyError, PlaywrightError, OSError) as error:
             report.update(status='NOT_PROVEN', failed_phase=phase, failure_type=type(error).__name__)
-        _atomic_checkpoint(root / 'summary.json', report)
+        write_summary()
     print('MPN scoped-only coverage investigation:', json.dumps(report, ensure_ascii=False))
     return report
 
 
 # Native scoped-only is explicitly opt-in while positive live null/malformed
 # examples remain unavailable. It never falls back after a failed guard.
-LEGACY_SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
 SCOPED_ONLY_FORMAT = 'scoped-only-in-v2'
 SCOPED_GUARDS = ('not-in-known-control', 'not-in-known', 'is-null')
 
@@ -779,7 +836,7 @@ SCOPED_GUARDS = ('not-in-known-control', 'not-in-known', 'is-null')
 def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCOPED_ONLY_FORMAT):
     """Derive all predicates from an owned first-page witness and catalog."""
     if (not isinstance(request, dict) or request.get('First') != 0
-            or type(request.get('First')) is not int or request.get('Rows') != 50
+            or type(request.get('First')) is not int or request.get('Rows') != MPN_PROBE_PAGE_SIZE
             or type(request.get('Rows')) is not int
             or request.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
             or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
@@ -793,10 +850,10 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
     if body.get('IsSuccessful') is not True or not isinstance(body.get('Payload'), dict):
         raise MpnUnsupported('MPN scoped-only bootstrap envelope is unsupported')
     payload = body['Payload']
-    page_contract(payload,0,50,None,None)
+    page_contract(payload, 0, MPN_PROBE_PAGE_SIZE, None, None)
     plan = period_plan(catalog_raw,run['year'])
     _, inventories = captured_catalogs(decode_mpn(catalog_raw),include_codes=True)
-    known = sorted(code for code in inventories['PERIOD'] if period_code_year(code) is not None)
+    known = sorted(code for code in inventories.get('PERIOD', ()) if period_code_year(code) is not None)
     if not known or len(known)>COVERAGE_CODE_LIMIT:
         raise MpnUnsupported('MPN scoped-only catalog exceeds supported bound')
     if plan['missing_labels']:
@@ -871,17 +928,21 @@ def prepare_scoped_only(ui,private,max_pages,guard):
     Do not page the unfiltered grid. When the observed page contains only
     other years, the pinned list-first detail transport uses the scoped page.
     """
+    ui._stop()
     ui._freeze_catalog()
     if ui.reference_raw is None:
         ui._acquire_reference(ui.list_snapshot)
+    ui._stop()
     bootstrap = ui.list_snapshot
     if (bootstrap.get('diagnostic_only') or bootstrap.get('preparation_only')
             or bootstrap.get('origin') is not None):
         raise MpnSafetyError('MPN scoped-only requires an observed list bootstrap')
-    context = scoped_bootstrap_context(ui.run,bootstrap['request'],bootstrap['raw'],ui.reference_raw)
+    context = scoped_bootstrap_context(ui.run, bootstrap['request'], bootstrap['raw'], ui.reference_raw)
+    ui._stop()
     directory=private/'scoped-only'
     directory.mkdir(exist_ok=False)
     guard.include(_mpn_directories(directory))
+    ui._stop()
     with (directory/'bootstrap.json').open('xb') as stream:
         stream.write(bootstrap['raw'])
         stream.flush()
@@ -899,39 +960,49 @@ def prepare_scoped_only(ui,private,max_pages,guard):
         prefetched=[]
         detail_bytes=0
         for detail,dom in ui.detail_pages(parent,max_pages):
+            ui._stop()
             detail_bytes+=len(detail['raw'])
             if detail_bytes>PROBE_BUDGET:
                 raise MpnUnsupported('MPN scoped-only observed detail bootstrap exceeds byte budget')
             prefetched.append((detail,dom))
         if not prefetched or getattr(ui,'_direct_detail_query',None) is None:
             raise MpnUnsupported('MPN scoped-only observed detail bootstrap incomplete')
+    remaining = COVERAGE_RESPONSE_BUDGET
     for name in SCOPED_GUARDS:
         ui._stop()
+        if remaining <= 0:
+            raise MpnUnsupported('MPN scoped-only guard byte budget reached')
         path=directory/name
         path.mkdir(exist_ok=False)
         guard.include(_mpn_directories(path))
         query=scoped_guard_query(context,name)
         query_bytes=len(json.dumps(query,separators=(',',':')).encode('utf-8'))
-        scan(ui,{},context['plan'],path,scoped=False,
-             max_pages=min(max_pages,1000,COVERAGE_RECEIPT_QUERY_BUDGET//query_bytes),
-             baseline_query=context['query'],baseline_pins=proof['source_pins'],
-             candidate_rule=context['rules'][name],catalog_sha256=context['catalog_sha256'],
-             request_byte_limit=COVERAGE_REQUEST_BUDGET,owned_bootstrap=True)
+        result = scan(ui, {}, context['plan'], path, scoped=False,
+                      max_pages=min(max_pages, 1000, COVERAGE_RECEIPT_QUERY_BUDGET // query_bytes),
+                      baseline_query=context['query'], baseline_pins=proof['source_pins'],
+                      candidate_rule=context['rules'][name], catalog_sha256=context['catalog_sha256'],
+                      byte_limit=remaining, request_byte_limit=COVERAGE_REQUEST_BUDGET,
+                      owned_bootstrap=True, check_cancel=ui.check_cancel)
+        ui._stop()
         receipt=json.loads((path/'diagnostic-receipt.json').read_text(encoding='utf-8'))
-        _,actual,periods,_=replay_coverage_pages(ui.run,path,receipt,query,{},ui.check_cancel,return_rows=True)
+        replay, actual, periods, _ = replay_coverage_pages(
+            ui.run, path, receipt, query, {}, ui.check_cancel, return_rows=True)
+        if replay['bytes'] != result['bytes']:
+            raise MpnSafetyError('MPN scoped-only guard byte count differs from live scan')
+        remaining -= replay['bytes']
         validate_scoped_guard(name,context,actual,periods)
         if name=='not-in-known-control':
             context['selected_control']={key:actual[key] for key,code in periods.items()
                                          if code in context['plan']['codes']}
         proof['guards'][name]=receipt['pages']
     validate_scoped_only_proof(proof)
+    ui._stop()
     ui.scoped_inventory_query=deepcopy(context['initial'])
     return context,proof,prefetched
 
 
 def scoped_inventory_pages(ui,context,max_pages):
     """Admit native IN originals, never diagnostic snapshots."""
-    from coretax_mpn import SCOPED_POST_ORIGIN,mpn_scoped_filters_match
     first,previous,mode,rounded,closed=0,None,None,False,False
     actual, actual_controls={}, {}
     selected=set(context['plan']['codes'])
@@ -941,8 +1012,10 @@ def scoped_inventory_pages(ui,context,max_pages):
         ui._stop()
         query={**context['initial'],'First':first}
         snapshot=ui._direct_page('list',query,ui.list_snapshot,scoped_inventory=True)
+        ui._stop()
         if (snapshot.get('origin')!=SCOPED_POST_ORIGIN or snapshot.get('diagnostic_only')
-                or snapshot['request']!=query or snapshot['first']!=first or snapshot['page_size']!=50
+                or snapshot['request']!=query or snapshot['first']!=first
+                or snapshot['page_size'] != MPN_PROBE_PAGE_SIZE
                 or not mpn_scoped_filters_match(query,context['plan']['codes'])):
             raise MpnSafetyError('MPN scoped-only inventory binding changed')
         body=decode_mpn(snapshot['raw'])
@@ -951,10 +1024,10 @@ def scoped_inventory_pages(ui,context,max_pages):
         payload=body['Payload']
         rows=payload['Data']
         if rounded:
-            validate_terminal_probe(payload,first,50,len(actual))
+            validate_terminal_probe(payload, first, MPN_PROBE_PAGE_SIZE, len(actual))
             state='empty-probe'
         else:
-            mode,previous,state=page_contract(payload,first,50,previous,mode)
+            mode, previous, state = page_contract(payload, first, MPN_PROBE_PAGE_SIZE, previous, mode)
         for row in rows:
             identifier=row.get('RecordId')
             if (not _identity(identifier) or identifier in actual
@@ -985,7 +1058,7 @@ def scoped_inventory_pages(ui,context,max_pages):
             break
         if state=='rounded':
             rounded=True
-            first+=50
+            first += MPN_PROBE_PAGE_SIZE
         else:
             first+=len(rows)
     if (not closed or actual_controls!=context['selected_control']
@@ -1022,11 +1095,15 @@ def validate_scoped_only_proof(proof):
 
 
 def hold_scoped_only_proof(run,root,readers,stack,guard,check_cancel=None):
+    if check_cancel:
+        check_cancel()
     proof=run['mpn']['year_scope_proof']
     validate_scoped_only_proof(proof)
     catalog=None
     bindings={b['path']:b for b in run['mpn']['bindings']}
     for item,stream in readers:
+        if check_cancel:
+            check_cancel()
         if bindings[item['path']]['kind']=='catalog':
             if catalog is not None:
                 raise MpnSafetyError('MPN scoped-only catalog duplicated')
@@ -1042,6 +1119,8 @@ def hold_scoped_only_proof(run,root,readers,stack,guard,check_cancel=None):
     item=proof['bootstrap']
     if any(p.name.casefold()==item['path'] and p.name!=item['path'] for p in directory.iterdir()):
         raise MpnSafetyError('MPN scoped-only bootstrap contains a case alias')
+    if check_cancel:
+        check_cancel()
     stream=stack.enter_context(locked_file(directory/item['path']))
     raw=stream.read(MAX_BODY+1)
     if len(raw)!=item['bytes'] or hashlib.sha256(raw).hexdigest()!=item['sha256']:
@@ -1049,6 +1128,8 @@ def hold_scoped_only_proof(run,root,readers,stack,guard,check_cancel=None):
     context=scoped_bootstrap_context(run,item['request'],raw,catalog,proof_format=proof['format'])
     held=[(item,stream)]
     for name in SCOPED_GUARDS:
+        if check_cancel:
+            check_cancel()
         if any(p.name.casefold()==name and p.name!=name for p in directory.iterdir()):
             raise MpnSafetyError('MPN scoped-only guard directory contains a case alias')
         _,actual,periods,retained=replay_coverage_pages(

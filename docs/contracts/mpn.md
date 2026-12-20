@@ -34,7 +34,10 @@ exception permits one adapter-owned GET of the exact four-type id-ID reference
 route when missing catalogs explain all parent reference mismatches. It requires
 the owned Service-Worker-blocked context, both loaded source pins, retained
 Document/attempt/literal ledger, original selected-scope unfiltered list and no
-pending admitted source. Keep one five-second transaction, eight MiB body,
+pending admitted source. Read the current Document identity and connected
+provider script URLs in one bounded page evaluation using the retained
+Document handle. Recheck ownership and the deadline around the read.
+Keep one five-second transaction, eight MiB body,
 zero redirects/retries, Stop and sticky source/identity failures. Never fetch for
 empty inventories, already sufficient raw-code bindings or known contradictions.
 Acquire before strict parent comparison; do not demote MpnSafetyError. Preserve
@@ -401,6 +404,12 @@ actions, with the original two-action bound for ordinary filter failures.
 For the explicit experiment, use the verified held baseline query with
 First=0 and Rows=50 after the same owned diagnostic Search anchor, matching
 reviewed source pins and catalog, with no preparation rows admitted.
+For callback-aware scans, check Stop before starting a private page write.
+Keep the body and receipt checkpoint together once the write starts. Recheck
+Stop after baseline partition reads before setting up the single-period probe.
+For guarded scope, recheck Stop after baseline custody closes, before deciding
+coverage or starting UI setup, and after UI teardown, before interpreting the
+scan or reading proof.
 Safe same-taxpayer rejected experimental pages retain private diagnostic
 receipts; foreign-owner or unsafe bodies remain refused. Live availability
 and behavior of the first-page control remain to be established; synthetic

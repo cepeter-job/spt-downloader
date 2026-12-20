@@ -236,6 +236,20 @@ def test_mpn_source_rejection_schema_keeps_only_fixed_stage_and_safe_error(tmp_p
     assert secret not in json.dumps(rows)
 
 
+def test_mpn_scoped_only_and_reference_guard_diagnostics_are_admitted(tmp_path):
+    d = diagnostics()
+    secret = 'SYNTHETIC_PRIVATE_MPN_VALUE'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('mpn.scoped_only_verified', pages=2, mpn_actual_rows=3, npwp=secret, body=secret)
+        d.record('mpn.reference_guard_failed', mpn_guard_error='timeout', url=secret)
+        assert log.flush()
+    events = {row['event']: row for row in records(tmp_path)}
+    assert events['mpn.scoped_only_verified']['pages'] == 2
+    assert events['mpn.scoped_only_verified']['mpn_actual_rows'] == 3
+    assert events['mpn.reference_guard_failed']['mpn_guard_error'] == 'timeout'
+    assert secret not in json.dumps(events)
+
+
 @pytest.mark.parametrize('reason', [
     'navigation', 'frame', 'method', 'page_route', 'request_url', 'resource_kind',
 ])

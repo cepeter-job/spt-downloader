@@ -4,8 +4,14 @@ import json
 
 import pytest
 
-from coretax_mpn import MpnSafetyError, MpnUnsupported, SCOPED_POST_ORIGIN, mpn_custody
-from coretax_mpn_period_probe import scoped_bootstrap_context, validate_scoped_guard
+from coretax_mpn import (
+    LEGACY_SCOPED_ONLY_FORMAT, MpnSafetyError, MpnUnsupported, SCOPED_ONLY_MODE,
+    SCOPED_POST_ORIGIN, mpn_custody,
+)
+from coretax_mpn_period_probe import (
+    PROBE_BUDGET, SCOPED_GUARDS, SCOPED_ONLY_FORMAT,
+    prepare_scoped_only, scoped_bootstrap_context, validate_scoped_guard, validate_scoped_only_proof,
+)
 from test_mpn import scope_run, payment_source
 from test_mpn_capture_protocol import snapshot
 from test_mpn_guarded_year_scope import packet
@@ -66,6 +72,48 @@ def test_positive_control_not_just_nonempty(case):
         validate_scoped_guard(name,ctx,actual,periods)
 
 
+@pytest.mark.parametrize('proof_format', [LEGACY_SCOPED_ONLY_FORMAT, SCOPED_ONLY_FORMAT])
+def test_scoped_only_receipts_share_one_replay_budget(proof_format):
+    proof = {
+        'format': proof_format,
+        'catalog_sha256': 'a' * 64,
+        'source_pins': {'provider': 'b' * 64},
+        'bootstrap': {'path': 'bootstrap.json', 'sha256': 'c' * 64, 'bytes': 1, 'request': {}},
+        'guards': {name: [{'bytes': 1}] for name in SCOPED_GUARDS},
+    }
+    proof['guards'][SCOPED_GUARDS[0]][0]['bytes'] = PROBE_BUDGET // 2
+    proof['guards'][SCOPED_GUARDS[1]][0]['bytes'] = PROBE_BUDGET // 2 - 1
+    validate_scoped_only_proof(proof)
+    proof['guards'][SCOPED_GUARDS[2]][0]['bytes'] += 1
+    with pytest.raises(MpnSafetyError, match='guard budget'):
+        validate_scoped_only_proof(proof)
+
+
+def test_stop_after_scoped_bootstrap_validation_prevents_evidence_write(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import coretax_mpn_period_probe as probe
+
+    stopped = False
+
+    def check_cancel():
+        if stopped:
+            raise KeyboardInterrupt
+
+    def validate(*args):
+        nonlocal stopped
+        stopped = True
+        return {}
+
+    ui = SimpleNamespace(_stop=check_cancel, _freeze_catalog=lambda: None,
+                         run={}, reference_raw=b'catalog',
+                         list_snapshot={'request': {}, 'raw': b'bootstrap'})
+    monkeypatch.setattr(probe, 'scoped_bootstrap_context', validate)
+    with pytest.raises(KeyboardInterrupt):
+        prepare_scoped_only(ui, tmp_path, 1, None)
+    assert not (tmp_path / 'scoped-only').exists()
+
+
 def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
     from test_mpn import TAXPAYER
     run=scope_run()
@@ -75,7 +123,7 @@ def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
     current=scoped_bootstrap_context(run,query,original,catalog())
     assert current['allow_list_first_detail']
     assert set(current['plan']['codes']) <= set(current['controls'])
-    legacy=scoped_bootstrap_context(run,query,original,catalog(),proof_format='scoped-only-in-v1')
+    legacy=scoped_bootstrap_context(run,query,original,catalog(),proof_format=LEGACY_SCOPED_ONLY_FORMAT)
     assert not legacy['allow_list_first_detail']
     assert legacy['controls']==['01012024']
 
@@ -85,7 +133,7 @@ def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
 def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,case):
     from coretax_mpn import DIRECT_POST_ORIGIN, mpn_list_first_detail_query
     from coretax_mpn_browser import collect_mpn
-    from coretax_mpn_export import export_mpn_workbook, verify_mpn_workbook
+    from coretax_mpn_export import export_mpn_workbook, read_mpn_proof, verify_mpn_workbook
     from test_mpn_capture_browser import portal
     from openpyxl import load_workbook
     rows=parents()
@@ -155,7 +203,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
         else:
             collect_mpn(page,run,root,direct_api=True,scoped_only=True)
         value=run['mpn']
-        assert value['year_scope_mode']=='scoped-only-in-v1'
+        assert value['year_scope_mode'] == SCOPED_ONLY_MODE
         assert run['complete'] is (case in ('match','empty','late_anchor')), (value['audit'], metrics['detail'])
         assert all(q['First']==0 for q in metrics['list'] if not any(
             f['PropertyName']=='PeriodCode' for f in q['Filters']))
@@ -176,6 +224,25 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                     with mpn_custody(run,root):
                         pass
             if case=='match':
+                assert value['year_scope_proof']['format'] == SCOPED_ONLY_FORMAT
+                assert SCOPED_ONLY_MODE != LEGACY_SCOPED_ONLY_FORMAT
+                workbook = load_workbook(tmp_path / 'scoped.xlsx')
+                try:
+                    proof = read_mpn_proof(workbook)
+                    assert proof['inventory_acquisition'] == SCOPED_ONLY_MODE
+                    assert ('Cakupan induk dibaca', 'Tahun pajak pilihan (scoped-only)') in [
+                        row[:2] for row in workbook['Audit'].values]
+                    # Previously written physical workbook marker and checkpoint mode.
+                    proof['inventory_acquisition'] = LEGACY_SCOPED_ONLY_FORMAT
+                    workbook.properties.identifier = json.dumps(proof)
+                    workbook.save(tmp_path / 'legacy-scoped.xlsx')
+                    assert read_mpn_proof(workbook) == proof
+                finally:
+                    workbook.close()
+                legacy_run = deepcopy(run)
+                legacy_run['mpn']['year_scope_mode'] = LEGACY_SCOPED_ONLY_FORMAT
+                with mpn_custody(legacy_run, root):
+                    verify_mpn_workbook(legacy_run, tmp_path / 'legacy-scoped.xlsx')
                 # A fresh ordinary all-years run with the same synthetic provider.
                 base_root=tmp_path/'baseline'
                 base_root.mkdir()

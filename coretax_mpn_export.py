@@ -12,7 +12,8 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.hyperlink import Hyperlink
 
 from coretax_mpn import (
-    DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES, mpn_filename, validate_mpn, validate_provenance,
+    DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES, MAX_BODY, MAX_EVIDENCE, MAX_RESPONSES,
+    SCOPED_ONLY_MODE, SCOPED_ONLY_MODES, mpn_filename, validate_mpn, validate_provenance,
 )
 from spt_desktop.json_policy import strict_object_pairs
 from coretax_resume_layout import summary_scope
@@ -50,8 +51,8 @@ def _proof(run):
     validate_mpn(run)
     value = run['mpn']
     scope = {'inventory_scope': value['inventory_scope']} if 'inventory_scope' in value else {}
-    if value.get('year_scope_mode') == 'scoped-only-in-v1':
-        scope['inventory_acquisition'] = 'scoped-only-in-v1'
+    if value.get('year_scope_mode') in SCOPED_ONLY_MODES:
+        scope['inventory_acquisition'] = SCOPED_ONLY_MODE
     return {'format': 'spt-downloader-mpn', 'version': 1, **scope,
             **{key: deepcopy(value[key]) for key in (
                 'scope', 'taxpayer_id', 'detail_source', 'status', 'inventory_complete',
@@ -72,7 +73,7 @@ def _audit_entries(proof):
             ('Detail duplikat', counts.get('duplicates')),
             ('Detail belum diproses', proof['details'] - len(proof['rows']) - sum(counts.values())
              if proof.get('coverage') is not None else None)]
-    if proof.get('inventory_acquisition') == 'scoped-only-in-v1':
+    if proof.get('inventory_acquisition') in SCOPED_ONLY_MODES:
         entries.append(('Cakupan induk dibaca', 'Tahun pajak pilihan (scoped-only)'))
     if proof.get('inventory_scope') in DEBIT_SCOPES:
         entries.append(('Filter transaksi induk', 'Debit'))
@@ -156,7 +157,8 @@ def read_mpn_proof(workbook):
         if isinstance(proof, dict) and 'inventory_scope' in proof:
             required.add('inventory_scope')
         if isinstance(proof, dict) and 'inventory_acquisition' in proof:
-            if proof['inventory_acquisition'] != 'scoped-only-in-v1' or proof.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+            if (proof['inventory_acquisition'] not in SCOPED_ONLY_MODES
+                    or proof.get('inventory_scope') != DEBIT_NONZERO_INVENTORY):
                 raise ValueError('MPN workbook acquisition scope is unsupported')
             required.add('inventory_acquisition')
         if (not isinstance(proof, dict) or set(proof) != required or type(proof['version']) is not int
@@ -210,7 +212,10 @@ def read_mpn_proof(workbook):
 def verify_mpn_workbook(run, path):
     wb = load_workbook(path, read_only=True, data_only=False)
     try:
-        if read_mpn_proof(wb) != _proof(run):
+        proof = read_mpn_proof(wb)
+        if proof is not None and proof.get('inventory_acquisition') in SCOPED_ONLY_MODES:
+            proof['inventory_acquisition'] = SCOPED_ONLY_MODE
+        if proof != _proof(run):
             raise ValueError('MPN workbook differs from the selected capture')
         return set(wb.sheetnames)
     finally:

@@ -153,9 +153,9 @@ are unchanged; CLI exit code describes the all-years capture. Even MATCH
 does not authorize scoped-only. If a filter is unsupported, the probe reports
 it rather than broadening the request or accepting a silent fallback.
 Stop on identity or other safety failures. Existing guarded/all-years
-production modes remain available. Scope-only list/detail bootstrap and
-publication custody must be implemented only after the coverage contract
-is proved.
+production modes remain available. The coverage probe is independent of
+the scoped-only opt-in below. Live operator and detail-bootstrap acceptance
+remains pending for the updated implementation.
 
 
 ## Native scoped-only opt-in
@@ -190,9 +190,13 @@ queries to agree. Existing v1 receipts retain their original replay rules.
 A completely empty bootstrap refuses because the control cannot be proved.
 No automatic fallback, browser storage manipulation or source rewriting.
 
-Private scoped-only proof contains original bootstrap and three independent
-guard receipts, held during export/replay with the selected list/detail
-originals. MPN data rows and their source provenance should match the
+Private scoped-only proof contains the original bootstrap and three independent
+guard receipts, held during export and replay with the selected list/detail
+originals. The original guard pages share a 32 MiB response budget across
+acquisition, proof validation, and replay. Stop is checked before retaining
+more originals or updating receipts. New captures and workbook acquisition
+markers use `scoped-only`. Existing workbook markers and both v1 and v2
+private receipt formats remain readable. MPN data rows and their source provenance should match the
 all-years baseline; Audit sheet intentionally records the smaller parent
 count and scoped acquisition. On the previous dataset the expected IN
 inventory is three requests, unknown/null two each, plus the positive

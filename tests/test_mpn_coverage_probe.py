@@ -1,4 +1,5 @@
 """Coverage experiments must never certify an unproved production inventory."""
+from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import io
@@ -46,6 +47,59 @@ def test_partition_preserves_unknown_and_catalog_malformed_values():
     assert cases['is-null'][0]['Value'] is None
     assert cases['not-in-known'][0]['MatchMode'] == 'notIn'
     assert 'ambiguous' not in cases['not-in-known'][0]['Value']
+
+
+def test_coverage_partition_missing_period_is_unsupported(monkeypatch):
+    import coretax_mpn_period_probe as probe
+
+    run, _, readers = witness(['01012025'])
+    monkeypatch.setattr(probe, 'held_scope_inventory',
+                        lambda *args: ({}, {}, {}, 0, {}, 'synthetic'))
+    monkeypatch.setattr(probe, 'captured_catalogs', lambda *args, **kwargs: ({}, {}))
+    with pytest.raises(MpnUnsupported, match='catalog inventory'):
+        coverage_partition(run, readers)
+
+
+@pytest.mark.parametrize('stop_at', ['entry', 'after_custody', 'after_scan'])
+def test_coverage_stop_prevents_unstarted_writes(tmp_path, monkeypatch, stop_at):
+    import coretax_mpn_period_probe as probe
+    import coretax_mpn_ui
+
+    run, _, readers = witness(['01012025'])
+    run['mpn'].update(status='COMPLETE', source_pins={})
+    stopped = stop_at == 'entry'
+    summaries = []
+
+    def check_cancel():
+        if stopped:
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def custody(current, folder, *, check_cancel):
+        nonlocal stopped
+        yield readers
+        stopped = stop_at == 'after_custody'
+
+    @contextmanager
+    def ui(page, candidate, folder, *, check_cancel):
+        yield object()
+
+    def scan(*args, **options):
+        nonlocal stopped
+        assert options['check_cancel'] is check_cancel
+        stopped = True
+        return {}
+
+    monkeypatch.setattr(probe, 'mpn_custody', custody)
+    monkeypatch.setattr(coretax_mpn_ui, 'AccountingUI', ui)
+    monkeypatch.setattr(probe, 'scan', scan)
+    monkeypatch.setattr('coretax_browser._atomic_checkpoint',
+                        lambda path, value: summaries.append(deepcopy(value)))
+    with pytest.raises(KeyboardInterrupt):
+        run_coverage_probe(None, run, tmp_path, max_pages=1, check_cancel=check_cancel)
+    if stop_at == 'entry':
+        assert not (tmp_path / 'mpn-coverage-probe').exists()
+    assert len(summaries) == (1 if stop_at == 'after_scan' else 0)
 
 
 def test_empty_witness_cannot_supply_positive_control():
