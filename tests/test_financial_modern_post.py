@@ -165,3 +165,38 @@ def test_financial_missing_loaded_source_has_fixed_diagnostic(post_routed, tmp_p
     assert_partial(module.download_financial_attachments(page, deepcopy(RECORD), tmp_path), tmp_path)
     assert decisions == [{'level': 'WARNING', 'pdf_source_reason': 'script_unobserved'}]
     assert wire == [] and page.evaluate('window.syntheticClicks') == 0
+
+
+@pytest.mark.parametrize(('filename', 'same_document', 'expected_source'), [
+    ('synthetic-financial.pdf', True, 'financial_statement'),
+    ('synthetic-neighbor-a.pdf', True, 'dom'),
+    ('synthetic-financial.pdf', False, 'dom'),
+])
+def test_financial_statement_discovery_keeps_the_guarded_post(
+        post_routed, tmp_path, filename, same_document, expected_source):
+    selected, detail = selected_return()
+    page, wire = post_routed(content=modern_content(), detail_url=detail)
+    statement = {'document_url': detail if same_document else detail + '#stale',
+                 'filenames': (filename,)}
+    module = attachments()
+    from coretax_corporate import capture_financial
+
+    with module.diagnostics.session(tmp_path / 'diagnostics', 'worker') as log:
+        result = capture_financial(
+            page, record=selected, folder=tmp_path, financial_statement=statement)
+        assert log.flush()
+
+    assert result['capture_complete'] is True and result['errors'] == []
+    downloaded(result['attachments'], tmp_path)
+    assert page.evaluate('window.syntheticClicks') == 1
+    assert len(wire) == 1 and wire[0]['url'] == ENDPOINT
+    assert wire[0]['body'] == {'DocumentId': DOCUMENT, 'TaxpayerAggregateIdentifier': TAXPAYER}
+    from test_diagnostics import records
+    discovery = [item for item in records(tmp_path / 'diagnostics') if item['event'] == 'pdf.discovery']
+    # Three grids each expose a filter and a button. Only the bound button matches.
+    assert len(discovery) == 6
+    matched = [item for item in discovery
+               if item['binding_state'] == 'bound' and item['control_kind'] == 'button']
+    assert len(matched) == 1 and matched[0]['pdf_discovery_source'] == expected_source
+    assert all(item['pdf_discovery_source'] == 'dom' for item in discovery if item is not matched[0])
+    assert filename not in str(discovery)
