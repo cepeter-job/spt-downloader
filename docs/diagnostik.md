@@ -1450,9 +1450,15 @@ di dalam `detail`, bukan tambahan waktu yang boleh dijumlahkan kembali.
 
 `pdf.discovery` mencatat jumlah tabel lampiran/kontrol, kategori kontrol
 (`anchor`, `button`, `input`, `other`, `none`), keberadaan href/handler sebagai boolean,
-dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`). Tidak ada
-nama file, href, HTML, label bebas, atau isi lampiran dalam event. Hasil ini
-tidak memberi izin klik tambahan: kontrol yang belum didukung tetap PARTIAL.
+dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`).
+Untuk baris yang mengamati kontrol, `pdf_discovery_source` bernilai
+`financial_statement` hanya untuk tombol POST yang didukung metadata Corporate
+`FinancialStatement` yang cocok: dokumen harus membawa kode `DocumentType` live
+`CIT_DOC_001` (unggahan lain bernomor lain, misalnya AuditOpinion `CIT_DOC_003`).
+Kontrol lain, termasuk input filter dan tombol di tabel lain, tetap bernilai `dom`.
+Baris `no_control` tidak memuat field ini. Event tidak memuat nama file, href,
+HTML, label bebas, atau isi lampiran. Izin klik tetap mengikuti binding kontrol
+yang sudah diperiksa. Kontrol yang belum didukung tetap PARTIAL.
 Capture lama tanpa struktur kontrol tidak dapat dipakai untuk menebak endpoint.
 
 ## Batas penyimpanan dan kegagalan

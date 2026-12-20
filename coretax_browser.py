@@ -2553,17 +2553,19 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
 
 
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None):
+                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None, financial_statement=None):
     pilot = nullcontext(l3b_comparison)
     if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
         from coretax_l3b_pilot import L3BDirectPilot
         pilot = L3BDirectPilot(page, record, check_cancel)
     with pilot as comparison:
         return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
-                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals)
+                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals,
+                                   financial_statement=financial_statement)
 
 
-def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison, l9_expected_totals=None):
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison,
+                        l9_expected_totals=None, financial_statement=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2658,7 +2660,9 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
         if financial_required and not financial_attempted and name.rsplit(' / ', 1)[-1] == 'Induk':
             from coretax_attachments import download_financial_attachments
             financial_attempted = True
-            captured_attachments = download_financial_attachments(page, record, folder, check_cancel=check_cancel)
+            pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+            captured_attachments = download_financial_attachments(
+                page, record, folder, check_cancel=check_cancel, **pdf_options)
             _check_cancel(check_cancel)
             attachments.extend(captured_attachments)
             for attachment in captured_attachments:
@@ -4330,9 +4334,11 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if corporate:
         bodies = _identity_checked_packets(bodies, record, scope)
         bodies = _track_l9_original_totals(bodies, record, scope, manifest.get('detail_url'), totals)
+    financial_hints = []
     with diagnostics.measure('json_project'):
         decoded = adapt_corporate_detail(bodies, record=record, scope=scope,
-                                         observed_forms=forms or []) if corporate else None
+                                         observed_forms=forms or [],
+                                         accept_financial_statement=financial_hints.append) if corporate else None
         if masa:
             decoded = adapt_masa_detail(bodies, record=record, scope=scope, observed_forms=forms or [])
         if corporate and decoded is not None:
@@ -4387,6 +4393,9 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if decoded is not None:
         audit.update(coverage=decoded['coverage'], json=decoded['provenance'])
     audit['projection'] = {'complete': projection_complete}
+    pdf_options = {}
+    if len(financial_hints) == 1 and financial_hints[0]['document_url'] == manifest.get('detail_url'):
+        pdf_options['financial_statement'] = financial_hints[0]
     if eligible:
         if corporate:
             # Preserve the exact observer bindings, not an inventory inferred
@@ -4394,7 +4403,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             # held manifest and re-runs both completeness gates.
             audit['corporate_registry'] = {'version': 1, 'forms': forms,
                 'manifest_sha256': manifest.get('manifest_sha256')}
-            result = capture_financial_detail(page, record=record, folder=folder, check_cancel=check_cancel)
+            result = capture_financial_detail(
+                page, record=record, folder=folder, check_cancel=check_cancel, **pdf_options)
         else:
             result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
         result['sections'] = decoded['sections']
@@ -4414,7 +4424,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         else:
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
-                                    record=record, folder=folder, **options)
+                                    record=record, folder=folder, **options, **pdf_options)
             _reconcile_l9_dom(result, totals)
     result['detail_source'] = audit
     return result

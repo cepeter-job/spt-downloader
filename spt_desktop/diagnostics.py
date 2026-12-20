@@ -388,6 +388,7 @@ ENUMS = {
     'control_kind': frozenset({'anchor', 'button', 'input', 'other', 'none'}),
     'pdf_source_reason': frozenset({'document_changed', 'script_unobserved', 'script_ambiguous',
                                     'probe_unavailable', 'pins_unavailable', 'digest_mismatch'}),
+    'pdf_discovery_source': frozenset({'financial_statement', 'dom'}),
     'binding_state': frozenset({'bound', 'unbound', 'ambiguous', 'no_control'}),
     'catalog_stage': frozenset({'planning', 'readiness', 'recheck', 'reconciliation', 'restoration', 'after_inventory'}),
     'catalog_reason': frozenset({'available', 'catalog_missing', 'catalog_type',

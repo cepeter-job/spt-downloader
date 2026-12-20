@@ -159,6 +159,7 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     ('different-account', set()),
     ('different-year', set()),
     ('different-taxpayer', set()),
+    ('old-csv-validation', set()),
     ('no-account-proof', set()),
     ('visible-login', set()),
     ('invalid-checkpoint', set()),
@@ -201,7 +202,16 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     monkeypatch.setattr(faktur, '_download', download)
     events = []
     first_status = 2 if mode == 'published-partial' else 4
-    assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == first_status
+    with monkeypatch.context() as previous_run:
+        if mode == 'old-csv-validation':
+            current_scope = worker.faktur_checkpoint_scope
+
+            def old_csv_scope(account, npwp, year):
+                _, *scope = current_scope(account, npwp, year)
+                return ('faktur-v1', *scope)
+
+            previous_run.setattr(worker, 'faktur_checkpoint_scope', old_csv_scope)
+        assert worker.run_faktur(NPWP, 2025, root, JOB, 'msedge', events.append, lambda: False) == first_status
     assert queried == [('01', '1'), ('01', '2'), ('02', '1'), ('02', '2'), ('03', '1')]
     original = root / 'jobs' / JOB / 'faktur'
     if mode == 'damaged':
@@ -260,7 +270,8 @@ def test_faktur_resume_reuses_only_complete_verified_pairs(
     assert sum('Dilanjutkan dari checkpoint terverifikasi' in line for line in audit) == len(skipped)
     assert events[-1]['status'] == 'COMPLETE'
     previous_scope_retained = mode in {
-        'different-account', 'different-year', 'different-taxpayer', 'no-account-proof', 'visible-login',
+        'different-account', 'different-year', 'different-taxpayer', 'old-csv-validation',
+        'no-account-proof', 'visible-login',
     }
     assert len(list((root / 'faktur-checkpoints').glob('*.json'))) == int(previous_scope_retained)
 
