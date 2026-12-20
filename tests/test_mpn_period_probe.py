@@ -689,3 +689,61 @@ def test_guarded_stop_after_ui_exit_precedes_result_and_receipt(tmp_path, monkey
     with pytest.raises(KeyboardInterrupt):
         period_probe.guarded_year_scope(None, run, tmp_path, max_pages=1, check_cancel=stop_callback)
     assert stopped and run == original
+
+
+def test_baseline_stop_between_held_inventory_reads_closes_custody(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from io import BytesIO
+
+    first, second = BytesIO(catalog()), BytesIO(catalog())
+    bindings = [{'kind': 'catalog', 'path': str(i)} for i in range(2)]
+    run = {'complete': True, 'year': 2025,
+           'mpn': {'status': 'COMPLETE', 'bindings': bindings}}
+    released = False
+
+    @contextmanager
+    def custody(*args, **kwargs):
+        nonlocal released
+        try:
+            yield list(zip(bindings, (first, second)))
+        finally:
+            released = True
+
+    def stop_after_first():
+        if first.tell():
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(period_probe, 'mpn_custody', custody)
+    with pytest.raises(KeyboardInterrupt):
+        period_probe.baseline(run, tmp_path, check_cancel=stop_after_first)
+
+    assert first.tell() > 0
+    assert second.tell() == 0
+    assert released
+
+
+def test_pending_stop_takes_priority_over_probe_output_setup_error(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+
+    stopped = False
+    original_mkdir = Path.mkdir
+    root = tmp_path / 'mpn-period-probe'
+
+    def mkdir(path, *args, **kwargs):
+        nonlocal stopped
+        if path == root:
+            stopped = True
+            raise PermissionError('synthetic refusal')
+        return original_mkdir(path, *args, **kwargs)
+
+    def stop_if_requested():
+        if stopped:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, 'mkdir', mkdir)
+    with pytest.raises(KeyboardInterrupt):
+        period_probe.run_period_probe(None, {}, tmp_path, max_pages=1, check_cancel=stop_if_requested)
+
+    assert stopped
+    assert not capsys.readouterr().out
+    assert not root.exists()
