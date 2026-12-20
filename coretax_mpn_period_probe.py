@@ -184,6 +184,8 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
             total_bytes += len(raw)
             if total_bytes > min(PROBE_BUDGET, byte_limit):
                 raise MpnUnsupported('MPN experimental byte cap reached')
+            if check_cancel:
+                check_cancel()
             name = f'{index+1:06d}.json'
             with (directory / name).open('xb') as stream:
                 stream.write(raw)
@@ -520,6 +522,8 @@ def guarded_year_scope(page, run, folder, *, max_pages, check_cancel=None):
                           baseline_query=query, baseline_pins=value['source_pins'],
                           candidate_rule=alternative_rule('in',plan['codes'],run['year']),
                           catalog_sha256=catalog_sha, check_cancel=check_cancel)
+        if check_cancel:
+            check_cancel()
         if not result['match']:
             raise MpnUnsupported('MPN guarded IN inventory does not match the all-years witness')
         receipt = json.loads((directory/'diagnostic-receipt.json').read_text(encoding='utf-8'))
