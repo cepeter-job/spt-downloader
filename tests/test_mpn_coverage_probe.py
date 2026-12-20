@@ -8,8 +8,7 @@ import json
 import pytest
 
 from coretax_mpn import MpnSafetyError, MpnUnsupported, decode_mpn
-from coretax_mpn_period_probe import (coverage_cases, coverage_partition, replay_coverage_pages,
-                                     run_coverage_probe)
+import coretax_mpn_period_probe as probe
 from test_mpn import scope_run, TAXPAYER
 from test_mpn_capture_protocol import snapshot
 from test_mpn_guarded_year_scope import packet
@@ -34,14 +33,14 @@ def witness(codes):
 def test_partition_preserves_unknown_and_catalog_malformed_values():
     codes = ['01012025','01012024','ambiguous','04042025',None,{'malformed':True}]
     run, rows, readers = witness(codes)
-    p = coverage_partition(run,readers)
+    p = probe.coverage_partition(run,readers)
     ids = [row['RecordId'] for row in rows]
     assert set(p['known']) == {'01012025','02022025','01032025','01122025','01012024'}
     assert p['control'] == ['01012025','01012024']
     assert set(p['unknown']) == {ids[2],ids[3],ids[5]}
     assert set(p['nulls']) == {ids[4]}
     assert p['uncovered'] == 4
-    cases = {name:(rule,expected) for name,rule,expected in coverage_cases(p)}
+    cases = {name:(rule,expected) for name,rule,expected in probe.coverage_cases(p)}
     assert set(cases['not-in-year'][1]) == {ids[1],ids[2],ids[3],ids[5]}
     assert set(cases['not-in-known-control'][1]) == {ids[0],ids[1],ids[2],ids[3],ids[5]}
     assert cases['is-null'][0]['Value'] is None
@@ -50,19 +49,16 @@ def test_partition_preserves_unknown_and_catalog_malformed_values():
 
 
 def test_coverage_partition_missing_period_is_unsupported(monkeypatch):
-    import coretax_mpn_period_probe as probe
-
     run, _, readers = witness(['01012025'])
     monkeypatch.setattr(probe, 'held_scope_inventory',
                         lambda *args: ({}, {}, {}, 0, {}, 'synthetic'))
     monkeypatch.setattr(probe, 'captured_catalogs', lambda *args, **kwargs: ({}, {}))
     with pytest.raises(MpnUnsupported, match='catalog inventory'):
-        coverage_partition(run, readers)
+        probe.coverage_partition(run, readers)
 
 
 @pytest.mark.parametrize('stop_at', ['entry', 'after_custody', 'after_scan'])
 def test_coverage_stop_prevents_unstarted_writes(tmp_path, monkeypatch, stop_at):
-    import coretax_mpn_period_probe as probe
     import coretax_mpn_ui
 
     run, _, readers = witness(['01012025'])
@@ -96,7 +92,7 @@ def test_coverage_stop_prevents_unstarted_writes(tmp_path, monkeypatch, stop_at)
     monkeypatch.setattr('coretax_browser._atomic_checkpoint',
                         lambda path, value: summaries.append(deepcopy(value)))
     with pytest.raises(KeyboardInterrupt):
-        run_coverage_probe(None, run, tmp_path, max_pages=1, check_cancel=check_cancel)
+        probe.run_coverage_probe(None, run, tmp_path, max_pages=1, check_cancel=check_cancel)
     if stop_at == 'entry':
         assert not (tmp_path / 'mpn-coverage-probe').exists()
     assert len(summaries) == (1 if stop_at == 'after_scan' else 0)
@@ -105,15 +101,15 @@ def test_coverage_stop_prevents_unstarted_writes(tmp_path, monkeypatch, stop_at)
 def test_empty_witness_cannot_supply_positive_control():
     run,_,readers = witness([])
     with pytest.raises(MpnUnsupported, match='positive control'):
-        coverage_partition(run,readers)
+        probe.coverage_partition(run,readers)
 
 
 @pytest.mark.parametrize('case',['match','missing','extra','changed','duplicate','foreign',
                                  'gap','filter','tamper','no_probe','nonempty_probe','typed'])
 def test_coverage_replay_is_independent_of_summary(tmp_path,case):
     run,rows,readers = witness(['01012025','01012024','ambiguous'])
-    p=coverage_partition(run,readers)
-    _,rule,expected=coverage_cases(p)[2]
+    p=probe.coverage_partition(run,readers)
+    _,rule,expected=probe.coverage_cases(p)[2]
     initial={**deepcopy(p['query']),'Rows':50}
     initial['Filters'].append(rule)
     selected=[deepcopy(rows[-1])]
@@ -150,14 +146,14 @@ def test_coverage_replay_is_independent_of_summary(tmp_path,case):
         (tmp_path/pages[-1]['path']).write_bytes(b'{}')
     receipt={'pages':pages}
     if case in ('match','missing','extra','changed'):
-        result=replay_coverage_pages(run,tmp_path,receipt,initial,expected)
+        result=probe.replay_coverage_pages(run,tmp_path,receipt,initial,expected)
         assert result['match'] is (case=='match')
         assert result['missing']==int(case=='missing')
         assert result['extra']==int(case=='extra')
         assert result['changed']==int(case=='changed')
     else:
         with pytest.raises((MpnSafetyError,MpnUnsupported)):
-            replay_coverage_pages(run,tmp_path,receipt,initial,expected)
+            probe.replay_coverage_pages(run,tmp_path,receipt,initial,expected)
 
 
 @pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],
@@ -212,7 +208,7 @@ def test_live_candidate_probe_on_owned_browser_never_authorizes_scoped_only(brow
         collect_mpn(page,run,root,direct_api=True)
         assert run['complete']
         original=deepcopy(run)
-        report=run_coverage_probe(page,run,root,max_pages=3)
+        report=probe.run_coverage_probe(page,run,root,max_pages=3)
         assert run==original
         assert report['status']==('MATCH' if case=='match' else 'NOT_PROVEN')
         assert report['scoped_only_authorized'] is False
