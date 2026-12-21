@@ -88,3 +88,12 @@ accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths
 only former refusals become accepted. Default CLI, passive `json-first` without
 the flag and Desktop GUI behavior are unchanged; authorized live acceptance per
 family is required before widening or changing defaults.
+
+PPN `No.` column contract: PPN component grids render the page-local `Data`
+index (`1..len(Data)`) exactly as the existing projection does; Unifikasi grids
+render the global ordinal (`First + index + 1`). Direct acquisition may use a
+larger API page size than the passive 10-row DOM grid, so the PPN `No.` column
+is page-local and can differ from passive DOM numbering while tax fields, row
+order and row counts match. Do not describe cross-page-size output as universal
+cell-for-cell parity, and do not rewrite historical checkpoints to normalize
+numbering.
