@@ -6,7 +6,7 @@
 
 ## Pilihan implementasi
 
-Integrasi API Coretax akan memungkinkan pembacaan pilihan dinamis dan penyimpanan langsung setelah ditinjau. Kontrak saat ini membatasi perubahan Coretax pada KKP. Tangkapan operator sudah menunjukkan endpoint dan respons sukses Simpan, tetapi jalur baca, persistensi, validasi dan perilaku `Data` parsial belum terbukti. Kendali UI otomatis untuk Simpan memiliki batas tulis yang sama.
+Integrasi API Coretax akan memungkinkan pembacaan pilihan dinamis dan penyimpanan langsung setelah ditinjau. [Kontrak Audit Program](../../contracts/audit-program.md) sekarang mengizinkan satu panggilan **Simpan** sempit melalui `POST /casemanagement/api/generichandler/save`. Tangkapan operator menunjukkan endpoint, envelope dan respons sukses, tetapi jalur baca, persistensi, validasi, perilaku `Data` parsial dan pemetaan kode pos/uraian belum terbukti. `spt_desktop/audit_program_api.py` memvalidasi payload lengkap dan mengirim satu panggilan tanpa retry; modul itu belum membangun payload dari draf.
 
 PR ini membuat editor draf lokal dengan pilihan yang diamati di Coretax dan tombol **Buka Kasus di Coretax** untuk operator. Operator mengisi, memeriksa dan menekan **Simpan** di formulir resmi ketika siap. **Simpan** pada jendela desktop hanya menyimpan berkas JSON lokal pilihan operator.
 
