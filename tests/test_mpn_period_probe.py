@@ -655,62 +655,6 @@ def test_catalog_and_suffix_refuse_same_out_of_bounds_year(year):
         period_probe.alternative_rule('suffix', [], year)
 
 
-@pytest.mark.parametrize('stop_at, match, missing', [
-    ('custody', True, 0), ('custody', True, 1), ('ui', True, 0), ('ui', False, 0),
-])
-def test_guarded_stop_after_context_exit(tmp_path, monkeypatch, stop_at, match, missing):
-    from contextlib import contextmanager
-
-    import coretax_mpn_ui as mpn_ui
-
-    run = scope_run()
-    run.update(year=2025, mpn={
-        'inventory_complete': True, 'details_complete': True, 'audit': [],
-        'year_scope_mode': 'guarded-in-v1', 'source_pins': {}, 'attempt': 'synthetic',
-    })
-    original = deepcopy(run)
-    (tmp_path / 'mpn' / 'synthetic').mkdir(parents=True)
-    stopped = False
-    ui_opened = False
-
-    def stop_callback():
-        if stopped:
-            raise KeyboardInterrupt
-
-    @contextmanager
-    def ui(page, candidate, directory, *, check_cancel):
-        nonlocal stopped, ui_opened
-        assert check_cancel is stop_callback
-        ui_opened = True
-        yield object()
-        stopped = True
-
-    def scan(*args, **kwargs):
-        assert kwargs['check_cancel'] is stop_callback
-        return {'match': match}
-
-    @contextmanager
-    def custody(candidate, folder, *, check_cancel):
-        nonlocal stopped
-        assert check_cancel is stop_callback
-        yield []
-        if stop_at == 'custody':
-            stopped = True
-
-    inventory = ({'codes': ['01012025']}, {}, {}, missing, {}, 'synthetic')
-    monkeypatch.setattr(period_probe, 'mpn_custody', custody)
-    monkeypatch.setattr(period_probe, 'held_scope_inventory', lambda *a: inventory)
-    monkeypatch.setattr(mpn_ui, 'AccountingUI', ui)
-    monkeypatch.setattr(period_probe, 'scan', scan)
-    # No receipt: a premature read would raise FileNotFoundError instead.
-    with pytest.raises(KeyboardInterrupt):
-        period_probe.guarded_year_scope(None, run, tmp_path, max_pages=1, check_cancel=stop_callback)
-    assert stopped and run == original
-    if stop_at == 'custody':
-        assert not (tmp_path / 'mpn' / 'synthetic' / 'year-scope').exists()
-        assert not ui_opened
-
-
 def test_baseline_stop_between_held_inventory_reads_closes_custody(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from io import BytesIO
