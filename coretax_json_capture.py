@@ -2547,7 +2547,7 @@ class DetailJsonCapture:
                     gate = 'budget'
                     return False
                 gate = 'page_transport'
-                reply = self._masa_document.evaluate(js, {**spec, 'origin': ORIGIN,
+                reply = guarded_evaluate(js, {**spec, 'origin': ORIGIN,
                     'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
                     'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
                     'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})

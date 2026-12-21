@@ -903,8 +903,8 @@ def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
     'response-budget', 'pre-dispatch-owner', 'subms-deadline', 'http-error', 'auth-401',
     'direct-missing', 'bytes', 'final-owner', 'extra-request', 'cleanup', 'driver-error',
     'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
-    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'rows-drift',
-    'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
+    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
+    'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -993,6 +993,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
                 clock[0] = 29.9999
             return counters['guard'] != {'guard': 1, 'pre-dispatch-owner': 3, 'final-owner': 5}.get(defect)
         counters['dispatch'] += 1
+        if defect == 'stale-transport':
+            raise PlaywrightError('synthetic stale document')
         if defect in ('driver-error', 'driver-stop', 'driver-binding'):
             raise PlaywrightError('synthetic driver failure')
         if defect == 'auth-401':
@@ -1081,7 +1083,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     ) else 1)
     expected_dispatch = 24 if defect == 'grouped-marker' else (1 if defect in (
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
-        'cleanup', 'driver-error', 'driver-stop', 'driver-binding', 'between-pages',
+        'cleanup', 'driver-error', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
         'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status',
     ) else 0)
     assert counters['dispatch'] == expected_dispatch
@@ -1109,7 +1111,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'driver-stop': 'driver_error', 'driver-binding': 'driver_error', 'between-pages': 'budget',
         'record-identity': 'record_identity', 'binding': 'binding', 'prior-result': 'session',
         'prior-reason': 'session', 'locale': 'locale', 'timezone': 'timezone',
-        'stale-document': 'stale_document', 'grouped-marker': 'verified',
+        'stale-document': 'stale_document', 'stale-transport': 'stale_document',
+        'grouped-marker': 'verified',
     }[defect]
     assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':

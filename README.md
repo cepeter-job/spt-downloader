@@ -382,9 +382,11 @@ batas `min(max_pages, 1000)`). Anggaran yang habis dilaporkan sebagai gate
 cocok byte-per-byte dengan paket asli observer dan tetap melewati `_pages()`,
 proyeksi native, serta replay checkpoint. Penolakan bukti biasa menggunakan
 fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
-dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Default CLI, mode
-pasif tanpa flag, dan GUI desktop tidak berubah; live acceptance pada akun
-berwenang tetap diperlukan sebelum mengubah default.
+dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Parser total
+`.p-paginator-current` kini menerima pemisah ribuan lokal (`1.234`/`1,234`) di
+jalur pasif maupun langsung; hanya penolakan lama yang berubah menjadi
+diterima. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak berubah;
+live acceptance pada akun berwenang tetap diperlukan sebelum mengubah default.
 
 ### Pilot API tabel L3-B
 

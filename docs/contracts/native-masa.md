@@ -83,6 +83,8 @@ contradictions are fatal, not DOM fallback. Ordinary evidence refusals use whole
 endpoint-role, opt-in, identity, binding, document, route-policy, locale, timezone,
 budget and stale-document refusals), a fixed role token, table ordinal, status,
 page/total counts and duration; an unresolved endpoint emits the neutral
-`masa.direct_acquisition_refused` event. Default CLI, passive `json-first` without the
-flag and Desktop GUI behavior are unchanged; authorized live acceptance per family is
-required before widening or changing defaults.
+`masa.direct_acquisition_refused` event. The shared paginator-total parser now
+accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths;
+only former refusals become accepted. Default CLI, passive `json-first` without
+the flag and Desktop GUI behavior are unchanged; authorized live acceptance per
+family is required before widening or changing defaults.
