@@ -28,6 +28,7 @@ from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
 from .kkp_window import KkpWindow
+from .audit_program_window import AuditProgramWindow
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -242,6 +243,7 @@ class App:
         self._tool_scope_dialog = None
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
+        self._audit_program_window = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
@@ -349,6 +351,7 @@ class App:
         if notice is not None and (self.controller.active or self._interaction is not None
                                    or self._tools_dialog is not None or self._tool_scope_dialog is not None
                                    or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
+                                   or self._audit_program_window is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -877,6 +880,7 @@ class App:
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
             (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
             (copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.help'), self.download_kkp_ews),
+            (copy_text('tools.audit_program'), copy_text('tools.audit_program.help'), self.show_audit_program),
         )
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
@@ -1033,6 +1037,25 @@ class App:
         self.status.set(copy_text('tools.kkp_ews.preparing'))
         self.view.render(self._ui_state, active=True)
         self.stop_button.focus_set()
+
+    def show_audit_program(self):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
+        self._close_tools()
+        editor = self._audit_program_window
+        if editor is not None:
+            if editor.state() == 'iconic':
+                editor.deiconify()
+            editor.lift()
+            editor.focus_lastfor().focus_set()
+            return
+        self._audit_program_window = AuditProgramWindow(self.root, self._close_audit_program)
+
+    def _close_audit_program(self):
+        editor = self._audit_program_window
+        self._audit_program_window = None
+        if editor is not None and editor.winfo_exists():
+            editor.destroy()
 
     def show_kkp(self, *, catalog_refresh=False):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1379,6 +1402,7 @@ class App:
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
+        self._close_audit_program()
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:
             try:
@@ -1430,10 +1454,14 @@ class App:
                 self._close_kkp(catalog_refresh=True)
             self._settings_close(on_closed=self.request_close)
             return
+        editor = self._audit_program_window
+        if editor is not None and not editor.allow_discard():
+            return
         if self.controller.active:
             if not messagebox.askyesno(copy_text('main.dialog.title.hentikan.pekerjaan'), copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
                                        parent=self._kkp_catalog_dialog or self.root, default='no'):
                 return
+            self._close_audit_program()
             self._closing = True
             self.stop()
         else:

@@ -116,3 +116,12 @@ def test_failed_install_keeps_existing_file_and_removes_temporary_file(tmp_path,
         audit_program.save_draft(path, draft())
     assert path.read_text(encoding='utf-8') == 'existing file'
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_saved_text_must_be_readable_again(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, save_draft
+
+    with pytest.raises(AuditDraftError, match='text'):
+        save_draft(tmp_path / 'draft.json', replace(draft(), purpose='text\x00with NUL'))

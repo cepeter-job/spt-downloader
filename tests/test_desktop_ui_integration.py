@@ -196,7 +196,8 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
     assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
     buttons = tool_buttons(dialog)
     assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')}
+                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'),
+                            copy_text('tools.audit_program'), copy_text('tools.close')}
     faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
     assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
                for button in (faktur, mpn))
@@ -229,7 +230,8 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
     settle(root)
     dialog = app._tools_dialog
     buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews', 'tools.close'):
+    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews',
+                'tools.audit_program', 'tools.close'):
         button = buttons[copy_text(key)]
         name = button.cget('style')
         expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
@@ -238,17 +240,102 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
         assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
             app.view.px(8), app.view.px(4))
     body = dialog.winfo_children()[0]
-    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 5
+    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 6
     labels = [w for parent in (body, *body.winfo_children())
               for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
     assert {w.cget('text') for w in labels} == {
         copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
-        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help')}
+        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help'),
+        copy_text('tools.audit_program.help')}
     for label in labels:
         assert label.cget('style') == 'SPT.Caption.TLabel'
         assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
     assert original == {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
                         for name in original}
+
+
+def test_audit_program_tools_opens_one_maximizable_window(window):
+    from spt_desktop.audit_program_window import AuditProgramWindow
+
+    root, app, controller, _ = window
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    root.update()
+    editor = app._audit_program_window
+    assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
+    assert not editor.transient() and editor.resizable() == (1, 1)
+    assert not root.grab_current() and not controller.active
+    assert app._tools_dialog is None
+    app.show_tools()
+    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    assert app._audit_program_window is editor
+    editor.tk.call(editor.protocol('WM_DELETE_WINDOW'))
+    assert not editor.winfo_exists() and app._audit_program_window is None
+
+
+def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, load_draft
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    draft = AuditDraft(url, 'Normal', 'Tujuan sintetis', '2025-01', '2025-12',
+                       (paper,), (AuditPosition(paper, 'SPT sintetis', 'Pos sintetis'),))
+    destination = tmp_path / 'audit-program.json'
+    app.show_audit_program()
+    root.update_idletasks()
+    editor = app._audit_program_window
+    editor._populate(draft)
+    opens = []
+    monkeypatch.setattr(audit_program_window.webbrowser, 'open', lambda url: opens.append(url) or True)
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(destination))
+    tool_buttons(editor)[copy_text('audit_program.save')].invoke()
+    assert load_draft(destination) == draft and not opens and not controller.active
+
+    editor._populate(AuditDraft())
+    broken = tmp_path / 'broken.json'
+    broken.write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(broken))
+    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    assert editor._snapshot() == AuditDraft()
+    assert editor.status.get() == copy_text('audit_program.error.file')
+
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(destination))
+    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    assert editor._snapshot() == draft and not opens
+    tool_buttons(editor)[copy_text('audit_program.open_case')].invoke()
+    assert opens == [url] and not controller.active
+
+
+def test_audit_program_adds_and_removes_a_selected_position(window):
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.paper_list.selection_set(0)
+    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
+                    if w.winfo_class() == 'TNotebook')
+    notebook.select(1)
+    root.update_idletasks()
+
+    tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
+    dialog = next(w for w in editor.winfo_children() if w.winfo_class() == 'Toplevel')
+    body = dialog.winfo_children()[0]
+    return_type = next(w for w in body.winfo_children()
+                       if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
+    position = next(w for w in body.winfo_children()
+                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3)
+    return_type.set('SPT sintetis')
+    position.insert(0, 'Pos sintetis')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    assert editor._snapshot().positions == (AuditPosition(WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis'),)
+    assert editor.position_table.selection() == ('0',)
+    tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
+    assert editor._snapshot().positions == ()
 
 
 def tool_scope_entries(dialog):

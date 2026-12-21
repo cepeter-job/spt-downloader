@@ -1,6 +1,6 @@
 # Rencana implementasi Audit Program Generator
 
-**Basis Git** `04d845def7387d1af328fcce475a5471af0040aa`
+**Basis Git** `0b3bccacd37d82e259b1f57a24f1318896e646c8`
 
 [Laporan pemeriksaan Coretax](../reports/2026-12-21-audit-program-coretax.md)
 
