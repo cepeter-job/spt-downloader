@@ -685,6 +685,23 @@ class _DetailSource(argparse.Action):
         namespace.detail_source_explicit = True
 
 
+# Persisted single-type CLI scope key -> canonical inventory "Jenis Pajak".
+# The spt-badan-only key is an existing run.json/resume contract; do not rename it.
+CLI_TAX_SCOPES = {
+    'spt-badan-only': 'PPh Badan',
+    'spt-pph21-only': 'PPh Pasal 21/26',
+    'spt-unifikasi-only': 'PPh Unifikasi',
+    'spt-ppn-only': 'PPN',
+}
+# --spt-only choice -> persisted scope key.
+SPT_ONLY_CHOICES = {
+    'badan': 'spt-badan-only',
+    'pph21': 'spt-pph21-only',
+    'unifikasi': 'spt-unifikasi-only',
+    'ppn': 'spt-ppn-only',
+}
+
+
 def parser():
     cli = argparse.ArgumentParser(description='Read-only authorized Coretax SPT export by exact NPWP and selected tax year.')
     cli.add_argument('--npwp', help='Exactly 16 digits; no normalization or separators')
@@ -702,8 +719,13 @@ def parser():
                      help='Compare direct submitted-list pages with a fresh, owned --inventory-only browser traversal')
     cli.add_argument('--direct-pagination-baseline', type=Path, metavar='INVENTORY_JSON',
                      help='Skip verified submitted-list pages using a private matching pilot inventory')
-    cli.add_argument('--spt-badan-only', action='store_true',
-                     help='Select only inventoried PPh Badan return details; skip MPN (persist selected IDs for resume)')
+    spt_scope = cli.add_mutually_exclusive_group()
+    spt_scope.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
+                           help='Test-only: capture details for one SPT tax type only '
+                                '(badan=PPh Badan, pph21=PPh Pasal 21/26, unifikasi=PPh Unifikasi, ppn=PPN); '
+                                'skip MPN and persist exact selected IDs for resume. Scoped/PARTIAL output.')
+    spt_scope.add_argument('--spt-badan-only', action='store_true',
+                           help='Deprecated alias for --spt-only badan; select only PPh Badan details and skip MPN')
     cli.add_argument('--detail-limit', type=int, help='Test-only detail limit; output stays PARTIAL if any return remains unexported')
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
@@ -738,21 +760,26 @@ def parser():
     return cli
 
 
-def _select_corporate_cli_scope(inventory, folder, *, detail_source):
-    """Persist exactly inventoried PPh Badan IDs before any detail View action."""
+def _select_cli_tax_scope(inventory, folder, *, scope_key, detail_source):
+    """Persist exactly one tax type's inventoried IDs before any detail View.
+
+    Shared by the focused --spt-only / --spt-badan-only test scopes so the
+    selection, checkpoint and resume contract are not duplicated per type.
+    """
+    tax_name = CLI_TAX_SCOPES[scope_key]
     from coretax_resume import persist_selection
     from spt_desktop.interaction import select_records
 
     ids = [
         record['record_id'] for record in inventory['records']
-        if record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
+        if record.get('meta', {}).get('Jenis Pajak') == tax_name
     ]
     if not ids:
-        raise RuntimeError('No inventoried PPh Badan returns; refusing other return details')
+        raise RuntimeError(f'No inventoried {tax_name} returns; refusing other return details')
     scoped = select_records(inventory, ids)
     scoped['started_at'] = scoped.get('started_at') or datetime.now().astimezone().isoformat()
-    scoped['cli_detail_scope'] = 'spt-badan-only'
-    scoped['scope_description'] += ' CLI menangkap detail PPh Badan saja; MPN tidak diambil.'
+    scoped['cli_detail_scope'] = scope_key
+    scoped['scope_description'] += f' CLI menangkap detail {tax_name} saja; MPN tidak diambil.'
     persist_selection(scoped, folder, detail_source=detail_source)
     _atomic_checkpoint(Path(folder) / 'run.json', scoped)
     return scoped
@@ -904,6 +931,13 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
 def _main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
+    # Normalize the legacy boolean alias into the single tax-scope selector.
+    # The mutually exclusive group already rejects --spt-only together with --spt-badan-only.
+    if args.spt_badan_only and not args.spt_only:
+        args.spt_only = 'badan'
+    args.tax_scope = SPT_ONLY_CHOICES[args.spt_only] if args.spt_only else None
+    # Re-derive the Corporate-only boolean for the existing experimental gates.
+    args.spt_badan_only = (args.spt_only == 'badan')
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
     if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
@@ -916,15 +950,15 @@ def _main(argv=None):
     if args.mpn_period_probe and not (args.mpn_only and args.mpn_direct_api):
         cli.error('--mpn-period-probe requires --mpn-only --mpn-direct-api')
     if args.mpn_only and (
-            args.year_basis != 'period' or args.inventory_only or args.spt_badan_only
+            args.year_basis != 'period' or args.inventory_only or args.tax_scope is not None
             or args.detail_limit is not None or args.detail_source == 'json-only'
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins
             or args.pilot_direct_pagination or args.direct_pagination_baseline
             or args.pilot_l3b_direct_api or args.masa_api_first
             or args.diag_l11a_catalog_timing or args.diag_l4_catalog_timing):
         cli.error('--mpn-only requires a fresh owned-browser MPN run by tax period, without SPT options')
-    if args.spt_badan_only and (args.from_json or args.inventory_only):
-        cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
+    if args.tax_scope is not None and (args.from_json or args.inventory_only):
+        cli.error('--spt-only/--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
         cli.error('--detail-source json-only requires --spt-badan-only for live capture')
     if args.pilot_direct_pagination and (
@@ -934,7 +968,7 @@ def _main(argv=None):
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
     if args.mpn_direct_api and (
-            args.inventory_only or args.spt_badan_only or args.from_json
+            args.inventory_only or args.tax_scope is not None or args.from_json
             or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--mpn-direct-api requires a fresh live run including MPN with an owned browser')
     if args.pilot_l3b_direct_api and (
@@ -982,20 +1016,24 @@ def _main(argv=None):
         if args.npwp is not None and args.npwp != run['npwp'] or args.year is not None and str(args.year) != str(run['year']):
             cli.error('Resume scope must match the checkpoint exactly')
         npwp, year = validate_scope(run['npwp'], run['year'])
-        # Resume a persisted selection only when the operator explicitly
-        # requests Corporate-only again. Never broaden an existing CLI scope.
+        # A persisted single-type scope can only be continued with the same
+        # explicit scope. Never broaden, switch type, or narrow at resume.
+        requested_scope = args.tax_scope
         prior = folder / 'run.json'
-        if prior.exists() and not args.spt_badan_only:
+        if prior.exists() and requested_scope is None:
             prior_run = json.loads(prior.read_text(encoding='utf-8'))
-            if prior_run.get('cli_detail_scope') == 'spt-badan-only':
-                cli.error('This CLI run is Corporate-only; resume with --spt-badan-only')
-        if args.spt_badan_only:
+            prior_scope = prior_run.get('cli_detail_scope')
+            if prior_scope in CLI_TAX_SCOPES:
+                cli.error(f'This CLI run is {prior_scope}; resume with the matching --spt-only type '
+                          f'(or --spt-badan-only for badan)')
+        if requested_scope is not None:
+            tax_name = CLI_TAX_SCOPES[requested_scope]
             if (not run.get('selection') or not run['records']
-                    or any(record.get('meta', {}).get('Jenis Pajak') != 'PPh Badan'
+                    or any(record.get('meta', {}).get('Jenis Pajak') != tax_name
                            for record in run['records'])):
-                cli.error('Corporate-only resume needs an exact saved PPh Badan selection; do not widen the scope')
-            run['cli_detail_scope'] = 'spt-badan-only'
-            run['scope_description'] += ' CLI menangkap detail PPh Badan saja; MPN tidak diambil.'
+                cli.error(f'{requested_scope} resume needs an exact saved {tax_name} selection; do not widen the scope')
+            run['cli_detail_scope'] = requested_scope
+            run['scope_description'] += f' CLI menangkap detail {tax_name} saja; MPN tidak diambil.'
     else:
         if args.non_interactive and (args.npwp is None or args.year is None):
             cli.error('--non-interactive requires --npwp and --year, or --resume')
@@ -1075,18 +1113,20 @@ def _main(argv=None):
                     pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
                 run = collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
                                         **pilot_options)
-                if args.spt_badan_only:
+                if args.tax_scope is not None:
                     # Full submitted-list metadata is needed to identify the
-                    # type. Only the selected Corporate IDs can reach View.
-                    run = _select_corporate_cli_scope(
-                        run, folder, detail_source=args.detail_source)
+                    # type. Only the selected IDs can reach View; the persisted
+                    # scope key binds resume and prevents widening.
+                    run = _select_cli_tax_scope(
+                        run, folder, scope_key=args.tax_scope,
+                        detail_source=args.detail_source)
             if not args.mpn_only:
                 run['started_at'] = run.get('started_at') or datetime.now().astimezone().isoformat()
                 run['complete'] = False
                 if args.inventory_only:
                     run['errors'].append({'object': 'Scope', 'message': 'Inventory-only run. Return-detail content not captured.'})
                 else:
-                    if not args.spt_badan_only:
+                    if args.tax_scope is None:
                         require_mpn(run, args.detail_source)
                     def progress(current_run, ordinal):
                         if ordinal % 5 == 0:
@@ -1100,7 +1140,7 @@ def _main(argv=None):
                     collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
                                     on_progress=progress, detail_source=args.detail_source, on_view=on_view,
                                     **detail_options)
-                    if not args.spt_badan_only:
+                    if args.tax_scope is None:
                         mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
                         collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                     detail_source=args.detail_source, **mpn_options)

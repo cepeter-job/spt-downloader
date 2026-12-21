@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from coretax import _select_corporate_cli_scope
+from coretax import _select_cli_tax_scope
 from coretax_resume import load_resume_inventory
 
 
@@ -23,7 +23,7 @@ def test_corporate_scope_persists_only_matching_record_ids(tmp_path, mode):
         'scope_description': 'Synthetic inventory', 'complete': False,
     }
     (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-    chosen = _select_corporate_cli_scope(inventory, tmp_path, detail_source=mode)
+    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source=mode)
     assert [r['record_id'] for r in chosen['records']] == ['fake-2']
     assert chosen['selection']['inventory_count'] == 3
     assert chosen['cli_detail_scope'] == 'spt-badan-only'
@@ -39,8 +39,56 @@ def test_no_corporate_candidate_refuses_to_select(tmp_path):
     inventory = {
         'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPN'}}]}
     with pytest.raises(RuntimeError, match='No inventoried PPh Badan'):
-        _select_corporate_cli_scope(inventory, tmp_path, detail_source='dom')
+        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source='dom')
     assert not (tmp_path / 'selection.json').exists()
+
+
+@pytest.mark.parametrize('scope_key,tax_name,expected_id', [
+    ('spt-pph21-only', 'PPh Pasal 21/26', 'fake-21'),
+    ('spt-unifikasi-only', 'PPh Unifikasi', 'fake-uni'),
+    ('spt-ppn-only', 'PPN', 'fake-ppn'),
+])
+def test_masa_scope_persists_only_matching_record_ids(tmp_path, scope_key, tax_name, expected_id):
+    inventory = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'records': [
+            {'record_id': 'fake-badan', 'key': 'kb', 'meta': {'Jenis Pajak': 'PPh Badan'}},
+            {'record_id': 'fake-21', 'key': 'k21', 'meta': {'Jenis Pajak': 'PPh Pasal 21/26'}},
+            {'record_id': 'fake-uni', 'key': 'ku', 'meta': {'Jenis Pajak': 'PPh Unifikasi'}},
+            {'record_id': 'fake-ppn', 'key': 'kp', 'meta': {'Jenis Pajak': 'PPN'}},
+        ],
+        'scope_description': 'Synthetic inventory', 'complete': False,
+    }
+    (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
+    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key=scope_key, detail_source='dom')
+    assert [r['record_id'] for r in chosen['records']] == [expected_id]
+    assert chosen['selection']['inventory_count'] == 4
+    assert chosen['cli_detail_scope'] == scope_key
+    assert 'mpn' not in chosen
+    resumed, source = load_resume_inventory(tmp_path, detail_source='dom')
+    assert source == 'dom'
+    assert [r['record_id'] for r in resumed['records']] == [expected_id]
+
+
+def test_masa_scope_without_candidate_refuses(tmp_path):
+    inventory = {
+        'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPh Badan'}}]}
+    with pytest.raises(RuntimeError, match='No inventoried PPN'):
+        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-ppn-only', detail_source='dom')
+    assert not (tmp_path / 'selection.json').exists()
+
+
+@pytest.mark.parametrize('argv', [
+    ['--spt-only', 'ppn', '--spt-badan-only'],
+    ['--spt-only', 'bogus'],
+    ['--spt-only', 'ppn', '--mpn-only'],
+    ['--spt-only', 'ppn', '--detail-source', 'json-only'],
+    ['--spt-only', 'ppn', '--inventory-only'],
+])
+def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
+    import coretax
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main([*argv, '--non-interactive'])
 
 
 @pytest.mark.parametrize('mode,diag_timing', [
