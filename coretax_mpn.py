@@ -376,7 +376,13 @@ def period_year(code, catalog=None):
     return year
 
 
-def project_payment(header, detail, *, year, catalog=None):
+def supports_blank_detail_classification(capture):
+    return (capture.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+            and capture.get('inventory_scope') == DEBIT_NONZERO_INVENTORY
+            and capture.get('source_pins') == CURRENT_SOURCE_PINS)
+
+
+def project_payment(header, detail, *, year, catalog=None, allow_blank_classification=False):
     if not isinstance(header, dict) or not isinstance(detail, dict):
         raise MpnUnsupported('MPN header/detail source is unsupported')
     parent, identifier, owner = header.get('RecordId'), detail.get('RecordId'), detail.get('HeaderRecordId')
@@ -405,13 +411,22 @@ def project_payment(header, detail, *, year, catalog=None):
     label = catalog.get(code, code) if isinstance(catalog, dict) else code
     if type(label) is not str or not label:
         raise MpnUnsupported('MPN period label is unsupported')
+    fields = ('AccountingTypeCode', 'AccountingTypeDetailCode')
+    if (allow_blank_classification
+            and all(field in detail and detail[field] is None for field in fields)
+            and all(type(header.get(field)) is str and header[field]
+                    and type(detail.get('Header' + field)) is str
+                    and detail['Header' + field] == header[field] for field in fields)):
+        accounting_type, accounting_detail = '', ''
+    else:
+        accounting_type, accounting_detail = (_text(detail, field) for field in fields)
     return {
         'record_id': identifier, 'header_id': parent, 'period_code': code, 'period_label': label,
         'transaction_date': _text(detail, 'TransactionDate'),
         'posting_date': _text(detail, 'PostingDate'),
         'transaction_number': _text(detail, 'TransactionNumber'),
-        'accounting_type': _text(detail, 'AccountingTypeCode'),
-        'accounting_detail': _text(detail, 'AccountingTypeDetailCode'),
+        'accounting_type': accounting_type,
+        'accounting_detail': accounting_detail,
         'currency': _text(detail, 'CurrencyCode'),
         'currency_amount': str(detail['CurrencyAmount']),
         'exchange_rate': str(detail['HeaderExchangeRate']), 'amount': str(detail['Amount']),
@@ -685,6 +700,10 @@ def validate_mpn(run):
     direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
         raise MpnSafetyError('MPN capture transport is unsupported')
+    if 'blank_detail_classification' in value and (
+            value['blank_detail_classification'] is not True
+            or not supports_blank_detail_classification(value)):
+        raise MpnSafetyError('MPN blank detail classification policy is unsupported')
     scope_mode = value.get('year_scope_mode')
     scope_proof = value.get('year_scope_proof')
     if scope_mode is not None or scope_proof is not None:
@@ -1004,7 +1023,9 @@ def _reconcile_held(run, readers, scoped_context=None):
             continue
         for detail in details.get(parent, []):
             try:
-                projected = project_payment(header, detail, year=run['year'], catalog=catalogs.get('PERIOD'))
+                projected = project_payment(
+                    header, detail, year=run['year'], catalog=catalogs.get('PERIOD'),
+                    allow_blank_classification=value.get('blank_detail_classification') is True)
             except MpnUnsupported:
                 if complete:
                     raise MpnSafetyError('MPN COMPLETE includes an unqualified original detail') from None

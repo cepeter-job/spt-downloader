@@ -76,6 +76,25 @@ def test_detail_null_classifications_do_not_copy_the_parent_codes_without_proof(
         assert adapter().project_payment(header, detail, year=2025) is None
 
 
+@pytest.mark.parametrize('change', ['absent', 'single_null', 'echo_mismatch', 'untyped_amount'])
+def test_blank_detail_classification_requires_the_original_null_pair_and_bound_parent(change):
+    header, detail = payment_source()
+    header.update(AccountingTypeCode='OtherTaxReturn', AccountingTypeDetailCode='DBP')
+    detail.update(AccountingTypeCode=None, AccountingTypeDetailCode=None,
+                  HeaderAccountingTypeCode='OtherTaxReturn', HeaderAccountingTypeDetailCode='DBP')
+    if change == 'absent':
+        del detail['AccountingTypeDetailCode']
+    elif change == 'single_null':
+        detail['AccountingTypeDetailCode'] = 'SYNTHETIC-DETAIL'
+    elif change == 'echo_mismatch':
+        detail['HeaderAccountingTypeDetailCode'] = 'SYNTHETIC-MISMATCH'
+    else:
+        detail['Amount'] = '-1250.50'
+
+    with pytest.raises(adapter().MpnUnsupported):
+        adapter().project_payment(header, detail, year=2025, allow_blank_classification=True)
+
+
 def test_known_other_tax_year_is_excluded():
     header, detail = payment_source(header_period='12122024')
     assert adapter().project_payment(header, detail, year=2025) is None

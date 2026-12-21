@@ -18,7 +18,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches, mpn_scoped_filters_match,
-                         MPN_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN, SCOPED_ONLY_MODE)
+                         MPN_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN, SCOPED_ONLY_MODE,
+                         supports_blank_detail_classification)
 from coretax_portal_request import dispose_owned_document
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
@@ -724,6 +725,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
                  attempt=uuid.uuid4().hex, source_pins={}, bindings=[], inventory_scope=DEBIT_NONZERO_INVENTORY)
     value.pop('year_scope_mode', None)
     value.pop('year_scope_proof', None)
+    value.pop('blank_detail_classification', None)
     if year_scoped:
         value['year_scope_mode'] = 'guarded-in-v1'
     elif scoped_only:
@@ -816,6 +818,9 @@ No partial DOM page is combined with another source. Raw pages stay private.
             ui.open()
             capture_stage = 'parent_inventory'
             value['source_pins'] = deepcopy(ui.pins)
+            allow_blank_classification = supports_blank_detail_classification(value)
+            if allow_blank_classification:
+                value['blank_detail_classification'] = True
             retain_catalog()
             scoped_context, prefetched = None, None
             if scoped_only:
@@ -972,7 +977,9 @@ No partial DOM page is combined with another source. Raw pages stay private.
                             continue
                         seen_details[detail_id] = (identifier, fingerprint)
                         try:
-                            row = project_payment(header, detail, year=run['year'], catalog=ui.catalog)
+                            row = project_payment(
+                                header, detail, year=run['year'], catalog=ui.catalog,
+                                allow_blank_classification=allow_blank_classification)
                         except MpnUnsupported:
                             value['coverage']['unresolved'] += 1
                             value['audit'].append({'message': 'Detail MPN tidak dapat dipastikan dalam lingkup masa/tahun; lihat checkpoint privat.'})

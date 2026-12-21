@@ -27,7 +27,15 @@ Amounts by the header's literal tax period/year; a divergent detail period can
 neither rescue an out-of-year header nor condemn an in-year one, but its code
 must still be well-formed. Never substitute payment date for the header year.
 Same-year ranges need the exact captured PERIOD meaning;
-cross-year/malformed/missing meanings remain unresolved. Only original same-
+cross-year/malformed/missing meanings remain unresolved. Fresh direct-list-first
+captures with the reviewed current provider pair record a blank-classification
+policy for held replay. A qualifying negative detail may export blank accounting
+classification cells when both original detail codes are explicit JSON null and
+both echoed header codes exactly match the nonempty literals on its independently
+held parent. The workbook preserves the payment and the original source retains
+both nulls. Positive and zero details remain excluded. Captures with no recorded
+policy, single nulls, absent keys, and missing or contradictory echoes retain the
+original qualification rules. Only original same-
 attempt id-ID reference bytes with unique codes and explicit null ValidTo supply
 labels; no cache clock/version selection is admitted. The operator-approved
 exception permits one adapter-owned GET of the exact four-type id-ID reference

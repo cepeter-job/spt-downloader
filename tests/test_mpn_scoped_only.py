@@ -216,6 +216,12 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 # The negative payment is exported with blank classifications.
                 # Its positive top-up is still covered by the captured originals.
                 assert value['coverage'] == {'excluded': 1, 'unresolved': 0, 'duplicates': 0}
+                assert value['blank_detail_classification'] is True
+                legacy = deepcopy(run)
+                del legacy['mpn']['blank_detail_classification']
+                with pytest.raises(MpnSafetyError, match='unqualified original detail'):
+                    with mpn_custody(legacy, root):
+                        pytest.fail('Unqualified rows entered held custody')
                 row, = value['rows']
                 assert row['amount'] == '-1250.501'
                 assert (row['accounting_type'], row['accounting_detail']) == ('', '')
