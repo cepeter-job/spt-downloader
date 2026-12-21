@@ -12,10 +12,11 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          mpn_reviewed_filter_shape, mpn_parent_filters_match,
-                         DIRECT_POST_ORIGIN, MAX_BODY, TERMINAL_PROBE_ORIGIN,
+                         DIRECT_POST_ORIGIN, MAX_BODY, SCOPED_POST_ORIGIN, TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches,
                          mpn_list_first_detail_query, CURRENT_SOURCE_PINS,
-                         MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN)
+                         MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
+                         mpn_scoped_bootstrap_query, mpn_scoped_bootstrap_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -192,6 +193,7 @@ class AccountingUI:
         self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
         self.period_probe_enabled = False
         self.period_probe_query = None
+        self.scoped_inventory_query = None
         # The wire can report 25 rows; the operator override requests only 10 or 50.
         self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
                                  if direct_api else None)
@@ -779,7 +781,7 @@ class AccountingUI:
                            mpn_request_first=0, mpn_request_rows=size)
         return result
 
-    def open(self):
+    def open(self, *, scoped_only=False):
         self.diagnostic_stage = 'navigation'
         self._stop()
         if getattr(self.page.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
@@ -805,6 +807,17 @@ class AccountingUI:
                     re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url))
                     != {ORIGIN + path for path in self.pins}):
             raise MpnUnsupported('MPN reviewed loaded script providers are unavailable')
+        if (scoped_only and self.direct_api and self.direct_list_size == str(MPN_PROBE_PAGE_SIZE)
+                and self.pins == CURRENT_SOURCE_PINS
+                and self.observer.sequence == 0 and not self.observer.pending):
+            self.diagnostic_stage = 'scoped_bootstrap'
+            self._freeze_catalog()
+            self.list_snapshot = self._direct_page(
+                'list', mpn_scoped_bootstrap_query(self.taxpayer), None, scoped_bootstrap=True)
+            self._stop()
+            self.preparation_deadline = None
+            self.diagnostic_stage = 'ready'
+            return
         self.diagnostic_stage = 'dropdowns'
         scope = self._inventory_scope()
         self._dropdown(ZERO_DROPDOWN, 'No' if scope == DEBIT_NONZERO_INVENTORY else 'Yes')
@@ -1174,10 +1187,24 @@ class AccountingUI:
                 raise MpnUnsupported('MPN rendered row count did not reconcile')
             self.page.wait_for_timeout(100)
 
-    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False):
+    def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False,
+                     scoped_inventory=False, scoped_bootstrap=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
+        if scoped_bootstrap and (
+                scoped_inventory or period_probe or terminal_probe or kind != 'list'
+                or previous is not None or self.list_snapshot is not None
+                or observer.sequence != 0 or observer.pending or observer.request_language is not None
+                or self._inventory_scope() != DEBIT_NONZERO_INVENTORY
+                or not mpn_scoped_bootstrap_matches(query, self.taxpayer, self.pins)):
+            raise MpnSafetyError('MPN scoped bootstrap dispatch is unproved')
+        if scoped_inventory and (
+                period_probe or terminal_probe or kind != 'list' or self.scoped_inventory_query is None
+                or type(query.get('First')) is not int or query['First'] < 0
+                or query['First'] % MPN_PROBE_PAGE_SIZE
+                or query != {**self.scoped_inventory_query, 'First': query['First']}):
+            raise MpnSafetyError('MPN scoped inventory dispatch is unproved')
         if period_probe and (terminal_probe or kind != 'list' or not self.period_probe_enabled
                              or self.period_probe_query is None
                              or type(query.get('First')) is not int or query['First'] < 0
@@ -1206,7 +1233,8 @@ class AccountingUI:
         marker, source_marker = observer.sequence, self.source_sequence
         document = observer._document
         observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
-                                  'terminal_probe': terminal_probe, 'period_probe': period_probe}
+                                  'terminal_probe': terminal_probe, 'period_probe': period_probe,
+                                  'scoped_inventory': scoped_inventory, 'scoped_bootstrap': scoped_bootstrap}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1227,7 +1255,9 @@ class AccountingUI:
             if (self.source_pending or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
-            expected_origin = (PROBE_ORIGIN if period_probe else
+            expected_origin = (SCOPED_BOOTSTRAP_ORIGIN if scoped_bootstrap else
+                               PROBE_ORIGIN if period_probe else
+                               SCOPED_POST_ORIGIN if scoped_inventory else
                                TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
             if (observer.sequence != marker + 1 or result.get('origin') != expected_origin
                     or result['request'] != query or result['raw'] != reply['raw'].encode('utf-8')):
@@ -1519,7 +1549,7 @@ class AccountingUI:
         direct_query = getattr(self, '_direct_detail_query', None)
         snapshot = self.list_snapshot
         if (direct_query is None and getattr(self, 'direct_api', False) and snapshot is not None
-                and snapshot.get('origin') == DIRECT_POST_ORIGIN):
+                and snapshot.get('origin') in (DIRECT_POST_ORIGIN, SCOPED_POST_ORIGIN)):
             # A direct list page has no rendered row to open. Only the pinned
             # Accounting source may use the separately verified detail shape.
             if self.pins != CURRENT_SOURCE_PINS:

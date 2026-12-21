@@ -27,7 +27,15 @@ Amounts by the header's literal tax period/year; a divergent detail period can
 neither rescue an out-of-year header nor condemn an in-year one, but its code
 must still be well-formed. Never substitute payment date for the header year.
 Same-year ranges need the exact captured PERIOD meaning;
-cross-year/malformed/missing meanings remain unresolved. Only original same-
+cross-year/malformed/missing meanings remain unresolved. Fresh direct-list-first
+captures with the reviewed current provider pair record a blank-classification
+policy for held replay when a qualifying negative detail exports blank accounting
+classification cells when both original detail codes are explicit JSON null and
+both echoed header codes exactly match the nonempty literals on its independently
+held parent. The workbook preserves the payment and the original source retains
+both nulls. Positive and zero details remain excluded. Captures with no recorded
+policy, single nulls, absent keys, and missing or contradictory echoes retain the
+original qualification rules. Only original same-
 attempt id-ID reference bytes with unique codes and explicit null ValidTo supply
 labels; no cache clock/version selection is admitted. The operator-approved
 exception permits one adapter-owned GET of the exact four-type id-ID reference
@@ -67,8 +75,16 @@ and verified publication. Require a new output directory and owned browser;
 refuse resume, submission basis, SPT-only options and inventory-only mode.
 Offline workbook rebuilding retains the original evidence contract.
 The standalone MPN tool in Windows uses direct API pagination. Fresh full or
-MPN-only CLI runs may opt in with `--mpn-direct-api`. Both require the existing
-owned Accounting Search at offset zero before any direct list continuation.
+MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary and guarded
+all-years startup still require the owned Accounting Search at offset zero.
+The Windows MPN dialog offers **Ambil hanya tahun pilihan (uji coba)** as a
+per-run opt-in to the same [scoped-only mode as the CLI](../mpn-period-probe.md#native-scoped-only-opt-in).
+This mode verifies coverage with independent guards before publishing; if a
+guard fails, the result stays PARTIAL with no automatic all-years retry.
+Fresh scoped-only startup can use one owned 50-row list POST at offset zero
+after verifying the current source pair, provided there have been no other
+list requests on the retained document. The separate scoped-only receipt
+preserves that POST and its original response for held replay.
 Page two and later use the verified list request with only the offset changed;
 no UI Next click or prior detail response is required. If an eligible parent is
 on the observed first page, retain the inspected detail dialog and use its

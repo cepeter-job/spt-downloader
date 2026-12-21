@@ -1826,6 +1826,13 @@ dalam transaksi yang sama tidak mengubah bukti kepemilikan: setiap
 percobaan tetap memeriksa ulang owner, scope, dan provider sebelum dan
 sesudah RPC. Event ini tidak memuat pesan exception, selector, atau nilai.
 
+`mpn.scoped_only_verified` dicatat setelah inventaris MPN tahun pilihan dan
+detailnya selesai serta bukti privat diverifikasi ulang. `pages` menghitung
+halaman inventaris scoped yang diproses, termasuk probe terminal bila perlu,
+dan `mpn_actual_rows` menghitung induk yang tervalidasi. Event ini tidak memuat
+identitas wajib pajak, filter, atau isi respons, dan tidak menyatakan hasil
+penerimaan live.
+
 ## Diagnostik pembersihan job
 
 `jobs.incomplete_cleanup` dicatat sekali setelah konfirmasi penghapusan manual

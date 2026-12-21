@@ -23,6 +23,16 @@ Keep source custody, projection, mapping, PDF completion and publication as sepa
 
 Faktur automatically resumes verified private CSV pairs from interrupted jobs for the same authenticated account and search scope. Preserve fresh capture when checkpoint proof is unavailable and keep all publication gates. See the [Faktur contract](docs/contracts/faktur.md#automatic-continuation).
 
+The [MPN scoped-only opt-in](docs/mpn-period-probe.md#native-scoped-only-opt-in)
+requires held bootstrap, guard and scoped inventory evidence before COMPLETE.
+The pinned first-page POST belongs only to scoped-only startup on a fresh
+owned document with no prior list traffic. Its v3 receipt binds the exact
+request and original response. A refused dispatch stays PARTIAL.
+Preserve legacy receipt replay and workbook verification, and honor Stop before
+writing additional probe evidence. Fresh pinned direct captures can retain
+negative payments with explicitly null accounting classifications under the
+[MPN projection contract](docs/contracts/mpn.md#scope-catalog-acquisition-and-output-verification).
+
 ## Desktop boundaries
 
 Keep the GUI stdlib/Tk-only; isolate Playwright/openpyxl in the owned worker. Follow the [desktop contract](docs/contracts/desktop.md) for credentials, consent, process cleanup and minimal subprocess environments. Keep `spt_desktop.runtime.WORKER_FILES` and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` in sync. `resources/ui/id-ID.xml` owns presentation copy; freeze compiled copy into the EXE, never load editable runtime overrides, and keep protocol/diagnostic codes separate.

@@ -134,8 +134,11 @@ class JobController:
             try:self._queue.put_nowait(event)
             except queue.Full:pass
 
-    def start(self,npwp,year,browser='msedge',headless=True,*,detail_source='dom',account='',mpn_only=False):
+    def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
+              account='', mpn_only=False, mpn_scoped_only=False):
         if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
+        if mpn_scoped_only and not mpn_only:
+            raise ValueError('Cakupan tahun terbatas hanya tersedia untuk Unduh MPN.')
         validate_detail_source(detail_source)
         if detail_source == 'json-only':
             raise ValueError('json-only is a Corporate CLI-only mode')
@@ -145,6 +148,8 @@ class JobController:
         arguments=['--npwp',npwp,'--year',str(year),'--detail-source',detail_source]
         if account:arguments.extend(['--account',account])
         if mpn_only:arguments.append('--mpn-only')
+        if mpn_scoped_only:
+            arguments.append('--mpn-scoped-only')
         return self._start_worker(arguments,browser,headless,'export')
 
     def start_faktur(self, npwp, year, browser='msedge', headless=True):
