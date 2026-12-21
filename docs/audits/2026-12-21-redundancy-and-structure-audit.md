@@ -67,7 +67,7 @@ Only three groups are non-trivial; the rest are 2–4 line adapters
 | `bound` / `take` closures | `coretax_json_capture.py:2051, 2220` and `2077, 2249, 2474` | 9 and 3 lines, inside one class |
 | `text` / `add` closures | `coretax_corporate_projection.py:7274, 7363` and `690, 1646, 3320, 5257` | `add` repeated **4×** |
 | `refuse` | `coretax_corporate.py:1306, 1482` | 5 lines |
-| ISO-date → `dd-mm-YYYY` helper | `coretax_corporate_projection.py:932-941` vs `7259-7268` | full helper, only the refusal code differs (`unsupported_corporate_l11c_date` vs `..._l3_date`) |
+| ISO-date → `dd-mm-YYYY` helpers `_l11c_date` / `_l3_date` | `coretax_corporate_projection.py:924-942` vs `7253-7269` | parallel but **not** a safe verbatim dedup: besides the refusal code (`unsupported_corporate_l11c_date` vs `..._l3_date`) they differ in empty-string policy (L11-C blanks `''`; active L3-B refuses it, offline A blanks it), `+07:00` grammar gating (L11-C always; L3 only with `domestic_jakarta_midnight` and not offline), and the L11-C-only year0001 blank sentinel; the L3 live-row schema spec forbids globally widening that helper, so the gates stay separate |
 | `_cancel` | `coretax_attachments.py:268`, `coretax_financial_post.py:73`, `spt_desktop/output.py:27` | 2 lines, 3 modules |
 | `_identity` | `spt_desktop/output.py:45`, `output_windows.py:92`, `profile_lifecycle.py:30` | `(st_dev, st_ino)`, 3 modules |
 | `_release_document` | `coretax_browser.py:2840`, `coretax_mpn_browser.py:104` | 3 lines, 2 observer classes |
@@ -268,10 +268,14 @@ No change is proposed as mandatory; each is independent.
    UI-delivery coverage, not a drive-by edit.
 2. **Split `coretax_corporate_projection.py` by form.** 8,687 lines / 150
    functions with 21 `project_*` and 16 `*_projection_complete` gates is one
-   module per form hidden inside one file. The date-normalisation helper alone
-   is duplicated at :932 and :7259. Target: `corporate_projection/` package with
-   a shared `_dates`/`_numbers` module; keep the current module name as a
-   re-export shim (the repo already does this for `coretax_l9_pagination.py`,
+   module per form hidden inside one file. The apparent date-helper duplication
+   (`_l11c_date` :924 and `_l3_date` :7253) is not a safe merge: the two carry
+   different reviewed empty-string, offset-grammar and year0001-sentinel gates
+   (see §2.1), and the L3 live-row schema spec forbids globally widening that
+   helper. Any package split should move form modules verbatim and leave the
+   date/number gate helpers form-owned unless a separate hosted-regression
+   change proves a shared core. Keep the current module name as a re-export shim
+   (the repo already does this for `coretax_l9_pagination.py`,
    `spt_desktop/ui_copy.py`, `ui_text_xml.py`).
 3. **Enforce the desktop layering** with an import-linter/manifest test asserting
    `spt_desktop.app`, `ui_views`, `kkp_window`, `controller` never import
