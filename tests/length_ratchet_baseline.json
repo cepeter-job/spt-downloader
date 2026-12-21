@@ -1,53 +1,179 @@
 {
   "schema": 1,
-  "metric": "AST unit length in lines for functions/methods and classes, from scripts.quality_inventory (McCabe/length inventory over committed git bytes). Threshold: units longer than 200 lines, mirroring audit recommendation #4 (docs/audits/2026-12-21-redundancy-and-structure-audit.md, sections 1 and 5).",
+  "metric": "AST unit length in lines for functions/methods (sync and async) and classes, from scripts.quality_inventory (length inventory over committed git bytes; the inventory invokes git ls-tree/git show, while the ratchet comparison helper is pure). Threshold: units longer than 200 lines, mirroring audit recommendation #4 (docs/audits/2026-12-21-redundancy-and-structure-audit.md, sections 1 and 5).",
   "scope": "All committed .py files at baseline_revision (root modules, spt_desktop, tests, scripts); both functions/methods and classes. This is the same universe as the quality_inventory and ruff scans, so long test fixtures/helpers are grandfathered as legacy units too.",
   "baseline_revision": "7a99d64c420e1a9b544e183d732929d385321eb3",
   "threshold_lines": 200,
-  "policy": "Existing units over 200 lines are grandfathered by exact file::kind::qualified-name key. A current long unit whose key is absent from units fails tests/test_length_ratchet.py: split it under threshold, or regenerate this baseline from committed bytes only with reviewed approval. Growth of an already-long grandfathered unit is permitted (whole-unit grandfathering, like the C901 per-file baseline); a newly added function, method or class that itself exceeds 200 lines is a new key and is blocked. A grandfathered unit that shrinks under threshold, is renamed or removed leaves a stale key; stale keys are not failures, and stale-baseline cleanup is separate follow-up work.",
+  "policy": "Existing long units are grandfathered by exact file::kind::qualified-name key with their baseline multiplicity in count (number of long definitions sharing that qualified name) and the maximum observed lines for provenance. A candidate fails tests/test_length_ratchet.py when a key has more long definitions than the baseline count: a new long function, method or class, including a second long definition with a grandfathered qualified name, is blocked. Growth of an existing grandfathered definition keeps the same key/count and is allowed (whole-unit grandfathering, like the C901 per-file baseline). Fewer current definitions than the baseline count are stale (a unit shrunk under threshold, was renamed/removed, or fewer duplicates remain); stale keys are not failures, and stale-baseline cleanup is separate follow-up work. Regenerate this baseline only from committed bytes with reviewed approval; never hand-edit it to admit a new long unit.",
   "unit_count": 42,
   "units": {
-    "coretax.py::function::_main": 283,
-    "coretax_badan_template.py::function::render_template_form": 212,
-    "coretax_browser.py::class::ListObserver": 347,
-    "coretax_browser.py::function::_capture_table": 463,
-    "coretax_browser.py::function::_collect_inventory": 347,
-    "coretax_browser.py::function::_prepare_table_capture": 237,
-    "coretax_browser.py::function::collect_details": 227,
-    "coretax_corporate.py::function::_observe_induk_submitted": 221,
-    "coretax_corporate.py::function::observe_forms": 579,
-    "coretax_corporate_projection.py::function::induk_projection_complete": 214,
-    "coretax_exporter.py::function::export_workbook": 220,
-    "coretax_json.py::function::_corporate_primary": 239,
-    "coretax_json.py::function::adapt_corporate_detail": 327,
-    "coretax_json_capture.py::class::DetailJsonCapture": 2549,
-    "coretax_json_capture.py::function::DetailJsonCapture.acquire_l3b_pages": 242,
-    "coretax_json_capture.py::function::DetailJsonCapture.acquire_masa_grid": 268,
-    "coretax_l3b_pilot.py::class::L3BDirectPilot": 326,
-    "coretax_mpn.py::function::_reconcile_held": 295,
-    "coretax_mpn_browser.py::class::AccountingObserver": 625,
-    "coretax_mpn_browser.py::function::AccountingObserver.on_response": 210,
-    "coretax_mpn_browser.py::function::_collect_mpn_owned": 358,
-    "coretax_mpn_ui.py::class::AccountingUI": 1465,
-    "spt_desktop/app.py::class::App": 2126,
-    "spt_desktop/app.py::function::App.selection_dialog": 289,
-    "spt_desktop/app.py::function::App.settings": 256,
-    "spt_desktop/controller.py::class::JobController": 410,
-    "spt_desktop/job_pruning.py::function::_eligible": 201,
-    "spt_desktop/kkp_browser.py::class::WorkingPaperPage": 222,
-    "spt_desktop/kkp_window.py::class::KkpWindow": 732,
-    "spt_desktop/kkp_window.py::function::KkpWindow.__init__": 213,
-    "spt_desktop/run_metadata.py::class::_Parser": 210,
-    "spt_desktop/ui_views.py::class::MainView": 466,
-    "spt_gui.py::function::self_test": 285,
-    "tests/l1d_observer_fixture.py::class::Fixture": 204,
-    "tests/support_workflows.py::function::validate_production": 202,
-    "tests/test_corporate_l2_owner_native.py::class::Fixture": 218,
-    "tests/test_json_hybrid_native.py::class::NativeFixture": 217,
-    "tests/test_json_inventory.py::function::synthetic_listing_browser": 317,
-    "tests/test_kkp_ews.py::function::test_collect_ews_retries_transient_windows_move_locks_and_respects_stop": 202,
-    "tests/test_masa_direct_grid.py::function::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate": 217,
-    "tests/test_mpn_capture_browser.py::function::portal": 455,
-    "tests/test_mpn_scoped_only.py::function::test_scoped_only_browser_and_held_publication": 221
+    "coretax.py::function::_main": {
+      "count": 1,
+      "lines": 283
+    },
+    "coretax_badan_template.py::function::render_template_form": {
+      "count": 1,
+      "lines": 212
+    },
+    "coretax_browser.py::class::ListObserver": {
+      "count": 1,
+      "lines": 347
+    },
+    "coretax_browser.py::function::_capture_table": {
+      "count": 1,
+      "lines": 463
+    },
+    "coretax_browser.py::function::_collect_inventory": {
+      "count": 1,
+      "lines": 347
+    },
+    "coretax_browser.py::function::_prepare_table_capture": {
+      "count": 1,
+      "lines": 237
+    },
+    "coretax_browser.py::function::collect_details": {
+      "count": 1,
+      "lines": 227
+    },
+    "coretax_corporate.py::function::_observe_induk_submitted": {
+      "count": 1,
+      "lines": 221
+    },
+    "coretax_corporate.py::function::observe_forms": {
+      "count": 1,
+      "lines": 579
+    },
+    "coretax_corporate_projection.py::function::induk_projection_complete": {
+      "count": 1,
+      "lines": 214
+    },
+    "coretax_exporter.py::function::export_workbook": {
+      "count": 1,
+      "lines": 220
+    },
+    "coretax_json.py::function::_corporate_primary": {
+      "count": 1,
+      "lines": 239
+    },
+    "coretax_json.py::function::adapt_corporate_detail": {
+      "count": 1,
+      "lines": 327
+    },
+    "coretax_json_capture.py::class::DetailJsonCapture": {
+      "count": 1,
+      "lines": 2549
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_l3b_pages": {
+      "count": 1,
+      "lines": 242
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_masa_grid": {
+      "count": 1,
+      "lines": 268
+    },
+    "coretax_l3b_pilot.py::class::L3BDirectPilot": {
+      "count": 1,
+      "lines": 326
+    },
+    "coretax_mpn.py::function::_reconcile_held": {
+      "count": 1,
+      "lines": 295
+    },
+    "coretax_mpn_browser.py::class::AccountingObserver": {
+      "count": 1,
+      "lines": 625
+    },
+    "coretax_mpn_browser.py::function::AccountingObserver.on_response": {
+      "count": 1,
+      "lines": 210
+    },
+    "coretax_mpn_browser.py::function::_collect_mpn_owned": {
+      "count": 1,
+      "lines": 358
+    },
+    "coretax_mpn_ui.py::class::AccountingUI": {
+      "count": 1,
+      "lines": 1465
+    },
+    "spt_desktop/app.py::class::App": {
+      "count": 1,
+      "lines": 2126
+    },
+    "spt_desktop/app.py::function::App.selection_dialog": {
+      "count": 1,
+      "lines": 289
+    },
+    "spt_desktop/app.py::function::App.settings": {
+      "count": 1,
+      "lines": 256
+    },
+    "spt_desktop/controller.py::class::JobController": {
+      "count": 1,
+      "lines": 410
+    },
+    "spt_desktop/job_pruning.py::function::_eligible": {
+      "count": 1,
+      "lines": 201
+    },
+    "spt_desktop/kkp_browser.py::class::WorkingPaperPage": {
+      "count": 1,
+      "lines": 222
+    },
+    "spt_desktop/kkp_window.py::class::KkpWindow": {
+      "count": 1,
+      "lines": 732
+    },
+    "spt_desktop/kkp_window.py::function::KkpWindow.__init__": {
+      "count": 1,
+      "lines": 213
+    },
+    "spt_desktop/run_metadata.py::class::_Parser": {
+      "count": 1,
+      "lines": 210
+    },
+    "spt_desktop/ui_views.py::class::MainView": {
+      "count": 1,
+      "lines": 466
+    },
+    "spt_gui.py::function::self_test": {
+      "count": 1,
+      "lines": 285
+    },
+    "tests/l1d_observer_fixture.py::class::Fixture": {
+      "count": 1,
+      "lines": 204
+    },
+    "tests/support_workflows.py::function::validate_production": {
+      "count": 1,
+      "lines": 202
+    },
+    "tests/test_corporate_l2_owner_native.py::class::Fixture": {
+      "count": 1,
+      "lines": 218
+    },
+    "tests/test_json_hybrid_native.py::class::NativeFixture": {
+      "count": 1,
+      "lines": 217
+    },
+    "tests/test_json_inventory.py::function::synthetic_listing_browser": {
+      "count": 1,
+      "lines": 317
+    },
+    "tests/test_kkp_ews.py::function::test_collect_ews_retries_transient_windows_move_locks_and_respects_stop": {
+      "count": 1,
+      "lines": 202
+    },
+    "tests/test_masa_direct_grid.py::function::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate": {
+      "count": 1,
+      "lines": 217
+    },
+    "tests/test_mpn_capture_browser.py::function::portal": {
+      "count": 1,
+      "lines": 455
+    },
+    "tests/test_mpn_scoped_only.py::function::test_scoped_only_browser_and_held_publication": {
+      "count": 1,
+      "lines": 221
+    }
   }
 }
