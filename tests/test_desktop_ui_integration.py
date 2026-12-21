@@ -303,13 +303,18 @@ def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, 
     assert editor.status.get() == copy_text('audit_program.error.file')
 
     monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(destination))
+    editor.fields['purpose'].set('Perubahan lokal')
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: False)
+    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    assert editor.fields['purpose'].get() == 'Perubahan lokal'
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
     tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
     assert editor._snapshot() == draft and not opens
     tool_buttons(editor)[copy_text('audit_program.open_case')].invoke()
     assert opens == [url] and not controller.active
 
 
-def test_audit_program_adds_and_removes_a_selected_position(window):
+def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkeypatch):
     from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
 
     root, app, _, _ = window
@@ -334,6 +339,35 @@ def test_audit_program_adds_and_removes_a_selected_position(window):
     root.update()
     assert editor._snapshot().positions == (AuditPosition(WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis'),)
     assert editor.position_table.selection() == ('0',)
+
+    tool_buttons(editor)[copy_text('audit_program.edit_position')].invoke()
+    dialog = editor._position_dialog
+    assert dialog is not None
+    assert root.grab_current() is None
+    from spt_desktop import audit_program_window
+
+    def unexpected_dialog(**_kwargs):
+        pytest.fail('The position editor must be resolved before opening a file dialog')
+
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', unexpected_dialog)
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', unexpected_dialog)
+    tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
+    tool_buttons(editor)[copy_text('audit_program.save')].invoke()
+    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    assert not editor.allow_discard()
+    assert len(editor._snapshot().positions) == 1
+    assert editor._position_dialog is dialog
+    old_position = next(w for w in dialog.winfo_children()[0].winfo_children()
+                        if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3)
+    old_position.delete(0, 'end')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    assert editor._position_dialog is dialog
+    old_position.insert(0, 'Pos pengganti')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    assert editor._position_dialog is None
+    assert editor._snapshot().positions == (AuditPosition(WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti'),)
+
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()
 

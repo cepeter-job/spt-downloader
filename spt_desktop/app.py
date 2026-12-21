@@ -351,7 +351,7 @@ class App:
         if notice is not None and (self.controller.active or self._interaction is not None
                                    or self._tools_dialog is not None or self._tool_scope_dialog is not None
                                    or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
-                                   or self._audit_program_window is not None
+                                   or not manual and self._audit_program_window is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -1054,8 +1054,12 @@ class App:
     def _close_audit_program(self):
         editor = self._audit_program_window
         self._audit_program_window = None
-        if editor is not None and editor.winfo_exists():
-            editor.destroy()
+        try:
+            if editor is not None and editor.winfo_exists():
+                editor.destroy()
+        except tk.TclError:
+            # Root teardown may already have destroyed the editor.
+            pass
 
     def show_kkp(self, *, catalog_refresh=False):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy

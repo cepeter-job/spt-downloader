@@ -1,6 +1,6 @@
 """Local Audit Program draft model. Contains display labels and no portal request schema."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 import json
 import os
 from pathlib import Path
@@ -75,22 +75,32 @@ def validate_case_url(url: str) -> str:
 
 
 def validate_position(position: AuditPosition, working_papers: tuple[str, ...]) -> None:
+    if not isinstance(position, AuditPosition) or not _has_valid_text(position):
+        raise AuditDraftError('text')
     if (position.working_paper not in working_papers
             or not position.return_type.strip() or not position.position.strip()):
         raise AuditDraftError('position')
 
 
+def _has_valid_text(record, *, exclude=()) -> bool:
+    return all(_valid_text(getattr(record, field.name)) for field in fields(record)
+               if field.name not in exclude)
+
+
 def validate_draft(draft: AuditDraft) -> None:
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+        raise AuditDraftError('text')
     validate_case_url(draft.case_url)
     if draft.document_version not in DOCUMENT_VERSIONS:
         raise AuditDraftError('version')
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
-    if (not draft.working_papers or len(set(draft.working_papers)) != len(draft.working_papers)
-            or any(paper not in WORKING_PAPERS for paper in draft.working_papers)):
+    if (not isinstance(draft.working_papers, tuple) or not draft.working_papers
+            or any(paper not in WORKING_PAPERS for paper in draft.working_papers)
+            or len(set(draft.working_papers)) != len(draft.working_papers)):
         raise AuditDraftError('papers')
-    if not draft.positions:
+    if not isinstance(draft.positions, tuple) or not draft.positions:
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers)
@@ -138,10 +148,6 @@ def save_draft(path: Path, draft: AuditDraft) -> None:
     """Replace a user-selected draft after the complete new bytes have been written."""
     validate_draft(draft)
     record = {'schema_version': _SCHEMA_VERSION, **asdict(draft)}
-    if not all(_valid_text(value) for value in record.values() if isinstance(value, str)):
-        raise AuditDraftError('text')
-    if not all(_valid_position_record(row) for row in record['positions']):
-        raise AuditDraftError('text')
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     if len(payload) > _MAX_DRAFT_BYTES:
         raise AuditDraftError('size')

@@ -118,10 +118,15 @@ def test_failed_install_keeps_existing_file_and_removes_temporary_file(tmp_path,
     assert list(tmp_path.iterdir()) == [path]
 
 
-def test_saved_text_must_be_readable_again(tmp_path):
+@pytest.mark.parametrize('invalid', ('text\x00with NUL', None))
+def test_saved_text_must_be_readable_again(tmp_path, invalid):
     from dataclasses import replace
 
-    from spt_desktop.audit_program import AuditDraftError, save_draft
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
 
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
     with pytest.raises(AuditDraftError, match='text'):
-        save_draft(tmp_path / 'draft.json', replace(draft(), purpose='text\x00with NUL'))
+        save_draft(path, replace(original, purpose=invalid))
+    assert load_draft(path) == original

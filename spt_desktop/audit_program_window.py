@@ -38,6 +38,7 @@ class AuditProgramWindow(tk.Toplevel):
         self.status = tk.StringVar(self)
         self.fields = {name: tk.StringVar(self) for name in _HEADER}
         self.positions = []
+        self._position_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
@@ -204,12 +205,24 @@ class AuditProgramWindow(tk.Toplevel):
             self._edit_position(int(selected[0]))
 
     def _remove_selected(self):
+        if self._position_editor_open():
+            return
         selected = self.position_table.selection()
         if selected:
             del self.positions[int(selected[0])]
             self._show_positions()
 
+    def _position_editor_open(self):
+        dialog = self._position_dialog
+        if dialog is None:
+            return False
+        dialog.lift()
+        dialog.focus_lastfor().focus_set()
+        return True
+
     def _edit_position(self, index):
+        if self._position_editor_open():
+            return
         papers = self._selected_papers()
         if not papers:
             self._set_error('papers')
@@ -217,6 +230,13 @@ class AuditProgramWindow(tk.Toplevel):
         self.status.set('')
         item = AuditPosition(papers[0] if len(papers) == 1 else '', '', '') if index is None else self.positions[index]
         dialog = tk.Toplevel(self)
+        self._position_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._position_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
         dialog.title(copy_text('audit_program.add_position' if index is None else 'audit_program.edit_position'))
         configure_dialog(dialog, self, size_dip=(740, 535))
@@ -242,7 +262,7 @@ class AuditProgramWindow(tk.Toplevel):
             position = AuditPosition(**{name: value.get() for name, value in values.items()},
                                      procedure=procedure.get('1.0', 'end-1c'))
             try:
-                validate_position(position, papers)
+                validate_position(position, self._selected_papers())
             except AuditDraftError:
                 error.set(copy_text('audit_program.error.position'))
                 return
@@ -258,13 +278,14 @@ class AuditProgramWindow(tk.Toplevel):
         self._button(controls, 'tools.close', dialog.destroy).pack(side='left', padx=(0, self._px(8)))
         self._button(controls, 'audit_program.apply_position', apply, primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
-        dialog.grab_set()
         paper.focus_set()
 
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
 
     def allow_discard(self):
+        if self._position_editor_open():
+            return False
         return self._snapshot() == self._baseline or messagebox.askyesno(
             self.title(), copy_text('audit_program.discard'), parent=self, default='no')
 
@@ -276,6 +297,8 @@ class AuditProgramWindow(tk.Toplevel):
         return ((copy_text('audit_program.filetype'), '*.json'),)
 
     def _open_draft(self):
+        if self._position_editor_open():
+            return
         path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.open_draft'),
                                           filetypes=self._filetypes())
         if not path:
@@ -290,6 +313,8 @@ class AuditProgramWindow(tk.Toplevel):
             self.status.set(copy_text('audit_program.loaded'))
 
     def _save(self):
+        if self._position_editor_open():
+            return
         draft = self._snapshot()
         try:
             validate_draft(draft)
