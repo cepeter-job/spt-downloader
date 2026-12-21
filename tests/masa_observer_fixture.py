@@ -30,12 +30,13 @@ FORMS = {
 
 
 class Fixture:
-    def __init__(self, browser, tax, *, defect=None, layout='direct', induk_fields=None, vendor=None):
+    def __init__(self, browser, tax, *, defect=None, layout='direct', induk_fields=None, vendor=None,
+                 locale='id-ID', timezone='Asia/Jakarta'):
         self.tax, self.defect, self.layout = tax, defect, layout
         self.induk_fields = induk_fields
         self.vendor = vendor
         self.vendor_requests = []
-        self.context = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta')
+        self.context = browser.new_context(locale=locale, timezone_id=timezone)
         self.page = self.context.new_page()
         self.record = selected(tax)
         self.unexpected = []

@@ -1,0 +1,1313 @@
+"""Opt-in Masa/PPh21 direct missing-page acquisition retains original custody."""
+from copy import deepcopy
+import hashlib
+import html
+import json
+from pathlib import Path
+import re
+import time
+from types import SimpleNamespace
+
+import pytest
+from playwright.sync_api import Error as PlaywrightError
+
+import coretax
+import coretax_browser as driver
+import coretax_masa_observer as masa_observer
+import coretax_pph21_observer as pph21_observer
+from coretax_json import ORIGIN, JsonSafetyError, _UnsupportedMetadata
+from coretax_json_capture import (
+    DetailJsonCapture,
+    _masa_api_families,
+    _masa_grid_roles,
+    _masa_reviewed_grid_query,
+    checkpoint_bodies,
+)
+from coretax_masa_json import adapt_masa_detail
+from masa_json_fixtures import FOREIGN, RECORD, SCOPE, selected
+from masa_observer_fixture import ASSETS, BUILD, FORMS as MASA_FORMS, FRAME as MASA_FRAME, MAIN, Fixture as MasaFixture
+from masa_projection_fixture import native_case as ppn_native_case
+from pph21_observer_fixture import (
+    ARTICLE,
+    BUILD as PPH21_BUILD,
+    FRAME as PPH21_FRAME,
+    GRID_API_URL,
+    GRIDS as PPH21_GRIDS,
+    PRIMARY_URL as PPH21_PRIMARY,
+    Fixture as Pph21Fixture,
+)
+from spt_desktop import diagnostics
+from support_masa_native import browser as browser, exported
+from support_templates import run_for
+from test_diagnostics import records as diagnostic_records
+from test_pph21_template import export as export_pph21
+from unifikasi_observer_fixture import NativeFixture as UnifikasiNativeFixture
+
+
+class _OwnedBrowser:
+    def __init__(self, browser_instance):
+        self._browser = browser_instance
+
+    def new_context(self, **kwargs):
+        context = self._browser.new_context(service_workers='block', **kwargs)
+        context._spt_financial_route_policy = 'service_workers_blocked'
+        return context
+
+
+def prepare_token(page):
+    page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+        JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+
+
+def pin_masa(monkeypatch):
+    from conftest import pin_override
+    digest = hashlib.sha256(BUILD).hexdigest()
+    pin_override(monkeypatch, {MAIN: digest, **{url: digest for url in ASSETS.values()}})
+    monkeypatch.setattr(masa_observer, '_auto_refresh_build_pins', lambda *a, **kw: None)
+
+
+def pin_pph21(monkeypatch):
+    from conftest import pin_override
+    digest = hashlib.sha256(PPH21_BUILD).hexdigest()
+    pin_override(monkeypatch, {MAIN: digest, ARTICLE: digest})
+    monkeypatch.setattr(pph21_observer, '_auto_refresh_build_pins', lambda *a, **kw: None)
+
+
+def workbook_values(book):
+    return {
+        sheet: [[cell.value for cell in row] for row in book[sheet].iter_rows()]
+        for sheet in book.sheetnames
+    }
+
+
+def _table_html(shape):
+    headers = ''.join('<th>' + html.escape(label) + '</th>' for label in shape['headers'])
+    footer = ''.join(
+        '<tr>' + ''.join('<td colspan="' + str(span) + '">DOM-FOOTER-TRAP</td>' for span in row) + '</tr>'
+        for row in shape['footer_spans']
+    )
+    return ('<table><thead><tr>' + headers + '</tr></thead>'
+            '<tbody><tr><td>DOM-BODY-TRAP</td></tr></tbody>'
+            + ('<tfoot>' + footer + '</tfoot>' if footer else '') + '</table>')
+
+
+_DIRECT_MASA_SCRIPT = r"""
+window.forbiddenClicks=0;window.valueReads=0;window.turnClicks=0;
+function forbidden(){window.forbiddenClicks++;}
+function send(endpoint,body){return fetch(cfg.prefix+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+function load(g){const c=JSON.parse(g.dataset.config);
+    const total=c.total, rows=c.rows, shown=c.markerTotal!==undefined?c.markerTotal:total;
+    const start=total===0?0:c.first+1, end=Math.min(c.first+rows,total);
+    g.querySelector('.p-paginator-current').textContent='Showing '+start+' to '+end+' of '+shown;
+    g.querySelector('.p-paginator-prev').disabled=c.first===0;
+    g.querySelector('.p-paginator-next').disabled=c.first+rows>=total;
+    if(cfg.defect==='missing-request')return;
+    const sortField=cfg.defect==='unreviewed-query'?'Name':'';
+    const filters=cfg.defect==='filtered'?[{Field:'X'}]:[];
+    const body={ReturnSheetRecordId:cfg.record,First:c.first,Rows:rows,Filters:filters,SortField:sortField,SortOrder:1,LanguageId:'id-ID'};
+    if(c.endpoint.indexOf('/loadndvat/')!==-1)body.IsNormalVAT=true;
+    return send(c.endpoint,body);}
+function turn(button,sign){window.turnClicks++;const g=button.closest('p-table'),c=JSON.parse(g.dataset.config);c.first+=sign*c.rows;g.dataset.config=JSON.stringify(c);load(g);}
+function footer(g){const c=JSON.parse(g.dataset.config);
+    if(c.endpoint!=='/loadndvat/lc-grid')return;
+    return send('/loadndvat/lc-grid/footer',{ReturnSheetRecordId:cfg.record,IsNormalVAT:true});}
+function show(i){document.querySelectorAll('[data-main-panel]').forEach((p,j)=>{
+    p.style.display=i===j?'block':'none';if(i===j)p.querySelectorAll('p-table').forEach(g=>{if(!g.dataset.loaded){g.dataset.loaded='1';load(g);footer(g);}});
+});}
+window.primaryDone=false;send(cfg.primary,{RecordId:cfg.record,OnManualClick:false}).finally(()=>window.primaryDone=true);
+for(const property of ['value','checked'])Object.defineProperty(HTMLInputElement.prototype,property,{get(){window.valueReads++;throw Error('DOM values are forbidden');}});
+"""
+
+
+class DirectPpnFixture(MasaFixture):
+    def __init__(self, browser_instance, *, total=25, size=10, seed_first=0, defect=None,
+                 locale='id-ID', timezone='Asia/Jakarta'):
+        self.native = ppn_native_case('PPN', populated=True)
+        self.total, self.size, self.seed_first = total, size, seed_first
+        self.direct_defect = defect
+        self.direct = []
+        self.requests = []
+        self.la2_url = ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+        self.rows_by_url = {}
+        for packet in self.native['packets']:
+            url = packet['context']['url']
+            if '/loadndvat/' in url and not url.endswith('/footer'):
+                data = json.loads(packet['body'])['Payload']['Data']
+                if url == self.la2_url and data:
+                    template = data[0]
+                    self.rows_by_url[url] = [
+                        {**deepcopy(template), 'Name': f'SYNTHETIC BUYER {i}',
+                         'DocumentNumber': f'0000{i:03d}', 'TaxBase': 1200 + i}
+                        for i in range(total)
+                    ]
+                else:
+                    self.rows_by_url[url] = []
+        super().__init__(_OwnedBrowser(browser_instance), 'PPN', defect=defect if defect in (
+            'filtered', 'unreviewed-query', 'foreign-request', 'missing-request') else None,
+            locale=locale, timezone=timezone)
+        self.record = deepcopy(self.native['record'])
+
+    def shape(self, suffix):
+        return next(t for f in self.native['forms'] for t in f['tables'] if t['name'] == suffix)
+
+    def route(self, route):
+        req = route.request
+        url = req.url
+        if '/prefillreturnsheet/nvat' in url:
+            return route.fulfill(content_type='application/json', body=self.native['packets'][0]['body'])
+        if url.endswith('/loadndvat/lc-grid/footer'):
+            packet = next(p for p in self.native['packets'] if p['context']['url'] == url)
+            return route.fulfill(content_type='application/json', body=packet['body'])
+        if '/loadndvat/' in url and url.endswith('-grid'):
+            self.requests.append((url, req.method))
+            q = req.post_data_json
+            rows = self.rows_by_url[url]
+            total = len(rows)
+            if req.header_value('authorization') is not None:
+                self.direct.append((url, q['First']))
+                if self.direct_defect == 'http':
+                    return route.fulfill(status=503, content_type='application/json', body='{}')
+                if self.direct_defect == 'auth':
+                    return route.fulfill(status=403, content_type='application/json', body='{}')
+                if self.direct_defect == 'changed-total':
+                    return route.fulfill(content_type='application/json', body=json.dumps({
+                        'IsSuccessful': True,
+                        'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
+                                    'TotalRecords': total + 1, 'Index': None},
+                    }))
+                if self.direct_defect == 'short':
+                    sliced = rows[q['First']:q['First'] + q['Rows']]
+                    return route.fulfill(content_type='application/json', body=json.dumps({
+                        'IsSuccessful': True,
+                        'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
+                    }))
+            return route.fulfill(content_type='application/json', body=json.dumps({
+                'IsSuccessful': True,
+                'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
+                            'TotalRecords': total, 'Index': None},
+            }))
+        return super().route(route)
+
+    def table(self, selector, grid, group):
+        shape = self.shape(grid)
+        grid_total = self.total if grid == 'la2' else 0
+        grid_first = self.seed_first if grid == 'la2' else 0
+        grid_rows = self.size if grid == 'la2' else 10
+        cfg = {'endpoint': '/loadndvat/' + grid + '-grid', 'first': grid_first,
+               'rows': grid_rows, 'total': grid_total}
+        if self.direct_defect == 'marker-mismatch' and grid == 'la2':
+            cfg['markerTotal'] = grid_total + 5
+        config = html.escape(json.dumps(cfg), quote=True)
+        heading = shape['group'] or group
+        return ('<p-panel><div class="p-panel-header"><span class="p-panel-title">' + html.escape(heading)
+                + '</span></div><div class="p-panel-content"><' + selector + '><p-table data-config="' + config + '">'
+                + _table_html(shape)
+                + '<p-paginator><div class="p-paginator"><p-dropdown style="display:block">' + str(grid_rows) + '</p-dropdown>'
+                '<span class="p-paginator-current"></span>'
+                '<button class="p-paginator-prev" onclick="turn(this,-1)">Previous</button>'
+                '<button class="p-paginator-next" onclick="turn(this,1)">Next</button></div></p-paginator>'
+                '</p-table></' + selector + '></div></p-panel>')
+
+    def document(self):
+        tabs, panels = [], []
+        induk_html = (
+            '<div><label for="f0">SYNTHETIC EXPORT</label>'
+            '<input id="f0" formcontrolname="ExportOfTangibleGoods" value="DOM-INPUT-TRAP" readonly></div>'
+            '<p-accordion><h3 class="p-accordion-header-text">'
+            'VIII. PEMUNGUTAN PPN ATAU PPN DAN PPNBM OLEH PIHAK LAIN</h3>'
+            '<div class="p-accordion-content">'
+            '<div><label for="f1">Jumlah PPN dan PPnBM yang dipungut</label><label>PPN (Rupiah)</label>'
+            '<input id="f1" formcontrolname="TotalVATandSTLGCollectedByOtherPartiesVAT" value="DOM-INPUT-TRAP" readonly></div>'
+            '<div class="row"><div class="col-md-5"><table><tr><td>LAYOUT-LABEL-TABLE</td></tr></table></div></div>'
+            '<button onclick="forbidden()">Submit</button></div></p-accordion>'
+        )
+        for index, (name, selector, grids) in enumerate(MASA_FORMS['PPN']):
+            tabs.append(f'<li><a role="tab" href="#" aria-controls="p{index}" onclick="show({index});return false">{name}</a></li>')
+            content = induk_html if name == 'INDUK' else ''.join(self.table(*grid) for grid in grids)
+            if selector:
+                content = '<' + selector + '>' + content + '</' + selector + '>'
+            panels.append(
+                f'<div data-main-panel class="p-tabview-panel" id="p{index}" '
+                f'style="display:{"block" if index == 0 else "none"}">{content}</div>'
+            )
+        config = {
+            'record': FOREIGN if self.direct_defect == 'foreign-identity' else RECORD,
+            'prefix': ORIGIN + '/returnsheet/api',
+            'defect': self.direct_defect,
+            'primary': '/prefillreturnsheet/nvat',
+        }
+        return ('<html><head><link rel="icon" href="data:,"><style>p-table,p-panel,p-accordion{display:block}</style>'
+                '<script src="' + MAIN + '"></script><script src="' + ASSETS['PPN'] + '"></script></head>'
+                '<body><div class="main-content"><div class="p-tabview"><ul class="p-tabview-nav">' + ''.join(tabs)
+                + '</ul><div class="p-tabview-panels">' + ''.join(panels) + '</div></div></div>'
+                '<script>const cfg=' + json.dumps(config) + ';' + _DIRECT_MASA_SCRIPT + '</script></body></html>')
+
+
+class DirectUnifikasiFixture(UnifikasiNativeFixture):
+    def __init__(self, browser_instance, *, totals=None, firsts=None, defect=None):
+        self.totals = totals or {
+            'list-i-bpu': 0, 'list-i-bpnr': 12, 'list-ii-sp': 25, 'list-ii-cy': 7, 'attachment-i': 12,
+        }
+        self.firsts = firsts or {
+            'list-i-bpu': 0, 'list-i-bpnr': 10, 'list-ii-sp': 0, 'list-ii-cy': 0, 'attachment-i': 10,
+        }
+        self.direct_defect = defect
+        self.direct = []
+        self.requests = []
+        super().__init__(_OwnedBrowser(browser_instance), 'PPh Unifikasi', defect=defect if defect in (
+            'unreviewed-query', 'filtered') else None)
+
+    def route(self, route):
+        req = route.request
+        url = req.url
+        if '/loadwtr/' in url and url.endswith('-grid'):
+            self.requests.append((url, req.method))
+            suffix = url.rsplit('/', 1)[-1].removesuffix('-grid')
+            source = next(p for p in self.native['packets'] if p['context']['url'] == url)
+            base_row = json.loads(source['body'])['Payload']['Data'][0]
+            total = self.totals[suffix]
+            rows = [{**deepcopy(base_row), 'TaxBase': 1200 + i} for i in range(total)]
+            q = req.post_data_json
+            if req.header_value('authorization') is not None:
+                self.direct.append((suffix, q['First']))
+                if self.direct_defect == 'auth':
+                    return route.fulfill(status=403, content_type='application/json', body='{}')
+                if self.direct_defect == 'changed-total':
+                    return self.json(route, {'IsSuccessful': True, 'Payload': {
+                        'Data': rows[q['First']:q['First'] + q['Rows']],
+                        'TotalRecords': total + 1, 'Index': None,
+                    }})
+                if self.direct_defect == 'short':
+                    sliced = rows[q['First']:q['First'] + q['Rows']]
+                    return self.json(route, {'IsSuccessful': True, 'Payload': {
+                        'Data': sliced[:-1], 'TotalRecords': total, 'Index': None,
+                    }})
+            return self.json(route, {'IsSuccessful': True, 'Payload': {
+                'Data': rows[q['First']:q['First'] + q['Rows']],
+                'TotalRecords': total, 'Index': None,
+            }})
+        return super().route(route)
+
+    def table(self, selector, suffix, group):
+        original = super().table(selector, suffix, group)
+        cfg = {'endpoint': '/loadwtr/' + suffix + '-grid', 'first': self.firsts[suffix],
+               'rows': 10, 'total': self.totals[suffix]}
+        escaped = html.escape(json.dumps(cfg), quote=True)
+        updated = re.sub(r'data-config="[^"]*"', lambda _: f'data-config="{escaped}"', original, count=1)
+        return updated.replace('onclick="turn(this,-10)"', 'onclick="turn(this,-1)"').replace(
+            'onclick="turn(this,10)"', 'onclick="turn(this,1)"')
+
+    def document(self):
+        doc = super().document()
+        marker = '<script>const cfg='
+        head, tail = doc.split(marker, 1)
+        cfg_json = tail.split(';', 1)[0]
+        traps = '''
+for(const node of document.querySelectorAll('tbody td,tfoot td,.p-dropdown-label')){
+ for(const property of ['textContent','innerText']) Object.defineProperty(node,property,{get(){window.valueReads++;throw Error('DOM business values forbidden');}});
+}
+'''
+        return head + marker + cfg_json + ';' + _DIRECT_MASA_SCRIPT + traps + '</script></body></html>'
+
+
+class DirectPph21Fixture(Pph21Fixture):
+    def __init__(self, browser_instance, *, totals=None, firsts=None, defect=None, branch_summary=False):
+        self.totals = totals or {
+            'l1a': 25, 'l1b-bpa1': 0, 'l1b-bpa2': 12,
+            'l2-bpa1': 7, 'l2-bpa2': 12, 'l3-bp21': 12, 'l3-bp26': 12,
+        }
+        self.firsts = firsts or {
+            'l1a': 0, 'l1b-bpa1': 0, 'l1b-bpa2': 10,
+            'l2-bpa1': 0, 'l2-bpa2': 10, 'l3-bp21': 0, 'l3-bp26': 10,
+        }
+        self.direct_defect = defect
+        self.direct = []
+        self.requests = []
+        super().__init__(
+            _OwnedBrowser(browser_instance),
+            defect='invalid-group' if defect == 'wrong-group' else None,
+            native=True,
+            branch_summary=branch_summary,
+        )
+
+    def route(self, route):
+        req = route.request
+        url = req.url
+        if req.method == 'POST' and url in {GRID_API_URL + name + '-grid' for name in PPH21_GRIDS}:
+            self.requests.append((url, req.method))
+            suffix = url.rsplit('/', 1)[-1].removesuffix('-grid')
+            base_row = json.loads(self.source_packets[url])['Payload']['Data'][0]
+            total = self.totals[suffix]
+            rows = [{**deepcopy(base_row), 'GrossIncome': 1200 + i} for i in range(total)]
+            q = req.post_data_json
+            if req.header_value('authorization') is not None:
+                self.direct.append((suffix, q['First']))
+                if self.direct_defect == 'auth':
+                    return route.fulfill(status=403, content_type='application/json', body='{}')
+                if self.direct_defect == 'changed-total':
+                    return route.fulfill(content_type='application/json', body=json.dumps({
+                        'IsSuccessful': True,
+                        'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
+                                    'TotalRecords': total + 1, 'Index': None},
+                    }))
+                if self.direct_defect == 'short':
+                    sliced = rows[q['First']:q['First'] + q['Rows']]
+                    return route.fulfill(content_type='application/json', body=json.dumps({
+                        'IsSuccessful': True,
+                        'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
+                    }))
+            return route.fulfill(content_type='application/json', body=json.dumps({
+                'IsSuccessful': True,
+                'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
+                            'TotalRecords': total, 'Index': None},
+            }))
+        return super().route(route)
+
+    def table(self, suffix, form, group):
+        original = super().table(suffix, form, group)
+        cfg = {'endpoint': GRID_API_URL + suffix + '-grid', 'first': self.firsts[suffix],
+               'rows': 10, 'total': self.totals[suffix]}
+        escaped = html.escape(json.dumps(cfg), quote=True)
+        return re.sub(r'data-config="[^"]*"', lambda _: f'data-config="{escaped}"', original, count=1)
+
+    def document(self):
+        doc = super().document()
+        sort_expr = "'Name'" if self.direct_defect == 'unreviewed-query' else "''"
+        old_load = (
+            "g.querySelector('.p-paginator-current').textContent='Showing '+(c.first+1)+' to '+Math.min(c.first+10,12)+' of 12';\n"
+            " g.querySelector('.p-paginator-prev').disabled=c.first===0;g.querySelector('.p-paginator-next').disabled=c.first+10>=12;\n"
+            " if(cfg.defect==='missing-request')return;\n"
+            " return send(c.endpoint,{ReturnSheetRecordId:cfg.record,First:c.first,Rows:10,Filters:[],SortField:'',SortOrder:1});}"
+        )
+        assert old_load in doc
+        doc = doc.replace('window.forbiddenClicks=0;window.valueReads=0;',
+                          'window.forbiddenClicks=0;window.valueReads=0;window.turnClicks=0;')
+        doc = doc.replace(
+            old_load,
+            "const start=c.total===0?0:c.first+1,end=Math.min(c.first+c.rows,c.total);\n"
+            " g.querySelector('.p-paginator-current').textContent='Showing '+start+' to '+end+' of '+c.total;\n"
+            " g.querySelector('.p-paginator-prev').disabled=c.first===0;g.querySelector('.p-paginator-next').disabled=c.first+c.rows>=c.total;\n"
+            " if(cfg.defect==='missing-request')return;\n"
+            f" return send(c.endpoint,{{ReturnSheetRecordId:cfg.record,First:c.first,Rows:c.rows,Filters:[],SortField:{sort_expr},SortOrder:1,LanguageId:'id-ID'}});}}",
+        )
+        doc = doc.replace(
+            'function turn(button,delta){',
+            'function turn(button,delta){window.turnClicks++;',
+        )
+        return doc
+
+
+def _run_masa_capture(fixture, frame_url, tmp_path, *, masa_api_first):
+    observed = {}
+    tax = fixture.record['meta']['Jenis Pajak']
+    observer_mod = pph21_observer if tax == 'PPh Pasal 21/26' else masa_observer
+    observer_name = 'observe_pph21_forms' if tax == 'PPh Pasal 21/26' else 'observe_masa_forms'
+    original_observe = getattr(observer_mod, observer_name)
+
+    def wrapped(*args, **kwargs):
+        forms = original_observe(*args, **kwargs)
+        observed['forms'] = forms
+        return forms
+
+    setattr(observer_mod, observer_name, wrapped)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first=masa_api_first) as capture:
+            fixture.page.goto(frame_url)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            result = driver._hybrid_detail(fixture.page, fixture.record, SCOPE, tmp_path, capture, 50, None)
+            return result, capture.drain(), observed.get('forms')
+    finally:
+        setattr(observer_mod, observer_name, original_observe)
+
+
+@pytest.mark.parametrize('total,size,seed_first,expected', [
+    (0, 10, 0, []),
+    (7, 10, 0, []),
+    (25, 10, 0, [10, 20]),
+    (12, 10, 10, [0]),
+    (63, 50, 0, [50]),
+])
+def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
+        browser, tmp_path, monkeypatch, total, size, seed_first, expected):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    direct_dir = tmp_path / 'direct'
+    direct_dir.mkdir()
+    fixture = DirectPpnFixture(browser, total=total, size=size, seed_first=seed_first)
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(fixture, MASA_FRAME, direct_dir, masa_api_first='ppn')
+            assert log.flush()
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        assert fixture.page.evaluate('window.valueReads') == 0
+        assert fixture.page.evaluate('window.forbiddenClicks') == 0
+        assert fixture.unexpected == []
+        la2_direct = [first for url, first in fixture.direct if url == fixture.la2_url]
+        assert la2_direct == expected
+        assert [url for url, _ in fixture.direct if url != fixture.la2_url] == []
+        assert fixture.requests.count((fixture.la2_url, 'POST')) == 1 + len(expected)
+        a2 = next(s for s in result['sections'] if s['name'] == 'A-2')['tables'][0]
+        assert a2['body_row_count'] == total
+        assert [row[3] for row in a2['rows'][:total]] == [f'0000{i:03d}' for i in range(total)]
+        fixture.record['detail_url'] = MASA_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['coverage']['complete']
+        assert replayed['sections'] == result['sections']
+        events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
+        assert len(events) == 6
+        assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
+        a2_event = next(e for e in events if e['table_ordinal'] == 2)
+        assert a2_event['pages'] == 1 + len(expected) and a2_event['total'] == total
+
+        if (total, size, seed_first) in ((25, 10, 0), (12, 10, 10)):
+            passive_dir = tmp_path / 'passive'
+            passive_dir.mkdir()
+            passive = DirectPpnFixture(browser, total=total, size=size, seed_first=seed_first)
+            try:
+                passive_result, _, _ = _run_masa_capture(passive, MASA_FRAME, passive_dir, masa_api_first=False)
+                assert passive_result['detail_source']['used'] == 'json'
+                assert passive.page.evaluate('window.turnClicks') > 0
+                assert passive.direct == []
+                assert result['sections'] == passive_result['sections']
+                direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
+                passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
+                try:
+                    assert workbook_values(direct_book) == workbook_values(passive_book)
+                    assert direct_book['INDUK']['G75'].value == 35
+                finally:
+                    direct_book.close()
+                    passive_book.close()
+            finally:
+                passive.context.close()
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'http', 'auth', 'changed-total', 'short', 'page-cap',
+    'unreviewed-query', 'filtered', 'marker-mismatch', 'foreign-identity', 'metadata-drift', 'cancel',
+])
+def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monkeypatch, defect):
+    pin_masa(monkeypatch)
+    fixture = DirectPpnFixture(browser, total=25, size=10, seed_first=0, defect=defect)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='ppn') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+
+            cancel_calls = 0
+            def stop():
+                nonlocal cancel_calls
+                cancel_calls += 1
+                if defect == 'cancel' and cancel_calls >= 5:
+                    raise driver.CaptureCancelled('SYNTHETIC STOP')
+
+            if defect == 'metadata-drift':
+                real_acquire = capture.acquire_masa_grid
+                def drift(table, record, endpoint, *args, **kwargs):
+                    ok = real_acquire(table, record, endpoint, *args, **kwargs)
+                    if ok and endpoint == fixture.la2_url:
+                        table.locator('thead th').first.evaluate('(th) => { th.textContent = "DRIFTED"; }')
+                    return ok
+                monkeypatch.setattr(capture, 'acquire_masa_grid', drift)
+
+            def observe():
+                return masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture,
+                    max_pages=1 if defect == 'page-cap' else 50,
+                    check_cancel=stop if defect == 'cancel' else None,
+                )
+
+            if defect == 'cancel':
+                with pytest.raises(driver.CaptureCancelled):
+                    observe()
+                return
+            if defect in ('auth', 'changed-total', 'foreign-identity'):
+                with pytest.raises(JsonSafetyError):
+                    observe()
+                assert fixture.page.evaluate('window.turnClicks') == 0
+                return
+            assert observe() is None
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.page.evaluate('window.forbiddenClicks') == 0
+            if defect in ('page-cap', 'unreviewed-query', 'filtered', 'marker-mismatch'):
+                assert fixture.direct == []
+            else:
+                assert fixture.direct
+    finally:
+        fixture.context.close()
+
+
+def test_unifikasi_direct_handles_empty_partial_and_multipage_with_workbook_parity(
+        browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = DirectUnifikasiFixture(browser)
+    passive = DirectUnifikasiFixture(browser)
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
+            assert log.flush()
+        passive_result, _, _ = _run_masa_capture(passive, MASA_FRAME, passive_dir, masa_api_first=False)
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert passive_result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        assert passive.page.evaluate('window.turnClicks') > 0
+        assert fixture.page.evaluate('window.valueReads') == 0
+        assert fixture.page.evaluate('window.forbiddenClicks') == 0
+        assert fixture.unexpected == []
+        assert fixture.direct == [
+            ('list-i-bpnr', 0),
+            ('list-ii-sp', 10),
+            ('list-ii-sp', 20),
+            ('attachment-i', 0),
+        ]
+        # Induk tree remains intact in browser without direct pagination.
+        assert result['sections'][0]['tables'][0]['name'] == 'income-taxes'
+        assert result['sections'] == passive_result['sections']
+        fixture.record['detail_url'] = MASA_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+        direct_book = exported(tmp_path / 'xlsx-direct', 'PPh Unifikasi', result['sections'])
+        passive_book = exported(tmp_path / 'xlsx-passive', 'PPh Unifikasi', passive_result['sections'])
+        try:
+            assert workbook_values(direct_book) == workbook_values(passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+        events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.unifikasi_direct_acquisition']
+        assert len(events) == 5
+        assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
+        assert [e['total'] for e in events] == [0, 12, 25, 7, 12]
+    finally:
+        fixture.context.close()
+        passive.context.close()
+
+
+@pytest.mark.parametrize('defect', ['auth', 'changed-total', 'short', 'unreviewed-query'])
+def test_unifikasi_direct_refusals_and_fatal_guards(browser, tmp_path, monkeypatch, defect):
+    pin_masa(monkeypatch)
+    fixture = DirectUnifikasiFixture(browser, defect=defect)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+
+            def observe():
+                return masa_observer.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+
+            if defect in ('auth', 'changed-total'):
+                with pytest.raises(JsonSafetyError):
+                    observe()
+                return
+            assert observe() is None
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            if defect == 'unreviewed-query':
+                assert fixture.direct == []
+            else:
+                assert fixture.direct
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('branch_summary', [False, True])
+def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
+        browser, tmp_path, monkeypatch, branch_summary):
+    pin_pph21(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = DirectPph21Fixture(browser, branch_summary=branch_summary)
+    passive = DirectPph21Fixture(browser, branch_summary=branch_summary)
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+            assert log.flush()
+        passive_result, _, _ = _run_masa_capture(passive, PPH21_FRAME, passive_dir, masa_api_first=False)
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert passive_result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        assert passive.page.evaluate('window.turnClicks') > 0
+        assert fixture.page.evaluate('window.valueReads') == 0
+        assert fixture.page.evaluate('window.forbiddenClicks') == 0
+        assert fixture.unexpected == []
+        assert fixture.direct == [
+            ('l1a', 10), ('l1a', 20),
+            ('l1b-bpa2', 0),
+            ('l2-bpa2', 0),
+            ('l3-bp21', 10),
+            ('l3-bp26', 0),
+        ]
+        # Induk prefill (onManualClick=false) and optional Branch ID Summary stay untouched.
+        primary_events = [e for e in result['detail_source']['json']['events'] if e['url'] == PPH21_PRIMARY]
+        assert len(primary_events) == 1 and primary_events[0]['request_json']['onManualClick'] is False
+        assert result['sections'] == passive_result['sections']
+        fixture.record['detail_url'] = PPH21_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+
+        direct_book = export_pph21(run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
+        passive_book = export_pph21(run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
+        try:
+            assert workbook_values(direct_book) == workbook_values(passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+
+        events = [row for row in diagnostic_records(diag_root) if row['event'] == 'pph21.direct_acquisition']
+        assert len(events) == 7
+        assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
+        assert [e['table_ordinal'] for e in events] == [1, 2, 3, 4, 5, 6, 7]
+        assert [e['total'] for e in events] == [25, 0, 12, 7, 12, 12, 12]
+    finally:
+        fixture.context.close()
+        passive.context.close()
+
+
+@pytest.mark.parametrize('defect', ['auth', 'changed-total', 'short', 'unreviewed-query', 'wrong-group', 'metadata-drift'])
+def test_pph21_direct_refusals_and_fatal_guards(browser, tmp_path, monkeypatch, defect):
+    pin_pph21(monkeypatch)
+    fixture = DirectPph21Fixture(browser, defect=defect)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='pph21') as capture:
+            fixture.page.goto(PPH21_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+
+            if defect == 'metadata-drift':
+                real_acquire = capture.acquire_masa_grid
+                def drift(table, *args, **kwargs):
+                    ok = real_acquire(table, *args, **kwargs)
+                    if ok:
+                        table.locator('thead th').first.evaluate('(th) => { th.textContent = "DRIFTED"; }')
+                    return ok
+                monkeypatch.setattr(capture, 'acquire_masa_grid', drift)
+
+            def observe():
+                return pph21_observer.observe_pph21_forms(fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+
+            if defect in ('auth', 'changed-total'):
+                with pytest.raises(JsonSafetyError):
+                    observe()
+                return
+            assert observe() is None
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            if defect == 'unreviewed-query':
+                assert fixture.direct == []
+            elif defect == 'wrong-group':
+                # L-IA passes before L-IB/BPA2 refuses at group verification before any BPA2 dispatch.
+                assert all(suffix != 'l1b-bpa2' for suffix, _ in fixture.direct)
+            else:
+                assert fixture.direct
+    finally:
+        fixture.context.close()
+
+
+def test_masa_api_first_family_scoping_keeps_other_families_passive(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = DirectUnifikasiFixture(browser)
+    try:
+        result, _, _ = _run_masa_capture(fixture, MASA_FRAME, tmp_path, masa_api_first='ppn')
+        assert result['detail_source']['used'] == 'json'
+        assert fixture.direct == []
+        assert fixture.page.evaluate('window.turnClicks') > 0
+    finally:
+        fixture.context.close()
+
+
+def test_masa_api_families_and_roles_validation():
+    assert _masa_api_families(False) == frozenset()
+    assert _masa_api_families(None) == frozenset()
+    assert _masa_api_families(True) == frozenset({'PPN', 'PPh Unifikasi', 'PPh Pasal 21/26'})
+    assert _masa_api_families('all') == frozenset({'PPN', 'PPh Unifikasi', 'PPh Pasal 21/26'})
+    assert _masa_api_families('ppn') == frozenset({'PPN'})
+    assert _masa_api_families('unifikasi') == frozenset({'PPh Unifikasi'})
+    assert _masa_api_families('pph21') == frozenset({'PPh Pasal 21/26'})
+    assert _masa_api_families(['ppn', 'PPh Pasal 21/26']) == frozenset({'PPN', 'PPh Pasal 21/26'})
+    for invalid in ('badan', ['ppn', 'unknown'], [123], 42):
+        with pytest.raises(ValueError, match='Unsupported Masa direct-grid family'):
+            _masa_api_families(invalid)
+    roles = _masa_grid_roles()
+    assert len(roles) == 18
+    assert sum(1 for tax, _ in roles if tax == 'PPN') == 6
+    assert sum(1 for tax, _ in roles if tax == 'PPh Unifikasi') == 5
+    assert sum(1 for tax, _ in roles if tax == 'PPh Pasal 21/26') == 7
+    assert ('PPN', ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer') not in roles
+    assert ('PPh Pasal 21/26', ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid') not in roles
+
+
+def test_masa_reviewed_grid_query_validation():
+    base = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    assert _masa_reviewed_grid_query(base, RECORD) == base
+    full = {**base, 'SortField': '', 'SortOrder': 1, 'LanguageId': 'id-ID'}
+    assert _masa_reviewed_grid_query(full, RECORD) == full
+    with pytest.raises(JsonSafetyError, match='different selected return'):
+        _masa_reviewed_grid_query({**base, 'ReturnSheetRecordId': FOREIGN}, RECORD)
+    with pytest.raises(JsonSafetyError, match='different selected return'):
+        _masa_reviewed_grid_query({**base, 'ReturnSheetRecordId': 123}, RECORD)
+    for bad in (
+        'not-a-dict',
+        {'First': 0, 'Rows': 10, 'Filters': []},
+        {**base, 'ExtraKey': True},
+        {**base, 'Filters': [{'Field': 'X'}]},
+        {**base, 'First': -10},
+        {**base, 'First': True},
+        {**base, 'First': 5},
+        {**base, 'Rows': 15},
+        {**base, 'Rows': True},
+        {**base, 'SortField': 'Name'},
+        {**base, 'SortOrder': -1},
+        {**base, 'SortOrder': True},
+        {**base, 'LanguageId': 'en-US'},
+    ):
+        with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
+            _masa_reviewed_grid_query(bad, RECORD)
+
+    # Live PPN loadndvat seeds carry the portal Normal-VAT kind flag. It is
+    # admitted only on PPN loadndvat as literal true; Unifikasi/PPh21 and
+    # false/non-boolean values stay refused.
+    ppn_seed = {**base, 'IsNormalVAT': True}
+    assert _masa_reviewed_grid_query(base, RECORD, ppn_normal_vat=True) == base
+    assert _masa_reviewed_grid_query(ppn_seed, RECORD, ppn_normal_vat=True) == ppn_seed
+    for refused in (
+        {**base, 'IsNormalVAT': False},
+        {**base, 'IsNormalVAT': 'true'},
+        {**base, 'IsNormalVAT': 1},
+    ):
+        with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
+            _masa_reviewed_grid_query(refused, RECORD, ppn_normal_vat=True)
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
+        _masa_reviewed_grid_query(ppn_seed, RECORD)
+
+
+@pytest.mark.parametrize('argv,expected_err', [
+    (['--detail-source', 'dom', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-only', '--spt-badan-only', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-first', '--spt-badan-only', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-first', '--inventory-only', '--masa-api-first', 'ppn'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-first', '--reuse-browser', 'http://127.0.0.1:9235', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-first', '--reset-build-pins', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--mpn-only', '--detail-source', 'json-first', '--masa-api-first'], '--mpn-only requires a fresh'),
+])
+def test_cli_masa_api_first_rejects_incompatible_modes(capsys, argv, expected_err):
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(argv)
+    assert exc.value.code == 2
+    assert expected_err in capsys.readouterr().err
+
+
+def test_cli_masa_api_first_rejects_from_json_and_resume(tmp_path, capsys):
+    for flag in ('--from-json', '--resume'):
+        with pytest.raises(SystemExit) as exc:
+            coretax._main(['--detail-source', 'json-first', flag, str(tmp_path), '--masa-api-first'])
+        assert exc.value.code == 2
+        assert '--masa-api-first requires fresh' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('cli_args,expected_option', [
+    (['--masa-api-first'], 'all'),
+    (['--masa-api-first', 'ppn'], 'ppn'),
+    (['--masa-api-first', 'unifikasi'], 'unifikasi'),
+    (['--masa-api-first', 'pph21'], 'pph21'),
+    (['--masa-api-first', 'all'], 'all'),
+])
+def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
+        tmp_path, monkeypatch, cli_args, expected_option):
+    from support_browser_protocol import SignalSource
+
+    inv = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'taxpayer_name': 'Synthetic company',
+        'records': [{'record_id': RECORD, 'key': 'k1', 'meta': {'Jenis Pajak': 'PPN'}}],
+        'sources': [], 'audit': [], 'errors': [], 'inventory_complete': True,
+        'scope_description': 'Synthetic submitted SPT',
+    }
+    captured = {}
+
+    def make_inventory(page, npwp, year, basis, folder, **kwargs):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        (Path(folder) / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
+        return inv
+
+    def make_details(page, run, folder, **kwargs):
+        captured['detail_source'] = kwargs['detail_source']
+        captured['masa_api_first'] = kwargs.get('masa_api_first')
+        run['records'][0]['capture_complete'] = True
+        run['complete'] = True
+
+    page = SimpleNamespace(set_viewport_size=lambda _: None, is_closed=lambda: False, close=lambda: None)
+    context = SignalSource()
+    context.new_page = lambda: page
+    context.close = lambda: None
+
+    class Driver:
+        def __enter__(self):
+            return SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context))
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(coretax, 'sync_playwright', lambda: Driver())
+    monkeypatch.setattr(coretax, 'system_ca_manager', lambda mgr: mgr)
+    monkeypatch.setattr(coretax, 'authenticate', lambda *a: None)
+    monkeypatch.setattr(coretax, 'collect_inventory', make_inventory)
+    monkeypatch.setattr(coretax, 'collect_details', make_details)
+    monkeypatch.setattr(coretax, 'require_mpn', lambda *a, **kw: None)
+    monkeypatch.setattr(coretax, 'collect_mpn', lambda *a, **kw: None)
+    monkeypatch.setattr(coretax, 'save_output', lambda run, folder: (
+        run.__setitem__('output_files', ['resume.xlsx']) or (Path(folder) / 'resume.xlsx')))
+    code = coretax._main([
+        '--npwp', inv['npwp'], '--year', '2025', '--output', str(tmp_path / 'out'),
+        '--detail-source', 'json-first', '--non-interactive', *cli_args,
+    ])
+    assert code == 0
+    assert captured == {'detail_source': 'json-first', 'masa_api_first': expected_option}
+
+
+@pytest.mark.parametrize('defect', [
+    'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
+    'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',
+    'bad-frame', 'bad-status', 'seed-missing', 'payload', 'empty-null', 'non-dict-row',
+    'overflow', 'marker-none', 'marker-unparsed', 'marker-mismatch', 'marker-deadline',
+    'response-budget', 'pre-dispatch-owner', 'subms-deadline', 'http-error', 'auth-401',
+    'direct-missing', 'bytes', 'final-owner', 'extra-request', 'cleanup', 'driver-error',
+    'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
+    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
+    'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
+])
+def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
+    """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
+    record = selected('PPN')
+    route = MASA_FRAME
+    endpoint = (
+        ORIGIN + '/returnsheet/api/loadndvat/synthetic-unknown-grid' if defect == 'unknown-endpoint'
+        else ORIGIN + '/returnsheet/api/loadwtr/list-i-bpu-grid' if defect == 'cross-tax-endpoint'
+        else ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+    )
+    seed = {
+        'ReturnSheetRecordId': FOREIGN if defect == 'identity' else (999 if defect == 'non-str-identity' else RECORD),
+        'First': 100 if defect == 'overflow' else 0,
+        'Rows': 50,
+        'Filters': [],
+        'SortField': '',
+        'SortOrder': 1,
+        'LanguageId': 'id-ID',
+    }
+    total = 0 if defect == 'empty-null' else (
+        113 if defect == 'between-pages' else (1234 if defect == 'grouped-marker' else 63))
+    clock = [0.0]
+
+    def fake_monotonic():
+        return clock[0]
+
+    if defect in ('between-pages', 'marker-mismatch', 'marker-unparsed', 'marker-deadline', 'subms-deadline'):
+        monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=fake_monotonic))
+
+    def wire(first):
+        if defect == 'empty-null':
+            data = None
+        elif defect == 'non-dict-row':
+            data = ['bad-row'] * min(50, total - first)
+        else:
+            data = [{}] * max(0, min(50, total - first))
+        payload = {'Data': data, 'TotalRecords': total, 'Index': 1 if defect == 'payload' else None}
+        return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
+
+    def observation(q, sequence, **overrides):
+        item = {
+            'url': endpoint,
+            'method': 'GET' if defect == 'method' else 'POST',
+            'frame_url': route + '/other' if defect == 'bad-frame' else route,
+            'sequence': sequence,
+            'request_json': q,
+            'status': 500 if defect == 'bad-status' else 200,
+        }
+        item.update(overrides)
+        return item
+
+    obs = [observation(seed, 1)]
+    if defect == 'ambiguous':
+        obs.append(observation(seed, 2))
+    counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
+    reasons = ['prior'] if defect == 'prior-reason' else []
+
+    def dispose():
+        counters['dispose'] += 1
+        if defect == 'cleanup':
+            raise RuntimeError('synthetic cleanup')
+
+    def evaluate(js, spec):
+        if '.p-paginator-current' in js:
+            if defect == 'marker-none':
+                return None
+            if defect == 'marker-unparsed':
+                clock[0] += 2.0
+                return 'unknown marker'
+            if defect == 'marker-mismatch':
+                clock[0] += 0.6
+                return f'Showing 1 to 50 of {total + 1}'
+            if defect == 'marker-deadline':
+                clock[0] = 31.0
+                return 'Showing 0 to 0 of 0'
+            if defect == 'grouped-marker':
+                return f'Showing 1 to {min(50, total)} of 1.234'
+            if defect == 'driver-error':
+                return f'Showing 1 to {min(50, total)} of {total + 1}'
+            return f'Showing 1 to {min(50, total)} of {total}'
+        if not js.startswith('async'):
+            counters['guard'] += 1
+            if defect == 'stale-document':
+                raise PlaywrightError('synthetic stale document')
+            if defect in ('locale', 'timezone'):
+                return defect
+            if defect == 'subms-deadline' and counters['guard'] == 3:
+                clock[0] = 29.9999
+            return counters['guard'] != {'guard': 1, 'pre-dispatch-owner': 3, 'final-owner': 5}.get(defect)
+        counters['dispatch'] += 1
+        if defect == 'stale-transport':
+            raise PlaywrightError('synthetic stale document')
+        if defect in ('driver-stop', 'driver-binding'):
+            raise PlaywrightError('synthetic driver failure')
+        if defect == 'auth-401':
+            return {'status': 401}
+        if defect == 'http-error':
+            return {'status': 503}
+        q = spec['body']
+        if defect == 'rows-drift':
+            obs.append(observation({**q, 'Rows': q['Rows'] + 10}, len(obs) + 1))
+        elif defect == 'inventory-method':
+            obs.append(observation(q, len(obs) + 1, method='GET'))
+        elif defect == 'inventory-frame':
+            obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
+        elif defect == 'inventory-status':
+            obs.append(observation(q, len(obs) + 1, status=500))
+        else:
+            obs.append(observation(q, len(obs) + 1))
+        fake._seen += 1
+        if defect == 'extra-request':
+            obs.append(observation(q, len(obs) + 1))
+        raw = wire(q['First']).decode()
+        return {'status': 200, 'raw': raw + ' ' if defect == 'bytes' else raw}
+
+    def take(url, q, method, deadline, check_cancel, *, after):
+        if defect == 'seed-missing' and q == seed or defect == 'direct-missing' and q != seed:
+            return None
+        if defect == 'between-pages' and q != seed:
+            clock[0] = 31.0
+        return wire(q['First'])
+
+    def stop(*args):
+        if defect == 'driver-stop' and counters['dispatch']:
+            raise KeyboardInterrupt
+
+    def verify():
+        if defect == 'driver-binding' and counters['dispatch']:
+            raise JsonSafetyError('synthetic document changed')
+
+    def wait(ms):
+        if defect == 'driver-error':
+            raise PlaywrightError('synthetic driver failure')
+
+    page = SimpleNamespace(wait_for_timeout=wait)
+    fake = SimpleNamespace(
+        masa_api_first=defect != 'disabled',
+        _result={} if defect == 'prior-result' else None,
+        _reasons=reasons,
+        _bound_url=route,
+        record_id='other' if defect == 'record-identity' else RECORD,
+        _bound=page,
+        context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
+        _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
+        _seen=1024 if defect == 'response-budget' else len(obs),
+        _limits={'responses': 1024},
+        _verify_binding=verify,
+        _cancel=stop,
+        request_observations=lambda: list(obs),
+        _l3b_take_packet=take,
+        _reason=reasons.append,
+    )
+    table = SimpleNamespace(
+        page=page if defect != 'binding' else SimpleNamespace(),
+        element_handle=lambda **kw: None if defect == 'no-owner' else SimpleNamespace(dispose=dispose),
+    )
+
+    def acquire():
+        return DetailJsonCapture.acquire_masa_grid(
+            fake, table, record, endpoint, 1000, None,
+            (clock[0] if defect in ('between-pages', 'marker-mismatch', 'marker-unparsed', 'marker-deadline', 'subms-deadline')
+             else time.monotonic()) + (-1 if defect == 'deadline' else 30),
+        )
+
+    diag_root = tmp_path / 'diag'
+    with diagnostics.session(diag_root, 'worker') as log:
+        if defect == 'driver-stop':
+            with pytest.raises(KeyboardInterrupt):
+                acquire()
+        elif defect in ('identity', 'non-str-identity', 'bytes', 'driver-binding'):
+            with pytest.raises(JsonSafetyError):
+                acquire()
+        else:
+            assert acquire() is (defect in ('cleanup', 'grouped-marker'))
+        assert log.flush()
+
+    if defect == 'auth-401':
+        assert 'authorization-rejected' in reasons
+    assert counters['dispose'] == (0 if defect in (
+        'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy', 'no-owner',
+        'record-identity', 'binding', 'prior-result', 'prior-reason',
+    ) else 1)
+    expected_dispatch = 24 if defect == 'grouped-marker' else (1 if defect in (
+        'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
+        'cleanup', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
+        'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status',
+    ) else 0)
+    assert counters['dispatch'] == expected_dispatch
+    neutral = defect in ('unknown-endpoint', 'cross-tax-endpoint')
+    event_name = 'masa.direct_acquisition_refused' if neutral else 'masa.ppn_direct_acquisition'
+    emitted = [row for row in diagnostic_records(diag_root) if row['event'] == event_name]
+    assert len(emitted) == 1
+    assert 'SYNTHETIC' not in str(emitted[0])
+    assert emitted[0]['masa_direct_role'] == ('unresolved' if neutral else 'ppn')
+    expected_gate = {
+        'unknown-endpoint': 'endpoint_role', 'cross-tax-endpoint': 'endpoint_role',
+        'disabled': 'family_opt_in', 'no-document': 'document', 'no-sw-policy': 'route_policy',
+        'no-owner': 'owner', 'deadline': 'budget', 'guard': 'guard', 'ambiguous': 'initial_request',
+        'identity': 'initial_request', 'non-str-identity': 'initial_request', 'method': 'initial_request',
+        'bad-frame': 'initial_request', 'bad-status': 'initial_request', 'seed-missing': 'initial_packet',
+        'payload': 'initial_payload', 'empty-null': 'initial_payload', 'non-dict-row': 'initial_payload',
+        'overflow': 'initial_payload', 'marker-none': 'marker_total', 'marker-unparsed': 'marker_total',
+        'marker-mismatch': 'marker_total', 'marker-deadline': 'marker_total',
+        'response-budget': 'page_plan', 'pre-dispatch-owner': 'page_guard',
+        'subms-deadline': 'budget', 'http-error': 'page_transport', 'auth-401': 'page_auth',
+        'direct-missing': 'page_packet', 'bytes': 'page_packet', 'final-owner': 'final_guard',
+        'extra-request': 'request_inventory', 'rows-drift': 'request_inventory',
+        'inventory-method': 'request_inventory', 'inventory-frame': 'request_inventory',
+        'inventory-status': 'request_inventory', 'cleanup': 'verified', 'driver-error': 'driver_error',
+        'driver-stop': 'stale_document', 'driver-binding': 'stale_document', 'between-pages': 'budget',
+        'record-identity': 'record_identity', 'binding': 'binding', 'prior-result': 'session',
+        'prior-reason': 'session', 'locale': 'locale', 'timezone': 'timezone',
+        'stale-document': 'stale_document', 'stale-transport': 'stale_document',
+        'grouped-marker': 'verified',
+    }[defect]
+    assert emitted[0]['masa_direct_gate'] == expected_gate
+    if defect == 'cleanup':
+        assert any(row['event'] == 'masa.direct_grid_cleanup_failed' for row in diagnostic_records(diag_root))
+
+
+@pytest.mark.parametrize('locale,timezone,gate', [
+    ('en-US', 'Asia/Jakarta', 'locale'),
+    ('id-ID', 'UTC', 'timezone'),
+])
+def test_ppn_direct_locale_timezone_guard_refusal(browser, tmp_path, monkeypatch, locale, timezone, gate):
+    pin_masa(monkeypatch)
+    fixture = DirectPpnFixture(browser, total=25, size=10, seed_first=0,
+                               locale=locale, timezone=timezone)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='ppn') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            diag_root = tmp_path / 'diag'
+            with diagnostics.session(diag_root, 'worker') as log:
+                assert masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50) is None
+                assert log.flush()
+            assert fixture.direct == []
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            events = [row for row in diagnostic_records(diag_root)
+                      if row['event'] == 'masa.ppn_direct_acquisition']
+            assert len(events) == 1
+            assert events[0]['masa_direct_gate'] == gate
+            gates = [row['masa_observer_gate'] for row in diagnostic_records(diag_root)
+                     if row['event'] == 'masa.observer_gate']
+            assert gates == [gate]
+    finally:
+        fixture.context.close()
+
+
+def test_unifikasi_direct_second_grid_budget_gate_and_deadline_reset(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = DirectUnifikasiFixture(browser)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            deadlines = []
+            real_acquire = capture.acquire_masa_grid
+
+            def wrapped(table, record, endpoint, max_pages, check_cancel, deadline):
+                deadlines.append(deadline)
+                if endpoint.endswith('/list-i-bpnr-grid'):
+                    capture._masa_last_gate = 'budget'
+                    return False
+                return real_acquire(table, record, endpoint, max_pages, check_cancel, deadline)
+
+            monkeypatch.setattr(capture, 'acquire_masa_grid', wrapped)
+            diag_root = tmp_path / 'diag'
+            with diagnostics.session(diag_root, 'worker') as log:
+                assert masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50) is None
+                assert log.flush()
+            assert len(deadlines) == 2
+            assert deadlines[1] > deadlines[0]
+            assert 0 < deadlines[1] - deadlines[0] < 5
+            gates = [row['masa_observer_gate'] for row in diagnostic_records(diag_root)
+                     if row['event'] == 'masa.observer_gate']
+            assert gates == ['budget']
+            events = [row for row in diagnostic_records(diag_root)
+                      if row['event'] == 'masa.unifikasi_direct_acquisition']
+            assert len(events) == 1 and events[0]['masa_direct_gate'] == 'verified'
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('Showing 1 to 50 of 1.234', 1234),
+    ('Menampilkan 1 sampai 50 dari 1.234', 1234),
+    ('Showing 1 to 50 of 1,234', 1234),
+    ('Showing 1 to 50 of 1234', 1234),
+    ('Showing 1 to 50 of 1.23', None),
+    ('Showing 1 to 50 of 1.234.', None),
+    ('unknown marker', None),
+    (None, None),
+])
+def test_paginator_total_parses_grouped_numbers(text, expected):
+    from coretax_json import _paginator_total
+    assert _paginator_total(text) == expected
+
+
+def test_bind_detail_page_reprobes_masa_document_on_rebind(tmp_path):
+    record = selected('PPN')
+    disposed = []
+    docs = [SimpleNamespace(dispose=lambda: disposed.append(1)),
+            SimpleNamespace(dispose=lambda: disposed.append(2))]
+
+    class FakeContext:
+        def on(self, event, callback):
+            pass
+
+        def remove_listener(self, event, callback):
+            pass
+
+    ctx = FakeContext()
+    page = SimpleNamespace(
+        context=ctx,
+        url=MASA_FRAME,
+        is_closed=lambda: False,
+        opener=lambda: None,
+        evaluate=lambda *a, **kw: None,
+        evaluate_handle=lambda *a, **kw: docs.pop(0),
+    )
+    with DetailJsonCapture(ctx, page, record, SCOPE, tmp_path, masa_api_first='ppn') as cap:
+        cap.bind_detail_page(page)
+        first = cap._masa_document
+        cap.bind_detail_page(page)
+        second = cap._masa_document
+        assert first is not second
+        assert disposed == [1]
+    assert disposed == [1, 2]
+
+
+def test_bind_detail_page_handles_masa_document_probe_failure_and_close_disposes(tmp_path):
+    record = selected('PPN')
+    disposed = []
+    fake_doc = SimpleNamespace(dispose=lambda: disposed.append(True))
+
+    class FakeContext:
+        def on(self, event, callback):
+            pass
+
+        def remove_listener(self, event, callback):
+            pass
+
+    ctx = FakeContext()
+    fail_page = SimpleNamespace(
+        context=ctx,
+        url=MASA_FRAME,
+        is_closed=lambda: False,
+        opener=lambda: None,
+        evaluate=lambda *a, **kw: None,
+        evaluate_handle=lambda *a, **kw: (_ for _ in ()).throw(PlaywrightError('synthetic probe failure')),
+    )
+    fail_dir = tmp_path / 'fail'
+    ok_dir = tmp_path / 'ok'
+    fail_dir.mkdir()
+    ok_dir.mkdir()
+    with DetailJsonCapture(ctx, fail_page, record, SCOPE, fail_dir, masa_api_first='ppn') as cap:
+        cap.bind_detail_page(fail_page)
+        assert cap._masa_document is None
+
+    ok_page = SimpleNamespace(
+        context=ctx,
+        url=MASA_FRAME,
+        is_closed=lambda: False,
+        opener=lambda: None,
+        evaluate=lambda *a, **kw: None,
+        evaluate_handle=lambda *a, **kw: fake_doc,
+    )
+    with DetailJsonCapture(ctx, ok_page, record, SCOPE, ok_dir, masa_api_first='ppn') as cap:
+        cap.bind_detail_page(ok_page)
+        assert cap._masa_document is fake_doc
+    assert disposed == [True]
+
+
+def test_collect_details_forwards_masa_api_first_in_json_first(tmp_path, monkeypatch):
+    from support_json_hybrid import Scenario
+
+    case = Scenario(tmp_path, monkeypatch, tax_kind='PPN')
+    disposed = []
+    case.page.popup.evaluate_handle = lambda *a, **kw: SimpleNamespace(dispose=lambda: disposed.append(True))
+    seen = []
+
+    def fake_observe(page, record, scope, capture, **kwargs):
+        seen.append(capture.masa_api_first)
+        return None
+
+    monkeypatch.setattr(masa_observer, 'observe_masa_forms', fake_observe)
+    result = driver.collect_details(
+        case.page, case.run, case.folder,
+        detail_source='json-first', masa_api_first='ppn', check_cancel=case.cancel,
+    )
+    assert result['complete']
+    assert seen == [True]
+    assert disposed == [True]
+    case.assert_closed()
+

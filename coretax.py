@@ -725,6 +725,9 @@ def parser():
                      help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
     cli.add_argument('--l3b-api-first', action='store_true',
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
+    cli.add_argument('--masa-api-first', nargs='?', const='all',
+                     choices=('ppn', 'unifikasi', 'pph21', 'all'), default=None,
+                     help='Experimental Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback')
     cli.add_argument('--diag-l11a-catalog-timing', action='store_true',
                      help='Log passive L11-A catalog request counts around the first View in a fresh Corporate JSON-only run')
     cli.add_argument('--diag-l4-catalog-timing', action='store_true',
@@ -917,7 +920,8 @@ def _main(argv=None):
             or args.detail_limit is not None or args.detail_source == 'json-only'
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins
             or args.pilot_direct_pagination or args.direct_pagination_baseline
-            or args.pilot_l3b_direct_api or args.diag_l11a_catalog_timing or args.diag_l4_catalog_timing):
+            or args.pilot_l3b_direct_api or args.masa_api_first
+            or args.diag_l11a_catalog_timing or args.diag_l4_catalog_timing):
         cli.error('--mpn-only requires a fresh owned-browser MPN run by tax period, without SPT options')
     if args.spt_badan_only and (args.from_json or args.inventory_only):
         cli.error('--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
@@ -941,6 +945,10 @@ def _main(argv=None):
             args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--l3b-api-first requires fresh --spt-badan-only --detail-source json-first with an owned browser')
+    if args.masa_api_first and (
+            args.detail_source != 'json-first' or args.spt_badan_only or args.inventory_only
+            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-badan-only or --mpn-only and with an owned browser')
     catalog_timing = {'l4': args.diag_l4_catalog_timing, 'l11a': args.diag_l11a_catalog_timing}
     if any(catalog_timing.values()) and (
             args.detail_source != 'json-only' or not args.spt_badan_only
@@ -1087,6 +1095,8 @@ def _main(argv=None):
                     detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
                     if args.l3b_api_first:
                         detail_options['l3b_api_first'] = True
+                    if args.masa_api_first:
+                        detail_options['masa_api_first'] = args.masa_api_first
                     collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
                                     on_progress=progress, detail_source=args.detail_source, on_view=on_view,
                                     **detail_options)

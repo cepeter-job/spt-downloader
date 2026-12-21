@@ -4806,7 +4806,8 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
-                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False, l3b_api_first=False):
+                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False,
+                    l3b_api_first=False, masa_api_first=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -4929,7 +4930,12 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             session = nullcontext(None)
                             if detail_source in ('json-first', 'json-only'):
                                 from coretax_json_capture import DetailJsonCapture
-                                api_options = {'l3b_api_first': True} if l3b_api_first and detail_source == 'json-first' else {}
+                                api_options = {}
+                                if detail_source == 'json-first':
+                                    if l3b_api_first:
+                                        api_options['l3b_api_first'] = True
+                                    if masa_api_first:
+                                        api_options['masa_api_first'] = masa_api_first
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                             ordinal=ordinal, check_cancel=check_cancel, **api_options)
                             pilot_session = nullcontext(None)
