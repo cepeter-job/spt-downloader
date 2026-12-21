@@ -7,9 +7,10 @@ resource or dependency was changed; this document records measurements only.
 Every number below is reproducible with AST/text scans over the tracked tree
 and is asserted only as *structure*, never as a correctness claim.
 
-Scope: 39 root `*.py`, 42 `spt_desktop/*.py`, 25 `scripts/*.py`, 487 `tests/*.py`,
+Scope: 39 root `*.py`, 42 `spt_desktop/*.py`, 21 `scripts/*.py`, 487 `tests/*.py`,
 288 `docs/**/*.md`. Production code (root + `spt_desktop`) is **57,892 lines**;
-that plus tests and scripts is **170,094 lines**.
+the four Python groups total **175,216 newline-delimited lines**. The counting
+command is recorded in [§6](#6-method-and-limits).
 
 Headline: cross-file verbatim duplication is *low*. The real cost is
 **intra-file duplication, oversized units and parallel same-name implementations**
@@ -62,7 +63,7 @@ Only three groups are non-trivial; the rest are 2–4 line adapters
 
 | Duplicate | Where | Body |
 | --- | --- | --- |
-| `update_scrollregion`, `reflow`, `request_reflow`, `reveal_focus`, `wheel` | `spt_desktop/app.py` 1846/1881/1898/1913 vs **2050/2078/2095/2110** | ~70 lines each side, character-identical apart from one label tuple |
+| `update_scrollregion`, `request_reflow`, `reveal_focus`, `wheel`; `reflow` mostly shared | `spt_desktop/app.py` 1846/1881/1898/1913 vs **2050/2078/2095/2110**, `reflow` 1855 vs 2059 | four callbacks character-identical; `reflow` shares canvas/body sizing but selection wraps different labels and regrids `shortcut_controls` |
 | `bound` / `take` closures | `coretax_json_capture.py:2051, 2220` and `2077, 2249, 2474` | 9 and 3 lines, inside one class |
 | `text` / `add` closures | `coretax_corporate_projection.py:7274, 7363` and `690, 1646, 3320, 5257` | `add` repeated **4×** |
 | `refuse` | `coretax_corporate.py:1306, 1482` | 5 lines |
@@ -73,11 +74,15 @@ Only three groups are non-trivial; the rest are 2–4 line adapters
 | `poll` / `close` | `spt_gui.py` vs `scripts/ui_delivery_performance.py:214, 228` | measurement harness copied from product |
 
 The `app.py` case is the highest-value fix: two modal dialogs
-(`selection_dialog`, `overwrite_dialog`) each re-implement the same
-canvas-scroll / reflow-debounce / focus-reveal / wheel binding scaffold. The
-comments were copied verbatim too ("Windows can deliver obsolete/duplicate
-Configure messages"), which is exactly the failure mode this duplication
-produces — a scroll fix in one dialog does not reach the other.
+(`selection_dialog`, `overwrite_dialog`) each re-implement a canvas-scroll /
+reflow-debounce / focus-reveal / wheel binding scaffold. Four of the five
+callbacks are identical; `reflow()` is only partially shared. The selection
+dialog also wraps its own label tuple and regrids `shortcut_controls` between
+one and two columns as the viewport narrows, so extraction must preserve that
+selection-only behaviour. The comments were copied verbatim too ("Windows can
+deliver obsolete/duplicate Configure messages"), which is exactly the failure
+mode this duplication produces — a scroll fix in one dialog does not reach the
+other.
 
 ### 2.2 Parallel same-name implementations — the deeper pattern
 
@@ -136,7 +141,7 @@ KEUANGAN` (×11). This is a low-risk consistency improvement, not a defect.
 
 ### 2.5 Test-suite duplication
 
-487 test files / 112,206 lines against 57,892 production lines (1.94:1). 25
+487 test files / 112,202 lines against 57,892 production lines (1.94:1). 25
 `support_*.py` owners and 17 `*_fixture.py` helpers already centralise a lot,
 but the corporate native cluster still repeats request/envelope/catalog
 builders: `test_corporate_l3_native.py`, `test_corporate_l4_completeness.py`,
@@ -252,12 +257,15 @@ this file", but nothing applies that rule to `docs/`.
 
 No change is proposed as mandatory; each is independent.
 
-1. **Extract the Tk dialog scroll scaffold** (`spt_desktop/app.py`, ~70 lines ×
-   2). One `_scrollable_body(dialog, canvas, body, interaction, labels)` helper
-   removes the only verbatim-with-comments duplication in the GUI and makes the
-   Windows Configure-message fix apply to both modals. Note: `AGENTS.md`
-   requires behaviour tests and GitHub-runner evidence, so this is a small PR
-   with UI-delivery coverage, not a drive-by edit.
+1. **Extract the Tk dialog scroll scaffold** (`spt_desktop/app.py`). One shared
+   helper can own the four identical callbacks and the shared canvas/body sizing
+   in `reflow()`. `selection_dialog` must keep its selection-specific `reflow()`
+   work: wrapping its label tuple and regridding `shortcut_controls` between
+   one and two columns as the viewport narrows. This removes the only
+   verbatim-with-comments duplication in the GUI and makes the Windows
+   Configure-message fix apply to both modals. Note: `AGENTS.md` requires
+   behaviour tests and GitHub-runner evidence, so this is a small PR with
+   UI-delivery coverage, not a drive-by edit.
 2. **Split `coretax_corporate_projection.py` by form.** 8,687 lines / 150
    functions with 21 `project_*` and 16 `*_projection_complete` gates is one
    module per form hidden inside one file. The date-normalisation helper alone
@@ -290,6 +298,20 @@ No change is proposed as mandatory; each is independent.
    two milestones collapse into one decision record per area.
 
 ## 6. Method and limits
+
+Scope line counts are newline-delimited lines from tracked files at `cc203d5`:
+
+```bash
+rev=cc203d5
+for pat in '^[^/]+\.py$' '^spt_desktop/[^/]+\.py$' '^scripts/[^/]+\.py$' '^tests/.+\.py$'; do
+  git ls-tree -r --name-only "$rev" \
+    | grep -E "$pat" \
+    | while IFS= read -r f; do git show "$rev:$f"; done \
+    | wc -l
+done
+```
+
+This yields 40,014 + 17,878 + 5,122 + 112,202 = 175,216 lines.
 
 Scans used: `ast` walks for unit sizes, imports, duplicate normalised bodies and
 duplicate top-level names; 8-line shingle Jaccard for cross-file block overlap;
