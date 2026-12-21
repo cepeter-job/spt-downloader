@@ -1,6 +1,7 @@
 """Read-only Masa structure and request bindings; never reads DOM tax values."""
 import json
 import re
+import time
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, JsonSafetyError
@@ -365,9 +366,26 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                                    for index in range(visible_tables.count()))
             if visible_tables.count() - layout_count != len(roles) + len(binding['tables']):
                 return _gate('grid_structure')
+            direct = getattr(capture, 'masa_api_first', False)
+            deadline = time.monotonic() + 120 if direct else None
             for grid_selector, suffix in roles:
                 table = form.locator(grid_selector + ' p-table')
-                if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                endpoint = ORIGIN + '/returnsheet/api/' + ('loadndvat/' if tax == 'PPN' else 'loadwtr/') + suffix + '-grid'
+                initial_metadata = None
+                if direct:
+                    if table.count() != 1:
+                        return _gate('grid_structure')
+                    verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+                    physical = table.locator('table:visible')
+                    marker = table.locator('.p-paginator-current')
+                    if physical.count() != 1 or marker.count() != 1:
+                        return _gate('grid_structure')
+                    initial_metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
+                    if not initial_metadata['headers'] or not all(initial_metadata['headers']):
+                        return _gate('table_shape')
+                    if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
+                        return _gate('grid_structure')
+                elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                     return _gate('grid_structure')
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
                 physical = table.locator('table:visible')
@@ -378,10 +396,10 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                 if not match:
                     return _gate('total')
                 total = int(match[1])
-                endpoint = ORIGIN + '/returnsheet/api/' + ('loadndvat/' if tax == 'PPN' else 'loadwtr/') + suffix + '-grid'
                 pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
                 metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
-                if not metadata['headers'] or not all(metadata['headers']):
+                if (not metadata['headers'] or not all(metadata['headers'])
+                        or initial_metadata is not None and metadata != initial_metadata):
                     return _gate('table_shape')
                 table_binding = {'name': suffix, **metadata, 'endpoint': endpoint,
                                  'pages': pages, 'source_total': total}

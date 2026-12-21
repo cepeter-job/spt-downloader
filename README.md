@@ -355,6 +355,33 @@ berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
+### Eksperimen pagination langsung grid Masa dan PPh 21/26
+
+Gunakan `--detail-source json-first --masa-api-first [ppn|unifikasi|pph21|all]`
+pada pengambilan CLI baru dengan browser milik aplikasi (tanpa `--spt-badan-only`
+atau `--mpn-only`). Tanpa argumen tambahan, `--masa-api-first` mengaktifkan
+ketiga keluarga grid yang ditinjau (`ppn`, `unifikasi`, `pph21`); nilai keluarga
+tunggal membatasi eksperimen hanya pada keluarga tersebut agar pengujian bertahap
+dapat dilakukan terpisah.
+
+Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
+`loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
+observer tetap membuka tab di browser, memverifikasi header, grup, dan identitas
+SPT, lalu mencocokkan total pada `.p-paginator-current` terhadap paket awal
+sebelum mengambil hanya offset yang belum tersedia melalui API baca pada dokumen
+yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang. Tabel tata letak
+Induk PPN, pohon `income-taxes` Induk Unifikasi, footer `lc-grid/footer`, prefill
+Induk PPh 21/26 (`onManualClick=false`), dan `Branch ID Summary` tidak berubah.
+
+Setiap tab berbagi anggaran 120 detik (maksimal 8 detik per request, batas body
+4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan batas `min(max_pages, 1000)`).
+Semua respons langsung wajib cocok byte-per-byte dengan paket asli observer dan
+tetap melewati `_pages()`, proyeksi native, serta replay checkpoint. Penolakan
+bukti biasa menggunakan fallback DOM seluruh SPT; pelanggaran identitas,
+otorisasi, perubahan total dalam satu query, perbedaan byte asli, atau Stop
+tetap fatal. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak berubah;
+live acceptance pada akun berwenang tetap diperlukan sebelum mengubah default.
+
 ### Pilot API tabel L3-B
 
 Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`

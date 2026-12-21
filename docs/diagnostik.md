@@ -41,6 +41,15 @@ jumlah halaman/bukti yang diterima, total baris jika diketahui, dan durasi
 pada jalur opt-in API-first. Event ini tidak memuat isi permintaan atau
 respons, dan statusnya bukan bukti bahwa seluruh SPT dipublikasikan via API.
 
+## Akuisisi halaman langsung grid Masa dan PPh 21/26 di CLI
+
+Event `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, dan
+`pph21.direct_acquisition` mencatat status (`COMPLETE`/`PARTIAL`), kategori gate
+tetap `masa_direct_gate`, `table_ordinal`, jumlah halaman (`pages`), `total` jika
+diketahui, dan `duration_ms` pada jalur opt-in `--masa-api-first`. Kegagalan
+pelepasan handle tabel dicatat sebagai `masa.direct_grid_cleanup_failed` tanpa
+mengubah hasil operasi. Event ini tidak memuat payload, identitas, atau teks error.
+
 ## Hitung GET katalog L4 dan L11-A di CLI
 
 Jalankan `coretax.py` dengan `--detail-source json-only --spt-badan-only

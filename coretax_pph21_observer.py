@@ -1,5 +1,6 @@
 """PPh21 navigation and metadata only; source values remain in captured JSON."""
 import re
+import time
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError
@@ -389,10 +390,29 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 grids = wrapper.locator('ui-grid')
                 if grids.count() != len(roles) or root.locator('table:visible').count() != len(roles):
                     return _gate('grid_structure')
+                direct = getattr(capture, 'masa_api_first', False)
+                deadline = time.monotonic() + 120 if direct else None
                 for index, (suffix, group) in enumerate(roles):
                     stage = 'grid_navigation'
                     table = grids.nth(index).locator('p-table')
-                    if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
+                    initial_metadata = None
+                    if direct:
+                        if table.count() != 1:
+                            return _gate('grid_structure')
+                        verify_detail_url(page.url, taxpayer, record['record_id'])
+                        stage = 'grid_metadata'
+                        physical, marker = table.locator('table:visible'), table.locator('.p-paginator-current')
+                        if physical.count() != 1 or marker.count() != 1:
+                            return _gate('grid_structure')
+                        initial_metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
+                        if (initial_metadata['group'] != group or not initial_metadata['headers']
+                                or not all(initial_metadata['headers'])):
+                            return _gate('table_shape')
+                        stage = 'grid_navigation'
+                        if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
+                            return _gate('grid_structure')
+                    elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                         return _gate('grid_structure')
                     verify_detail_url(page.url, taxpayer, record['record_id'])
                     stage = 'grid_metadata'
@@ -404,10 +424,10 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                         return _gate('total')
                     total = int(match[1])
                     metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
-                    if metadata['group'] != group or not metadata['headers'] or not all(metadata['headers']):
+                    if (metadata['group'] != group or not metadata['headers'] or not all(metadata['headers'])
+                            or initial_metadata is not None and metadata != initial_metadata):
                         return _gate('table_shape')
                     stage = 'grid_requests'
-                    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
                     pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
                     binding['tables'].append({'name': suffix, **metadata, 'endpoint': endpoint,
                                                'pages': pages, 'source_total': total})
