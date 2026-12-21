@@ -711,8 +711,6 @@ def parser():
     cli.add_argument('--mpn-only', action='store_true',
                      help='Fresh owned-browser capture of MPN only by parent tax period; skip SPT inventory and details')
     year_scope = cli.add_mutually_exclusive_group()
-    year_scope.add_argument('--mpn-year-scoped', action='store_true',
-                            help='Require native PeriodCode IN year inventory and held all-years coverage proof')
     year_scope.add_argument('--mpn-scoped-only', action='store_true',
                             help='Opt-in native year inventory with independent complement/null guards')
     year_scope.add_argument('--mpn-all-years', action='store_true',
@@ -909,12 +907,10 @@ def _main(argv=None):
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
     if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
-                                    or args.mpn_year_scoped or args.mpn_scoped_only or args.mpn_period_probe):
+                                    or args.mpn_scoped_only or args.mpn_period_probe):
         cli.error('--mpn-coverage-probe requires --mpn-only --mpn-direct-api and an all-years baseline')
     if args.mpn_scoped_only and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
         cli.error('--mpn-scoped-only requires --mpn-only --mpn-direct-api without --mpn-period-probe')
-    if args.mpn_year_scoped and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
-        cli.error('--mpn-year-scoped requires --mpn-only --mpn-direct-api without --mpn-period-probe')
     if args.mpn_all_years and not args.mpn_direct_api:
         cli.error('--mpn-all-years requires --mpn-direct-api')
     if args.mpn_period_probe and not (args.mpn_only and args.mpn_direct_api):
@@ -1063,8 +1059,6 @@ def _main(argv=None):
                        'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan. SPT tidak diambil.',
                        'started_at': datetime.now().astimezone().isoformat()}
                 mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
-                if args.mpn_year_scoped:
-                    mpn_options['year_scoped'] = True
                 if args.mpn_scoped_only:
                     mpn_options['scoped_only'] = True
                 collect_mpn(work_page, run, folder, max_pages=args.max_pages,

@@ -727,20 +727,16 @@ def validate_mpn(run):
     scope_mode = value.get('year_scope_mode')
     scope_proof = value.get('year_scope_proof')
     if scope_mode is not None or scope_proof is not None:
-        if scope_mode not in ('guarded-in-v1', *SCOPED_ONLY_MODES) or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+        if scope_mode not in SCOPED_ONLY_MODES or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
             raise MpnSafetyError('MPN year scope declaration is unsupported')
         if scope_proof is None:
             if value['status'] == 'COMPLETE':
-                raise MpnSafetyError('MPN guarded year scope lacks original proof')
+                raise MpnSafetyError('MPN year scope COMPLETE lacks its original proof')
         else:
             if not value['evidence'] or 'attempt' not in value:
                 raise MpnSafetyError('MPN scoped proof lacks original evidence')
-            if scope_mode in SCOPED_ONLY_MODES:
-                from coretax_mpn_period_probe import validate_scoped_only_proof
-                validate_scoped_only_proof(scope_proof)
-            else:
-                from coretax_mpn_period_probe import validate_year_scope_proof
-                validate_year_scope_proof(scope_proof)
+            from coretax_mpn_period_probe import validate_scoped_only_proof
+            validate_scoped_only_proof(scope_proof)
     for binding in value.get('bindings', []):
         if not isinstance(binding, dict) or 'origin' not in binding:
             continue
@@ -1123,9 +1119,6 @@ def mpn_custody(run, folder, check_cancel=None):
             scoped_context, scoped_readers = hold_scoped_only_proof(
                 run, root, readers, stack, guard, check_cancel)
         _reconcile_held(run, readers, scoped_context)
-        if proof is not None and value.get('year_scope_mode') not in SCOPED_ONLY_MODES:
-            from coretax_mpn_period_probe import hold_year_scope_proof
-            scoped_readers = hold_year_scope_proof(run, root, readers, stack, guard, check_cancel)
         yield readers
         for item, stream in readers + scoped_readers:
             if check_cancel:

@@ -256,11 +256,9 @@ def tool_scope_entries(dialog):
             if widget.winfo_class() == 'TEntry']
 
 
-@pytest.mark.parametrize(('tool', 'scoped_only'), [
-    ('tools.mpn', False), ('tools.mpn', True), ('tools.faktur', False),
-])
+@pytest.mark.parametrize('tool', ['tools.mpn', 'tools.faktur'])
 @pytest.mark.parametrize('main_scope', [('', ''), (NPWP, '2024')])
-def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch, tool, scoped_only, main_scope):
+def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch, tool, main_scope):
     root, app, controller, messages = window
     app.npwp.set(main_scope[0])
     app.year.set(main_scope[1])
@@ -283,9 +281,8 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
     assert dialog.title() == copy_text(tool)
     assert not controller.starts and not controller.faktur_starts
-    if tool == 'tools.faktur':
-        body = dialog.winfo_children()[0]
-        assert all(widget.winfo_class() != 'TCheckbutton' for widget in body.winfo_children())
+    body = dialog.winfo_children()[0]
+    assert all(widget.winfo_class() != 'TCheckbutton' for widget in body.winfo_children())
     button = tool_buttons(dialog)[copy_text(tool)]
     button.invoke()
     root.update()
@@ -299,14 +296,6 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert root.focus_get() is year and not controller.active
     year.delete(0, 'end')
     year.insert(0, '2025')
-    scope_checks = [w for w in npwp.master.winfo_children() if w.winfo_class() == 'TCheckbutton']
-    if tool == 'tools.mpn':
-        (scope_check,) = scope_checks
-        assert scope_check.instate(['!selected'])
-        if scoped_only:
-            scope_check.invoke()
-    else:
-        assert not scope_checks
     start_method = 'start' if tool == 'tools.mpn' else 'start_faktur'
     start = getattr(controller, start_method)
 
@@ -320,7 +309,7 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     root.update()
     if tool == 'tools.mpn':
         assert controller.starts == [('0000000000000002', '2025', 'chrome', True,
-                                      'json-first', 'SYNTHETIC_SATU_ACCOUNT', True, scoped_only)]
+                                      'json-first', 'SYNTHETIC_SATU_ACCOUNT', True, True)]
         assert not controller.faktur_starts
     else:
         assert controller.faktur_starts == [('0000000000000002', '2025', 'chrome', True)]

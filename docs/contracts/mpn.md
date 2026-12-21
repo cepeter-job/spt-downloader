@@ -75,10 +75,10 @@ and verified publication. Require a new output directory and owned browser;
 refuse resume, submission basis, SPT-only options and inventory-only mode.
 Offline workbook rebuilding retains the original evidence contract.
 The standalone MPN tool in Windows uses direct API pagination. Fresh full or
-MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary and guarded
-all-years startup still require the owned Accounting Search at offset zero.
-The Windows MPN dialog offers **Ambil hanya tahun pilihan (uji coba)** as a
-per-run opt-in to the same [scoped-only mode as the CLI](../mpn-period-probe.md#native-scoped-only-opt-in).
+MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary all-years
+startup still requires the owned Accounting Search at offset zero.
+The Windows **Unduh MPN** dialog uses [scoped-only mode](../mpn-period-probe.md#native-scoped-only)
+for the entered year. CLI users can select this mode with `--mpn-scoped-only`.
 This mode verifies coverage with independent guards before publishing; if a
 guard fails, the result stays PARTIAL with no automatic all-years retry.
 Fresh scoped-only startup can use one owned 50-row list POST at offset zero
@@ -419,9 +419,9 @@ reviewed source pins and catalog, with no preparation rows admitted.
 For callback-aware scans, check Stop before starting a private page write.
 Keep the body and receipt checkpoint together once the write starts. Recheck
 Stop after baseline partition reads before setting up the single-period probe.
-For guarded scope, recheck Stop after baseline custody closes, before deciding
-coverage or starting UI setup, and after UI teardown, before interpreting the
-scan or reading proof.
+For held coverage probes and scoped-only proof replay, recheck Stop after
+baseline custody closes, before deciding coverage or starting UI setup, and
+after UI teardown, before interpreting the scan or reading proof.
 Safe same-taxpayer rejected experimental pages retain private diagnostic
 receipts; foreign-owner or unsafe bodies remain refused. Live availability
 and behavior of the first-page control remain to be established; synthetic
@@ -435,28 +435,26 @@ three original list responses (50, 23, empty probe); endsWith was unsupported.
 Production 50-row capture COMPLETE with 145 details, 73 qualified rows and
 identical workbook cells to the 10-row baseline. No other taxpayer tested.
 
-Explicit --mpn-year-scoped (requires --mpn-only --mpn-direct-api) adds
-guarded-in-v1 production publication mode. Do not enable unguarded scoped
-acquisition: original PERIOD catalog cannot establish absence of malformed,
-null or uncatalogued parent codes. Retain ordinary complete all-years
-original inventory and observed detail bootstrap as independent witness,
-derive all year candidates from its held catalog, and require a fresh owned
-native IN inventory with matching source pins, original catalog digest,
-exact offset-zero query, identities, content fingerprints, contiguous pages
-and terminal proof. The original all-years detail provenance remains
-unchanged. If any in-scope/malformed parent lacks a catalog candidate, any
-native query fails, or original evidence contradicts, never certify COMPLETE.
-Keep PARTIAL and private diagnostics; --mpn-all-years is explicit rollback.
-If scoped evidence storage fails after the all-years capture, retain the
-all-years originals and PARTIAL checkpoint without a native scope proof.
-During export/replay, hold original native pages in the private attempt
-year-scope directory and re-prove the query, catalog, owner, fingerprints,
-coverage, hashes and terminal status against held all-years originals;
-scope proof fields cannot substitute for the bytes. Keep both sets locked
-through publication; no scoped raw archive in public JSON output. This is
-a guarded production gate, not a request-count optimization yet. A reduced
-guard must separately prove unknown-code coverage before dropping all-years
-inventory. Do not assert cross-taxpayer generality.
+The transitional `--mpn-year-scoped` / `guarded-in-v1` production gate was
+removed after scoped-only live acceptance (21 December 2026, one authorized
+taxpayer/year: COMPLETE, `scoped-only-in-v3`, 114 parents, empty unknown/null
+partitions with a positive complement control; see the PR #500 acceptance
+note). Its all-years-witness role is superseded by the scoped-only
+complement, unknown-code and null guards plus the held v3 proof;
+`--mpn-scoped-only` is the desktop default and `--mpn-all-years` remains the
+explicit rollback. The safety principle is unchanged: a PERIOD catalog alone
+cannot prove absence of malformed, null or uncatalogued parent codes, so
+scoped-only must keep its independent partitions, positive control,
+exact-query/bootstrap custody and held replay. Nonempty unknown/null
+partitions, identity or snapshot contradictions, or missing/changed original
+bytes refuse COMPLETE and stay PARTIAL with no automatic all-years retry.
+No scoped raw archive is published to public JSON output, and one-taxpayer
+live evidence does not establish cross-taxpayer generality. Old
+`guarded-in-v1` private receipts no longer validate through the strict reader
+and fail closed as an unsupported scope mode; already-published workbooks and
+retained raw evidence on disk are preserved. The read-only
+`--mpn-period-probe` and `--mpn-coverage-probe` diagnostics and the ordinary
+all-years capture are unchanged.
 
 The 78-code OR experiment returned only the first candidate's five parents
 against the 73-parent held year (13 observed codes). Do not enable it.
