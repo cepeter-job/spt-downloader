@@ -5,7 +5,11 @@ authority, overlay budget rounding, preparation overrun classification) has one
 owner independent of portal navigation and table capture. Existing
 ``coretax_browser`` names stay importable as re-exports; callers and tests keep
 their current entry points, including monkeypatches of ``coretax_browser.time``.
+The browser supplies its clock, wait and diagnostic-clock providers explicitly,
+so this module has no reverse import of the browser.
 """
+import time as _time
+
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from spt_desktop import diagnostics
@@ -21,10 +25,8 @@ TABLE_OVERLAY_TIMEOUT_MS = 120000
 TABLE_OVERLAY_LEGACY_TIMEOUT_MS = 45000
 
 
-def _clock():
-    """Resolve the host clock through coretax_browser for existing test seams."""
-    import coretax_browser
-    return coretax_browser.time
+def _clock(clock=None):
+    return _time if clock is None else clock
 
 
 def _check_cancel(check_cancel):
@@ -42,7 +44,7 @@ class _DeadlineExpired(Exception):
     """
 
 
-def _require_deadline(deadline, check_cancel):
+def _require_deadline(deadline, check_cancel, *, clock=None):
     """Stop and deadline authority before any further capture work.
 
     An already-dispatched synchronous browser RPC may finish late, but its
@@ -50,16 +52,16 @@ def _require_deadline(deadline, check_cancel):
     finalization operation. Resource disposal is exempt.
     """
     _check_cancel(check_cancel)
-    if _clock().monotonic() >= deadline:
+    if _clock(clock).monotonic() >= deadline:
         raise _DeadlineExpired()
 
 
-def _remaining_ms(deadline):
+def _remaining_ms(deadline, *, clock=None):
     """Time left before a deadline, floored at zero, in milliseconds."""
-    return max(0.0, (deadline - _clock().monotonic()) * 1000)
+    return max(0.0, (deadline - _clock(clock).monotonic()) * 1000)
 
 
-def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
+def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation, *, clock=None):
     """Run one browser operation under the deadline contract.
 
     ``dispatch_deadline`` bounds whether the operation may start at all;
@@ -70,13 +72,13 @@ def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
     operation, append page data, renew an expired deadline or certify
     COMPLETE.
     """
-    _require_deadline(dispatch_deadline, check_cancel)
+    _require_deadline(dispatch_deadline, check_cancel, clock=clock)
     outcome = operation()
-    _require_deadline(accept_deadline, check_cancel)
+    _require_deadline(accept_deadline, check_cancel, clock=clock)
     return outcome
 
 
-def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
+def _overlay_wait(page, deadline, check_cancel, on_timeout=None, *, wait_idle, clock=None):
     """Wait for readiness under the deadline contract.
 
     Returns normally when the overlay clears. Raises _DeadlineExpired when the
@@ -88,22 +90,19 @@ def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
     clamped timeout is budget-limited even if it returns just before the
     absolute deadline, and an ordinary wait can still return after it.
     """
-    timeout_ms, budget_limited = _overlay_wait_budget(deadline)
+    timeout_ms, budget_limited = _overlay_wait_budget(deadline, clock=clock)
     try:
-        # Lazy import keeps the wait_idle owner in coretax_browser and lets
-        # existing monkeypatches of that name apply.
-        from coretax_browser import wait_idle
         wait_idle(page, timeout_ms=timeout_ms)
     except PlaywrightTimeoutError as exc:
         if on_timeout is not None:
             on_timeout(exc)
         _check_cancel(check_cancel)
-        if budget_limited or _clock().monotonic() >= deadline:
+        if budget_limited or _clock(clock).monotonic() >= deadline:
             raise _DeadlineExpired() from None
         raise
 
 
-def _overlay_wait_budget(deadline):
+def _overlay_wait_budget(deadline, *, clock=None):
     """Overlay wait budget, and whether the allowance rather than the overlay bounds it.
 
     Playwright treats timeout=0 as "no timeout", so the remainder is rounded
@@ -113,7 +112,7 @@ def _overlay_wait_budget(deadline):
     rounding means the wait can time out just before the absolute deadline and
     the classification must not rely on the clock after the exception.
     """
-    remaining = _remaining_ms(deadline)
+    remaining = _remaining_ms(deadline, clock=clock)
     if remaining <= 0:
         raise _DeadlineExpired()
     timeout_ms = int(min(TABLE_OVERLAY_TIMEOUT_MS, -(-remaining // 1)))
@@ -130,20 +129,19 @@ def _renderer_ceiling_ms(capture_ceiling, cursor_started):
     return max(0.0, (capture_ceiling - cursor_started) * 1000)
 
 
-def _preparation_overran(pre_read_deadline, check_cancel):
+def _preparation_overran(pre_read_deadline, check_cancel, *, clock=None):
     """Stop first, then report whether the preparation allowance is gone.
 
     Used where no enclosing block can catch _DeadlineExpired, so the caller
     returns an empty PARTIAL instead of raising.
     """
     _check_cancel(check_cancel)
-    return _clock().monotonic() >= pre_read_deadline
+    return _clock(clock).monotonic() >= pre_read_deadline
 
 
-def _record_preparation_overrun(preparation_started):
+def _record_preparation_overrun(preparation_started, *, diagnostic_clock):
     """One fixed-category record for an exhausted preparation allowance."""
-    import coretax_browser
     diagnostics.record('table.elapsed_budget', level='WARNING',
                        table_elapsed_stage='before_initial_snapshot',
                        pages=0,
-                       duration_ms=(coretax_browser._diagnostic_clock() - preparation_started) * 1000)
+                       duration_ms=(diagnostic_clock() - preparation_started) * 1000)

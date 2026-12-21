@@ -409,12 +409,37 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
  return owned.length===1 ? '' : owned.length ? 'table_ambiguous' : 'table_missing';
 }'''
 
+import coretax_capture_budget as _capture_budget
 from coretax_capture_budget import (
     TABLE_OVERLAY_LEGACY_TIMEOUT_MS, TABLE_OVERLAY_TIMEOUT_MS, _DeadlineExpired,
-    _bounded_rpc, _check_cancel, _overlay_wait,
-    _overlay_wait_budget,  # noqa: F401 - re-exported for existing callers/tests.
-    _preparation_overran, _record_preparation_overrun,
-    _renderer_ceiling_ms, _require_deadline)
+    _check_cancel, _renderer_ceiling_ms)
+
+
+def _require_deadline(deadline, check_cancel):
+    return _capture_budget._require_deadline(deadline, check_cancel, clock=time)
+
+
+def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
+    return _capture_budget._bounded_rpc(
+        dispatch_deadline, accept_deadline, check_cancel, operation, clock=time)
+
+
+def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
+    return _capture_budget._overlay_wait(
+        page, deadline, check_cancel, on_timeout, wait_idle=wait_idle, clock=time)
+
+
+def _overlay_wait_budget(deadline):
+    return _capture_budget._overlay_wait_budget(deadline, clock=time)
+
+
+def _preparation_overran(pre_read_deadline, check_cancel):
+    return _capture_budget._preparation_overran(pre_read_deadline, check_cancel, clock=time)
+
+
+def _record_preparation_overrun(preparation_started):
+    return _capture_budget._record_preparation_overrun(
+        preparation_started, diagnostic_clock=_diagnostic_clock)
 
 TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  const started=performance.now();

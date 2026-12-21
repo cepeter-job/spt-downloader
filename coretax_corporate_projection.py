@@ -7317,17 +7317,72 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
     return {'tables': tables, 'fields': fields, 'provenance': provenance}
 
 # Form slices moved verbatim; keep the original module as the compatibility
-# re-export and dispatcher owner.
-from coretax_corporate_projection_l11c import (  # noqa: F401
-    _l11c_integer, _l11c_date, project_countries, _project_corporate_catalog,
-    bind_corporate_reference_catalogs, project_l11c, _l11c_source_contract,
-    l11c_projection_complete, _apply_l11c)
-from coretax_corporate_projection_l10c import (  # noqa: F401
-    l10c_controls_reviewed, _l10c_control_fields, _l10c_number, project_l10c,
-    _l10c_source_contract, l10c_projection_complete, _apply_l10c)
-from coretax_corporate_projection_l11b import (  # noqa: F401
-    L11B_CONTROL_KIND, L11B_DER_KIND, _L11B_CONTROL_KINDS, L11B_CONTROL_BUILDS,
-    L11B_CONTROL_QUESTION, _l11b_amount, project_l11b, _l11b_exact, _l11b_quarter,
-    _l11b_average, _l11b_add, project_l11b_hydrated, l11b_controls_reviewed,
-    _l11b_der_receipt, _l11b_control_fields, _l11b_source_contract,
-    l11b_projection_complete, _apply_l11b)
+# re-export and dispatcher owner. Slices import shared base helpers from this
+# module, so these re-exports resolve lazily. That keeps a clean process able to
+# import any slice first without entering a partially initialized module.
+_L11C_EXPORTS = {
+    '_l11c_integer', '_l11c_date', 'project_countries', '_project_corporate_catalog',
+    'bind_corporate_reference_catalogs', 'project_l11c', '_l11c_source_contract',
+    'l11c_projection_complete', '_apply_l11c',
+}
+_L10C_EXPORTS = {
+    'l10c_controls_reviewed', '_l10c_control_fields', '_l10c_number', 'project_l10c',
+    '_l10c_source_contract', 'l10c_projection_complete', '_apply_l10c',
+}
+_L11B_EXPORTS = {
+    'L11B_CONTROL_KIND', 'L11B_DER_KIND', '_L11B_CONTROL_KINDS', 'L11B_CONTROL_BUILDS',
+    'L11B_CONTROL_QUESTION', '_l11b_amount', 'project_l11b', '_l11b_exact', '_l11b_quarter',
+    '_l11b_average', '_l11b_add', 'project_l11b_hydrated', 'l11b_controls_reviewed',
+    '_l11b_der_receipt', '_l11b_control_fields', '_l11b_source_contract',
+    'l11b_projection_complete', '_apply_l11b',
+}
+
+
+def _slice(name):
+    import importlib
+    return importlib.import_module(name)
+
+
+def bind_corporate_reference_catalogs(references, reference_packets, *, kinds, event, builds):
+    return _slice('coretax_corporate_projection_l11c').bind_corporate_reference_catalogs(
+        references, reference_packets, kinds=kinds, event=event, builds=builds)
+
+
+def _project_corporate_catalog(payload, *, kind, clock_interval=None, requested_types=None):
+    return _slice('coretax_corporate_projection_l11c')._project_corporate_catalog(
+        payload, kind=kind, clock_interval=clock_interval, requested_types=requested_types)
+
+
+def _apply_l11c(binding, section, observed_forms, *, root, payload, record, event,
+                country_packets, contracts=None):
+    return _slice('coretax_corporate_projection_l11c')._apply_l11c(
+        binding, section, observed_forms, root=root, payload=payload, record=record,
+        event=event, country_packets=country_packets, contracts=contracts)
+
+
+def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event,
+                reference_packets, contracts=None):
+    return _slice('coretax_corporate_projection_l10c')._apply_l10c(
+        binding, section, observed_forms, root=root, payload=payload, record=record,
+        event=event, reference_packets=reference_packets, contracts=contracts)
+
+
+def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event,
+                contracts=None):
+    return _slice('coretax_corporate_projection_l11b')._apply_l11b(
+        binding, section, observed_forms, root=root, payload=payload, record=record,
+        event=event, contracts=contracts)
+
+
+def __getattr__(name):
+    if name in _L11C_EXPORTS:
+        module = _slice('coretax_corporate_projection_l11c')
+    elif name in _L10C_EXPORTS:
+        module = _slice('coretax_corporate_projection_l10c')
+    elif name in _L11B_EXPORTS:
+        module = _slice('coretax_corporate_projection_l11b')
+    else:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    value = getattr(module, name)
+    globals()[name] = value
+    return value

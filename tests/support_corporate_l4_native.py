@@ -5,13 +5,7 @@ import support_json_corpus as corpus
 from support_corporate_l3_native import packet
 from test_corporate_l1d_native import DETAIL, packet as primary_packet
 from test_corporate_l4_populated import KINDS, LABELS
-from test_corporate_l4_projection import ROOT, ROW, B_ROW, root, footer
-
-
-def request(**overrides):
-    return {'ReturnSheetRecordId': corpus.RECORD_ID, 'LanguageId': 'id-ID', 'First': 0,
-            'Rows': 10, 'SortField': '', 'SortOrder': 1, 'Filters': [],
-            'PeriodYear': str(corpus.SCOPE[1]), **overrides}
+from test_corporate_l4_projection import ROOT, ROW, B_ROW, root, footer, request
 
 GRID, FOOTER = projection.CORPORATE_L4_GRID_URL, projection.CORPORATE_L4_FOOTER_URL
 REFS = {kind: corpus.ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind for kind in KINDS}

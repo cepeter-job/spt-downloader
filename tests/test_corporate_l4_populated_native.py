@@ -19,7 +19,7 @@ from test_corporate_l4_projection import ROOT, ROW, B_ROW, footer, request, tabl
 from test_corporate_l4_populated import KINDS, LABELS
 from test_json_hybrid_native import browser as browser
 
-from support_corporate_l4_native import GRID, FOOTER, REFS, request, original_packets
+from support_corporate_l4_native import GRID, FOOTER, REFS, original_packets
 
 
 
