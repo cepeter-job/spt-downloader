@@ -512,9 +512,9 @@ def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monk
 
             if defect == 'metadata-drift':
                 real_acquire = capture.acquire_masa_grid
-                def drift(table, *args, **kwargs):
-                    ok = real_acquire(table, *args, **kwargs)
-                    if ok:
+                def drift(table, record, endpoint, *args, **kwargs):
+                    ok = real_acquire(table, record, endpoint, *args, **kwargs)
+                    if ok and endpoint == fixture.la2_url:
                         table.locator('thead th').first.evaluate('(th) => { th.textContent = "DRIFTED"; }')
                     return ok
                 monkeypatch.setattr(capture, 'acquire_masa_grid', drift)
@@ -1070,7 +1070,11 @@ def test_bind_detail_page_handles_masa_document_probe_failure_and_close_disposes
         evaluate=lambda *a, **kw: None,
         evaluate_handle=lambda *a, **kw: (_ for _ in ()).throw(PlaywrightError('synthetic probe failure')),
     )
-    with DetailJsonCapture(ctx, fail_page, record, SCOPE, tmp_path / 'fail', masa_api_first='ppn') as cap:
+    fail_dir = tmp_path / 'fail'
+    ok_dir = tmp_path / 'ok'
+    fail_dir.mkdir()
+    ok_dir.mkdir()
+    with DetailJsonCapture(ctx, fail_page, record, SCOPE, fail_dir, masa_api_first='ppn') as cap:
         cap.bind_detail_page(fail_page)
         assert cap._masa_document is None
 
@@ -1082,7 +1086,7 @@ def test_bind_detail_page_handles_masa_document_probe_failure_and_close_disposes
         evaluate=lambda *a, **kw: None,
         evaluate_handle=lambda *a, **kw: fake_doc,
     )
-    with DetailJsonCapture(ctx, ok_page, record, SCOPE, tmp_path / 'ok', masa_api_first='ppn') as cap:
+    with DetailJsonCapture(ctx, ok_page, record, SCOPE, ok_dir, masa_api_first='ppn') as cap:
         cap.bind_detail_page(ok_page)
         assert cap._masa_document is fake_doc
     assert disposed == [True]
