@@ -86,22 +86,22 @@ def test_scoped_only_receipts_share_one_replay_budget(proof_format):
 
 
 def test_scoped_only_requires_explicit_direct_api(tmp_path):
-    import coretax_mpn_browser as mpn_browser
+    from coretax_mpn_browser import collect_mpn
     with pytest.raises(ValueError, match='scoped-only mode requires explicit direct API'):
-        mpn_browser.collect_mpn(object(), {}, tmp_path, scoped_only=True)
+        collect_mpn(object(), {}, tmp_path, scoped_only=True)
 
 
 @pytest.fixture
 def complete_direct_run(monkeypatch, tmp_path):
-    import coretax_mpn_browser as mpn_browser
+    from coretax_mpn_browser import collect_mpn
     from coretax_mpn import (
         DEBIT_NONZERO_INVENTORY, DIRECT_LIST_FIRST_TRANSPORT,
     )
     from test_mpn_capture_protocol import SyntheticUI
-    monkeypatch.setattr(mpn_browser, 'AccountingUI', SyntheticUI)
+    monkeypatch.setattr('coretax_mpn_browser.AccountingUI', SyntheticUI)
     # A zero-row SyntheticUI capture is an ordinary all-years COMPLETE run.
     run = scope_run()
-    mpn_browser.collect_mpn(object(), run, tmp_path)
+    collect_mpn(object(), run, tmp_path)
     value = run['mpn']
     assert value['status'] == 'COMPLETE'
     assert value['inventory_scope'] == DEBIT_NONZERO_INVENTORY
