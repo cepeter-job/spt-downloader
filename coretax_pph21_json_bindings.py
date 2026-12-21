@@ -7,7 +7,7 @@ from decimal import Decimal
 import math
 import re
 
-from coretax_json import (JsonSafetyError, _CorporateNumber, _UnsupportedMetadata,
+from coretax_json import (ORIGIN, JsonSafetyError, _CorporateNumber, _UnsupportedMetadata, _corporate_integer,
                           _select_reference_version, _reference_consumer_order, _reference_locale)
 from coretax_masa_bindings import _decimal, _evidence, _number, _source_scalar, render_grid_value, _project_masa_grid
 
@@ -318,3 +318,71 @@ def project_pph21_grid(grid_name, pages, headers, *, record_id, timezone_name, l
     return _project_masa_grid(tuple((key, kind) for key, kind, _ in spec), pages, headers,
                               record_id=record_id, timezone_name=timezone_name, lookups=lookups,
                               date_prefix_fields=('WithholdingDate',) if grid_name.startswith('l3-') else ())
+
+# Saved original responses and matching DOM tables establish a separate,
+# unpaginated Branch ID summary contract. Counts are strings, money is JSON
+# numeric, and NITKU is a literal 22-character identifier.
+BRANCH_SUMMARY_NAME = 'Branch ID Summary'
+BRANCH_SUMMARY_ENDPOINT = ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid'
+BRANCH_SUMMARY_COLUMNS = (
+    ('No', 'NO.'), ('NITKU', 'Branch ID'),
+    *((prefix + suffix, label + ' / ' + caption)
+      for suffix, label in (('Bpmp', 'BPMP'), ('Bpa1', 'BPA1'), ('Bpa2', 'BPA2'),
+                            ('Bp21', 'BP21'), ('Bp26', 'BP26'))
+      for prefix, caption in (('Count', 'Total'), ('SumGrossIncome', 'Gross Income (Rp)'),
+                              ('SumIncomeTax', 'Pajak Penghasilan (Rp)'))),
+)
+BRANCH_SUMMARY_HEADERS = [caption for _, caption in BRANCH_SUMMARY_COLUMNS]
+
+
+def project_branch_summary(payload, *, headers, observed_count):
+    """Project only exact, complete summary rows; never recompute reported amounts."""
+    if (headers != BRANCH_SUMMARY_HEADERS or not isinstance(payload, dict)
+            or set(payload) != {'Data', 'Index', 'TotalRecords'} or payload['Index'] is not None
+            or not isinstance(payload['Data'], list)):
+        raise _UnsupportedMetadata('unverified_pph21_branch_summary_shape')
+    count = _corporate_integer(payload['TotalRecords'])
+    if len(payload['Data']) != count:
+        raise JsonSafetyError('PPh21 branch summary source total contradicts its rows')
+    if type(observed_count) is not int or observed_count != count:
+        raise _UnsupportedMetadata('unverified_pph21_branch_summary_display_count')
+    evidence = [_evidence(payload['TotalRecords'], ['TotalRecords']),
+                _evidence(payload['Index'], ['Index'])]
+    rows, ids = [], set()
+    expected = {key for key, _ in BRANCH_SUMMARY_COLUMNS}
+    for ordinal, row in enumerate(payload['Data'], 1):
+        if not isinstance(row, dict) or set(row) != expected:
+            raise _UnsupportedMetadata('unverified_pph21_branch_summary_row')
+        if type(row['No']) is not str or row['No'] != str(ordinal):
+            raise _UnsupportedMetadata('unverified_pph21_branch_summary_number')
+        nitku = row['NITKU']
+        if type(nitku) is not str or not re.fullmatch(r'[0-9]{22}', nitku):
+            raise _UnsupportedMetadata('unverified_pph21_branch_summary_identifier')
+        if nitku in ids:
+            raise JsonSafetyError('PPh21 branch summary repeats a branch identifier')
+        ids.add(nitku)
+        values = []
+        for key, _ in BRANCH_SUMMARY_COLUMNS:
+            value = row[key]
+            evidence.append(_evidence(value, ['Data', ordinal - 1, key]))
+            if key in ('No', 'NITKU'):
+                values.append(value)
+            elif key.startswith('Count'):
+                if type(value) is not str or not re.fullmatch(r'0|[1-9][0-9]{0,14}', value):
+                    raise _UnsupportedMetadata('unverified_pph21_branch_summary_count')
+                values.append(value)
+            else:
+                if type(value) is not _CorporateNumber:
+                    raise _UnsupportedMetadata('unverified_pph21_branch_summary_money')
+                number = _decimal(value)
+                # The saved summary renders amounts at whole-rupiah precision.
+                # Refuse fractional/unrepresentable amounts rather than guess a
+                # different display contract or silently round source totals.
+                if number != number.to_integral_value() or abs(number) >= 10**15:
+                    raise _UnsupportedMetadata('unverified_pph21_branch_summary_precision')
+                values.append(render_grid_value(value, 'number'))
+        rows.append(values)
+    return {'table': {'name': 'branchid-summary', 'group': 'HEADER',
+                      'headers': list(headers), 'rows': rows, 'body_row_count': count,
+                      'source_total': count, 'footer': [], 'footer_spans': [], 'complete': True},
+            'provenance': evidence}

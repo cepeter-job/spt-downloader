@@ -1,5 +1,9 @@
 # Corporate L4: empty legacy and source-bound populated follow-through
 
+The passive v2 capability described here remains the contract for
+portal-issued catalog packets. The additional `corporate-l4-reacquired-v1`
+capability has a separate owned acquisition contract in [AGENTS.md](../../../AGENTS.md).
+
 > Sections below through the historical remaining gap describe the earlier
 > empty-only head. The populated follow-through is recorded at the end; earlier
 > green is not populated-native acceptance.

@@ -42,7 +42,9 @@ def native_case(browser, tmp_path, monkeypatch, family, *, corporate_groups=Fals
     elif family == 'PPh Pasal 21/26':
         import coretax_pph21_observer as module
         digest = hashlib.sha256(PPH21_BUILD).hexdigest()
-        monkeypatch.setattr(module, 'BUILD_DIGESTS', {MAIN: digest, ARTICLE: digest})
+        from conftest import pin_override
+        pin_override(monkeypatch, {MAIN: digest, ARTICLE: digest})
+        monkeypatch.setattr(module, '_auto_refresh_build_pins', lambda *a, **kw: None)
         with pph21_case(browser, tmp_path) as (fixture, capture):
             yield fixture, capture, lambda **options: module.observe_pph21_forms(
                 fixture.page, fixture.record, SCOPE, capture, **options)

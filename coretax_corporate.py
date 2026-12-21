@@ -23,16 +23,15 @@ def _current_pins():
     on the same URLs, which is what D needs: the structure decides and the
     digest is only ever a tripwire.
     """
-    from coretax_build_pins import load_build_pins, resolve_role_url
-    from coretax_corporate_projection import CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE
-    urls = (resolve_role_url('cit', CIT_SOURCE),
-            resolve_role_url('main', MAIN_SOURCE),
-            resolve_role_url('vendor', VENDOR_SOURCE))
+    from coretax_build_pins import load_build_pins
+    from coretax_json import _current_corporate_reference_sources
+    urls = _current_corporate_reference_sources()
     pins = load_build_pins()
     return urls, {url: pins[url] for url in urls if url in pins}
 FORMS = {
  'Induk': ('rshshr-citr-main-form', 'MainFormData'),
  'L1-B': ('rshshr-citr-l1b-form', 'L1bFormData'),
+ 'L1-A': ('rshshr-citr-l1a-form', 'L1aFormData'),
  'L1-D': ('rshshr-citr-l1d-form', 'L1dFormData'),
  'L2': ('rshshr-citr-l2-form', 'ListOfOwnership'),
  'L3': ('rshshr-citr-l3-form', 'ListIncomeTaxWithheldByOtherParties'),
@@ -61,7 +60,7 @@ GRID_ROLES = {
 _REFERENCE_REACQUIRE_TIMEOUT_MS = 8000
 _BUILD_HASH = r'''async url => {
  const loaded=[...document.scripts].some(s=>s.src===url) ||
-   performance.getEntriesByType('resource').some(e=>e.name===url);
+   performance.getEntriesByType('resource').some(e=>e.name===url && e.initiatorType==='script');
  if(!loaded)return null;
  const response=await fetch(url,{credentials:'same-origin',redirect:'error',cache:'no-store'});
  if(!response.ok || !/javascript/i.test(response.headers.get('content-type')||''))return null;
@@ -70,6 +69,14 @@ _BUILD_HASH = r'''async url => {
  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))]
    .map(x=>x.toString(16).padStart(2,'0')).join('');
 }'''
+
+# The existing structural/v1 tripwire accepts an already observed resource
+# with a matching configured digest. It is not loaded-script custody and must
+# never authorize a new pin or an optional stronger projection. Preserve it
+# for known builds; strict script evidence is required on every refresh path.
+_STRUCTURAL_BUILD_HASH = _BUILD_HASH.replace(
+    "e=>e.name===url && e.initiatorType==='script'", 'e=>e.name===url')
+
 
 # Same measurement as _BUILD_HASH but without the "already loaded" precondition:
 # a redeploy may serve chunks this page never pulled in, and the overlay records
@@ -99,33 +106,87 @@ _MEASURE_MAIN_PIN_JS = _MEASURE_PIN_JS.replace('4*1024*1024', '5*1024*1024')
 # digest or byte count, which would make the record a source fingerprint.
 _REFRESH_STATES = ('alive', 'missing', 'fallback_html', 'too_large')
 
-# Resolve what the portal currently serves for each pinned asset. A rotation
-# renames the hashed filename but keeps the numeric chunk id, so the reviewed
-# URL's id is looked up in the live webpack map; named chunks (main, vendor)
-# are read straight from the shell's script tags. Returns {reviewed_url:
-# live_url} for the roles it could resolve, so a rename is followed instead of
-# refused. Same-origin only, and never widens the allowlist: the caller still
-# measures and verifies whatever comes back.
+# Resolve only unambiguous same-role filenames using loaded script evidence,
+# parsed shell script tags and the bounded live webpack id/hash map. No guessed
+# numeric IDs, cross-origin candidates or directory changes are admitted. The
+# caller still measures and verifies every discovered URL.
 _DISCOVER_PIN_JS = r'''async urls => {
- const out = {};
- const base = document.baseURI;
- const shell = await (await fetch(base, {credentials:'same-origin',cache:'no-store'})).text();
- const srcs = [...shell.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]);
- const runtime = srcs.find(s => /^runtime\./.test(s));
- let map = {};
- if (runtime) {
-   const text = await (await fetch(new URL(runtime, base),
-     {credentials:'same-origin',cache:'no-store'})).text();
-   for (const m of text.matchAll(/(\d{2,4}):"([0-9a-f]{16})"/g)) map[m[1]] = m[2];
- }
- for (const url of urls) {
-   const name = url.split('/').pop();
-   const id = (name.match(/^(\d{3,4})\./) || [])[1];
-   if (id && map[id]) { out[url] = new URL(id + '.' + map[id] + '.js', base).href; continue; }
-   const named = srcs.find(s => s.startsWith(name.split('.')[0] + '.'));
-   if (named) out[url] = new URL(named, base).href;
- }
- return out;
+  const out = {};
+  const base = document.baseURI;
+  const directory = new URL('.', base);
+  if (directory.origin !== location.origin) return out;
+  const asset = (value) => {
+    try {
+      const u = new URL(value, base);
+      if (u.origin !== location.origin || new URL('.', u).href !== directory.href ||
+          u.search || u.hash || u.username || u.password) return null;
+      return u;
+    } catch { return null; }
+  };
+  // Do not fetch a shell at an arbitrary SPA detail-route parent. There
+  // must be at least one reviewed asset in the resolved application directory.
+  if (!urls.some(url => asset(url))) return out;
+  const scripts = [...document.scripts].map(s => s.src).filter(Boolean);
+  const loaded = [...scripts, ...performance.getEntriesByType('resource')
+    .filter(e => e.initiatorType === 'script').map(e => e.name)];
+  const shellScripts = [];
+  const read = async (url, mime, limit) => {
+    try {
+      const response = await fetch(url, {credentials:'same-origin', redirect:'error',
+        cache:'no-store', signal:AbortSignal.timeout(5000)});
+      if (!response.ok || !mime.test(response.headers.get('content-type') || '')) return '';
+      if (!response.body) return '';
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let size = 0, text = '';
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) return text + decoder.decode();
+          size += value.byteLength;
+          if (size > limit) { await reader.cancel(); return ''; }
+          text += decoder.decode(value, {stream:true});
+        }
+      } finally { reader.releaseLock(); }
+    } catch { return ''; }
+  };
+  const shell = await read(directory.href, /text\/html/i, 512*1024);
+  if (shell) {
+    const doc = new DOMParser().parseFromString(shell, 'text/html');
+    shellScripts.push(...[...doc.querySelectorAll('script[src]')]
+      .map(s => s.getAttribute('src')));
+  }
+  const refs = [...loaded, ...shellScripts].map(asset).filter(Boolean);
+  const runtimes = [...new Set(refs.filter(u =>
+    /^runtime\.[0-9a-f]{16}\.js$/.test(u.pathname.split('/').pop())).map(u => u.href))];
+  const map = new Map();
+  // Never guess a replacement from an ambiguous runtime generation.
+  if (runtimes.length === 1) {
+    const text = await read(runtimes[0], /javascript/i, 1024*1024);
+    for (const m of text.matchAll(/(?:^|[,{])\s*["']?(\d{2,4})["']?\s*:\s*["']([0-9a-f]{16})["']/g)) {
+      if (!map.has(m[1])) map.set(m[1], new Set());
+      map.get(m[1]).add(m[2]);
+    }
+  }
+  for (const url of urls) {
+    const original = asset(url);
+    if (!original) continue;
+    const name = original.pathname.split('/').pop();
+    const role = (name.match(/^(\d{3,4}|main|vendor)\.[0-9a-f]{16}\.js$/) || [])[1];
+    if (!role) continue;
+    // Article2126 moved from numeric chunk 803 to 353 in the reviewed
+    // December deployment. Do not search arbitrary other numeric IDs.
+    const aliases = ['803','353'].includes(role) ? ['803','353'] : [role];
+    const pattern = new RegExp('^(?:' + aliases.join('|') + ')\\.[0-9a-f]{16}\\.js$');
+    const candidates = new Set(refs.filter(u => pattern.test(u.pathname.split('/').pop()))
+      .map(u => u.href));
+    for (const id of aliases) {
+      for (const hash of map.get(id) || []) {
+        candidates.add(new URL(id + '.' + hash + '.js', directory).href);
+      }
+    }
+    if (candidates.size === 1) out[url] = [...candidates][0];
+  }
+  return out;
 }'''
 
 
@@ -135,7 +196,8 @@ def _refresh_asset_role(url):
     return role_for_url(url)
 
 
-def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
+def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest,
+                             retry_loaded=False, preserve_pins=None, required_loaded_roles=()):
     """Re-measure every pinned asset from the live page and record it locally.
 
     The Coretax frontend redeploys without notice; each redeploy used to break
@@ -154,27 +216,42 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
     page loaded, or None when it loaded nothing (a renamed chunk the document
     never referenced). A usable expectation must equal the re-measured CIT asset
     before the build is admitted; when the expectation is missing the verified
-    assets are still recorded for the next run, but nothing is admitted. Returns
+    assets are still recorded unless the renamed loaded asset contradicts the
+    measurement. The observer checks that replacement once on the same document
+    before persisting and verifies the written pin; fetch-only proof is not
+    admitted. Returns
     the verified mapping when the build is admitted, otherwise None, and the
     caller then keeps the fail-closed DOM fallback.
     """
-    from coretax_build_pins import load_build_pins, record_local_pins
+    from coretax_build_pins import load_build_pins, record_local_pins, resolve_role_url
     from coretax_browser import _check_cancel
     pins = load_build_pins()
     if not pins:
         return None
+    # The merged loader retains the reviewed URL alongside the rotated one.
+    # Measure the current URL exactly once per role, not both generations.
+    pins = {resolve_role_url(_refresh_asset_role(url), url) for url in pins}
+    cit_url = _current_pins()[0][0]
     # Follow a rename before measuring: the reviewed URL may now serve the SPA
     # shell, but the same chunk id usually still exists under a new hash.
     try:
-        discovered = page.evaluate(_DISCOVER_PIN_JS, list(pins)) or {}
+        discovered = page.evaluate(_DISCOVER_PIN_JS, sorted(pins)) or {}
     except Exception:
         discovered = {}
+    _check_cancel(check_cancel)
     if not isinstance(discovered, dict):
         discovered = {}
     measured, refused = {}, []
-    for url in pins:
+    for url in sorted(pins):
         _check_cancel(check_cancel)
         live = discovered.get(url) or url
+        # Browser discovery is a hint, not authority. Keep the exact origin,
+        # directory, role and hashed filename even if its result is malformed.
+        if (not isinstance(live, str) or live.rsplit('/', 1)[0] != url.rsplit('/', 1)[0]
+                or _refresh_asset_role(live) != _refresh_asset_role(url)
+                or not re.fullmatch(r'(?:[0-9]{3,4}|main|vendor)\.[0-9a-f]{16}\.js',
+                                    live.rsplit('/', 1)[-1])):
+            live = url
         script = _MEASURE_MAIN_PIN_JS if _refresh_asset_role(url) == 'main' else _MEASURE_PIN_JS
         try:
             result = page.evaluate(script, live)
@@ -183,28 +260,85 @@ def _auto_refresh_build_pins(page, check_cancel=None, *, expected_digest):
             # whole refresh's: the remaining assets still get measured.
             refused.append((url, 'missing'))
             continue
-        if isinstance(result, str) and len(result) == 64:
+        if isinstance(result, str) and re.fullmatch(r'[0-9a-f]{64}', result):
             # Recorded under the live URL so the role follows the rename.
             measured[live] = result
         else:
             refused.append((url, result if result in _REFRESH_STATES else 'missing'))
     _record_refresh_refusals(refused)
+    if required_loaded_roles:
+        # PPh21 may be the only selected family. Do not require an unrelated
+        # CIT component to be loaded, but require both positively observed
+        # main and article bytes before recording a measurement.
+        from spt_desktop import diagnostics
+        def required_refusal(role, state):
+            source = {'l1': 'article', 'l2': 'ppn_chunk', 'l3': 'unifikasi_chunk',
+                      'overlay': 'overlay'}.get(role, 'main')
+            diagnostics.record('build.required_role_refused', level='WARNING',
+                               build_source=source, refresh_asset=role,
+                               refresh_asset_state=state)
+            return None
+
+        for role in required_loaded_roles:
+            candidates = [url for url in measured if _refresh_asset_role(url) == role]
+            if len(candidates) != 1:
+                return required_refusal(role, 'measurement_unavailable')
+            url = candidates[0]
+            _check_cancel(check_cancel)
+            script = _BUILD_HASH.replace('4*1024*1024', '5*1024*1024') if role == 'main' else _BUILD_HASH
+            try:
+                digest = page.evaluate(script, url)
+            except Exception:
+                _check_cancel(check_cancel)
+                return required_refusal(role, 'loaded_probe_error')
+            _check_cancel(check_cancel)
+            if digest != measured[url]:
+                return required_refusal(role, 'loaded_mismatch' if isinstance(digest, str)
+                                        and re.fullmatch(r'[0-9a-f]{64}', digest) else 'loaded_unavailable')
+        if not record_local_pins(measured):
+            return required_refusal('overlay', 'overlay_write_failed')
+        current = load_build_pins()
+        if not all(current.get(url) == digest for url, digest in measured.items()):
+            return required_refusal('overlay', 'overlay_verify_failed')
+        return measured
     # A missing/unusable expectation means this page loaded nothing we can
     # compare against (a renamed chunk). Record what does verify so the next
     # run can use it, but never admit: None == None must not admit a build.
-    usable = (isinstance(expected_digest, str) and len(expected_digest) == 64
-              and all(c in '0123456789abcdef' for c in expected_digest))
-    if not usable:
-        # Persist only a positively measured CIT asset; an unverified build is
-        # never recorded as admitted.
-        if measured.get(discovered.get(CIT_SOURCE_URL) or CIT_SOURCE_URL) is not None:
-            record_local_pins(measured)
+    usable = (isinstance(expected_digest, str)
+              and re.fullmatch(r'[0-9a-f]{64}', expected_digest))
+    measured_cit = next((url for url in measured if _refresh_asset_role(url) == 'cit'), None)
+    if measured_cit is None:
         return None
-    if measured.get(discovered.get(CIT_SOURCE_URL) or CIT_SOURCE_URL) != expected_digest:
-        # A positive mismatch means the page and the server disagree right now,
-        # so nothing is persisted: recording it would poison the next run.
+    if usable and measured[measured_cit] != expected_digest:
+        # A positive mismatch must never be persisted or retried.
         return None
+    if preserve_pins is not None and (
+            not preserve_pins or len(measured) <= len(preserve_pins)
+            or any(measured.get(url) != value for url, value in preserve_pins.items())):
+        # An optional recovery is not authority to retire a known provider
+        # or renew the age of an unchanged partial overlay.
+        return None
+    renamed = measured_cit != cit_url
+    retry_digest = None
+    if retry_loaded and renamed:
+        # Check the successor's loaded-script evidence before touching the
+        # overlay. Missing evidence can still be recorded for the next job,
+        # but a positive contradiction must leave the previous overlay intact.
+        _check_cancel(check_cancel)
+        retry_digest = page.evaluate(_BUILD_HASH, measured_cit)
+        _check_cancel(check_cancel)
+        if (isinstance(retry_digest, str) and re.fullmatch(r'[0-9a-f]{64}', retry_digest)
+                and retry_digest != measured[measured_cit]):
+            return None
+    _check_cancel(check_cancel)
     if not record_local_pins(measured):
+        return None
+    if retry_loaded and renamed:
+        urls, current = _current_pins()
+        if (urls[0] != measured_cit or retry_digest != measured[measured_cit]
+                or current.get(measured_cit) != retry_digest):
+            return None
+    elif not usable:
         return None
     return measured
 
@@ -266,7 +400,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     if tab.inner_text().strip() != caption:
         return None
     tab.click()
-    wait_idle(page)
+    wait_idle(page, settle=False)
     verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
     panel = _wait_tab_panel(view, tab, caption, check_cancel,
                             initial_panel_id=initial_id or None)
@@ -294,16 +428,17 @@ def _native_panel(page, view, tab, caption, record, check_cancel):
     return panel
 
 
-def _turn_grid(page, table, max_pages, check_cancel):
+def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False, restore_first=False):
     from coretax_browser import (
         _check_cancel, wait_idle, NATIVE_PAGINATOR_INSPECT_JS,
-        NATIVE_PAGINATOR_CLICK_JS,
+        NATIVE_PAGINATOR_CLICK_JS, NATIVE_PAGINATOR_EDGE_JS,
     )
     from spt_desktop import diagnostics
     if type(max_pages) is not int or max_pages <= 0:
         return False
     previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
+    first_selector = '.p-paginator-first:not([disabled]):not(.p-disabled)'
     marker = table.locator('.p-paginator-current')
     owner = table.element_handle()
     if owner is None:
@@ -332,6 +467,11 @@ def _turn_grid(page, table, max_pages, check_cancel):
         return timed(direction + '_probe',
                      lambda: owner.evaluate(NATIVE_PAGINATOR_INSPECT_JS, selector))
 
+    def edge_marker(enabled, disabled):
+        _check_cancel(check_cancel)
+        return timed('advance_probe', lambda: owner.evaluate(
+            NATIVE_PAGINATOR_EDGE_JS, {'enabled': enabled, 'disabled': disabled}))
+
     def advance(state, selector, direction):
         _check_cancel(check_cancel)
         clicked = timed(direction + '_click',
@@ -351,12 +491,10 @@ def _turn_grid(page, table, max_pages, check_cancel):
 
         if not timed(direction + '_marker_wait', marker_change):
             return False
-        timed(direction + '_overlay_wait', lambda: wait_idle(page))
+        timed(direction + '_overlay_wait', lambda: wait_idle(page, settle=False))
         return True
 
-    try:
-        if marker.count() != 1:
-            return False
+    def reset_to_first():
         resets = set()
         for _ in range(max_pages):
             _check_cancel(check_cancel)
@@ -372,24 +510,49 @@ def _turn_grid(page, table, max_pages, check_cancel):
         # The reset must demonstrably reach the first page; no bounded
         # fallback can treat a remaining Previous control as complete.
         _check_cancel(check_cancel)
-        previous = inspect(previous_selector, 'reset')
-        if previous.get('status') != 'absent':
+        return inspect(previous_selector, 'reset').get('status') == 'absent'
+
+    def return_to_first(initial, last):
+        _check_cancel(check_cancel)
+        first = inspect(first_selector, 'reset')
+        if first.get('marker') != last:
+            return False
+        if first.get('status') == 'absent':
+            if not reset_to_first():
+                return False
+        elif first.get('status') != 'ready' or not advance(last, first_selector, 'reset'):
+            return False
+        return edge_marker('next', 'prev') == initial
+
+    try:
+        if marker.count() != 1:
+            return False
+        start_marker = edge_marker('prev', 'next') if reverse_from_last else None
+        if start_marker is None and not reset_to_first():
             return False
 
+        selector = next_selector if start_marker is None else previous_selector
         seen = set()
+        initial = None
         for ordinal in range(max_pages):
             _check_cancel(check_cancel)
-            next_page = inspect(next_selector, 'advance')
-            if (next_page.get('status') not in ('ready', 'absent')
-                    or type(next_page.get('marker')) is not str):
+            control = inspect(selector, 'advance')
+            if (control.get('status') not in ('ready', 'absent')
+                    or type(control.get('marker')) is not str):
                 return False
-            state = next_page['marker']
-            if state in seen:
+            state = control['marker']
+            if state in seen or (ordinal == 0 and start_marker is not None and state != start_marker):
                 return False
+            if ordinal == 0:
+                initial = state
             seen.add(state)
-            if next_page['status'] == 'absent':
+            if control['status'] == 'absent':
+                if start_marker is not None:
+                    return edge_marker('next', 'prev') == state
+                if restore_first and ordinal > 0:
+                    return return_to_first(initial, state)
                 return True
-            if ordinal + 1 >= max_pages or not advance(state, next_selector, 'advance'):
+            if ordinal + 1 >= max_pages or not advance(state, selector, 'advance'):
                 return False
         return False
     finally:
@@ -458,7 +621,7 @@ def _observe_l10c_history(form, tab, panel, capture, check_cancel):
 def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     """Offer only shared passive catalogs and positively loaded exact providers."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10C_HEADERS
+    from coretax_corporate_projection import L10C_HEADERS, L10C_CONTROL_KIND, l10c_controls_reviewed
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
     from spt_desktop import diagnostics
@@ -484,7 +647,7 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     route, builds = page.url, {}
     for url in urls:
         _check_cancel(check_cancel)
-        script = _PPN_MAIN_BUILD_HASH if url == main_url else _BUILD_HASH
+        script = _PPN_MAIN_BUILD_HASH if url == main_url else _STRUCTURAL_BUILD_HASH
         script = script.replace('s=>s.src===url', 's=>s.isConnected&&s.src===url').replace(
             'e=>e.name===url)', "e=>e.name===url&&e.initiatorType==='script')")
         digest = page.evaluate(script, url)
@@ -513,7 +676,8 @@ def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     if (kinds_seen != needed or page.url != route
             or capture.observe_l10c_lifetime(check_cancel=check_cancel) is None):
         return _refuse('references_or_lifetime')
-    return {'kind': 'corporate-l10c-v1', 'builds': builds, 'route': route, **environment,
+    kind = L10C_CONTROL_KIND if l10c_controls_reviewed(builds) else 'corporate-l10c-v1'
+    return {'kind': kind, 'builds': builds, 'route': route, **environment,
         'visibility_binding': 'current-induk-enabled-v1', 'references': references,
         'tables': [{'component': 'rsh-citr-l10c-grid1', 'headers': list(L10C_HEADERS), 'footer_spans': []}]}
 
@@ -568,7 +732,7 @@ def _observe_l7_negative(page, form, grid, tab, panel, capture, legacy, check_ca
     for url in urls:
         # Preserve MAIN's 5MiB reader. Only this optional capability strengthens
         # provider predicates; generic/v1 readers remain byte-for-byte separate.
-        script = _PPN_MAIN_BUILD_HASH if url == main_url else _BUILD_HASH
+        script = _PPN_MAIN_BUILD_HASH if url == main_url else _STRUCTURAL_BUILD_HASH
         script = script.replace('s=>s.src===url', 's=>s.isConnected&&s.src===url').replace(
             'e=>e.name===url)', "e=>e.name===url&&e.initiatorType==='script')")
         digest = read(lambda: page.evaluate(script, url))
@@ -599,7 +763,7 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
     from coretax_corporate_projection import (L2_COMPONENTS, L2_GROUPS,
         L2_SHAREHOLDER_HEADERS, L2_SHAREHOLDER_SPANS, L2_AFFILIATE_HEADERS,
-        L2_AFFILIATE_SPANS, MAIN_SOURCE, VENDOR_SOURCE)
+        L2_AFFILIATE_SPANS)
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     _check_cancel(check_cancel)
@@ -680,15 +844,15 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
             or not _enabled_form_binding(form, tab, 'L2')):
         return None
     _check_cancel(check_cancel)
-    return {'kind': 'corporate-l2-owner-v2', 'builds': {CIT_SOURCE_URL: digest,
-        MAIN_SOURCE: main_digest, VENDOR_SOURCE: vendor_digest}, 'route': page.url,
+    return {'kind': 'corporate-l2-owner-v2', 'builds': {cit_url: digest,
+        main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
         **environment, 'tables': tables, 'references': references}
 
 
 def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_cancel):
     """Optional eager-child submitted profile; structure only, no business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import l11b_tables
+    from coretax_corporate_projection import l11b_tables, L11B_DER_KIND, l11b_controls_reviewed
     from coretax_masa_observer import TABLE, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -757,17 +921,33 @@ def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_
                 or capture.observe_component_lifetime(check_cancel=check_cancel) is None):
             return None
         _check_cancel(check_cancel)
-        return {'kind': 'corporate-l11b-hydrated-v2', 'builds': {
-            cit_url: digest, main_url: main_digest, vendor_url: vendor_digest},
+        builds = {cit_url: digest, main_url: main_digest, vendor_url: vendor_digest}
+        kind = L11B_DER_KIND if l11b_controls_reviewed(builds) else 'corporate-l11b-hydrated-v2'
+        return {'kind': kind, 'builds': builds,
             'route': page.url, 'part_ii': len(samples[0]) == 3, 'tables': samples[0]}
     finally:
         identity.dispose()
 
 
 def _observe_l1d(page, form, capture, digest, check_cancel):
+    return _observe_l1_financial(page, form, capture, digest, check_cancel, name='L1-D')
+
+
+_L1A_BODY_SHAPE = '''(table, [count, width]) => {
+    const visible=e=>e.getClientRects().length &&
+        !['hidden','collapse'].includes(getComputedStyle(e).visibility);
+    if(!table.isConnected || !visible(table) || table.tBodies.length!==1)return false;
+    const rows=[...table.tBodies[0].rows];
+    return rows.length===count && rows.every(row=>visible(row) && row.cells.length===width &&
+        [...row.cells].every(cell=>cell.closest('table')===table &&
+            cell.colSpan===1 && cell.rowSpan===1 && visible(cell)));
+}'''
+
+
+def _observe_l1_financial(page, form, capture, digest, check_cancel, *, name):
     """Inspect only owned structure, loaded providers and fresh lifetime."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import L1D_OMISSION_LAYOUT
+    from coretax_corporate_projection import L1D_OMISSION_LAYOUT, L1A_COUNTS, L1A_WIDTHS, L1A_KIND
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -792,9 +972,11 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
             or form.locator('table').count() != 3):
         return None
     tables, body_layout = [], None
+    l1a = name == 'L1-A'
+    form_selector = FORMS[name][0]
     for index in range(3):
         _check_cancel(check_cancel)
-        selector = f'rsh-citr-l1d-grid{index + 1}'
+        selector = f'rsh-citr-l1{"a" if l1a else "d"}-grid{index + 1}'
         grid = form.locator(selector)
         if (grid.count() != 1 or not grid.is_visible()
                 or grid.locator('p-table').count() != 1 or grid.locator('table').count() != 1
@@ -802,28 +984,35 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
             return None
         table = grid.locator('table')
         _check_cancel(check_cancel)
-        chain = table.evaluate('''(table, {selector, financial}) => {
-            const form=table.closest('rshshr-citr-l1d-form'), grid=table.closest(selector);
+        chain = table.evaluate('''(table, {selector, financial, formSelector}) => {
+            const form=table.closest(formSelector), grid=table.closest(selector);
             const owner=table.closest('p-table'), wrapper=table.closest('rshshr-citr-financial-statement-grid');
-            if(!form || !grid || grid.closest('rshshr-citr-l1d-form')!==form ||
+            if(!form || !grid || grid.closest(formSelector)!==form ||
                !owner || !grid.contains(owner) || owner.closest(selector)!==grid ||
-               owner.closest('rshshr-citr-l1d-form')!==form)return false;
+               owner.closest(formSelector)!==form)return false;
             if(!financial)return wrapper===null;
             return !!wrapper && wrapper.contains(owner) && owner.closest('rshshr-citr-financial-statement-grid')===wrapper &&
-                wrapper.closest(selector)===grid && wrapper.closest('rshshr-citr-l1d-form')===form;
-        }''', {'selector': selector, 'financial': index == 0})
+                wrapper.closest(selector)===grid && wrapper.closest(formSelector)===form;
+        }''', {'selector': selector, 'financial': index == 0, 'formSelector': form_selector})
         _check_cancel(check_cancel)
         if chain is not True:
             return None
-        structure = table.evaluate(CORPORATE_STRUCTURE_JS, 'L1-D')
-        if structure != {'form': 'L1-D', 'component': selector,
+        structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
+        if structure != {'form': name, 'component': selector,
                          'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}:
             return None
         metadata = table.evaluate(TABLE.replace('GROUP', '()=>""'))
         _check_cancel(check_cancel)
-        tables.append({'component': selector, 'source_structure': structure,
-                       'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-        if index == 0:
+        if l1a:
+            if table.evaluate(_L1A_BODY_SHAPE, [L1A_COUNTS[index], L1A_WIDTHS[index]]) is not True:
+                return None
+            _check_cancel(check_cancel)
+            tables.append({**structure, 'headers': metadata['headers'], 'footer_spans': metadata['footer_spans'],
+                           'body_rows': L1A_COUNTS[index]})
+        else:
+            tables.append({'component': selector, 'source_structure': structure,
+                           'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
+        if index == 0 and not l1a:
             # Structural proof only: never read body text or control values.
             if table.evaluate(_L1D_OMISSION_SHAPE) is True:
                 body_layout = L1D_OMISSION_LAYOUT
@@ -837,7 +1026,7 @@ def _observe_l1d(page, form, capture, digest, check_cancel):
         _check_cancel(check_cancel)
         if stable is not True:
             return None
-    return {'kind': 'corporate-l1d-v1', 'builds': {
+    return {'kind': L1A_KIND if l1a else 'corporate-l1d-v1', 'builds': {
         cit_url: digest, main_url: main_digest, vendor_url: vendor_digest},
         'route': page.url, **environment, 'tables': tables,
         **({'body_layout': body_layout} if body_layout is not None else {})}
@@ -1009,6 +1198,75 @@ def _l3_standalone_layout(form):
     }''', [list(pair) for pair in _L3_LAYOUT_CAPTIONS], timeout=1000) is True
 
 
+# One shared cache-busting GET mechanism. Native capture retains its existing
+# observer-owned body custody; the comparison pilot uses a guarded, bounded
+# streaming read because it holds the response directly rather than in a manifest.
+_REFERENCE_REACQUIRE_JS = r"""async (urls, timeoutMs, maximum, allowed) => {
+    if (!allowed() || urls.some(u => new URL(u).origin !== location.origin)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await Promise.all(urls.map(async u => {
+            try {
+                const r = await fetch(u, {cache:'reload', credentials:'include',
+                    ...(maximum === null ? {} : {method:'GET', redirect:'error'}),
+                    signal:controller.signal});
+                if (maximum === null) {
+                    if (r.ok) await r.text();
+                    return null; // Native observer owns the packet.
+                }
+                const mime = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+                if (r.status !== 200 || r.url !== u || r.redirected || !r.body ||
+                    !(mime === 'application/json' || mime.endsWith('+json'))) return null;
+                const reader = r.body.getReader();
+                const decoder = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
+                let bytes = 0;
+                const parts = [];
+                while (true) {
+                    const {done,value} = await reader.read();
+                    if (done) break;
+                    bytes += value.byteLength;
+                    if (bytes > maximum) { controller.abort(); return null; }
+                    parts.push(decoder.decode(value, {stream:true}));
+                }
+                parts.push(decoder.decode());
+                if (controller.signal.aborted || !allowed()) return null;
+                return parts.join('');
+            } catch { return null; }
+        }));
+    } finally { clearTimeout(timer); }
+}"""
+
+
+def _fetch_reference_catalogs(page, urls, check_cancel, *, document=None, guard=None, scope=None, maximum=None):
+    """Use the reviewed reload GET; return a body only in bound comparison mode."""
+    from coretax_browser import _check_cancel
+
+    _check_cancel(check_cancel)
+    if document is None:
+        page.evaluate('([urls, timeout]) => (' + _REFERENCE_REACQUIRE_JS +
+                      ')(urls, timeout, null, () => true)', [urls, _REFERENCE_REACQUIRE_TIMEOUT_MS])
+        _check_cancel(check_cancel)
+        return None
+    from coretax_json import CORPORATE_L3_REFERENCE_URLS
+    if (urls != [CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']]
+            or type(maximum) is not int or not 0 < maximum <= 4 * 1024 * 1024
+            or not isinstance(guard, str) or not isinstance(scope, dict)):
+        return None
+    started = time.monotonic()
+    replies = document.evaluate(
+        'async (doc, spec) => {const same = ' + guard + '; const allowed = () => same(doc, spec.scope) && '
+        'navigator.language === "id-ID" && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta";'
+        'return await (' + _REFERENCE_REACQUIRE_JS + ')(spec.urls, spec.timeout, spec.maximum, allowed);}',
+        {'scope': scope, 'urls': urls, 'timeout': _REFERENCE_REACQUIRE_TIMEOUT_MS, 'maximum': maximum})
+    _check_cancel(check_cancel)
+    if (time.monotonic() - started > _REFERENCE_REACQUIRE_TIMEOUT_MS / 1000
+            or not isinstance(replies, list) or len(replies) != 1
+            or not isinstance(replies[0], str) or len(replies[0].encode('utf-8')) > maximum):
+        return None
+    return replies[0]
+
+
 def _reacquire_reference_observations(page, capture, urls, check_cancel):
     """Reacquire allowlisted reference catalogs the SPA served from cache.
 
@@ -1023,29 +1281,18 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     preserved; the provider/locale/route/lifetime proof is unchanged. The
     deadline is the module-owned _REFERENCE_REACQUIRE_TIMEOUT_MS.
     """
-    from coretax_browser import _check_cancel
     def _observed(items, url):
         return any(item['url'] == url and item['method'] == 'GET'
                    and item.get('request_json') is None and item.get('status') in (None, 200)
                    for item in items)
     observations = capture.request_observations()
-    missing = [url for url in dict.fromkeys(urls) if not _observed(observations, url)]
+    # Failed L10-A dispatches remain attempt-owned: later forms must not retry them.
+    l10a_attempts = getattr(capture, 'l10a_catalog_attempts', lambda: ())()
+    missing = [url for url in dict.fromkeys(urls)
+               if url not in l10a_attempts and not _observed(observations, url)]
     if not missing:
         return observations
-    _check_cancel(check_cancel)
-    page.evaluate(
-        '''([urls, timeoutMs]) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
-            return Promise.all(urls.map(u =>
-                fetch(u, {cache: 'reload', credentials: 'include',
-                          signal: controller.signal})
-                    .then(r => (r.ok ? r.text() : null))
-                    .catch(() => null)))
-              .then(() => clearTimeout(timer));
-        }''',
-        [missing, _REFERENCE_REACQUIRE_TIMEOUT_MS])
-    _check_cancel(check_cancel)
+    _fetch_reference_catalogs(page, missing, check_cancel)
     return capture.request_observations()
 
 
@@ -1132,8 +1379,17 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
             _check_cancel(check_cancel)
             observed_tables.append({'component': selector, 'source_structure': structure,
                            'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
-            if phase == 0 and index == 1 and not _turn_grid(page, grid.locator('p-table'), max_pages, check_cancel):
-                return refuse('paginator')
+            if phase == 0 and index == 1:
+                if getattr(capture, 'l3b_api_first', False):
+                    # Reuse existing catalogue custody, native registry and
+                    # final projection; no native output is admitted here.
+                    _reacquire_reference_observations(
+                        page, capture, list(CORPORATE_L3_REFERENCE_URLS.values()), check_cancel)
+                    if not capture.acquire_l3b_pages(table, record, max_pages, check_cancel):
+                        return refuse('api_first_unverified')
+                elif not _turn_grid(page, grid.locator('p-table'), max_pages, check_cancel,
+                                    reverse_from_last=True):
+                    return refuse('paginator')
         if phase == 0:
             tables = observed_tables
         elif observed_tables != tables:
@@ -1182,6 +1438,9 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
+              **({'pagination_initialization': [q for q in requests if q.get('Rows') != 10]}
+                 if getattr(capture, 'l3b_api_first', False)
+                 and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}
 
 
@@ -1214,7 +1473,7 @@ def corporate_reference_bindings(capture, kinds, *, check_cancel=None):
 def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Five structural owners and four owned paginators; no DOM business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS)
+    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS, _L11A_ENTERTAINMENT_ONLY)
     from coretax_json import (CORPORATE_L11A_GRID_URLS, CORPORATE_L11A_REFERENCE_URLS,
                               CORPORATE_REFERENCE_REQUESTS)
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
@@ -1225,7 +1484,7 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
             reason_out['reason'] = reason
         return None
 
-    if digest != pins.get(cit_url):
+    if not digest or digest != pins.get(cit_url):
         return refuse('cit_digest')
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_start')
@@ -1241,9 +1500,9 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
     _check_cancel(check_cancel)
     vendor_digest = page.evaluate(_REFERENCE_ORDER_BUILD_HASH, vendor_url)
     _check_cancel(check_cancel)
-    if main_digest != pins.get(main_url):
+    if not main_digest or main_digest != pins.get(main_url):
         return refuse('main_digest')
-    if vendor_digest != pins.get(vendor_url):
+    if not vendor_digest or vendor_digest != pins.get(vendor_url):
         return refuse('vendor_digest')
     tables = []
     for phase in range(2):
@@ -1279,8 +1538,18 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
                 'headers': metadata['headers'], 'footer_spans': metadata['footer_spans']})
         if phase == 0:
             tables = observed_tables
+            direct = getattr(capture, 'l3b_api_first', False)
+            deadline = time.monotonic() + 120 if direct else None
+            endpoints = dict(zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True))
             for index, selector in enumerate(_L11A_OWNERS):
-                if index != 3 and not _turn_grid(page, form.locator(selector + ' p-table'), max_pages, check_cancel):
+                if index == 3:
+                    continue
+                owner = form.locator(selector + ' p-table')
+                if direct:
+                    if not capture.acquire_reviewed_grid(owner, record, endpoints[index], max_pages,
+                                                        check_cancel, deadline):
+                        return refuse('paginator')
+                elif not _turn_grid(page, owner, max_pages, check_cancel):
                     return refuse('paginator')
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
@@ -1315,14 +1584,16 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
         if sequences:
             kinds_seen.update(kinds)
             references.append({'endpoint': url, 'method': 'GET', 'sequences': sequences})
-    if kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
+    if kinds_seen and kinds_seen != set(CORPORATE_L11A_REFERENCE_URLS):
         return refuse('reference_request_missing')
+    # The projector decides from the original pages whether the catalog-free offer is eligible.
+    kind = 'corporate-l11a-v1' if references else _L11A_ENTERTAINMENT_ONLY
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return refuse('lifetime_end')
     return {'responses': responses,
-        'projection': {'kind': 'corporate-l11a-v1', 'builds': {cit_url: digest,
+        'projection': {'kind': kind, 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
             **environment, 'tables': tables, 'references': references}}
 
@@ -1357,10 +1628,10 @@ def _l4_tables(form):
     return result
 
 
-def _l4_populated_projection(page, capture, digest, tables, check_cancel):
-    """Optional stronger consumer; shared passive registry alone owns admission."""
-    from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L4_CATALOG_KINDS
+def _l4_populated_projection(page, form, capture, digest, tables, record, scope, check_cancel):
+    """Offer a catalog-backed proof only for the verified L4 form."""
+    from coretax_browser import _check_cancel, _check_corporate_request_identities
+    from coretax_corporate_projection import L4_CATALOG_KINDS, L4_REACQUIRED_KIND
     from coretax_json import CORPORATE_L4_REFERENCE_URLS
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1370,21 +1641,49 @@ def _l4_populated_projection(page, capture, digest, tables, check_cancel):
     if not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
         return None
     observations = capture.request_observations()
-    if not all(any(item['url'] == url and item['method'] == 'GET'
-                   and 'request_json' in item and item['request_json'] is None for item in observations)
-               for url in CORPORATE_L4_REFERENCE_URLS.values()):
-        return None  # No optional provider RPC for a cache-only/legacy visit.
-    shared = corporate_reference_bindings(capture, L4_CATALOG_KINDS, check_cancel=check_cancel)
-    _check_cancel(check_cancel)
-    if shared is None or shared['builds'] != pins:
-        return None
+    seen = {item['url'] for item in observations if item['method'] == 'GET'
+            and 'request_json' in item and item['request_json'] is None}
+    missing = set(CORPORATE_L4_REFERENCE_URLS.values()) - seen
+    acquire = getattr(capture, 'acquire_l4_catalogs', None)
+    # The extra populated-owner gate is for active acquisition. The passive
+    # path retains its independent original-packet projection contract.
+    if missing:
+        if (not callable(acquire) or record.get('meta', {}).get('Model SPT') != 'Normal'
+                or record.get('source_status') != 'SPT Dilaporkan'):
+            return None
+        # Inspect only the flat row structure of the two already bound owners.
+        # The original source packets still prove row values and counts later.
+        populated = form.evaluate('''(form, tables) => form.isConnected && tables.some(({component, headers}) => {
+          const matches = form.querySelectorAll(component + ' table');
+          if (matches.length !== 1) return false;
+          return [...matches[0].tBodies].some(body => [...body.rows].some(row =>
+            !row.classList.contains('p-datatable-emptymessage') && row.getClientRects().length > 0 &&
+            row.cells.length === headers.length &&
+            [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1)));
+        })''', tables)
+        _check_cancel(check_cancel)
+        if populated is not True:
+            return None
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
         return None
+    acquired = {}
+    if missing:
+        if capture.observe_corporate_reference_providers(check_cancel=check_cancel) != pins:
+            return None
+        _check_corporate_request_identities(capture.request_observations(), record, scope)
+        acquired = acquire(form, check_cancel=check_cancel)
+        if acquired is None:
+            return None
+    shared = corporate_reference_bindings(capture, L4_CATALOG_KINDS, check_cancel=check_cancel)
+    _check_cancel(check_cancel)
+    if shared is None or shared['builds'] != pins:
+        return None
     # The enabled Induk-owned form is the authoritative selector owner; an
     # absent outer flag is proven by that binding, never by an outer copy.
-    return {'kind': 'corporate-l4-populated-v2', 'builds': dict(shared['builds']), 'route': page.url,
+    return {'kind': L4_REACQUIRED_KIND if acquired else 'corporate-l4-populated-v2',
+            'builds': dict(shared['builds']), 'route': page.url,
             **environment, 'tables': tables, 'references': shared['references'],
             'visibility_binding': 'current-induk-enabled-v1'}
 
@@ -1422,24 +1721,64 @@ def _l10a_table(form, tab):
             'header_controls': ['PeriodYear', 'CollectorTin']}}
 
 
-def _observe_l10a_populated(page, form, tab, capture, before, check_cancel):
-    from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10A_LABELS
+def _observe_l10a_populated(page, form, tab, capture, before, record, scope, check_cancel):
+    from coretax_browser import _check_cancel, _check_corporate_request_identities
+    from coretax_corporate_projection import L10A_LABELS, L10A_REACQUIRED_KIND
+    from coretax_json import CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_L10_REFERENCE_URLS
     _check_cancel(check_cancel)
     if before is None or not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
         return None
-    references = corporate_reference_bindings(capture, tuple(L10A_LABELS.values()), check_cancel=check_cancel)
-    # Call-time allowlist: the shared producer resolves pins per call.
-    if references is None or references['builds'] != _current_pins()[1]:
+    kinds = tuple(L10A_LABELS.values())
+    observations = capture.request_observations()
+    seen = {item['url'] for item in observations if item['method'] == 'GET'
+            and 'request_json' in item and item['request_json'] is None}
+    missing = {CORPORATE_L10_REFERENCE_URLS[kind] for kind in kinds} - seen
+    if missing and (not missing <= set(CORPORATE_L10A_ACQUISITION_URLS)
+            or not callable(getattr(capture, 'acquire_l10a_catalogs', None))
+            or record.get('meta', {}).get('Model SPT') != 'Normal'
+            or record.get('source_status') != 'SPT Dilaporkan'
+            or record.get('source_fields', {}).get('ReturnSheetStatusCode') != 'SUBMITTED'):
         return None
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
+    if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
+        return None
+    acquired = {}
+    if missing:
+        if _l10a_table(form, tab) != before:
+            return None
+        handles = []
+        try:
+            grid = form.locator('rshshr-citr-l10a-form-grid1')
+            handles.append(form.element_handle(timeout=1000))
+            handles.append(tab.element_handle(timeout=1000))
+            handles.append(grid.element_handle(timeout=1000))
+            handles.append(grid.locator('table').element_handle(timeout=1000))
+            _check_cancel(check_cancel)
+            if (not all(handles)
+                    or capture.observe_corporate_reference_providers(check_cancel=check_cancel) != _current_pins()[1]):
+                return None
+            _check_corporate_request_identities(capture.request_observations(), record, scope)
+            acquired = capture.acquire_l10a_catalogs(form, original_form=handles[0], tab=handles[1],
+                grid=handles[2], table=handles[3], columns=len(before['headers']), check_cancel=check_cancel)
+        finally:
+            for handle in handles:
+                if handle is not None:
+                    try:
+                        handle.dispose()
+                    except Exception:  # nosec B110 - Disposal must not mask Stop or capture refusal.
+                        pass
+        if acquired is None:
+            return None
+    references = corporate_reference_bindings(capture, kinds, check_cancel=check_cancel)
+    # Call-time allowlist: the shared producer resolves pins per call.
+    if references is None or references['builds'] != _current_pins()[1]:
+        return None
     after = _l10a_table(form, tab)
     _check_cancel(check_cancel)
-    if (before != after or environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}
-            or capture.observe_component_lifetime(check_cancel=check_cancel) is None):
+    if before != after or capture.observe_component_lifetime(check_cancel=check_cancel) is None:
         return None
-    return {'kind': 'corporate-l10a-populated-v1', **references, 'route': page.url,
+    return {'kind': L10A_REACQUIRED_KIND if acquired else 'corporate-l10a-populated-v1', **references, 'route': page.url,
             **environment, 'tables': [after],
             'visibility_binding': 'current-induk-enabled-v1'}
 
@@ -1593,8 +1932,15 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
     from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS)
+        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_LIVE_KIND,
+        INDUK_FISCAL_FIELDS,
+        INDUK_AMENDMENT_CONTROLS, induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
+    from spt_desktop import diagnostics
+
+    def gate(reason):
+        diagnostics.record('corporate.induk_control_gate', corporate_induk_control_gate=reason)
+
     _check_cancel(check_cancel)
     lifetime = getattr(capture, 'observe_component_lifetime', None)
     urls, pins = _current_pins()
@@ -1602,6 +1948,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     if (not callable(lifetime) or set(pins) != set(urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
                    for value in pins.values()) or digest != pins[cit_url]):
+        gate('base_pins')
         return None
     controls = [name for _, name, _ in INDUK_SUBMITTED_FIELDS]
     structure = form.evaluate('''(form, controls) => {
@@ -1625,7 +1972,11 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
         });
     }''', controls)
     _check_cancel(check_cancel)
-    if structure is not True or lifetime(check_cancel=check_cancel) is None:
+    if structure is not True:
+        gate('base_structure')
+        return None
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('base_lifetime')
         return None
     providers = page.evaluate('''urls => urls.every(url =>
         [...document.scripts].some(s => s.src === url) ||
@@ -1633,18 +1984,23 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
         list(urls))
     _check_cancel(check_cancel)
     if providers is not True:
+        gate('base_loaded_providers')
         return None
     main_digest = page.evaluate(_PPN_MAIN_BUILD_HASH, main_url)
     _check_cancel(check_cancel)
     vendor_digest = page.evaluate(_REFERENCE_ORDER_BUILD_HASH, vendor_url)
     _check_cancel(check_cancel)
     if main_digest != pins[main_url] or vendor_digest != pins[vendor_url]:
+        gate('base_provider_digests')
         return None
     environment = page.evaluate('''() => ({locale:navigator.language,
         timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})''')
     _check_cancel(check_cancel)
-    if (environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}
-            or lifetime(check_cancel=check_cancel) is None):
+    if environment != {'locale': 'id-ID', 'timezone': 'Asia/Jakarta'}:
+        gate('base_environment')
+        return None
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('base_lifetime')
         return None
     proof = {'kind': 'corporate-induk-submitted-v2', 'builds': dict(pins),
              'route': page.url, **environment, 'controls': controls}
@@ -1673,15 +2029,130 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     }''', {'selectors': list(INDUK_INACTIVE_SELECTORS),
            'amounts': [name for _, name, _ in INDUK_INACTIVE_FIELDS]})
     _check_cancel(check_cancel)
-    if extra is True and lifetime(check_cancel=check_cancel) is not None:
-        proof['kind'] = 'corporate-induk-submitted-v3'
-        proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
+    if extra is not True:
+        gate('inactive_structure')
+        return proof
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('inactive_lifetime')
+        return proof
+    proof['kind'] = 'corporate-induk-submitted-v3'
+    proof['controls'] = controls + [name for _, name, _ in INDUK_INACTIVE_FIELDS]
+    if not induk_rate_reviewed(pins):
+        gate('reviewed_tuple')
+        return proof
+
+    # Exact loaded providers and v3 ownership already prove C2/C3/E16's
+    # structural boundary. D11's additional receipt is independent.
+    independent = {**proof, 'kind': INDUK_LIVE_KIND,
+                   'controls': list(proof['controls'])}
+    gate('dependent_admitted')
+    rate_owner = form.evaluate('''form => {
+        // The reviewed ordinary CIT template instantiates p-dropdown (220),
+        // not the ui-dropdown wrapper used for a different field.
+        const nodes = [...form.querySelectorAll('p-dropdown,ui-dropdown')].filter(
+            e=>e.id==='TaxRate'||e.getAttribute('name')==='TaxRate');
+        if(nodes.length!==1)return 'rate_wrapper_count';
+        const node=nodes[0];
+        if(node.localName!=='p-dropdown'||node.closest('rshshr-citr-main-form')!==form||
+           node.closest('ui-dropdown'))return 'rate_wrapper_owner';
+        if(node.id!=='TaxRate'||node.getAttribute('name')!=='TaxRate')return 'rate_wrapper_name';
+        if(!node.getClientRects().length)return 'rate_wrapper_visibility';
+        if(node.getAttribute('optionlabel')!=='CodeDescription'||
+           node.getAttribute('optionvalue')!=='Code')return 'rate_option_binding';
+        return 'rate_structure_ok';
+    }''')
+    _check_cancel(check_cancel)
+    if rate_owner == 'rate_structure_ok':
+        if lifetime(check_cancel=check_cancel) is None:
+            gate('rate_lifetime')
+        else:
+            provider = getattr(capture, 'observe_corporate_reference_providers', None)
+            if callable(provider) and provider(check_cancel=check_cancel) == pins:
+                independent['controls'].append('TaxRate')
+                gate('rate_admitted')
+            else:
+                gate('rate_provider_receipt')
+    else:
+        gate(rate_owner if rate_owner in ('rate_wrapper_count', 'rate_wrapper_owner',
+            'rate_wrapper_name', 'rate_wrapper_visibility', 'rate_dropdown_count',
+            'rate_dropdown_owner', 'rate_option_binding') else 'rate_structure_unknown')
+
+    names = [name for _, name, _ in INDUK_FISCAL_FIELDS]
+    fiscal_owner = form.evaluate('''(form, names) => {
+        // Induk D7/D9 ownership only; no display values.
+        return names.every(name=>{
+            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                e.getAttribute('formcontrolname')===name);
+            if(nodes.length!==1||nodes[0].id!==name||
+                nodes[0].closest('rshshr-citr-main-form')!==form||
+                nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)return false;
+            const inputs=nodes[0].querySelectorAll('input');
+            return inputs.length===1&&inputs[0].disabled===true;
+        });
+    }''', names)
+    _check_cancel(check_cancel)
+    if fiscal_owner is not True:
+        gate('fiscal_structure')
+    elif lifetime(check_cancel=check_cancel) is None:
+        gate('fiscal_lifetime')
+    else:
+        independent['controls'].extend(names)
+        gate('fiscal_admitted')
+
+    amendment_owner = form.evaluate('''(form, names) => {
+        // Amount ownership is independent of the conditional replacement UI.
+        for(const name of names){
+            const nodes=[...form.querySelectorAll('p-inputnumber')].filter(e=>
+                e.getAttribute('formcontrolname')===name);
+            if(nodes.length!==1)return 'amendment_amount_count';
+            if(nodes[0].id!==name||nodes[0].closest('rshshr-citr-main-form')!==form||
+               nodes[0].getAttribute('mode')!=='decimal'||!nodes[0].getClientRects().length)
+                return 'amendment_amount_owner';
+            const inputs=nodes[0].querySelectorAll('input');
+            if(inputs.length!==1||inputs[0].disabled!==true)return 'amendment_amount_disabled';
+        }
+        const candidates=[...form.querySelectorAll(
+            '[formcontrolname="ReplacementPrevious"],[id="ReplacementPrevious"],'+
+            '[name="ReplacementPrevious"],[aria-label="Replace Previous Tax Return"],'+
+            '[arialabel="Replace Previous Tax Return"],.checkbox-up')];
+        const labels=[...form.querySelectorAll('label')].filter(e=>
+            e.textContent.trim()==='Ganti SPT sebelumnya');
+        if(candidates.length===0&&labels.length===0)return 'amendment_replacement_absent';
+        const boxes=candidates.filter(e=>e.localName==='p-checkbox'&&e.classList.contains('checkbox-up'));
+        if(boxes.length!==1||labels.length!==1)return 'amendment_replacement_unknown';
+        const box=boxes[0],label=labels[0],inputs=box.querySelectorAll('input[type=checkbox]');
+        if(box.closest('rshshr-citr-main-form')!==form||label.closest('rshshr-citr-main-form')!==form||
+           label.parentElement!==box.parentElement||candidates.some(e=>e!==box&&!box.contains(e)&&e!==label)||
+           !box.getClientRects().length||!label.getClientRects().length||
+           inputs.length!==1||inputs[0].disabled!==true)return 'amendment_replacement_unknown';
+        return 'amendment_replacement_visible';
+    }''', list(INDUK_AMENDMENT_CONTROLS[:2]))
+    _check_cancel(check_cancel)
+    if amendment_owner not in ('amendment_replacement_absent', 'amendment_replacement_visible',
+                                'amendment_replacement_unknown'):
+        gate(amendment_owner if amendment_owner in ('amendment_amount_count',
+            'amendment_amount_owner', 'amendment_amount_disabled') else 'amendment_structure')
+    elif lifetime(check_cancel=check_cancel) is None:
+        gate('amendment_lifetime')
+    else:
+        independent['controls'].extend(INDUK_AMENDMENT_CONTROLS[:2])
+        if amendment_owner == 'amendment_replacement_absent':
+            independent['controls'].append('ReplacementPrevious:absent')
+        elif amendment_owner == 'amendment_replacement_visible':
+            independent['controls'].append('ReplacementPrevious:visible')
+        gate(amendment_owner)
+        gate('amendment_admitted')
+
+    # A final lifetime failure must never authorize an enhanced descriptor.
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('final_lifetime')
+        return proof
+    proof = independent
     return proof
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import (CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE,
-                                              L10B_KIND, _l10b_pins)
+    from coretax_corporate_projection import L10B_KIND, _l10b_pins
     from coretax_masa_observer import _REFERENCE_ORDER_BUILD_HASH
     if any(not callable(getattr(capture, name, None)) for name in
            ('observe_component_lifetime', 'bind_l10b_structure', 'observe_l10b_lifetime')):
@@ -1692,7 +2163,7 @@ def _observe_l10b(page, form, tab, panel, capture, check_cancel):
             or not capture.bind_l10b_structure(form, tab, panel, phase='start', check_cancel=check_cancel)):
         return None
     route, builds = page.url, {}
-    for url in (CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE):
+    for url in _current_pins()[0]:
         builds[url] = page.evaluate(_REFERENCE_ORDER_BUILD_HASH.replace('4*1024*1024', '5*1024*1024'), url)
         _check_cancel(check_cancel)
     if not _l10b_pins(builds):
@@ -1709,11 +2180,12 @@ def _observe_l10b(page, form, tab, panel, capture, check_cancel):
 def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, panel=None):
     """Optional current-owner offer, expressly not a final-selection capability."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_l10d import PROVIDERS, KIND, approved_builds
+    from coretax_corporate_l10d import KIND, approved_builds, current_providers
     from coretax_masa_observer import _REFERENCE_ORDER_BUILD_HASH
+    providers = current_providers()
     pins = load_build_pins()
-    expected = {url: pins.get(url) for url in PROVIDERS}
-    if (not approved_builds(expected) or digest != expected[CIT_SOURCE_URL]
+    expected = {url: pins.get(url) for url in providers}
+    if (not approved_builds(expected) or digest != expected[providers[0]]
             or not callable(getattr(capture, 'observe_component_lifetime', None))):
         return None
     _check_cancel(check_cancel)
@@ -1724,11 +2196,11 @@ def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, p
     history_started = panel is not None and callable(bind_history) and bind_history(
         form, tab, panel, phase='start', check_cancel=check_cancel)
     builds = {}
-    for url in PROVIDERS:
+    for url in providers:
         # MAIN exceeds 4 MiB. Keep its existing reviewed 5 MiB reader bound,
         # while retaining script-provider and hash checks in the same RPC.
         script = (_REFERENCE_ORDER_BUILD_HASH.replace('4*1024*1024', '5*1024*1024')
-                  if url == PROVIDERS[1] else _REFERENCE_ORDER_BUILD_HASH)
+                  if url == providers[1] else _REFERENCE_ORDER_BUILD_HASH)
         builds[url] = page.evaluate(script, url)
         _check_cancel(check_cancel)
     if not approved_builds(builds):
@@ -1817,14 +2289,14 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
     try:
         urls, pins = _current_pins()
         cit_url, main_url, vendor_url = urls
-        digest = page.evaluate(_BUILD_HASH, cit_url)
+        digest = page.evaluate(_STRUCTURAL_BUILD_HASH, cit_url)
         _check_cancel(check_cancel)
         # Both digests must be positive 64-hex SHAs; None == None must
         # never admit a build (missing pin + missing asset).
         if (not isinstance(digest, str) or not isinstance(approved_digest, str)
                 or len(digest) != 64 or len(approved_digest) != 64
                 or any(c not in '0123456789abcdef' for c in digest + approved_digest)
-                or digest != approved_digest):
+                or digest not in (approved_digest, pins.get(cit_url))):
             # A redeploy is the common cause, so try to re-measure the pinned
             # assets from this authenticated page before giving up. This runs
             # when the loaded digest is missing as well as when it mismatches:
@@ -1833,35 +2305,61 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # requires the re-measured CIT asset to equal a positive 64-hex
             # digest this page loaded, and structural validation below remains
             # the real gate on the build.
+            original_cit_url = cit_url
+            # The v1 structural digest is only a tripwire. A resource fetched
+            # or preloaded but never loaded as script cannot authorize drift.
+            if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest):
+                strict_digest = page.evaluate(_BUILD_HASH, cit_url)
+                _check_cancel(check_cancel)
+                digest = strict_digest
             refreshed = _auto_refresh_build_pins(page, check_cancel,
-                                                 expected_digest=digest)
-            if refreshed is None:
-                # D: the digest is a tripwire, not the gate. A build nobody
-                # reviewed still reaches the structural probe below, which is
-                # the real contract check; if that probe passes, the bindings
-                # this run consumes are proven by observation. Name the drift
-                # loudly (fixed enum only, never the digest, URL or bytes) so a
-                # live run is diagnosable, and let the structure decide.
-                diagnostics.record('build.contract_drift', level='WARNING',
-                                   build_source='corporate')
-            else:
-                # Admitted on a re-measured build. Say so loudly: the reviewed
-                # bundle no longer matches and only the structural checks below
-                # stand between this build and the spreadsheet.
-                diagnostics.record('build.auto_admitted', level='WARNING',
-                                   build_source='corporate')
-        # The gate above may have re-measured the bundle and written a new
-        # overlay. Re-read the allowlist so every per-form validator below
-        # compares against the same URLs/digests the gate just admitted --
-        # otherwise the run that *discovers* a rotation refuses itself here.
-        # When the CIT role moved to a new filename, measure the loaded digest
-        # at the new URL so the per-form checks compare like with like.
-        previous_cit_url = cit_url
-        urls, pins = _current_pins()
-        cit_url, main_url, vendor_url = urls
-        if cit_url != previous_cit_url:
-            digest = page.evaluate(_BUILD_HASH, cit_url)
+                                                 expected_digest=digest,
+                                                 retry_loaded=True)
+            urls, pins = _current_pins()
+            cit_url, main_url, vendor_url = urls
+            if cit_url != original_cit_url:
+                if refreshed is None:
+                    # No positively verified retry: keep the existing structural
+                    # refusal/fallback behavior; do not promote a fetch-only pin.
+                    digest = None
+                else:
+                    # The replacement was checked exactly once before the write;
+                    # never re-measure it a second time or infer it from a fetch.
+                    digest = (refreshed.get(cit_url)
+                              if refreshed.get(cit_url) == pins.get(cit_url) else None)
+            admitted = (refreshed is not None and isinstance(digest, str)
+                        and re.fullmatch(r'[0-9a-f]{64}', digest)
+                        and digest == refreshed.get(cit_url) == pins.get(cit_url))
+            verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+            _check_corporate_route(page.url, selected)
             _check_cancel(check_cancel)
+            diagnostics.record('build.auto_admitted' if admitted else 'build.contract_drift',
+                               level='WARNING', build_source='corporate')
+        elif digest == pins.get(cit_url):
+            # A healthy CIT can coexist with an unresolved L1 (or another
+            # reviewed role). Offer bounded repair without forcing a drift
+            # event or replacing the established proof if no progress is made.
+            from coretax_build_pins import claim_partial_refresh
+            _check_cancel(check_cancel)
+            previous = claim_partial_refresh()
+            if previous:
+                _check_cancel(check_cancel)
+                strict_digest = page.evaluate(_BUILD_HASH, cit_url)
+                _check_cancel(check_cancel)
+                # Optional recovery must not use the weaker structural proof.
+                refreshed = (_auto_refresh_build_pins(
+                    page, check_cancel, expected_digest=strict_digest, preserve_pins=previous)
+                    if strict_digest == digest else None)
+                verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+                _check_corporate_route(page.url, selected)
+                _check_cancel(check_cancel)
+                if refreshed is not None:
+                    urls, pins = _current_pins()
+                    cit_url, main_url, vendor_url = urls
+                    if pins.get(cit_url) != digest or refreshed.get(cit_url) != digest:
+                        digest = None
+                    else:
+                        diagnostics.record('build.partial_refreshed', build_source='corporate')
         _advance('tabs')
         view, tabs = _tabs(page)
         if not tabs.count():
@@ -1913,6 +2411,18 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 submitted = _observe_induk_submitted(page, form, capture, digest, check_cancel)
                 if submitted is not None:
                     binding['projection'] = submitted
+                    # Only the reviewed v9-owned dropdown can authorize this
+                    # optional singleton request. Any observed passive request
+                    # suppresses dispatch, including an unfinished one.
+                    acquire_rate = getattr(capture, 'acquire_induk_rate_catalog', None)
+                    if (submitted.get('kind') == 'corporate-induk-submitted-controls-v9'
+                            and 'TaxRate' in submitted['controls'] and callable(acquire_rate)):
+                        acquired = acquire_rate(form, check_cancel=check_cancel)
+                        if acquired is None:
+                            submitted['controls'].remove('TaxRate')
+                        elif acquired:
+                            index = submitted['controls'].index('TaxRate')
+                            submitted['controls'][index] = 'TaxRate:acquired'
             if name == 'L4':
                 # Only the reconciled empty two-block subset can project until
                 # both runtime catalogs have independent original-byte custody.
@@ -2037,14 +2547,15 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if not enabled:
                     return unavailable(l3_reason='visibility_changed', l11a_reason='visibility_changed')
                 binding['projection']['visibility_binding'] = 'current-induk-enabled-v1'
-            if name == 'L1-D':
-                _advance('l1d')
+            if name in ('L1-A', 'L1-D'):
+                _advance('l1a' if name == 'L1-A' else 'l1d')
                 if 'Induk' not in names:
                     return unavailable()
                 _check_cancel(check_cancel)
                 if not _enabled_form_binding(form, tab, name):
                     return unavailable()
-                projection = _observe_l1d(page, form, capture, digest, check_cancel)
+                projection = (_observe_l1d(page, form, capture, digest, check_cancel) if name == 'L1-D'
+                              else _observe_l1_financial(page, form, capture, digest, check_cancel, name=name))
                 _check_cancel(check_cancel)
                 _check_corporate_route(page.url, selected)
                 if projection is None or not _enabled_form_binding(form, tab, name):
@@ -2090,7 +2601,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                     return unavailable()
                 main_digest = page.evaluate(_PPN_MAIN_BUILD_HASH, main_url)
                 _check_cancel(check_cancel)
-                vendor_digest = page.evaluate(_BUILD_HASH, vendor_url)
+                vendor_digest = page.evaluate(_STRUCTURAL_BUILD_HASH, vendor_url)
                 _check_cancel(check_cancel)
                 if (main_digest != pins.get(main_url)
                         or vendor_digest != pins.get(vendor_url)):
@@ -2119,15 +2630,46 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 if projection is not None:
                     binding['projection'] = projection
             _advance('grid')
+            l9_group_reset = (name == 'L9' and getattr(capture, 'l3b_api_first', False)
+                              and binding.get('projection', {}).get('kind') == 'corporate-l9-details-v1')
+            if l9_group_reset:
+                from coretax_l9_pagination import MODE
+                binding['projection']['group_pagination'] = MODE
+                l9_deadline = time.monotonic() + 120
             for grid_selector, suffix, groups in GRID_ROLES.get(name, ()):
                 grids = form.locator(grid_selector)
                 if grids.count() != len(groups):
                     return unavailable()
                 for index, group in enumerate(groups):
                     table = grids.nth(index).locator('p-table')
-                    if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                    if l9_group_reset:
+                        endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
+                        if table.count() != 1:
+                            return unavailable()
+                        acquired = capture.acquire_l9_group(table, record, endpoint, group,
+                            grid_selector, index, max_pages, check_cancel, l9_deadline)
+                        if acquired is None:
+                            return unavailable()
+                        binding['grids'].append({'name': name+'/'+suffix+'/'+group,
+                            'endpoint': endpoint, 'pages': acquired['pages']})
+                        binding.setdefault('dependencies', []).extend(acquired['initialization'])
+                        continue
+                    # L9 groups share the portal's saved page by grid family.
+                    # Leave that state at the first page after an owned traversal.
+                    if table.count() != 1:
                         return unavailable()
                     endpoint = ORIGIN+'/returnsheet/api/loadcit/'+suffix
+                    direct = getattr(capture, 'l3b_api_first', False)
+                    if name == 'L10-A' and direct:
+                        if l10a_before is None or not capture.acquire_reviewed_grid(
+                                table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
+                            return unavailable()
+                    elif name == 'L4' and direct:
+                        if not capture.acquire_reviewed_grid(
+                                table, record, endpoint, max_pages, check_cancel, time.monotonic()+120):
+                            return unavailable()
+                    elif not _turn_grid(page, table, max_pages, check_cancel, restore_first=name == 'L9'):
+                        return unavailable()
                     pages, seen = [], set()
                     for event in capture.request_observations():
                         request = event['request_json']
@@ -2176,13 +2718,12 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                 _check_cancel(check_cancel)
                 if final_tables != binding['projection']['tables']:
                     return unavailable()
-                # No new transport/capability when shared catalogs are absent:
-                # legacy empty-only remains available, populated keeps fallback.
                 if 'Induk' in names:
                     enabled = _enabled_form_binding(form, tab, name)
                     _check_cancel(check_cancel)
                     if enabled:
-                        populated = _l4_populated_projection(page, capture, digest, final_tables, check_cancel)
+                        populated = _l4_populated_projection(
+                            page, form, capture, digest, final_tables, record, scope, check_cancel)
                         _check_cancel(check_cancel)
                         if populated is not None:
                             enabled_end = _enabled_form_binding(form, tab, name)
@@ -2195,7 +2736,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
                             binding['projection'] = populated
 
             if name == 'L10-A' and l10a_before is not None:
-                strong = _observe_l10a_populated(page, form, tab, capture, l10a_before, check_cancel)
+                strong = _observe_l10a_populated(page, form, tab, capture, l10a_before, record, scope, check_cancel)
                 _check_cancel(check_cancel)
                 _check_corporate_route(page.url, selected)
                 if strong is not None:
@@ -2223,9 +2764,15 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             # tab with an omitted JSON root would not produce an uncovered
             # evidence row, so downstream evidence matching alone cannot
             # prove completeness.
-            data_conditional = {'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
+            data_conditional = {'L1-A', 'L1-B', 'L8', 'L4', 'L7', 'L10-A', 'L10-B',
                                 'L10-C', 'L10-D', 'L11-A', 'L11-C'}
             missing = set(FORMS) - data_conditional - names
+            # Submitted BC01 shows L1-A instead of L1-D. Defer just this
+            # missing-tab check when L1-A was positively observed; the
+            # adapter still requires inert L1-D and verified L1-A projection.
+            if 'L1-D' in missing and any(
+                    binding['name'] == 'L1-A' and 'projection' in binding for binding in forms):
+                missing.remove('L1-D')
             # Reviewed-build integrity only, deliberately NOT a completeness
             # gate: the DOM fallback reads the same page, so a tab this build
             # does not render is missing from both sources -- refusing native
@@ -2254,7 +2801,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
         return unavailable(error)
 
 
-def capture_financial(page, *, record, folder, check_cancel=None):
+def capture_financial(page, *, record, folder, check_cancel=None, financial_statement=None):
     from coretax_browser import _check_cancel, wait_idle
     from coretax_attachments import download_financial_attachments
     _check_cancel(check_cancel)
@@ -2265,7 +2812,8 @@ def capture_financial(page, *, record, folder, check_cancel=None):
             'errors':[{'object':'Induk/Laporan Keuangan','message':'No unique inspected corporate Induk'}]}
     candidates[0].click()
     wait_idle(page)
-    attachments = download_financial_attachments(page,record,folder,check_cancel=check_cancel)
+    options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+    attachments = download_financial_attachments(page, record, folder, check_cancel=check_cancel, **options)
     _check_cancel(check_cancel)
     errors = [{'object':'Induk/Laporan Keuangan','message':'Financial PDF control is unsupported or incomplete'}
               for item in attachments if item['status']!='COMPLETE']

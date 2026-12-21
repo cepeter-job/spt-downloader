@@ -68,15 +68,19 @@ def test_real_capture_and_decoder_supply_json_sections_without_dom_value_capture
         for packet in real_stream(capture, *args, **kwargs):
             packets.append(packet['context']['sha256'])
             yield packet
-    def adapt(bodies, record, scope, observed_forms):
+    def adapt(bodies, record, scope, observed_forms, *, accept_financial_statement=None):
         adapted.append((record, scope, deepcopy(observed_forms)))
-        return real_adapter(bodies, record=record, scope=scope, observed_forms=observed_forms)
+        return real_adapter(bodies, record=record, scope=scope, observed_forms=observed_forms,
+                            accept_financial_statement=accept_financial_statement)
     monkeypatch.setattr(DetailJsonCapture, 'iter_bodies', stream)
     monkeypatch.setattr(native, 'adapt_corporate_detail', adapt)
     monkeypatch.setattr(driver, 'adapt_corporate_detail', adapt, raising=False)
     result = case.collect()
-    assert len(streams) == 1 and len(adapted) == 1
+    # Final aggregation now replays the held source before reusing the checkpoint.
+    assert len(streams) == 1 and len(adapted) == 2
     assert adapted[0] == (case.record, corpus.SCOPE, case.forms)
+    assert adapted[1][0]['record_id'] == corpus.RECORD_ID
+    assert adapted[1][1:] == (corpus.SCOPE, case.forms)
     assert packets == [hashlib.sha256(case.page.exchanges[0]['raw']).hexdigest()]
     assert result['complete'] is True and result['errors'] == []
     assert case.dom_calls == []
@@ -227,6 +231,42 @@ def test_compatible_json_checkpoint_reuses_sections_without_new_browser_or_pdf(t
     assert second.dom_calls == second.pdf_calls == second.observation_calls == []
     assert resumed['records'][0]['sections'] == original_sections
     assert checkpoint.read_bytes() == saved_bytes
+
+
+@pytest.mark.parametrize('defect', [
+    'historical', 'version', 'manifest-binding', 'missing-observation',
+    'changed-projection', 'missing-contract', 'changed-evidence', 'claimed-complete',
+])
+def test_corporate_checkpoint_replays_current_contract_before_reuse(tmp_path, monkeypatch, defect):
+    case = Scenario(tmp_path, monkeypatch)
+    result = case.collect()
+    assert result['complete'] is True
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    audit = saved['detail_source']
+    registry = audit['corporate_registry']
+    if defect == 'historical':
+        audit.pop('corporate_registry')
+    elif defect == 'version':
+        registry['version'] = 0
+    elif defect == 'manifest-binding':
+        registry['manifest_sha256'] = '0' * 64
+    elif defect == 'missing-observation':
+        registry['forms'][0].pop('projection')
+    elif defect == 'changed-projection':
+        saved['sections'][0]['fields'].pop()
+    elif defect == 'missing-contract':
+        audit['json']['field_contracts'].pop('Induk')
+    elif defect == 'changed-evidence':
+        audit['json']['projections'][0]['values'].pop()
+    elif defect == 'claimed-complete':
+        audit['projection']['complete'] = False
+    checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+    original = checkpoint.read_bytes()
+    with pytest.raises(native.JsonSafetyError):
+        driver.read_detail_checkpoint(checkpoint, result['records'][0], corpus.SCOPE,
+                                      detail_source='json-first')
+    assert checkpoint.read_bytes() == original
 
 
 @pytest.mark.parametrize('mode', ['dom', 'json-first'])
@@ -410,3 +450,64 @@ def test_dom_request_does_not_silently_reuse_json_sections_from_a_different_mode
         assert result['complete'] is True
         assert len(second.dom_calls) == 1 and result['records'][0]['sections'] == DOM_SECTIONS
         assert result['records'][0]['detail_source']['used'] == 'dom'
+
+
+@pytest.mark.parametrize('missing_grid', [False, True], ids=['native-detail', 'dom-detail-fallback'])
+def test_verified_primary_financial_statement_reaches_attachment_discovery(tmp_path, monkeypatch, missing_grid):
+    form = corpus.current_form()
+    document = {
+        'DocumentId': 'SYNTHETIC_FINANCIAL_ID',
+        'DocumentAggregateIdentifier': 'SYNTHETIC_FINANCIAL_AGGREGATE',
+        'DocumentType': 'CIT_DOC_001',
+        'FileName': 'synthetic-financial.pdf',
+        'CreationDate': '2025-01-01',
+    }
+    form['FinancialStatement'] = [document]
+    form['OtherDocuments'] = [dict(document, FileName='synthetic-unrelated.pdf')]
+    case = Scenario(tmp_path, monkeypatch, raw=corpus.primary(form)['body'])
+    if missing_grid:
+        case.forms[0]['grids'] = [{
+            'name': 'SYNTHETIC UNLOADED GRID',
+            'endpoint': corpus.ORIGIN + '/returnsheet/api/loadcit/l9-table-1-grid',
+            'pages': [{'request_json': {'First': 0}, 'offset': 0}],
+        }]
+    result = case.collect()
+    assert result['complete'] is True
+    assert result['records'][0]['detail_source']['used'] == ('dom' if missing_grid else 'json')
+    assert len(case.pdf_calls) == 1
+    assert case.pdf_calls[0].get('financial_statement') == {
+        'document_url': corpus.FRAME_URL, 'filenames': ('synthetic-financial.pdf',),
+    }
+    assert 'financial_statement' not in result['records'][0]['detail_source']
+    assert case.page.body_responses[0].reads == 1
+    case.assert_closed()
+
+
+@pytest.mark.parametrize('bad_source', ['empty', 'duplicate', 'failed-response', 'path', 'non-pdf',
+                                        'audit-opinion', 'other-numbered'])
+def test_unusable_financial_statement_retains_ordinary_discovery(tmp_path, monkeypatch, bad_source):
+    form = corpus.current_form()
+    document = {
+        'DocumentId': 'SYNTHETIC_ID',
+        'DocumentAggregateIdentifier': 'SYNTHETIC_AGGREGATE',
+        'DocumentType': 'CIT_DOC_001',
+        'FileName': 'synthetic-financial.pdf',
+        'CreationDate': '2025-01-01',
+    }
+    form['FinancialStatement'] = {
+        'empty': [], 'duplicate': [document, dict(document, DocumentId='SYNTHETIC_ID_2')],
+        'failed-response': [document],
+        'path': [dict(document, FileName='synthetic/synthetic-financial.pdf')],
+        'non-pdf': [dict(document, FileName='synthetic-financial.xlsx')],
+        'audit-opinion': [dict(document, DocumentType='CIT_DOC_003')],
+        'other-numbered': [dict(document, DocumentType='CIT_DOC_002')],
+    }[bad_source]
+    wire = json.loads(corpus.primary(form)['body'])
+    if bad_source == 'failed-response':
+        wire['IsSuccessful'] = False
+    case = Scenario(tmp_path, monkeypatch, raw=json.dumps(wire).encode())
+    result = case.collect()
+    assert result['complete'] is True
+    assert len(case.pdf_calls) == 1
+    assert 'financial_statement' not in case.pdf_calls[0]
+    case.assert_closed()

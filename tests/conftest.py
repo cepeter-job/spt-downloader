@@ -4,18 +4,40 @@ The build-pin overlay lives under ``%LOCALAPPDATA%`` so a redeploy can
 self-heal without a release. Tests must never touch the real profile: a
 stray overlay there changes ``load_build_pins()``, and several modules read
 it at *import* time into module-level constants (``CIT_SOURCE_SHA256``,
-``BUILD_DIGESTS``, ``POST_SOURCE_PINS`` ...). A per-test fixture is too late
-for those, so the profile is redirected once, at conftest import, before any
-test module is imported.
+``BUILD_DIGESTS`` ...). A per-test fixture is too late
+for those, so the profile is redirected at conftest import, before any
+test module is imported. Each test also gets its own profile so a synthetic
+refresh cannot poison another test or an isolated worker subprocess.
 """
 import atexit
 import os
 import shutil
 import tempfile
 
+import pytest
+
 _ISOLATED = tempfile.mkdtemp(prefix='spt-test-localappdata-')
 os.environ['LOCALAPPDATA'] = _ISOLATED
 atexit.register(shutil.rmtree, _ISOLATED, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_build_pin_profile(monkeypatch, tmp_path):
+    """Never share mutable pin evidence between tests, including subprocesses."""
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'test-localappdata'))
+
+
+@pytest.fixture(autouse=True)
+def _no_page_pacing(monkeypatch):
+    """Disable inter-page pacing so tests do not spend real time on it.
+
+    Pacing exists to avoid tripping the portal's burst detection; it has no
+    bearing on what a capture reads. Tests that assert its behaviour override
+    these constants themselves.
+    """
+    import coretax_browser
+    monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_SECONDS', 0.0)
+    monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
 def pin_override(monkeypatch, pins, *, raising=True):

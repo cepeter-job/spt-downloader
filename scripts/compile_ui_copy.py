@@ -6,6 +6,7 @@ import ast
 from pprint import pformat
 
 from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
+from spt_desktop.event_messages import MESSAGE_KEYS
 
 
 OUTPUT_FILE = Path(__file__).resolve().parent.parent / 'spt_desktop' / '_ui_copy_generated.py'
@@ -23,7 +24,7 @@ def _literal_keys(node: ast.AST) -> set[str]:
 def referenced_ui_keys(root: Path = CATALOG_FILE.parent.parent.parent) -> set[str]:
     """Read checked-in sources without importing or running GUI modules."""
     keys: set[str] = set()
-    for relative in ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_gui.py'):
+    for relative in ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_desktop/kkp_window.py', 'spt_gui.py'):
         path = root / relative
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
         for node in ast.walk(tree):
@@ -37,7 +38,7 @@ _DYNAMIC_UI_KEYS = frozenset({
     'form.npwp.help', 'form.year.help',
     'form.npwp.error', 'form.year.error',
     'selection.shortcuts.all', 'selection.shortcuts.latest',
-    'selection.shortcuts.potput', 'selection.shortcuts.ppn',
+    'selection.shortcuts.pph21', 'selection.shortcuts.unifikasi', 'selection.shortcuts.ppn',
     'selection.table.type', 'selection.table.period',
     'selection.table.model', 'selection.table.id',
 })
@@ -45,7 +46,7 @@ _DYNAMIC_UI_KEYS = frozenset({
 
 def validate_referenced_ui_keys(strings: dict[str, str], root: Path) -> None:
     """Fail the build if referenced static or bounded dynamic IDs are missing."""
-    missing = (referenced_ui_keys(root) | _DYNAMIC_UI_KEYS) - strings.keys()
+    missing = (referenced_ui_keys(root) | _DYNAMIC_UI_KEYS | MESSAGE_KEYS) - strings.keys()
     if missing:
         raise ValueError('UI XML is missing referenced IDs: ' + ', '.join(sorted(missing)))
 

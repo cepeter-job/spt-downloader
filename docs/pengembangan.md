@@ -74,6 +74,16 @@ portable, audit, bootstrap worker, source/frozen self-test, build, dan verifikas
 artifact. Dispatch manual tersedia untuk pemeriksaan tambahan atau kontrol serial;
 jangan mengubah workflow atau selector untuk membuat hasil menjadi hijau.
 
+## Laporan kontrak sumber offline
+
+[PR #441](https://github.com/cepeter-job/spt-downloader/pull/441) menambahkan `scripts/offline_source_contracts.py` untuk memeriksa drift pada selector pytest sintetis yang tetap, termasuk parity deklarasi identitas Induk Badan dan bentuk Branch ID Summary PPh 21. Pada runner Windows yang disiapkan sesuai kebijakan verifikasi, jalankan dari root checkout:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.offline_source_contracts
+```
+
+Laporan memisahkan kontrak DOM, native, mapping dan publikasi, mencatat fingerprint bukti serta kategori tetap. Jangan masukkan capture live, kredensial, file pilihan pengguna, atau pin runtime sebagai input. Hasilnya bukan bukti build portal yang sedang aktif, tidak memberikan izin admission baru, dan tidak menggantikan suite penuh atau penerimaan live.
+
 ## Referensi perintah pada runner
 
 Bagian ini membantu membaca atau mendiagnosis langkah CI. Jalankan melalui pekerjaan

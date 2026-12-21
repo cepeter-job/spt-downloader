@@ -37,6 +37,9 @@ def test_worker_selected_scope_forwards_literal_mode_to_collector(tmp_path, monk
     monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (
         SimpleNamespace(close=lambda: closed.append(True)), object()))
     def inventory(page, npwp, year, basis, folder, **kwargs):
+        assert ('direct_pagination_auto' in kwargs) == (mode == 'json-first')
+        if mode == 'json-first':
+            assert kwargs['direct_pagination_auto'] is True
         (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
         return run
     monkeypatch.setattr(worker, 'collect_inventory', inventory)
@@ -152,7 +155,7 @@ def test_real_mode_widget_saves_reloads_and_launches_selected_mode(window, mode,
     app.settings()
     root.update_idletasks()
     widget = mode_control(app._settings_dialog)
-    assert widget.get() == 'JSON-hybrid (pilot)' and widget.instate(['readonly'])
+    assert widget.get() == 'JSON' and widget.instate(['readonly'])
     widget.current(index)
     widget.event_generate('<<ComboboxSelected>>')
     root.update_idletasks()

@@ -64,3 +64,89 @@ def test_controller_stop_and_foreign_job_cannot_authorize_a_pending_answer(tmp_p
     requests = Requests(folder, 'synthetic-job', emit, lambda: None)
     with pytest.raises(RuntimeError, match='synthetic test ends'):
         requests.request('overwrite', {'files': ['resume.xlsx']}, 99)
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+@pytest.mark.parametrize('indices', [[0], [0, 1]])
+def test_kkp_delete_consent_counts_confirmed_rows(tmp_path, monkeypatch, confirmed, indices):
+    from spt_desktop import controller as module
+    from spt_desktop.kkp_plan import preview_digest
+
+    ctl = JobController(tmp_path, lambda event: None)
+    ctl.job_id = 'synthetic-job'
+    ctl.active = True
+    ctl.operation = 'kkp'
+    ctl.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': 'delete', 'rows': [{}, {}]}
+    recorded = []
+    monkeypatch.setattr(module.diagnostics, 'record', lambda event, **fields: recorded.append((event, fields)))
+    monkeypatch.setattr(ctl, '_request_active', lambda *args: True)
+    monkeypatch.setattr(ctl, 'read_request', lambda event: packet)
+    monkeypatch.setattr(module, 'write_reply', lambda *args: None)
+    assert ctl.respond('kkp', 'a' * 32, {
+        'delete_indices': indices, 'digest': preview_digest(packet), 'confirm': confirmed})
+    event, fields = recorded[-1]
+    assert event == 'consent.replied'
+    assert fields['count'] == len(indices) * int(confirmed)
+    assert fields['accepted'] is confirmed
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_kkp_generate_consent_counts_confirmed_plan_rows(tmp_path, monkeypatch, confirmed):
+    from spt_desktop import controller as module
+    from spt_desktop.kkp_plan import preview_digest
+
+    ctl = JobController(tmp_path, lambda event: None)
+    ctl.job_id = 'synthetic-job'
+    ctl.active = True
+    ctl.operation = 'kkp'
+    ctl.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': 'confirm', 'rows': [{'exists': True}, {'exists': False}]}
+    recorded = []
+    monkeypatch.setattr(module.diagnostics, 'record', lambda event, **fields: recorded.append((event, fields)))
+    monkeypatch.setattr(ctl, '_request_active', lambda *args: True)
+    monkeypatch.setattr(ctl, 'read_request', lambda event: packet)
+    monkeypatch.setattr(module, 'write_reply', lambda *args: None)
+    assert ctl.respond('kkp', 'a' * 32, {'digest': preview_digest(packet), 'confirm': confirmed})
+    event, fields = recorded[-1]
+    assert event == 'consent.replied'
+    assert fields['count'] == 2 * int(confirmed)
+    assert fields['accepted'] is confirmed
+
+
+@pytest.mark.parametrize(('listing', 'step', 'accepted'), [
+    (True, 'inventory', True), (False, 'inventory', False), (True, 'delete', False),
+])
+def test_kkp_inventory_receipt_is_bound_to_job_mode(tmp_path, listing, step, accepted):
+    from spt_desktop.kkp_plan import preview_digest
+
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.job_id = 'synthetic-job'
+    controller.active = True
+    controller.operation = 'kkp'
+    controller._kkp_inventory_only = listing
+    controller.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    packet = {'step': step, 'rows': []}
+    requests = None
+
+    def emit(event):
+        controller._enqueue(event)
+        controller._drain()
+        if not accepted:
+            with pytest.raises(ValueError, match='active operation'):
+                controller.read_request(event)
+            raise RuntimeError('Rejected wrong job mode')
+        assert controller.read_request(event) == packet
+        with pytest.raises(ValueError):
+            controller.respond('kkp', event['request_id'], {'received': 1, 'digest': preview_digest(packet)})
+        assert controller.respond('kkp', event['request_id'], {'received': True, 'digest': preview_digest(packet)})
+        signal = json.loads(controller.process.stdin.getvalue())
+        assert requests.respond(signal['command'], signal['request_id'])
+        assert not controller.respond('kkp', event['request_id'], {'received': True, 'digest': preview_digest(packet)})
+
+    requests = Requests(tmp_path / 'jobs' / controller.job_id, controller.job_id, emit, lambda: None)
+    if accepted:
+        assert requests.request('kkp', packet, 5) == {'received': True, 'digest': preview_digest(packet)}
+    else:
+        with pytest.raises(RuntimeError, match='Rejected wrong job mode'):
+            requests.request('kkp', packet, 5)

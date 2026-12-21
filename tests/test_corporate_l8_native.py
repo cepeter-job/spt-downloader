@@ -6,6 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
+import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
 from test_corporate_l7_native import FRAME, REQUEST, selected
@@ -420,3 +421,36 @@ def test_data_conditional_root_with_data_still_requires_an_observed_path():
     source['Payload']['CurrentFormData'] = corpus.wire(root)
     result = adapt_corporate_detail([packet(source)], selected(), corpus.SCOPE, bindings())
     assert not result['eligible'] and result['sections'] == []
+
+
+@pytest.mark.parametrize('net', [0, 12345])
+@pytest.mark.parametrize('defect', [None, 'missing-contract', 'row', 'amount', 'footer',
+                                    'span', 'ledger', 'sequence', 'owner', 'kind'])
+def test_l8_closed_contract(net, defect):
+    forms = bindings()
+    record = selected()
+    record['meta']['Masa Pajak'] = '01122025'
+    result = adapt_corporate_detail([packet(envelope(net=net))], record, corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    table = next(s for s in result['sections'] if s['name'] == 'L8')['tables'][0]
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L8')
+    if defect == 'missing-contract':
+        result['provenance']['field_contracts'].pop('L8')
+    elif defect == 'row':
+        table['rows'].pop(0)
+    elif defect == 'amount':
+        table['rows'][1][2] = 'WRONG'
+    elif defect == 'footer':
+        table['footer'][0][2] = 'WRONG'
+    elif defect == 'span':
+        table['body_spans'][0] = [1, 1]
+    elif defect == 'ledger':
+        report['values'].pop()
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 99
+    elif defect == 'owner':
+        report['values'][0]['container'] = ['Payload']
+    elif defect == 'kind':
+        report['kind'] = 'unreviewed'
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

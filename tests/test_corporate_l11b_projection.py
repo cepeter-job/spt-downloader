@@ -4,6 +4,7 @@ import importlib
 from pathlib import Path
 
 import pytest
+import coretax_browser as driver
 
 from coretax_json import _CorporateNumber, _UnsupportedMetadata, adapt_corporate_detail
 import support_json_corpus as corpus
@@ -317,6 +318,8 @@ def test_absent_body_tables_project_as_empty_not_refusal():
         value.pop(key)
     result = project(value)
     assert result['tables'] and all(t['body_row_count'] == 0 for t in result['tables'])
+    entries = [e for e in result['provenance'] if e['rule'] == 'empty-grid-total']
+    assert len(entries) == 4 and all(e['type'] == 'missing' and e['value'] is None for e in entries)
 
 
 def test_adapter_preserves_custody_and_explicit_omissions():
@@ -372,3 +375,14 @@ def test_adapter_to_saved_workbook_keeps_partial_audit(tmp_path):
                    for sheet in resume for row in sheet for cell in row)
     finally:
         resume.close()
+
+
+def test_l11b_restricted_closed_contract_preserves_partial_mapping():
+    forms = observed()
+    result = adapt(forms=forms)
+    assert result['eligible'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L11-B')
+    assert section['projection_complete'] is False and len(section['tables']) == 2
+    section['fields'].pop()
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

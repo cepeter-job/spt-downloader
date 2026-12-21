@@ -4,8 +4,9 @@ from copy import deepcopy
 from fractions import Fraction
 
 import pytest
+import coretax_browser as driver
 
-from coretax_json import _CorporateNumber as Number, _UnsupportedMetadata
+from coretax_json import _CorporateNumber as Number, _UnsupportedMetadata, has_audit_dump_tables
 import support_json_corpus as corpus
 from test_corporate_l11b_projection import (module, form, primary, observed, adapt as legacy_adapt,
                                            route, selected)
@@ -211,6 +212,40 @@ def test_hydrated_adapter_retains_original_overwritten_controls_and_custody():
                and e['rule'] == 'unused-saved-control' for e in projected['values'])
 
 
+@pytest.mark.parametrize('selector_rows', [(0,), (1,), (0, 1)],
+                         ids=['first-row', 'second-row', 'multiple-rows'])
+def test_hydrated_visible_debt_retains_the_explicit_null_identity_selector(selector_rows):
+    value = populated()
+    for row_index in selector_rows:
+        value['DebtBalanceAverage'][row_index]['IsTinOrNik'] = None
+    forms, source = bindings(), packet(value)
+    before = deepcopy((forms, source))
+
+    result = adapt(forms=forms, packet=source)
+
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert (forms, source) == before
+    section = next(s for s in result['sections'] if s['name'] == 'L11-B')
+    selector_paths = [f'/L11BFormData/DebtBalanceAverage/{i}/IsTinOrNik' for i in selector_rows]
+    assert [row for row in section['tables'][0]['rows'] if row[0].endswith('/IsTinOrNik')] == [
+        [path, 'null', None] for path in selector_paths]
+    assert not has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+    debt = next(t for t in section['tables'] if t['name'] == 'L11-B/debt')
+    assert debt['headers'] == DEBT_HEADERS
+    assert debt['rows'][:2] == [['0007', 'SYNTHETIC CREDITOR', 'Independent',
+        *map(str, range(1, 13)), '1.000']] * 2
+    assert section['projection_reason'] == 'unprojected_l11b_header_question'
+    projected = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-B')
+    entries = [e for e in projected['values'] if e['path'][-1] == 'IsTinOrNik']
+    assert [entry['path'] for entry in entries] == [
+        ['L11BFormData', 'DebtBalanceAverage', i, 'IsTinOrNik'] for i in selector_rows]
+    for entry in entries:
+        assert entry['type'] == 'null' and entry['value'] is None
+        assert entry['rule'] == 'retained-null-identity-selector'
+        assert entry['response_sequence'] == 1 and entry['container'] == ['Payload', 'CurrentFormData']
+        assert 'destination' not in entry
+
+
 @pytest.mark.parametrize('defect', ['lifetime', 'wrong-pin', 'missing-pin', 'header', 'footer', 'component',
                                    'part-ii', 'previous', 'induk-order'])
 def test_hydrated_binding_rejects_missing_or_contradictory_proof(defect):
@@ -231,11 +266,16 @@ def test_hydrated_binding_rejects_missing_or_contradictory_proof(defect):
     assert not result['eligible']
 
 
-def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path):
+@pytest.mark.parametrize('selector_rows', [(), (0,), (1,), (0, 1)],
+                         ids=['absent', 'first-row', 'second-row', 'multiple-rows'])
+def test_hydrated_saved_workbook_keeps_unrounded_der_references_and_partial_resume(tmp_path, selector_rows):
     from openpyxl import load_workbook
     import coretax_exporter as exporter
     from support_templates import source_run
-    result = adapt(forms=bindings(), packet=packet())
+    value = populated()
+    for row_index in selector_rows:
+        value['DebtBalanceAverage'][row_index]['IsTinOrNik'] = None
+    result = adapt(forms=bindings(), packet=packet(value))
     assert result['eligible'], result['reason']
     section = next(s for s in result['sections'] if s['name'] == 'L11-B')
     run = source_run('PPh Badan', [section])
@@ -415,6 +455,34 @@ def test_monthly_container_and_closed_row_contract(key, value):
         project(populated(**{key: value}))
 
 
+@pytest.mark.parametrize('group,selector,part_ii', [
+    ('DebtBalanceAverage', False, True),
+    ('DebtBalanceAverage', True, True),
+    ('DebtBalanceAverage', Number('0'), True),
+    ('DebtBalanceAverage', 'null', True),
+    ('EquityBalanceAverage', None, True),
+    ('DebtBalanceAverage', None, False),
+])
+def test_identity_selector_outside_visible_null_debt_profile_refuses(group, selector, part_ii):
+    value = populated(BorrowingCostExpense=Number('400000' if part_ii else '1'))
+    value[group][0]['IsTinOrNik'] = selector
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_month_row'):
+        project(value, part_ii=part_ii)
+
+
+@pytest.mark.parametrize('defect', ['missing-field', 'unreviewed-field'])
+def test_null_debt_identity_selector_preserves_the_closed_row_contract(defect):
+    value = populated()
+    row = value['DebtBalanceAverage'][0]
+    row['IsTinOrNik'] = None
+    if defect == 'missing-field':
+        del row['IdentityNumber']
+    else:
+        row['Unreviewed'] = None
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_month_row'):
+        project(value)
+
+
 def test_numeric_token_is_not_literal_identity_text():
     source = populated()
     source['DebtBalanceAverage'][0]['IdentityNumber'] = Number('7')
@@ -520,3 +588,61 @@ def test_fractional_average_outside_the_binary64_subset_still_refuses():
     source['DebtBalanceAverage'][0]['Average'] = Number('1000.10000000000001')
     with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l11b_average_precision'):
         project(source)
+
+
+@pytest.mark.parametrize('part_ii', [True, False])
+@pytest.mark.parametrize('defect', [None, 'contract', 'field', 'table', 'raw', 'row', 'footer',
+                                    'ledger', 'sequence', 'der', 'condition'])
+def test_l11b_hydrated_closed_contract(part_ii, defect):
+    forms = bindings(part_ii)
+    raw = packet(populated(**({} if part_ii else {'BorrowingCostExpense': Number('1')})))
+    result = adapt(forms=forms, packet=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L11-B')
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-B')
+    if defect == 'contract':
+        result['provenance']['field_contracts'].pop('L11-B')
+    elif defect == 'field':
+        section['fields'].pop()
+    elif defect == 'table':
+        section['tables'].pop()
+    elif defect == 'raw':
+        section['tables'][0]['rows'].pop()
+    elif defect == 'row':
+        section['tables'][-1]['rows'].pop(0)
+    elif defect == 'footer':
+        section['tables'][-1]['footer'][0][1] = 'WRONG'
+    elif defect == 'ledger':
+        report['values'].pop()
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 99
+    elif defect == 'der':
+        report['der_exact'] = not report['der_exact']
+    elif defect == 'condition':
+        result['provenance']['field_contracts']['L11-B']['part_ii'] = not part_ii
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)
+
+
+@pytest.mark.parametrize('state', ['missing', 'null', 'array'])
+def test_hydrated_empty_collections_preserve_source_presence(state):
+    value = populated()
+    keys = ('BorrowingCosts', 'DebtBalanceAverage', 'EquityBalanceAverage')
+    for key in keys:
+        if state == 'missing':
+            value.pop(key)
+        else:
+            value[key] = None if state == 'null' else []
+    forms = bindings()
+    result = adapt(forms=forms, packet=packet(value))
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L11-B']
+    entries = [e for e in report['values'] if e['rule'] in ('empty-grid-total', 'empty-view-model-total')]
+    assert len(entries) == 30
+    assert all(e['type'] == state and e['value'] == ([] if state == 'array' else None) for e in entries)
+    section, = [s for s in result['sections'] if s['name'] == 'L11-B']
+    assert all(t['body_row_count'] == 0 and all(v == '0' for v in t['footer'][0][1:])
+               for t in section['tables'][1:])
+    entries[0]['type'] = 'null' if state == 'missing' else 'missing'
+    assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)

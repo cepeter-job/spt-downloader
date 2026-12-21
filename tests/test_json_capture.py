@@ -533,8 +533,28 @@ def test_iter_bodies_is_lazy_lossless_and_rejects_changed_next_file(tmp_path):
         assert first['body'] == RAW
         assert first['payload']['Payload']['ReturnSheetRecordIdentifier'] == RECORD
         assert first['context']['sha256'] == hashlib.sha256(RAW).hexdigest()
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(JsonSafetyError, match='Private response bytes changed'):
             next(stream)
+
+
+def test_iter_bodies_sanitizes_reference_read_error(tmp_path, monkeypatch):
+    module = capture_module()
+    from coretax_json import JsonSafetyError
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page)
+        capture.bind_detail_page(page)
+        capture.drain()
+
+        def denied(_path):
+            raise PermissionError('synthetic private path')
+
+        monkeypatch.setattr(module, 'locked_file', denied)
+        with pytest.raises(JsonSafetyError, match='Private capture references cannot be safely resolved') as exc:
+            next(capture.iter_bodies())
+        assert exc.value.__suppress_context__ is True
+        assert 'synthetic private path' not in str(exc.value)
 
 
 def test_stop_during_lazy_iteration_does_not_read_next_body(tmp_path):
@@ -673,7 +693,8 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
     from playwright.sync_api import sync_playwright
     assert 'json_capture' in inspect.signature(driver.open_return_readonly).parameters
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel='msedge', headless=True)
+        browser = playwright.chromium.launch(channel='msedge', headless=True,
+                                             args=['--disable-blink-features=AutomationControlled'])
         context = browser.new_context()
         html = '<script>fetch("' + API_URL + '",{method:"POST"}).then(r=>r.json()).then(()=>document.body.dataset.ready="yes");</script><h1>Fixture detail</h1>'
         action = 'window.open("' + DETAIL_URL + '")' if popup else 'location.href="' + DETAIL_URL + '"'
@@ -708,3 +729,176 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
             observer.close()
             context.close()
             browser.close()
+
+@pytest.mark.parametrize('suffix,role', [
+    ('loadwtr/list-i-bpu-grid', 'unifikasi_list_i_bpu'),
+    ('loadwtr/list-i-bpnr-grid', 'unifikasi_list_i_bpnr'),
+    ('loadwtr/list-ii-sp-grid', 'unifikasi_list_ii_sp'),
+    ('loadwtr/list-ii-cy-grid', 'unifikasi_list_ii_cy'),
+    ('loadwtr/attachment-i-grid', 'unifikasi_attachment_i'),
+    ('prefillreturnsheet/withholding-tax', 'unifikasi_primary'),
+    ('prefillreturnsheet/nvat', 'ppn_primary'),
+    ('loadndvat/la1-grid', 'ppn_la1'),
+    ('loadndvat/la2-grid', 'ppn_la2'),
+    ('loadndvat/lb1-grid', 'ppn_lb1'),
+    ('loadndvat/lb2-grid', 'ppn_lb2'),
+    ('loadndvat/lb3-grid', 'ppn_lb3'),
+    ('loadndvat/lc-grid', 'ppn_lc'),
+    ('loadndvat/lc-grid/footer', 'ppn_lc_footer'),
+    ('synthetic-private-path', 'other'),
+    ('loadndvat/la1-grid/synthetic-private-path', 'other'),
+    ('reference', 'masa_reference'),
+])
+def test_failed_request_logs_only_fixed_endpoint_role(tmp_path, suffix, role):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    root = tmp_path / 'logs'
+    with diagnostics.session(root, 'worker') as log:
+        selected = record()
+        selected['meta']['Jenis Pajak'] = 'PPh Unifikasi' if role.startswith('unifikasi_') or suffix == 'reference' else 'PPN'
+        url = module.UNIFIKASI_REFERENCE_URL if suffix == 'reference' else ORIGIN + '/returnsheet/api/' + suffix
+        method = 'GET' if suffix == 'reference' else 'POST'
+        with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path, ordinal=7) as capture:
+            request = Request(page, url=url, method=method)
+            context.emit('request', request)
+            request.failure = 'fixture-sensitive-marker'
+            context.emit('requestfailed', request)
+            capture.bind_detail_page(page)
+            result = capture.drain()
+            assert result['complete'] is False and 'request-failed' in result['reasons']
+        assert log.flush()
+    failures = [e for e in records(root) if e['event'] == 'json.request_failed']
+    assert [e['failed_endpoint_role'] for e in failures] == [role]
+    assert all('fixture-sensitive-marker' not in f.read_text(encoding='utf-8')
+               and url not in f.read_text(encoding='utf-8')
+               and 'synthetic-private-path' not in f.read_text(encoding='utf-8') for f in root.glob('*.jsonl'))
+
+
+
+@pytest.mark.parametrize('mode', ['pending', 'deadline', 'duplicate', 'redirected',
+    'failed', 'non200', 'already_consumed', 'oversized_declared', 'oversized_actual'])
+def test_native_take_packet_requires_unique_finished_bounded_original(tmp_path, monkeypatch, mode):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    clock(module, context, monkeypatch)
+    query = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10}
+    raw = b' ' * (4 * 1024 * 1024 + 1) if mode.startswith('oversized') else RAW
+    with new_capture(module, context, page, tmp_path) as capture:
+        capture.bind_detail_page(page)
+        response = exchange(context, page, raw=raw, post=query,
+            finish=mode not in ('pending', 'deadline'),
+            status=500 if mode == 'non200' else 200,
+            declared='1' if mode == 'oversized_actual' else None)
+        if mode == 'pending':
+            def finish():
+                response.request.finished = True
+                context.emit('requestfinished', response.request)
+            context.on_pump = finish
+        elif mode == 'duplicate':
+            exchange(context, page, post=query)
+        elif mode == 'redirected':
+            response.request.redirected_to = Request(page)
+        elif mode == 'failed':
+            context.emit('requestfailed', response.request)
+        elif mode == 'already_consumed':
+            assert capture._l3b_take_packet(API_URL, query, 'POST', 1, None) == RAW
+        before = len(capture._responses)
+        result = capture._l3b_take_packet(API_URL, query, 'POST', 1, None)
+        if mode == 'pending':
+            assert result == RAW and response.reads == 1
+            assert len(capture._responses) == before + 1
+            manifest = capture.drain()
+            assert manifest['complete']
+            assert (tmp_path / manifest['responses'][0]['relative_path']).read_bytes() == RAW
+        else:
+            assert result is None and len(capture._responses) == before
+            assert response.reads == (1 if mode in ('already_consumed', 'oversized_actual') else 0)
+            if mode.startswith('oversized'):
+                assert 'body-size-limit' in capture._reasons
+            if mode == 'deadline':
+                assert context.ticks >= 1
+
+
+@pytest.fixture
+def l3b_catalog_capture(tmp_path, monkeypatch):
+    from coretax_json import CORPORATE_L3_REFERENCE_URLS
+
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    clock(module, context, monkeypatch)
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Badan'
+    selected['source_fields'] = {'TaxTypeCode': 'ICT_RCIT', 'ReturnSheetTypeCode': 'ICT_RCITR'}
+    url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
+    with module.DetailJsonCapture(context, page, selected, SCOPE, tmp_path,
+                                  ordinal=7, l3b_api_first=True) as capture:
+        capture.bind_detail_page(page)
+        yield module, capture, context, page, url
+
+
+@pytest.mark.parametrize('mode', ['identical', 'changed', 'late'])
+def test_l3b_catalog_preserves_original_responses(tmp_path, l3b_catalog_capture, mode):
+    module, capture, context, page, url = l3b_catalog_capture
+    original = b'{"IsSuccessful":true,"Payload":{"Details":[]}}'
+    first = exchange(context, page, url=url, method='GET', raw=original)
+    if mode == 'late':
+        first.on_read = lambda: exchange(context, page, url=url, method='GET', raw=original)
+    else:
+        # Equal decoded JSON with different bytes is a changed snapshot.
+        second = original + b'\n' if mode == 'changed' else original
+        exchange(context, page, url=url, method='GET', raw=second)
+
+    if mode == 'changed':
+        with pytest.raises(module.JsonSafetyError, match='catalog snapshot changed'):
+            capture._l3b_take_catalog(1, None)
+    else:
+        assert capture._l3b_take_catalog(1, None) == (None if mode == 'late' else original)
+
+    manifest = capture.drain()
+    assert manifest['complete'] is True
+    responses = sorted(manifest['responses'], key=lambda item: item['sequence'])
+    assert [item['sequence'] for item in responses] == [1, 2]
+    assert [(tmp_path / item['relative_path']).read_bytes() for item in responses] == [
+        original, original + b'\n' if mode == 'changed' else original]
+
+
+def test_l3b_catalog_waits_only_until_deadline_without_observation(l3b_catalog_capture):
+    _, capture, context, _, _ = l3b_catalog_capture
+    assert capture._l3b_take_catalog(1, None) is None
+    assert 1 <= context.ticks < 1.01
+    assert not capture.drain()['responses']
+
+
+@pytest.mark.parametrize(('status', 'first_reads'), [(500, 1), (403, 0)])
+def test_l3b_catalog_refuses_failed_original(l3b_catalog_capture, status, first_reads):
+    _, capture, context, page, url = l3b_catalog_capture
+    first = exchange(context, page, url=url, method='GET')
+    failed = exchange(context, page, url=url, method='GET', status=status)
+
+    assert capture._l3b_take_catalog(1, None) is None
+    assert first.reads == first_reads
+    assert failed.reads == 0
+    if status == 403:
+        assert 'authorization-rejected' in capture.drain()['reasons']
+
+
+def test_native_take_packet_rejects_missing_response_metadata(tmp_path, monkeypatch):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    clock(module, context, monkeypatch)
+    with new_capture(module, context, page, tmp_path) as capture:
+        capture.bind_detail_page(page)
+        req = Request(page, post={'ReturnSheetRecordId': RECORD})
+        context.emit('request', req)
+        req.finished = True
+        context.emit('requestfinished', req)
+        entry = capture._requests[req]
+        assert capture._process(entry, 1, None) is None
+        assert 'response-metadata-unavailable' in capture._reasons
+        assert capture._responses == []

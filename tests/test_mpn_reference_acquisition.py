@@ -1,10 +1,11 @@
 """Synthetic bounded adapter GET; no live records or authentication material."""
 from copy import deepcopy
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
 from coretax_mpn import MpnSafetyError, MpnUnsupported, ORIGIN, require_mpn, validate_mpn
 from coretax_mpn_ui import AccountingUI, REFERENCE_PATH, SOURCE_PINS
@@ -35,7 +36,7 @@ def acquisition_ui():
     ui.run = scope_run()
     ui.taxpayer = header['TaxpayerAggregateIdentifier']
     ui.url = ORIGIN + '/accounting/id-ID/balancesheet/' + ui.taxpayer
-    ui.list_snapshot = snapshot([header])
+    ui.list_snapshot = snapshot([header], debit_only=False)
     ui.observer = SimpleNamespace(latest={'list': ui.list_snapshot}, committed=True,
         _navigation_attempt=object(), _document=object(), _binding_document=False,
         safety_failed=False, failed=False, closed=False)
@@ -58,14 +59,17 @@ def acquisition_ui():
     def get(url, **kwargs):
         calls.append((url, kwargs))
         return response
-    def evaluate(expression, document, **kwargs):
+    def wait_for_function(expression, *, arg, **kwargs):
         rpc.append(kwargs)
-        return {'same': document is ui.observer._document,
-                'scripts': [ORIGIN + path for path in SOURCE_PINS]}
+        return SimpleNamespace(
+            json_value=lambda: {'same': arg is ui.observer._document,
+                                'scripts': [ORIGIN + path for path in SOURCE_PINS]},
+            dispose=lambda: None)
     context = SimpleNamespace(_spt_financial_route_policy='service_workers_blocked',
                               request=SimpleNamespace(get=get))
     ui.page = SimpleNamespace(context=context, url=ui.url,
-                              locator=lambda _: SimpleNamespace(evaluate=evaluate))
+                              wait_for_function=wait_for_function,
+                              wait_for_timeout=lambda _: None)
     ui.list_owner = InspectedControls()
     expected = list(ui._header_projection(header))
     expected[0:2] = ['Synthetic accounting label', 'Synthetic detail label']
@@ -173,10 +177,9 @@ def test_unavailable_or_unsupported_acquisition_authorizes_no_binding(case):
 @pytest.mark.parametrize('stage', ['transport', 'body', 'dispose'])
 @pytest.mark.parametrize('terminal', ['stop', 'safety', 'document', 'attempt', 'deadline'])
 def test_callback_terminal_state_wins_on_successful_rpc_exit(monkeypatch, stage, terminal):
-    import coretax_mpn_ui as module
     ui, _, _, _, _, response, _ = acquisition_ui()
     clock = [100.0]
-    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
     def change():
         if terminal == 'stop':
             def cancelled():
@@ -313,7 +316,7 @@ def test_invalid_passive_catalog_is_not_marked_as_accepted_private_bytes(tmp_pat
     ui.observer.close()
 
 
-@pytest.mark.parametrize('change', ['document', 'attempt', 'route', 'closed', 'providers'])
+@pytest.mark.parametrize('change', ['document', 'attempt', 'route', 'closed', 'providers', 'document_probe'])
 def test_disposal_reconciles_ownership_even_after_response_refusal(change):
     ui, _, _, _, _, response, _ = acquisition_ui()
     response.status = 503
@@ -327,7 +330,19 @@ def test_disposal_reconciles_ownership_even_after_response_refusal(change):
         elif change == 'closed':
             ui.closed = True
         else:
-            ui.page.locator = lambda _: SimpleNamespace(evaluate=lambda *a, **k: {'same': True, 'scripts': []})
+            wait_for_function = ui.page.wait_for_function
+
+            def changed_probe(*args, **kwargs):
+                probe = wait_for_function(*args, **kwargs)
+                state = probe.json_value()
+                if change == 'providers':
+                    state['scripts'] = []
+                else:
+                    state['same'] = False
+                probe.json_value = lambda: state
+                return probe
+
+            ui.page.wait_for_function = changed_probe
     response.dispose = dispose
     with pytest.raises(MpnSafetyError):
         ui._acquire_reference(ui.list_snapshot)
@@ -339,6 +354,43 @@ def test_original_fatal_json_refusal_survives_later_recoverable_disposal_failure
     response.dispose = lambda: setattr(ui.observer, 'failed', True)
     with pytest.raises(MpnSafetyError, match='safe original JSON'):
         ui._acquire_reference(ui.list_snapshot)
+
+
+def test_transient_document_timeout_retries_inside_the_same_transaction():
+    ui, header, _, calls, _, _, disposed = acquisition_ui()
+    attempts = []
+    base = ui.page.wait_for_function
+    def wait_for_function(*args, **kwargs):
+        attempts.append(kwargs['timeout'])
+        if len(attempts) == 1:
+            raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
+        return base(*args, **kwargs)
+    ui.page.wait_for_function = wait_for_function
+    ui._prepare_header_catalog(header)
+    assert len(calls) == 1 and len(attempts) == 6
+    assert ui.reference_raw == catalog_bytes() and disposed == [True]
+
+
+def test_persistent_document_timeout_records_guard_diagnostic_and_refuses(tmp_path, monkeypatch):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+    ui, _, _, calls, _, _, _ = acquisition_ui()
+    clock = [100.0]
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
+    attempts = []
+    def wait_for_function(*args, **kwargs):
+        attempts.append(kwargs['timeout'])
+        clock[0] += 1.0
+        raise PlaywrightTimeoutError('SYNTHETIC RENDERER BUSY')
+    ui.page.wait_for_function = wait_for_function
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(MpnUnsupported):
+            ui._acquire_reference(ui.list_snapshot)
+        assert log.flush()
+    assert not calls and len(attempts) > 1
+    events = [row for row in records(tmp_path) if row['event'] == 'mpn.reference_guard_failed']
+    assert len(events) == 1 and events[0]['mpn_guard_error'] == 'timeout'
+    assert set(events[0]).isdisjoint({'error', 'message', 'selector', 'url'})
 
 
 @pytest.mark.parametrize('failure', [MpnUnsupported, MpnSafetyError])

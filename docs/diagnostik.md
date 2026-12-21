@@ -34,6 +34,107 @@ Remove-Item Env:SPT_LOG_LEVEL
 
 `SPT_LOG_LEVEL=OFF` menonaktifkan diagnostik baru, **bukan** verifikasi, audit workbook, checkpoint atau pemeriksaan keamanan. Nilai tidak dikenal kembali ke INFO. Untuk lokasi diagnostik alternatif, set `SPT_LOG_ROOT` ke direktori absolut khusus; file masuk ke subfolder `logs` di dalamnya. Jangan memilih folder yang berisi hasil pajak/profil. Root relatif atau symlink/junction/reparse ditolak. Default CLI Linux memakai `~/.local/state/spt-downloader/logs`.
 
+## Akuisisi halaman langsung L4 di CLI
+
+Event `corporate.l4_direct_acquisition` mencatat status, ordinal tabel,
+jumlah halaman/bukti yang diterima, total baris jika diketahui, dan durasi
+pada jalur opt-in API-first. Event ini tidak memuat isi permintaan atau
+respons, dan statusnya bukan bukti bahwa seluruh SPT dipublikasikan via API.
+
+## Hitung GET katalog L4 dan L11-A di CLI
+
+Jalankan `coretax.py` dengan `--detail-source json-only --spt-badan-only
+--diag-l11a-catalog-timing` dan folder output baru. CLI memakai browser
+miliknya sendiri. Profil CLI yang sudah dipakai boleh digunakan kembali
+melalui `--profile`.
+
+Untuk L4, gunakan `--diag-l4-catalog-timing` dengan batas CLI yang sama. Event
+`corporate.l4_catalog_timing` memakai `l4_catalog_stage` dan melaporkan hitungan
+terpisah untuk `TAX_OBJECT_CODE` serta `INCOME_EXCLUDED_FROM_TAX_FOR_CIT` melalui
+`l4_catalog_kind`. Setiap hitungan dibatasi 10.000 per jenis dan tahap. Kedua
+flag bisa dipakai bersamaan dan berbagi satu listener. Run pembanding memakai
+versi sumber dan SPT yang sama, profil khusus yang berbeda, dan folder output
+privat baru untuk masing-masing run.
+
+Cari event `corporate.l11a_catalog_timing` di log CLI. `before_view` menghitung
+GET yang teramati sejak listener dipasang sebelum autentikasi. `after_view`
+menghitung sejak panggilan View pertama dimulai sampai listener dilepas.
+Keduanya hanya menghitung endpoint L11-A yang sudah ditinjau pada frame
+tingkat atas, dengan batas 10.000 per tahap. Tanpa View, tahap `after_view`
+tidak muncul. `unavailable` berarti hitungan tidak dapat dipakai.
+
+Hitungan nol berarti listener tidak melihat GET yang memenuhi syarat pada
+tahap itu. Permintaan batch L4 di luar dua endpoint singleton yang ditinjau
+tidak masuk hitungan. Cocokkan event dengan status akhir dari sesi yang sama.
+Diagnostik ini menyimpan tahap dan jumlah saja, serta tetap pasif terhadap
+request dan kelayakan capture.
+
+Event `corporate.l4_catalog_acquisition` menandai jumlah GET yang dijadwalkan
+oleh jalur pengambilan ulang L4. Jika event itu muncul, hitungan setelah View
+dapat mencakup GET downloader dan GET Coretax. Bukti keberhasilan tiap respons
+tetap berasal dari manifest privat dan verifikasi adapter.
+
+## Kegagalan akses resource runtime
+
+Pada startup normal GUI Windows, aplikasi menetapkan default owner token
+proses ke SID pengguna sebelum membuat log atau workspace. Setelah mendapat
+instance lock, aplikasi memeriksa owner cache yang tercantum di allowlist
+resource worker, bytecode Python yang sesuai, binary uv, dan marker
+runtime-ready.txt/legacy runtime-ready.tmp. Owner yang sudah sesuai tidak
+diubah; owner BUILTIN Administrators dapat dikembalikan ke SID pengguna
+apabila token memiliki izin WRITE_OWNER dan WRITE_DAC serta DACL diwariskan
+sepenuhnya. Direktori hanya diperiksa, bukan diubah owner atau ACL-nya.
+Event runtime.cache_ownership
+mencatat ownership_repaired_count atau error tersanitasi. Tidak ada SID,
+nama akun, atau path privat di log. Windows menerima kembali DACL warisan
+yang persis sama saat penggantian owner file agar inheritance tidak putus;
+DACL diverifikasi setelah perubahan. Tidak ada ACE tambahan, elevasi otomatis,
+atau pengaktifan privilege. Reparse point, hardlink, owner lain, ACL khusus,
+atau izin yang ditolak menghentikan startup.
+Jika file cache lama dari proses elevated tidak dapat diperiksa/diperbaiki
+dari proses normal, executable resmi dapat dijalankan sekali secara eksplisit
+sebagai administrator dengan akun pengguna yang sama, lalu dibuka tanpa elevasi.
+Pemulihan ini hanya berlaku untuk file yang memenuhi syarat. Jika workspace
+atau direktori cache dimiliki Administrators, startup elevated juga menolak
+direktori tersebut (CacheDirectoryOwnerError). Minta administrator memeriksa
+direktori yang bersangkutan melalui Properties > Security > Advanced dan
+memulihkan owner akun pengguna serta memverifikasi ACL/inheritance; jangan
+memilih penggantian owner/izin pada subcontainer atau objek turunan dan jangan
+mereset ACL secara massal. Penolakan akses sebelum owner bisa dibaca juga
+memerlukan pemeriksaan manual. Jika Known Folder LocalAppData dialihkan melalui
+junction atau alias sehingga path handle berbeda, startup sengaja menolak;
+gunakan lokasi yang sah tanpa alias atau hubungi administrator.
+Sharing/lock violation (winerror 32/33) saat membuka handle diulang maksimal
+lima kali dengan jeda 50/100/200/400 ms. Jika tetap terkunci, pesan khusus
+CacheSharingError meminta pengguna menutup proses yang memakai cache, bukan
+mengubah ownership. Workspace utama, profil, kredensial,
+checkpoint, hasil unduhan, dan direktori dependency tidak diubah owner-nya
+secara rekursif. Verifikasi resource dan dependency tetap wajib saat Mulai.
+
+
+Sebelum worker SPT, Detail Faktur, MPN atau KKP dimulai, event
+`runtime.resource_access` menunjukkan kegagalan akses file bawaan aplikasi.
+Field yang dicatat:
+
+- `runtime_resource`: nama relatif resource yang diizinkan, bukan path lengkap.
+- `runtime_resource_stage`: `source_check`, `source_read`, `destination_mkdir`,
+  `destination_check`, `destination_read`, `destination_write`,
+  `destination_remove`, atau `temporary_cleanup`.
+- `runtime_resource_outcome`: `retry` (WARNING) atau `failed` (ERROR).
+- `runtime_resource_attempt`: percobaan 1?5; tidak dicatat untuk cleanup
+  karena cleanup bukan percobaan penggantian resource.
+- `error`: jenis exception dan kode OS yang disanitasi, tanpa pesan/path mentah.
+
+Hanya `PermissionError` atau Windows sharing/lock violation (winerror 32/33)
+yang diulang. Jeda 50, 100, 200 dan 400 ms (maksimal 750 ms per operasi);
+error lain atau kegagalan pada percobaan terakhir menghentikan persiapan.
+Stop tetap diperiksa. File diperbarui secara atomik; jika cleanup temporary
+file milik percobaan gagal, aplikasi mencoba sekali lagi setelah 50 ms
+untuk konflik akses sementara (kecuali Stop). File milik proses lain tidak
+dihapus. Jika cleanup tetap gagal, file sementara inert dapat tertinggal;
+jangan hapus saat ada persiapan runtime aktif. Cocokkan event dengan
+`phase.failed` dan `worker.finished`; kegagalan runtime bukan kegagalan API.
+
 ## Isi yang dicatat
 
 Schema 1 memuat waktu UTC, level, role, ID session, referensi job, urutan, durasi, fase, status tetap, counter terbatas, dan exit/OS error code jika sah. Versi Python serta status frozen membantu membedakan lingkungan. Lokasi error berupa token file/fungsi aplikasi dan nomor baris, maksimal delapan frame.
@@ -46,11 +147,208 @@ Pesan exception, chain, locals, baris kode, path lengkap, URL, NPWP, tahun/nama 
 
 Detail Faktur memakai label tetap `faktur_boundary` untuk membedakan
 pembukaan browser, halaman login, sesi background, menu portal, formulir
-pencarian, capture, penutupan browser, dan publikasi. Gunakan
+pencarian, capture, penutupan browser, dan publikasi. Di dalam fase publikasi:
+- `pub_copy`: salin dan verifikasi CSV ke staging.
+- `workbook`: tulis workbook XLSX.
+- `pub_finalize`: hitung fingerprint workbook dan hapus CSV staging untuk run lengkap.
+- `pub_replace`: tunggu persetujuan pengguna, lalu pasang output dan tangani recovery.
+  Durasi ini mencakup waktu tunggu pengguna, bukan hanya I/O.
+- `pub_cleanup`: bersihkan staging.
+
+Induk `publish` mencakup seluruh fase. Gunakan
 `faktur_search_phase` jika kegagalan terjadi saat pencarian. Untuk kegagalan
 browser, `operation.failed` mencatat tahap utama, termasuk ketika penutupan
 browser menghasilkan error tambahan. Label dan frame sumber yang disanitasi
 tidak memuat pesan Playwright, isi formulir, atau cookie.
+
+## Diagnostik Coretax KKP Generator
+
+`kkp.load_timing` memecah waktu memuat kasus menjadi `kkp_load_step`
+tetap: `navigation`, `frame`, `open_button`, `delete_grid`, dan `network_idle`. Nilai ini
+waktu sisi browser, bukan waktu backend murni.
+
+Jalur API KKP mencatat `kkp.api_call` per panggilan dengan
+`kkp_api_route` (`case`, `reference`, `period`, `list`, `context`, `create`, `delete`),
+`kkp_api_outcome` (`ok`, `rejected`, `http_error`, `malformed`, `token`,
+`token_expired`, `origin`, `timeout`, `transport`, `too_large`), `kkp_api_status`
+dan durasi. `timeout` berarti timer browser membatalkan panggilan. Jika
+pembacaan terakhir daftar sebelum `create` diulang, setiap percobaan dicatat
+sebagai panggilan `list` tersendiri. `kkp.api_result` mencatat apakah Coretax
+mempertahankan ID owner yang dikirim (`preserved`/`replaced`).
+Fase `kkp_existing_inventory` mencatat satu pembacaan daftar setelah
+konfirmasi jika semua baris sudah ada.
+`kkp.inventory_difference` hanya memuat
+tahap (`verification`, `result_verification`, atau `delete_verification`) dan jumlah baris. Tidak ada
+token, URL kasus, NPWP, nama, kode baris, atau isi respons yang dicatat.
+
+### Pembacaan katalog KKP
+
+Event WARNING `kkp.catalog_read_failed` menunjukkan katalog yang tidak dapat
+dibaca atau ditolak. `kkp_catalog_source` bernilai `bundled` (resource bawaan
+EXE) atau `local` (katalog hasil pembaruan Coretax pada profil lokal).
+`kkp_catalog_read_reason` membedakan:
+
+| Nilai | Arti |
+| --- | --- |
+| `missing` | Resource katalog bawaan tidak ditemukan. |
+| `unreadable` | Akses baca gagal, misalnya izin file atau file terkunci. |
+| `oversized` | Ukuran katalog melebihi batas 1 MiB. |
+| `schema` | Struktur dokumen atau versi katalog tidak didukung. |
+| `invalid_json` | JSON/encoding tidak dapat dibaca atau kedalaman struktur tidak dapat diproses. |
+| `invalid_entries` | JSON dapat dibaca, tetapi daftar tidak memenuhi kontrak jenis SPT, worksheet, atau objek pajak. |
+
+Katalog lokal yang belum ada pada profil baru adalah normal dan tidak
+menghasilkan warning. Katalog yang gagal dibaca diabaikan saat memuat pilihan;
+katalog dari sumber lain yang sah tetap digunakan. Jika pilihan masih kosong,
+gunakan pembaruan katalog dari Coretax atau pemilihan langsung saat pratinjau.
+Event hanya mencatat kategori tetap, tanpa path, isi katalog, atau detail
+exception. Ini berbeda dari kegagalan persiapan runtime sebelum worker dimulai.
+
+### Tekanan memori dan lifecycle KKP
+
+Pada Windows, sampling host KKP bersifat opt-in untuk benchmark:
+jalankan EXE dari PowerShell dengan `$env:SPT_DIAG_KKP_RUNTIME='1'` sebelum
+membuka aplikasi (default nonaktif; tutup aplikasi lama terlebih dahulu).
+Worker mengambil sampel setiap dua detik (maksimal 1.800 sampel) selama
+update katalog, read inventory, write, dan delete. Renderer gap dari timing
+API yang sudah ada tetap dicatat tanpa flag ini. Sampling
+berjalan pada thread diagnostik, tanpa subprocess tambahan atau panggilan
+Coretax. `kkp.runtime_sample` mencatat aksi tetap `kkp_action`, RAM total/bebas,
+commit limit/tersedia (byte), CPU host (%), Page Reads/sec dan Pages Input/sec,
+serta jumlah dan total working set/private bytes proses Chromium turunan
+worker. Working set merupakan jumlah per proses, sehingga halaman bersama
+dapat terhitung lebih dari sekali. Nama proses hanya dipakai lokal untuk
+klasifikasi; tidak ada PID, command line, path, payload atau data pajak dalam
+log. Counter yang tidak tersedia dihilangkan; pohon yang tidak dapat dibaca
+bukan nol. Interval bisa lebih panjang bila host sibuk.
+
+`kkp_renderer_gap_ms` adalah evaluasi API dikurangi resource duration (minimum
+nol), hanya ketika resource timing cocok. `kkp_renderer_stall` menandai gap
+minimal 2 detik dan minimal 75% dari evaluasi. Ini indikasi overhead browser,
+bukan bukti penyebab RAM, thread, IPC atau waktu server. Tidak memicu retry,
+perubahan mode API atau perubahan hasil.
+
+Setelah penutupan context/Playwright, `kkp.runtime_cleanup` membandingkan
+identitas proses yang sempat teramati (maksimal 256) dan pohon turunan terakhir.
+`clear_observed` berarti tidak ada proses teramati yang masih hidup;
+`remaining` berarti ada proses yang masih hidup; `unavailable` berarti
+observasi tidak lengkap. Ini bukan bukti global tidak ada orphan.
+Gunakan `worker.finished` dari GUI (setelah worker exit dan Job Object ditutup)
+untuk melengkapi pemeriksaan. Jika probe lambat/tidak tersedia, batas tunggu cleanup tiga detik dan event
+`kkp.runtime_probe_unavailable` tidak mengubah hasil KKP atau Stop.
+Tidak ada proses yang dihentikan oleh probe.
+
+### Profiling bersama inventory KKP
+
+Event `kkp.profile` mengukur langkah tetap `guard_before`,
+`guard_after`, `json_decode`, `list_parse`, dan `fingerprint`.
+`kkp_api_route` membedakan route yang telah diizinkan; `duration_ms`
+adalah durasi masing-masing langkah, `count` pada parse/fingerprint
+adalah jumlah baris (bukan identitas). Fingerprint diagregasi satu kali
+per daftar penghapusan, bukan satu event per baris. Guard sebelum/sesudah
+API tetap dijalankan; event guard juga tercatat bila guard menolak.
+`json_decode` adalah waktu JSON.parse respons dalam iframe, bagian dari
+durasi `kkp.api_call`, bukan tambahan di luar API. `fingerprint` adalah
+bagian dari `list_parse`, bukan tambahan. Jangan menjumlahkan langkah
+yang saling mencakup. `kkp.api_call` mengukur evaluasi iframe termasuk
+transport, decoding, dan serialisasi lintas browser; bukan waktu server
+murni. Tidak ada payload, fingerprint, token, atau ID pada event profil.
+Untuk memisahkan latensi browser dari Coretax, event guard yang
+berhasil juga mencatat `kkp_guard_route_ms` (cek Stop dan route),
+`kkp_guard_frame_ms` (cek detached dan URL frame),
+`kkp_guard_rpc_ms` (round-trip ElementHandle.evaluate),
+`kkp_guard_renderer_ms` (eksekusi pemeriksaan binding di renderer)
+dan `kkp_guard_residual_ms` (RPC dikurangi renderer, minimum nol).
+Guard yang menolak tetap mencatat durasi keseluruhan; rincian guard
+hanya tersedia pada hasil yang sukses. Tidak ada RPC tambahan.
+
+Event `kkp.api_call` mencatat `kkp_eval_ms` (round-trip Frame.evaluate),
+`kkp_script_ms` (waktu script dalam iframe), `kkp_fetch_headers_ms`
+(sampai header respons), `kkp_fetch_body_ms` (response.text),
+`kkp_fetch_ms` (fetch dan body sampai selesai/gagal), dan
+`kkp_eval_residual_ms` (eval dikurangi script, minimum nol).
+Field yang tidak tersedia saat token ditolak, timeout atau respons
+gagal tidak dipalsukan menjadi nol. Durasi browser adalah waktu
+elapsed, bukan CPU murni. Residual mencakup penjadwalan, komunikasi
+Playwright/CDP, serialisasi dan transfer data; bukan pengukuran
+latensi IPC murni. Fetch mencakup jaringan, server dan browser;
+bukan waktu server murni. Jangan menjumlahkan durasi nested.
+Semua field numerik dibatasi; tidak ada URL, body, ID atau token baru.
+
+Observasi tambahan pada event `kkp.api_call`: `kkp_visibility_start/end`
+dan `kkp_focus_start/end` mencatat status dokumen pada awal/akhir
+script (bukan status minimize jendela OS). `kkp_response_chars`
+adalah jumlah code unit teks yang dibaca, bukan byte jaringan.
+`kkp_resource_state` mencatat apakah satu entri Resource Timing
+yang sesuai URL internal, initiator fetch, dan rentang waktu
+ditemukan. Hanya satu kandidat lengkap menghasilkan
+`kkp_resource_duration_ms`, `kkp_resource_ttfb_ms` (requestStart
+ke responseStart), `kkp_resource_body_ms` (responseStart ke
+responseEnd), `kkp_body_await_residual_ms` (responseEnd sampai
+response.text selesai), `kkp_resource_encoded_bytes` dan
+`kkp_resource_decoded_bytes`. Entri yang tidak ada, tidak lengkap
+atau ambigu tidak menghasilkan angka palsu. Korelasi berdasarkan
+URL/waktu adalah petunjuk, bukan ID request yang terbukti unik;
+jangan menyimpulkan latency server/IPC murni dari metrik tersebut.
+Tidak ada probe aktif, request, pembacaan body, atau RPC tambahan.
+URL, body, header dan token tidak dicatat. Resource Timing tidak
+mengubah hasil API ataupun keputusan pengamanan.
+
+Combined RPC aktif secara default hanya untuk case/list/reference/period.
+Environment worker menerima override tepat 0 (legacy/rollback) atau 1
+(combined); tidak diteruskan ke bootstrap. Context/create/delete selalu
+legacy. Event `kkp.api_call` memuat `kkp_rpc_mode` (legacy/combined_read);
+mode combined_read mencakup guard renderer di dalam evaluate,
+bukan dua event guard terpisah. Guard sebelum/sesudah dan Stop
+tetap wajib; hasil ditolak jika route, original iframe, atau
+dokumen berubah. Tidak ada fallback otomatis ke legacy.
+Retry list pre-dispatch yang sudah diizinkan maksimal satu kali untuk timeout
+atau transport error (satu budget bersama per read yang memenuhi syarat, bukan
+per job). Batas waktu nominal request adalah 30 detik per percobaan, sehingga
+dua percobaan dapat mencapai 60 detik, di luar waktu guard dan overhead lain.
+Dua event `kkp.api_call` menunjukkan percobaan asli dan retry. Response
+`malformed` sengaja tidak di-retry. Retry juga tidak berlaku untuk initial list,
+verifikasi setelah dispatch, token/refusal, HTTP error, atau request tulis.
+Untuk membandingkan read-only, tutup aplikasi lalu jalankan EXE dari
+PowerShell dengan `$env:SPT_KKP_COMBINED_READ_RPC = "0"` untuk legacy,
+atau `"1"` untuk combined. Buka katalog atau preview penghapusan
+dan batalkan sebelum konfirmasi tulis. Periksa mode, hasil preview,
+jumlah API, latensi, dan tidak adanya write. Hapus env flag sebelum
+menjalankan ulang aplikasi untuk menggunakan default combined.
+
+Combined write menjadi default untuk context/update, create, dan delete
+yang telah diizinkan oleh alur KKP. `SPT_KKP_COMBINED_WRITE_RPC=0`
+memilih legacy sebagai rollback eksplisit; `1` atau tanpa flag memilih
+combined. Hanya nilai tepat 0/1 diteruskan ke worker, bukan bootstrap.
+Nilai lain menggunakan default. Read dan write dapat di-rollback secara
+terpisah. Flag bukan persetujuan untuk menulis.
+`kkp_rpc_mode=combined_write` mengidentifikasi hasil API combined.
+Original ElementHandle dan identitas dokumen diperiksa sebelum
+request, di batas fetch aktual, dan setelah respons. Maksimal satu
+fetch per RPC; tidak ada retry atau fallback write. Penolakan
+binding yang terbukti terjadi sebelum fetch tidak dianggap
+dispatch baru; kehilangan RPC atau perubahan setelah dispatch
+tetap dianggap hasil tidak pasti. Marker pembuatan/penghapusan
+tetap konservatif pada Stop dan tidak dihapus jika sudah ada
+percobaan sebelumnya. Context initialization tetap mengikuti
+kontrak lama dan wajib diperiksa ulang sebelum create.
+
+Stop diperiksa di Python sebelum dan sesudah RPC sinkron.
+Stop yang datang saat RPC sedang berjalan tidak dapat menarik
+kembali fetch yang sudah dikirim; jangan menafsirkan Stop sebagai
+rollback. Semua consent, pemeriksaan kasus/inventaris sebelum
+write, dan rekonsiliasi setelah write tetap berlaku. Uji sintetis
+saja belum menetapkan kontrak live write. Sebelum mengaktifkan
+pilot pada Coretax, operator harus mengotorisasi batch terpisah
+yang kecil dan memeriksa hasilnya. Untuk rollback tutup aplikasi,
+hapus flag lalu buka ulang; periksa dahulu baris tidak pasti
+melalui preview baru.
+
+Event profil tetap INFO untuk live acceptance; periksa sequence dan
+dropped pada setiap sesi karena antrean log berbatas. Untuk consent
+generate, count adalah jumlah baris rencana yang disetujui (termasuk
+baris Sudah ada), bukan jumlah create; penolakan mencatat 0.
+
 
 ## Diagnostik pemeriksaan pembaruan
 
@@ -223,6 +521,50 @@ dan hanya dipetakan ke enum; teks bebas, node, atribut, dan nilai DOM tidak
 pernah dicatat. Gate ini tidak melonggarkan aturan admission native JSON:
 penolakan tetap memilih DOM fallback dan tidak mengubah hasil workbook.
 
+### Gate kontrol Induk Corporate
+
+`corporate.induk_control_gate` mencatat `corporate_induk_control_gate` —
+kategori tetap untuk hasil pemeriksaan kemampuan proyeksi Induk. Berbeda
+dengan gate yang hanya mencatat penolakan pertama, beberapa event dapat
+muncul untuk satu record karena kelompok kontrol diperiksa secara independen.
+
+| Kelompok | Alasan tetap | Arti |
+| --- | --- | --- |
+| Prasyarat dasar | `base_pins`, `base_structure`, `base_lifetime`, `base_loaded_providers`, `base_provider_digests`, `base_environment` | Bukti submitted v2 tidak tersedia: pin, struktur, lifetime, provider script yang dimuat, digest, atau lingkungan tidak memenuhi syarat. |
+| Struktur v3 | `inactive_structure`, `inactive_lifetime` | Bukti kontrol tambahan v3 ditolak; descriptor v2 dipertahankan. |
+| Tuple provider | `reviewed_tuple` | Tuple pin tidak sama dengan tuple yang telah ditinjau; descriptor v3 dipertahankan. |
+| C2/C3/E16 | `dependent_admitted` | Prasyarat struktur untuk kelompok dependent v8 terpenuhi; binding nilai asli masih harus divalidasi. |
+| D11: wrapper | `rate_wrapper_count`, `rate_wrapper_owner`, `rate_wrapper_name`, `rate_wrapper_visibility` | Jumlah wrapper TaxRate, kepemilikan, nama, atau visibilitas tidak memenuhi syarat. |
+| D11: dropdown | `rate_dropdown_count`, `rate_dropdown_owner`, `rate_structure_unknown` | Jumlah dropdown, kepemilikan dropdown, atau hasil pemeriksaan struktur tidak memenuhi syarat. |
+| D11: bukti tambahan | `rate_lifetime`, `rate_provider_receipt`, `rate_admitted` | Lifetime atau receipt provider tidak tersedia/tidak cocok, atau bukti struktur dan receipt D11 diterima. |
+| D7/D9 | `fiscal_structure`, `fiscal_lifetime`, `fiscal_admitted` | Penolakan struktur/lifetime atau penerimaan bukti kelompok fiskal. |
+| F18 dan penggantian | `amendment_structure`, `amendment_lifetime`, `amendment_admitted` | Penolakan struktur/lifetime atau penerimaan bukti kelompok pembetulan, termasuk syarat absennya kontrol penggantian. |
+| Pemeriksaan akhir | `final_lifetime` | Lifetime akhir tidak terbukti; seluruh descriptor v8 ditolak dan v3 dipertahankan. |
+
+Pada descriptor v9, D11 memakai `p-dropdown` langsung dengan ID/nama dan
+binding opsi yang ditinjau, bukan wrapper `ui-dropdown`.
+`rate_option_binding` menandai atribut opsi yang tidak cocok.
+`amendment_amount_count`, `amendment_amount_owner`, dan
+`amendment_amount_disabled` memisahkan penolakan kontrol jumlah F18.
+`amendment_replacement_absent`, `amendment_replacement_visible`, dan
+`amendment_replacement_unknown` membedakan bukti checkbox yang absen,
+tampil/disabled, atau tidak terbukti. Jika checkbox tidak terbukti, kedua
+jumlah F18 masih dapat diterima secara independen.
+
+D11 tetap memerlukan dropdown milik form, receipt provider, dan binding
+katalog pasif terhadap kode asli. Penolakan D11 tidak otomatis menolak
+C2/C3/E16, D7/D9, atau kontrol pembetulan. Masing-masing kelompok tetap
+memerlukan bukti struktur dan validasi operand asli yang berlaku.
+Event `*_admitted` hanya menandai penerimaan bukti pada tahap observer,
+bukan bukti nilai telah dipetakan atau workbook COMPLETE; pemeriksaan
+lifetime akhir dan kontrak sumber masih berlaku. Periksa descriptor akhir
+`corporate-induk-submitted-controls-v9` (atau v8 pada checkpoint lama) serta
+disposisi slot Induk di Audit untuk menilai hasil ekspor.
+Event ini tidak mencatat identitas, nilai bisnis, teks/atribut DOM mentah,
+URL, atau digest; tidak meminta katalog baru, membaca cache, atau
+melonggarkan aturan admission. Status historis PARTIAL dan bukti JSON
+tetap dipertahankan.
+
 `native.paginator_timing` (Stage 0b untuk #161/#208) merekam *agregat per satu
 pemanggilan* paginator native yang sudah ada, bukan satu event per halaman.
 Field `native_paginator_step` dibatasi ke `reset_probe`,
@@ -240,9 +582,10 @@ adalah residual nonnegatif termasuk pemeriksaan host dan pembuangan
 handle, **bukan otomatis waktu jaringan**. Pada jalur baru, `*_probe`
 mengisolasi waktu inspeksi marker + kontrol native yang sebelumnya ikut
 `other`; `*_click` mencakup validasi ulang dan pemanggilan click.
-`*_overlay_wait` tetap mempertahankan waktu stabilisasi 180 ms per
-transisi; `*_marker_wait` menggunakan pemeriksaan tiap 100 ms. Tidak
-boleh menyimpulkan latensi backend secara langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
+`*_overlay_wait` menunggu loading overlay global tanpa jeda stabilisasi
+180 ms setelah perubahan marker paginator teramati; `*_marker_wait` menggunakan
+pemeriksaan tiap 100 ms. Tidak boleh menyimpulkan latensi backend secara
+langsung dari keduanya. Tahap yang tidak dijalankan tidak menghasilkan
 event (kecuali `other`/`total`). Semua tahap tetap direkam saat refusal,
 Stop maupun exception sepanjang owner awal berhasil diperoleh, tanpa mengubah
 aksi atau deadline. Event ini dipakai bersama urutan
@@ -269,8 +612,8 @@ durasi renderer untuk pemisahan residual transport),
 `first_overlay_wait` (wait global hidden yang sudah ada, timeout
 `TABLE_OVERLAY_TIMEOUT_MS` 120.000 ms untuk kesiapan tabel; pemanggil non-tabel
 tetap memakai `TABLE_OVERLAY_LEGACY_TIMEOUT_MS` 45.000 ms), dan
-`first_settle_wait` (jeda Playwright 180 ms yang
-sudah ada, hanya jika wait pertama sukses). Setiap event memiliki
+`first_settle_wait` (jeda Playwright 180 ms yang sudah ada, hanya jika wait
+pertama sukses dan `settle` aktif; jalur First tetap memakai default `settle=True`). Setiap event memiliki
 `table_first_page_outcome=returned|raised`,
 `duration_ms`, `table_rpc_thread_cpu_ms` dan ordinal form/tabel.
 Waktu `first_overlay_wait` adalah waktu host Python,
@@ -459,6 +802,28 @@ RPC `cursor_turn` (termasuk snapshot jika sukses di call tersebut),
 sedangkan `table_dom_ms` bisa mendekati nol. Bandingkan durasi
 wall-clock `cursor_turn`, bukan kedua field secara terpisah.
 Tidak ada klaim peningkatan throughput nyata tanpa live A/B setara.
+
+### Bukti Stop pada RPC DOM (#406)
+
+Untuk maksimum 48 RPC yang sudah diukur per tabel besar, event
+`table.existing_rpc_started` menandai batas dispatch Python sebelum
+panggilan asli; `table.existing_rpc_timing` memakai
+`table_rpc_sequence` yang sama (1–48). Cocokkan job/session, ordinal
+form/tabel, tahap dan nomor pasangan. Marker awal bukan bukti bahwa
+renderer menerima perintah, dan marker akhir dapat hilang jika worker
+dihentikan paksa atau antrean log gagal. Tidak ada RPC browser tambahan.
+`worker.stop_received` mencatat perintah Stop pertama yang diterima
+listener pada sesi aktif; `worker.stop_observed` mencatat pemeriksaan
+kooperatif pertama di worker ekspor. Jika Stop diterima sebelum otorisasi
+selesai atau sebelum sesi diagnostik aktif (termasuk saat sesi tidak dibuka
+karena Stop sudah diterima), `worker.stop_received` tidak dicatat. Kebijakan
+ini mempertahankan aturan bahwa file diagnostik tidak dibuat sebelum
+otorisasi. Penanda yang tidak ada = UNKNOWN, bukan bukti bahwa Stop belum
+diterima. Tidak ada perintah browser lintas
+thread, timeout baru, atau perubahan eskalasi forced Stop 15 detik.
+Snapshot pertama yang kembali setelah Stop tidak diterima; Stop yang tiba
+selama disposal tidak mengesahkan hasil COMPLETE. Ini bukan jaminan
+interupsi segera pada synchronous Playwright RPC yang sudah berjalan.
 
 Untuk 500-row candidate dengan tombol First tidak aktif, pembacaan label
 pilot yang sudah ada juga mengembalikan bukti negatif tombol First pada
@@ -715,7 +1080,12 @@ kunci opsional `CaseSensitive`/`AsString` yang absen diisi dengan
 default yang direview (`true`/`false`), sehingga serialisasi
 Search yang menghilangkan kunci dan serialisasi paginator yang
 menulis default secara eksplisit dianggap query yang sama.
-Nilai eksplisit non-default tetap berbeda, dan semua bidang lain
+Hanya tiga predikat Debit nonzero yang sudah lolos pemeriksaan nama, tipe,
+nilai, operator, dan default boleh dibandingkan tanpa urutan. Log halaman
+inventory menyimpan kode urutan a/c/d (Amount/IsCancelled/TransactionType) dan
+mask keberadaan CaseSensitive/AsString (dua bit per predikat dalam urutan a,c,d).
+Request asli dan dispatch direct tidak berubah. Nilai eksplisit non-default
+tetap berbeda, dan semua bidang lain
 tetap dibandingkan persis. Normalisasi hanya untuk perbandingan;
 request mentah dan bukti yang disimpan tidak ditulis ulang. Khusus
 `binding_changed`, `mpn_paginator_field` mencatat bidang binding
@@ -954,15 +1324,59 @@ Ketika observer PPh21 menolak native coverage (`forms_unavailable`), `pph21.obse
 
 Ketika observer Masa menolak native coverage (`forms_unavailable`), `masa.observer_gate` mencatat gate konkret yang mengembalikan `None` dari kategori tetap: `unsupported_tax`, `build_digest`, `tab_set`, `tab_disabled`, `panel`, `form_root`, `fields`, `grid_structure`, `table_shape`, `total`, `reference`, `catalog`, atau `evaluation_error`. Ini hanya kategori gate — tanpa nilai, offset, identitas, atau payload.
 
+Jika adapter PPN menolak proyeksi pilihan kompensasi karena bukti kalender, `ppn.calendar_gate` mencatat satu kategori tetap pada `ppn_calendar_gate`, yaitu `clock_or_year_missing`, `clock_out_of_range`, `threshold_crossed`, `facility_null_write`, `stored_choice_other`, atau `build_unreviewed`. Jika interval melintasi ambang kalender, `threshold_crossed` didahulukan dari alasan penolakan fixed point. Event ini hanya memuat kategori, tanpa nilai, offset, identitas, atau payload. Alasan penolakan yang tersimpan tetap `unbound_ppn_carry_forward_calendar`.
+
 Ketika digest build live tidak ada di allowlist terreview `resources/build-pins.json`, `build.unfamiliar_build` mencatat `build_source` (`main`, `article`, `ppn_chunk`, `unifikasi_chunk`) tanpa URL/digest/nilai. Pins adalah data terreview berversi; file hilang/rusak membuat allowlist kosong (fail-closed ke DOM). Update pin = perubahan satu JSON dalam PR terreview dengan bukti pengukuran live, bukan edit konstanta tersebar.
 
-Sejak auto-refresh build pin, gate Corporate yang melihat drift **menemukan** lebih dulu apa yang benar-benar dilayani portal (`<base>` + tag `<script src>` dari shell, lalu peta webpack `id -> hash` di chunk `runtime.*`), lalu mengukur ulang setiap aset yang sudah dipin oleh bundle terreview dari halaman terautentikasi. Rotasi portal mengganti nama file ber-hash tetapi mempertahankan id chunk numerik, sehingga URL terreview yang sudah dipensiunkan tetap mengarah ke file baru dan rename diikuti, bukan ditolak. Setiap aset diukur **independen**: aset yang masih terverifikasi dicatat, dan aset yang gagal tidak membatalkan pengukuran seluruh bundle. Overlay hasil pengukuran ditulis ke `%LOCALAPPDATA%\SPTDownloader\build-pins.local.json` (path pengguna, bukan bundle terreview) dan dikunci **per peran** (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`), bukan per URL, sehingga rename chunk dapat diikuti tanpa rilis baru; hanya peran yang sudah didefinisikan bundle terreview yang boleh tercatat, jadi allowlist tetap tidak melebar. Overlay hanya ditulis setelah aset CIT hasil ukur ulang sama dengan yang dimuat halaman; build yang tidak dapat diverifikasi tetap ditolak. Setiap penulisan menyertakan `base` (identitas bundle terreview saat pengukuran), sehingga rilis terreview baru otomatis memakai bundle baru dan mengabaikan overlay lama. Setiap penulisan juga menyertakan `measured_at` (detik Unix) dan overlay kedaluwarsa setelah 7 hari: pengukuran yang tidak pernah diulang bukan bukti, jadi pin terreview kembali berwibawa pada kadens tetap, bukan satu overlay dari satu redeploy yang berlaku untuk semua run berikutnya. Overlay tanpa `measured_at` yang sah dianggap kedaluwarsa. Kedaluwarsanya tidak mengurangi ketersediaan -- drift berikutnya mengukur ulang dan mencatat overlay baru -- dan inilah satu-satunya cara pembaruan pin terreview yang tidak mengubah bundle (nilai hasil ukur ulang untuk build yang sama) dapat berlaku. Bila build diterima lewat overlay, `build.auto_admitted` level `WARNING` mencatat `build_source=corporate` (enum tetap, tanpa digest/URL/byte) sebagai jejak audit bahwa bundle terreview tidak lagi cocok.
+Gate Corporate yang mendeteksi drift mencari kandidat filename dari referensi
+script yang dimuat, tag script shell, dan peta webpack `id -> hash` pada
+runtime. Pembacaan shell/runtime dibatasi ukuran dan waktu; kandidat harus
+unik, satu origin, satu direktori, dan tetap dalam peran bundle terreview.
+ID chunk yang berubah atau tidak dapat ditemukan tidak ditebak. Setiap aset
+diukur secara independen. Overlay hasil pengukuran disimpan secara atomik
+di `%LOCALAPPDATA%\SPTDownloader\build-pins.local.json` (versi 3), per peran
+`cit`, `main`, `vendor`, `l1`, `l2`, `l3`. Allowlist peran tidak diperluas.
+Overlay terikat identitas bundle terreview (`base`) dan waktu pengukuran
+(`measured_at`, detik Unix); overlay yang tidak sah, sudah pensiun, atau
+berumur lebih dari tujuh hari tidak digunakan.
 
-Setiap aset yang gagal diverifikasi dicatat sebagai `build.refresh_refused` level `WARNING` dengan dua enum tetap: `refresh_asset` (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`, `other`) dan `refresh_asset_state` (`missing` untuk non-2xx, `fallback_html` untuk 2xx yang bukan JavaScript — cangkang SPA ~8 KB yang dilayani nama chunk yang sudah dipensiunkan, `too_large` untuk melewati batas byte). Tidak ada URL, digest, jumlah byte atau nilai yang masuk ke rekaman. State `fallback_html` pada aset non-CIT berarti nama chunk berubah tanpa id yang dapat diikuti (portal menambah/menghapus chunk), sehingga bundle terreview perlu diperbarui lewat PR dengan bukti pengukuran live.
+Setiap aset yang gagal diverifikasi dicatat sebagai `build.refresh_refused` level `WARNING` dengan dua enum tetap: `refresh_asset` (`cit`, `main`, `vendor`, `l1`, `l2`, `l3`, `other`) dan `refresh_asset_state` (`missing` untuk non-2xx, `fallback_html` untuk 2xx yang bukan JavaScript — cangkang SPA ~8 KB yang dilayani nama chunk yang sudah dipensiunkan, `too_large` untuk melewati batas byte). Tidak ada URL, digest, jumlah byte atau nilai yang masuk ke rekaman. State `fallback_html` pada aset non-CIT menunjukkan respons bukan JavaScript, bukan bukti pasti bahwa ID chunk berubah. Jika kandidat peran yang sama tidak dapat ditemukan, pertahankan penolakan; perubahan ID memerlukan PR terreview dengan bukti live.
 
-Pengukuran dan admisi adalah dua hal terpisah. Ketika aset CIT yang dipin sudah tidak dirujuk dokumen (nama chunk berpindah), digest yang dimuat halaman kosong; pengukuran ulang **tetap dijalankan** dan aset yang terverifikasi dicatat untuk run berikutnya, tetapi build **tidak** diadmitkan pada run itu dan tetap jatuh ke DOM. Build hanya diadmitkan bila aset CIT hasil ukur ulang sama dengan digest 64-hex positif yang benar-benar dimuat halaman; ketidakcocokan positif tidak pernah dicatat ke overlay.
+Pengukuran dan admisi adalah dua hal terpisah. Saat filename CIT berubah,
+digest pengganti yang dirujuk sebagai script pada Document yang sama diperiksa
+sekali sebelum overlay ditulis. Entri resource hasil fetch saja bukan bukti
+script dimuat. Ketidakcocokan digest positif menolak penulisan dan
+mempertahankan overlay sebelumnya. Bukti loaded yang tidak tersedia hanya
+mengizinkan pencatatan pengukuran untuk job berikutnya, bukan admisi.
+Jika digest loaded, digest hasil pengukuran, dan pin yang tersimpan cocok,
+job yang sama dapat melanjutkan observasi native tanpa reload atau replay
+request wajib pajak. Seluruh gate identitas, Stop, custody, struktur,
+proyeksi, kelengkapan, dan publikasi tetap berlaku.
 
-Overlay dapat dihapus dengan `--reset-build-pins`; menghapus overlay mengembalikan perilaku fail-closed ke DOM sampai pengukuran berikutnya.
+Jika CIT sehat dan overlay aktif masih belum mencakup seluruh peran,
+perbaikan opsional dapat dicoba setelah 30 menit, dengan cooldown bersama
+antar-worker melalui marker lokal terpisah `build-pins.retry`. Marker bukan
+bukti pin. Perbaikan hanya ditulis jika menambahkan peran yang terverifikasi
+dan seluruh URL serta digest pin overlay yang lama terukur ulang tanpa
+perubahan. Jika peran yang sudah dikenal berubah filename (misalnya MAIN)
+atau digest, perbaikan opsional menolak seluruh kandidat walaupun CIT sehat;
+jalur drift CIT atau pengukuran setelah overlay kedaluwarsa tetap diperlukan.
+Percobaan gagal tidak memperbarui umur overlay. Drift CIT tidak dibatasi
+cooldown.
+
+Event pemulihan Corporate (seluruhnya hanya memakai enum tetap, tanpa
+URL, digest, byte, atau nilai wajib pajak):
+
+- `build.auto_admitted` (WARNING, `build_source=corporate`): pemeriksaan pin
+  setelah drift berhasil; bukan jaminan hasil job COMPLETE.
+- `build.contract_drift` (WARNING, `build_source=corporate`): drift tidak
+  memperoleh admisi pin; gate struktur dan fallback yang ada tetap berlaku.
+- `build.partial_refreshed` (INFO, `build_source=corporate`): satu peristiwa
+  ketika perbaikan opsional menambah peran yang hilang dan pin CIT tersimpan
+  tetap cocok dengan bukti job. Bukan bukti seluruh peran sudah pulih atau
+  seluruh form lengkap.
+
+Overlay dapat dihapus dengan `--reset-build-pins`; pin terreview kembali menjadi acuan. Jika build tidak cocok, gate pemulihan dan fallback yang ada tetap berlaku.
 
 Fase `return_detail` adalah waktu inklusif per record (termasuk restore list, buka View, observer/projection, DOM/PDF dan checkpoint). `list_restore`, `open_detail`, `json_observe`, dan `json_project` memisahkan pekerjaan tersebut; fase `detail` yang lama tetap khusus capture DOM. Fase anak berada di dalam waktu induk: jangan menjumlahkannya lagi. Context ordinal direset sebelum berpindah record/keluar karena error atau Stop.
 
@@ -1036,9 +1450,15 @@ di dalam `detail`, bukan tambahan waktu yang boleh dijumlahkan kembali.
 
 `pdf.discovery` mencatat jumlah tabel lampiran/kontrol, kategori kontrol
 (`anchor`, `button`, `input`, `other`, `none`), keberadaan href/handler sebagai boolean,
-dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`). Tidak ada
-nama file, href, HTML, label bebas, atau isi lampiran dalam event. Hasil ini
-tidak memberi izin klik tambahan: kontrol yang belum didukung tetap PARTIAL.
+dan hasil binding (`bound`, `unbound`, `ambiguous`, `no_control`).
+Untuk baris yang mengamati kontrol, `pdf_discovery_source` bernilai
+`financial_statement` hanya untuk tombol POST yang didukung metadata Corporate
+`FinancialStatement` yang cocok: dokumen harus membawa kode `DocumentType` live
+`CIT_DOC_001` (unggahan lain bernomor lain, misalnya AuditOpinion `CIT_DOC_003`).
+Kontrol lain, termasuk input filter dan tombol di tabel lain, tetap bernilai `dom`.
+Baris `no_control` tidak memuat field ini. Event tidak memuat nama file, href,
+HTML, label bebas, atau isi lampiran. Izin klik tetap mengikuti binding kontrol
+yang sudah diperiksa. Kontrol yang belum didukung tetap PARTIAL.
 Capture lama tanpa struktur kontrol tidak dapat dipakai untuk menebak endpoint.
 
 ## Batas penyimpanan dan kegagalan
@@ -1329,6 +1749,43 @@ hingga sumber/owner asli terbukti dan ada acceptance build-matched.
 
 ### Kesiapan dialog detail MPN (3 November 2026)
 
+`mpn.preparation_short_page` mencatat respons persiapan bertanggal dengan
+kontrak observasi 17 Desember 2026 (First=0, Rows=10, TotalRecords=10,
+Index=null, Data lebih pendek). Respons harus terikat pada aksi dan identitas
+wajib pajak; hanya mengizinkan aksi clear tanggal yang sudah diverifikasi.
+Bukti privat `preparation-cardinality` tidak masuk inventory maupun replay.
+Search kedua tanpa filter tanggal dan seluruh halaman inventory wajib memenuhi
+kontrak jumlah asli; `mpn.inventory_page_cardinality` mencatat halaman yang
+lulus beserta mode total fixed/frontier. Respons persiapan bukan bukti bahwa
+TotalRecords selalu merupakan batas halaman atau jumlah pasti.
+
+Terminal frontier bulat: pada list Debit nonzero dengan ukuran 10, halaman
+pendek yang didahului frontier First+1 dapat memiliki TotalRecords=First+10
+dan Index=null. Simpan nilai asli dengan peran rounded-tail-v1. Setelah detail,
+lakukan tepat satu request baca dengan query awal dan offset halaman berikutnya
+sebagai empty-probe-v1 (origin terminal-probe-v1), juga pada mode legacy.
+Data harus kosong dan metadata harus sesuai batas kontrak; `mpn.terminal_probe_verified`
+atau `mpn.terminal_probe_refused` mencatat hasil. Tanpa bukti kosong, hasil
+tetap PARTIAL. Capture, custody dan replay memeriksa identitas, duplikasi,
+kontiguitas dan bukti terminal; tidak menulis ulang TotalRecords.
+
+Penolakan cardinality MPN mencatat First, Rows, TotalRecords yang valid,
+jumlah baris yang diharapkan/aktual, bentuk Index, dan status penyimpanan
+diagnostik. Respons yang tidak lolos tetap PARTIAL. Maksimal satu respons
+asli yang aman dan beridentitas sesuai disimpan di direktori privat percobaan
+`rejected-cardinality` bersama receipt SHA-256 dan request ternormalisasi.
+Bukti ini tidak menjadi evidence tervalidasi atau bagian workbook/Downloads.
+Varian reference catalog hanya dicatat sebagai jumlah jenis, jumlah dikenal,
+jumlah tak dikenal, dan keberadaan PERIOD; bukan izin menerima jalur baru.
+
+`mpn.filter_actionability` mencatat kontrol tetap (zero_value, cancelled,
+debit_credit), tahap selection/trigger/option/close, dan kategori kesiapan.
+Label yang sudah sesuai tidak diklik ulang. Kontrol disabled, overlay loading,
+intersepsi klik, timeout dan dugaan keterlambatan renderer/RPC dilaporkan tanpa
+teks DOM, selector, identitas, token, atau isi respons. Selisih durasi RPC dan
+evaluasi hanya indikasi keterlambatan, bukan bukti renderer macet. Batas waktu
+persiapan dan validasi query asli tetap berlaku.
+
 `mpn.detail_readiness_failed` mencatat satu penolakan pada pemeriksaan kesiapan
 yang sudah ada. `mpn_ui_stage` membedakan `detail_dialog`, `detail_title`, dan
 `detail_grid`. State terakhir `mpn_readiness_state` hanya salah satu dari
@@ -1361,6 +1818,21 @@ itu; katalog dapat kemudian diperoleh oleh adapter yang sudah disetujui dengan
 origin `adapter-get-v1` di bukti privat. Jangan menyimpulkan kegagalan katalog
 hanya dari event pasif tersebut.
 
+`mpn.reference_guard_failed` dicatat saat pemeriksaan Document di sekitar
+akuisisi katalog referensi tetap gagal sampai batas transaksi lima detik
+habis. `mpn_guard_error` hanya `timeout` (evaluasi Document melewati batas
+waktunya) atau `other`. Percobaan ulang di
+dalam transaksi yang sama tidak mengubah bukti kepemilikan: setiap
+percobaan tetap memeriksa ulang owner, scope, dan provider sebelum dan
+sesudah RPC. Event ini tidak memuat pesan exception, selector, atau nilai.
+
+`mpn.scoped_only_verified` dicatat setelah inventaris MPN tahun pilihan dan
+detailnya selesai serta bukti privat diverifikasi ulang. `pages` menghitung
+halaman inventaris scoped yang diproses, termasuk probe terminal bila perlu,
+dan `mpn_actual_rows` menghitung induk yang tervalidasi. Event ini tidak memuat
+identitas wajib pajak, filter, atau isi respons, dan tidak menyatakan hasil
+penerimaan live.
+
 ## Diagnostik pembersihan job
 
 `jobs.incomplete_cleanup` dicatat sekali setelah konfirmasi penghapusan manual
@@ -1376,19 +1848,138 @@ mendapat kategori alasan agregat. Tidak ada ID job, path, atau pesan bebas
 yang dicatat.
 
 `jobs.prune_attempt` dicatat oleh auto-clean setiap kali ia dipanggil, termasuk
-ketika tidak ada job yang dihapus. Field `removed` dan `eligible` adalah counter;
-`reason` dibatasi pada `removed`, `no_candidates`, `no_eligible_candidates`,
-`verification_failed`, dan `disabled`. `verification_failed` dipakai untuk
+ketika tidak ada job yang dihapus. Field `removed`, `eligible`, `output_gone`,
+dan `no_seal` adalah counter; `reason` dibatasi pada `removed`,
+`no_candidates`, `no_eligible_candidates`, `verification_failed`, dan
+`disabled`. `verification_failed` dipakai untuk
 setiap kegagalan yang sungguhan: pemeriksaan terputus (batas waktu atau galat OS
 saat penghapusan), kandidat yang buktinya ada tetapi tidak lolos verifikasi
 (pohon sumber berubah, workbook berubah, seal diganti, fingerprint bergeser),
 dan kandidat manual yang disetujui tetapi hilang setelah pratinjau. Alasan ini
 selalu menang atas keberhasilan sebagian, sehingga satu penghapusan yang berhasil
-tidak menyembunyikan satu penolakan. Job lama yang tidak punya seal, atau yang
-folder outputnya sudah dihapus manual, dilewati sebagai housekeeping biasa dan
-tidak dilaporkan sebagai kegagalan — tetapi hanya setelah seal-nya dibaca dengan
-reader terbatas yang sama dan skema, identitas job, digest pohon sumber serta
-keamanan path output-nya terbukti. Seal yang rusak, kebesaran, dialihkan, atau
-path output yang keluar dari Downloads tetap dilaporkan sebagai kegagalan.
+tidak menyembunyikan satu penolakan. Job lama yang tidak punya seal dilewati
+sebagai housekeeping biasa, tidak dilaporkan sebagai kegagalan, dan dihitung
+pada counter `no_seal`; job itu tidak pernah dihapus oleh jalur ini. Job
+bersegel yang output publikasinya sudah dihapus manual operator tetap dapat
+dihapus setelah skema seal, identitas job, hash `run.json`, digest pohon sumber
+dan fingerprint seal/run dibaca ulang lewat reader terbatas yang sama dan
+terbukti; penghapusan itu dihitung pada counter `output_gone` (bagian dari
+`eligible`, dihitung saat verifikasi lolos — bukan saat penghapusan berhasil,
+sehingga penghapusan yang gagal tetap menghitungnya dan dilaporkan sebagai
+`verification_failed`). Ancestry output yang masih ada dipin di bawah guard
+direktori pemanggil dan ketiadaan output diperiksa ulang setelah hashing
+pohon sumber dan fingerprint, lalu sekali lagi di dalam penghapusan terverifikasi
+tepat sebelum mutasi pertama (setelah perbandingan inventaris final
+`_remove_tree`, dengan revalidasi ancestry yang baru ada); output yang muncul
+kembali atau ancestry redirect yang baru pada titik mana pun ditolak
+(fail closed) dan pohon privat tetap utuh. Folder output di Downloads tidak
+pernah disentuh. Seal yang
+rusak, kebesaran, dialihkan, atau path output yang keluar dari Downloads tetap
+dilaporkan sebagai kegagalan.
 Event ini tidak membuktikan bahwa
 semua job lama sudah bersih; ia hanya merekam hasil pemeriksaan yang berjalan.
+
+`jobs.seal_failed` dicatat pada level `WARNING` ketika pembuatan seal
+penyelesaian job ditolak atau gagal di tengah jalan. Field `reason` memakai
+kategori tetap tanpa ID job, path, atau pesan bebas: `ineligible`,
+`run_not_object`, `run_mismatch`, `recovery_present`, `downloads_mismatch`,
+`no_published_files`, `target_escape`, `missing_resume`, `changed`,
+`run_metadata_too_large`, `run_metadata_malformed`, `run_metadata_budget`,
+`deadline`, dan `error`. Untuk
+`error`, hanya ringkasan tipe error diagnostics yang ikut dicatat. Kegagalan
+seal tidak mengubah hasil ekspor yang sudah terverifikasi; job tanpa seal
+tidak pernah memenuhi syarat auto-clean.
+
+`jobs.run_metadata_refused` dicatat pada level `WARNING` oleh pembaca
+`run.json` bersama saat sealing, verifikasi seal, atau klasifikasi job.
+Field `reason` terbatas pada `run_metadata_too_large` (batas byte terlampaui),
+`run_metadata_malformed` (JSON/UTF-8 tidak valid, termasuk kunci duplikat),
+`run_metadata_budget` (batas struktur, token, atau kunci terlampaui), dan
+`deadline` (anggaran waktu pembacaan/parsing terlampaui).
+Event ini tidak menyertakan ID job, path, nilai metadata, atau pesan exception.
+Field opsional `job_metadata_context` membedakan inventaris penyimpanan,
+verifikasi seal, dan kelayakan pemangkasan tanpa mengubah batas keamanan.
+Pada jalur sealing, penolakan tersebut juga menghasilkan `jobs.seal_failed`
+dengan reason yang sama; kedua event menjelaskan satu penolakan, bukan dua
+job gagal. Perubahan identitas file atau galat I/O tetap ditangani secara
+fail-closed oleh pemanggil; event ini bukan daftar semua kegagalan verifikasi.
+
+
+Untuk membandingkan pemulihan daftar setelah View pada tab yang sama, mulai
+CLI atau aplikasi dengan SPT_LIST_RESTORE_HISTORY=1 di lingkungan proses.
+Jalankan pembanding tanpa variabel itu pada build, pilihan SPT, mode detail,
+opsi PDF dan kondisi cache yang setara. Periksa kelengkapan hasil dan catatan
+batas operasi list_restore_history_enabled. Gunakan durasi fase list_restore
+sebagai total pemulihan. Fase list_restore_history_navigation dan
+list_restore_history_response berada di dalam total tersebut. Riwayat hanya
+diterima bila respons daftar baru lolos verifikasi. Kegagalan yang aman kembali
+ke goto biasa dan menonaktifkan percobaan riwayat berikutnya.
+
+Event faktur.csv_encoding_rejected hanya menandai penolakan encoding CSV.
+Event pdf.source_rejected memakai pdf_source_reason untuk membedakan pin
+tidak tersedia, skrip belum teramati atau ambigu, probe tidak tersedia,
+digest berbeda, dan dokumen berubah. Keduanya tidak memuat nilai sumber.
+
+### Live acceptance penghapusan KKP - 16 Desember 2026
+
+Build `4d7998a625e17bf6418a1422fc5ca8c87bc9043c`, run `49704200318`.
+Log worker: penghapusan API HTTP 200, pemeriksaan inventaris sebelum dan
+sesudah selesai, terminal COMPLETE (1/1), GUI exit 0; durasi worker 220,72
+detik. Ini bukti rekonsiliasi aplikasi, bukan verifikasi UI Coretax terpisah.
+Log GUI mencatat penolakan metadata terlalu besar dan deadline; satu file
+run.json lama terukur 456.164.303 byte, melampaui batas 128 MiB.
+Sumber persis penolakan lama belum dapat diatribusikan karena belum ada
+field konteks. Batas fail-closed tetap berlaku.
+
+Event `kkp.delete_candidates` mencatat hanya agregat: `total` inventaris,
+`count` lolos status/kepemilikan, `eligible` lolos seluruh syarat dan
+`rejected` adalah jumlah yang tidak lolos pratinjau lokal (total dikurangi
+eligible), bukan penolakan permintaan penghapusan oleh Coretax. Termasuk
+status/kepemilikan yang tidak memenuhi syarat, kombinasi duplikat, atau
+identitas/kode/periode tidak valid. Selisih total dan count menunjukkan
+kegagalan status/kepemilikan; selisih count dan eligible menunjukkan
+penyaringan tambahan. Tidak ada caption, identitas, atau isi KKP pada log.
+`consent.replied` untuk penghapusan mencatat jumlah baris jika disetujui dan
+0 jika ditolak. Jenis pajak tidak menjadi filter penghapusan.
+
+Live preview berikutnya (build `fbaa1b0`, 16 Desember 2026) mencatat total
+61, count 61, eligible 61, rejected 0; operator membatalkan tanpa penghapusan.
+Kedua warning metadata memiliki konteks storage_inventory, bukan KKP.
+Untuk pemilihan jamak, consent.replied menghitung jumlah baris yang
+dikonfirmasi; progress dan terminal menghitung penghapusan terverifikasi.
+
+#### Live acceptance penghapusan jamak - 16 Desember 2026
+
+Build `fbc3b9abc1f21f481724d293c51f7fb13127e048`; dua batch selesai
+COMPLETE, GUI exit 0. Batch pertama 3/3 dari 46 kandidat, batch kedua
+43/43 dari 43 kandidat. Seluruh panggilan API tercatat HTTP 200/ok.
+Consent count masing-masing 3 dan 43, cocok dengan terminal. Tidak ada
+penolakan kandidat pada batch kedua. Dua warning metadata pada GUI
+berkonteks storage_inventory, bukan kegagalan API KKP.
+
+| Ukuran batch | Durasi worker | Setelah konfirmasi sampai selesai | Rata-rata siklus per baris |
+| --- | ---: | ---: | ---: |
+| 3 | 407,45 s | 320,16 s | 106,31 s |
+| 43 | 1.245,76 s | 1.200,74 s | 27,90 s |
+
+Batch 43 sesudah konfirmasi: 43 pembacaan kasus (199,81 s), 86 pembacaan
+daftar (404,45 s), 43 penghapusan (205,92 s). Durasi API total 810,18 s
+dari 1.200,74 s; sisa sekitar 390,56 s meliputi pemeriksaan binding
+browser, perpindahan antarpanggilan, parsing dan penutupan. Durasi fase
+pre-dispatch 300,73 s; post-dispatch 603,55 s (termasuk delete).
+Fase tersebut tumpang tindih dengan durasi API dan tidak dijumlahkan
+lagi. Semua 43 siklus memiliki tepat satu pembacaan daftar sesudah
+penghapusan; tidak ada polling tambahan atau retry timeout yang tercatat.
+Perbedaan latensi antarbatch nyata; tidak ada bukti bahwa overhead
+seluruhnya berasal dari satu fungsi atau jaringan. Pertahankan verifikasi
+per baris. Ukur guard browser, parsing, dan pembacaan daftar secara
+terpisah sebelum usulan optimisasi berikutnya.
+
+## Kegagalan pembersihan checkpoint Faktur
+
+Event `faktur.checkpoint_retire_failed` menandai kegagalan menghapus indeks
+checkpoint sekaligus kegagalan menonaktifkan manifest. Aplikasi menolak
+melanjutkan dari job yang memiliki penanda pensiun privat
+`faktur-checkpoint.retired`. Workbook yang sudah diterbitkan tetap berlaku.
+Jika penanda juga tidak dapat ditulis, jalankan browser terlihat untuk
+mengambil ulang semua kombinasi dari Appportal.

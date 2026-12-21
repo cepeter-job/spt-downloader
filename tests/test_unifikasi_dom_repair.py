@@ -214,3 +214,22 @@ def test_conflicting_period_year_preserves_source_and_unresolved_report(tmp_path
         assert fields[1]['value'] == '2024'
     finally:
         book.close()
+
+@pytest.mark.parametrize('approved', [True, False])
+def test_induk_indonesian_amendment_tooltip_header(tmp_path, approved):
+    headers = HEADERS.copy()
+    headers[6] = ('JUMLAH PPh DIBAYAR DARI SPT YANG DIBETULKAN '
+                  'Kolom ini berisi total nilai pembayaran dikurangi dengan pengembalian yang disetujui sebelum pembetulan.')
+    if not approved:
+        headers[6] += ' UNKNOWN'
+    body = [['1', 'Pasal 4 Ayat 2', '1', '2', '3', '4', '5', '6']]
+    grid = source_table(headers, body, 'B. PAJAK PENGHASILAN',
+                        [['TOTAL OF INCOME TAX', '11', '12', '13', '14', '15', '']],
+                        [[2, 1, 1, 1, 1, 1, 1]])
+    book, reports = export(tmp_path, [section('INDUK', tables=[grid])])
+    try:
+        assert reports[0]['complete'] is approved
+        assert book['INDUK']['G10'].value == (5 if approved else None)
+        assert book['INDUK']['G25'].value == (15 if approved else None)
+    finally:
+        book.close()

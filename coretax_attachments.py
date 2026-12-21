@@ -11,25 +11,19 @@ from urllib.parse import urlparse
 import uuid
 
 from coretax_browser import list_taxpayer_id, trusted_origin, verify_detail_url
-from coretax_build_pins import load_build_pins, resolve_role_url
+from coretax_build_pins import load_role_pins
 from coretax_exporter import FINANCIAL_LABELS
 from coretax_financial_post import FinancialPost, verify_sources
 from spt_desktop.output_windows import DirectoryGuard, locked_file
 
 MAX_PDF_BYTES = 20 * 1024 * 1024
 _DOWNLOAD_TIMEOUT_MS = 30000
+_DISCOVERY_READY_SECONDS = 10
 _LABELS = FINANCIAL_LABELS
 
-_PDF_PIN_PATHS = tuple(urlparse(resolve_role_url(role, 'https://coretax.intranet.pajak.go.id' + path)).path
-                       for role, path in (('cit', '/returnsheets/id-ID/525.4e63a9d496f5561d.js'),
-                                          ('main', '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')))
-
 def _pdf_source_pins():
-    pins = load_build_pins()
-    return {urlparse(url).path: digest for url, digest in pins.items()
-            if urlparse(url).path in _PDF_PIN_PATHS}
+    return {urlparse(url).path: digest for url, digest in load_role_pins(('cit', 'main')).items()}
 
-POST_SOURCE_PINS = _pdf_source_pins()
 
 _SCAN = r'''() => {
     const roots = document.querySelectorAll('.main-content');
@@ -130,11 +124,15 @@ _SCAN = r'''() => {
     const tables = [...root.querySelectorAll('table')].filter(visible)
         .filter(table=>attachmentTable(table) || modernAttachmentTable(table));
     const observations = [];
+    // Keep diagnostic correlation separate from the replay-checked control.
+    const observationIndex = new Map();
+    let postObservation = null;
     for (const table of tables) {
         const candidates = [...table.querySelectorAll('a,button,input,[role="button"]')]
             .filter(visible).filter(el=>el.closest('table')===table);
         const bound = !!tableLabel(table);
         for (const el of candidates.length ? candidates : [null]) {
+            if (el) observationIndex.set(el, observations.length);
             observations.push({attachment_tables: tables.length, candidate_controls: candidates.length,
                 control_kind: el ? ({A:'anchor',BUTTON:'button',INPUT:'input'}[el.tagName]||'other') : 'none',
                 binding_state: !el ? 'no_control' : bound ? 'bound' : 'unbound',
@@ -195,6 +193,8 @@ _SCAN = r'''() => {
                     {value: new WeakMap(), configurable: true});
                 const nodes = window._spt_financial_nodes;
                 if (!nodes.has(button)) nodes.set(button, crypto.randomUUID());
+                // Consumed only when there is exactly one supported control.
+                postObservation = observationIndex.get(button);
                 controls.push({label, method: 'POST', document_url: window.location.href,
                     button_index: [...root.querySelectorAll('button')].indexOf(button),
                     identity: nodes.get(button), row_text: row.innerText,
@@ -205,7 +205,7 @@ _SCAN = r'''() => {
     if (!tables.length && !controls.length) observations.push({attachment_tables: 0,
         candidate_controls: 0, control_kind: 'none', binding_state: 'no_control',
         href_present: false, handler_present: false});
-    return {controls, observations};
+    return {controls, observations, postObservation};
 }'''.replace('__LABELS__', json.dumps(sorted(_LABELS)))
 
 _START = r'''async ({key, url, limit, timeout, document_url, method='GET', body, headers}) => {
@@ -350,8 +350,20 @@ def _financial_url(page_url, control):
     return url
 
 
+def _discovery_source(page_url, controls, statement):
+    # Corroboration only: JSON grants no control or outbound request authority.
+    # The primary decoder passes filenames as a tuple in a transient hint.
+    if isinstance(statement, dict) and statement.get('document_url') == page_url and len(controls) == 1:
+        control = controls[0]
+        name = control.get('filename')
+        if (control.get('method') == 'POST' and control.get('document_url') == page_url
+                and isinstance(name, str) and statement.get('filenames') == (name,)):
+            return 'financial_statement'
+    return 'dom'
+
+
 @diagnostics.traced('pdf')
-def download_financial_attachments(page, record, folder, check_cancel=None):
+def download_financial_attachments(page, record, folder, check_cancel=None, *, financial_statement=None):
     """Return byte/hash metadata for observed PDFs; never swallow Stop.
 
     The caller must invoke this on the inspected visible corporate Induk and
@@ -368,6 +380,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
     folder = folder.absolute()
     results = []
     sources = None
+    post_pins = {}
     with ExitStack() as lifecycle, DirectoryGuard() as guard:
         lifecycle.callback(_release_nodes, page)
         _include_folder(guard, folder)
@@ -377,7 +390,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
         # clears. Rescan briefly while no attachment table/control is
         # observed at all; present-but-unbound tables are definitive
         # refusals and are never polled further.
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + _DISCOVERY_READY_SECONDS
         while (not scanned['controls']
                and not any(o.get('attachment_tables') for o in scanned['observations'])
                and time.monotonic() < deadline):
@@ -386,9 +399,13 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
             _verify_page(page, record)
             scanned = page.evaluate(_SCAN)
             _cancel(check_cancel)
-        for observation in scanned['observations']:
-            diagnostics.record('pdf.discovery', phase='pdf', **observation)
         controls = [item for item in scanned['controls'] if item['label'].strip() in _LABELS]
+        discovery_source = _discovery_source(page.url, controls, financial_statement)
+        for index, observation in enumerate(scanned['observations']):
+            if observation['binding_state'] != 'no_control':
+                source = discovery_source if index == scanned.get('postObservation') else 'dom'
+                observation = {**observation, 'pdf_discovery_source': source}
+            diagnostics.record('pdf.discovery', phase='pdf', **observation)
         if not controls:
             diagnostics.record('pdf.partial', phase='pdf', level='WARNING')
             return [_partial('', 'No supported financial PDF control was observed')]
@@ -402,7 +419,8 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
                     if control.get('method') == 'POST':
                         if sources is None:
                             try:
-                                sources = verify_sources(page, POST_SOURCE_PINS,
+                                post_pins = _pdf_source_pins()
+                                sources = verify_sources(page, post_pins,
                                     control['document_url'], check_cancel)
                             except Exception:
                                 sources = False
@@ -410,7 +428,7 @@ def download_financial_attachments(page, record, folder, check_cancel=None):
                         if sources is False:
                             raise ValueError('Financial source build is not supported')
                         transport = operation.enter_context(FinancialPost(page, record, control,
-                            POST_SOURCE_PINS, sources, _SCAN, _verify_page, check_cancel))
+                            post_pins, sources, _SCAN, _verify_page, check_cancel))
                         url = transport.url
                         data = _read_pdf(page, url, check_cancel, control['document_url'],
                                          request=transport.request())

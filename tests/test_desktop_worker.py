@@ -100,7 +100,10 @@ def test_worker_counts_verified_details_once_and_keeps_partial_below_100(monkeyp
         return data
 
     monkeypatch.setattr(worker, 'collect_details', deliver_details)
-    monkeypatch.setattr(worker.coretax, 'save_output', lambda *args: None)
+    def save_output(data, folder):
+        assert data['desktop_output_policy'] == worker.DESKTOP_OUTPUT_POLICY
+
+    monkeypatch.setattr(worker.coretax, 'save_output', save_output)
     monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     monkeypatch.setattr(worker, 'publish_workbooks', lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
     monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
@@ -119,3 +122,122 @@ def test_worker_counts_verified_details_once_and_keeps_partial_below_100(monkeyp
     assert result == 2 and emitted[-1]['status'] == 'PARTIAL'
     assert max(event['percent'] for event in emitted) < 100
     assert reads <= 2 * len(outcomes), 'Progress memindai ulang seluruh prefix pada tiap detail'
+
+
+def test_capture_stop_during_handle_disposal_cannot_return_complete(monkeypatch):
+    stopped = False
+
+    def dispose():
+        nonlocal stopped
+        stopped = True
+
+    def fake_capture(*args, resources, **kwargs):
+        resources.callback(dispose)
+        return {'complete': True}
+
+    def check_cancel():
+        if stopped:
+            raise capture.CaptureCancelled('synthetic disposal stop')
+
+    monkeypatch.setattr(capture, '_capture_table', fake_capture)
+    with pytest.raises(capture.CaptureCancelled, match='synthetic disposal stop'):
+        capture.capture_table(None, None, 1, 2, check_cancel=check_cancel)
+
+
+def test_worker_stop_receipt_is_logged_once_before_cooperative_check(monkeypatch, tmp_path):
+    import threading
+    from spt_desktop import worker, diagnostics as d
+    from test_diagnostics import records
+
+    ready = threading.Event()
+    received = threading.Event()
+    listener_done = threading.Event()
+    original_record = d.record
+
+    def record(event, **fields):
+        result = original_record(event, **fields)
+        if event == 'worker.stop_received':
+            received.set()
+        return result
+
+    class Commands:
+        def __init__(self):
+            self.lines = iter([
+                {'job_id': 'synthetic-stop', 'command': 'start'},
+                {'job_id': 'foreign', 'command': 'stop'},
+                {'job_id': 'synthetic-stop', 'command': 'stop'},
+                {'job_id': 'synthetic-stop', 'command': 'stop'},
+            ])
+            self.first = True
+
+        def readline(self, *_):
+            if self.first:
+                self.first = False
+            else:
+                assert ready.wait(5)
+            item = next(self.lines, None)
+            if item is None:
+                listener_done.set()
+                return ''
+            return json.dumps(item) + '\n'
+
+    def fake_run(*args, **kwargs):
+        ready.set()
+        assert received.wait(5)
+        assert args[7]()
+        assert listener_done.wait(5)
+        return 4
+
+    monkeypatch.setenv('SPT_LOG_LEVEL', 'INFO')
+    monkeypatch.setattr(worker.sys, 'stdin', Commands())
+    monkeypatch.setattr(d, 'record', record)
+    monkeypatch.setattr(worker, 'run_job', fake_run)
+    assert worker.main(['--root', str(tmp_path), '--job-id', 'synthetic-stop',
+                        '--npwp', '0000000000000001', '--year', '2025']) == 4
+    events = [row for row in records(tmp_path) if row['event'] == 'worker.stop_received']
+    assert len(events) == 1
+    assert 'foreign' not in json.dumps(events)
+
+
+
+def test_export_stop_observed_before_browser_and_checkpoint(monkeypatch, tmp_path):
+    from spt_desktop import worker, diagnostics as d
+    from test_diagnostics import records
+
+    def no_browser():
+        pytest.fail('A cancelled job must not open a browser')
+
+    monkeypatch.setattr(worker, 'playwright_factory', no_browser)
+    emitted = []
+    with d.session(tmp_path, 'worker', job_id='synthetic-stop') as log:
+        assert worker.run_job('0000000000000001', 2025, tmp_path, 'synthetic-stop',
+                              'msedge', True, emitted.append, lambda: True) == 4
+        assert log.flush()
+    events = records(tmp_path)
+    assert sum(row['event'] == 'worker.stop_observed' for row in events) == 1
+    assert not (tmp_path / 'jobs').exists()
+    assert emitted[-1]['status'] == 'CANCELLED'
+
+
+def test_session_language_mismatch_blocks_job_before_selection_or_export(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from spt_desktop import worker
+
+    emitted, closed = [], []
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def inventory(*args, **kwargs):
+        raise capture.CoretaxLanguageMismatch()
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    assert worker.run_job('0000000000000001', 2025, tmp_path, 'fixture-language',
+                          'msedge', True, emitted.append, lambda: False) == 3
+    assert closed == [True]
+    assert emitted[-1]['status'] == 'BLOCKED'
+    assert emitted[-1]['message'] == capture.CoretaxLanguageMismatch.public_message
+    assert emitted[-1]['message_code'] == 'coretax_language_mismatch'
+    assert emitted[-1]['percent'] < 100
+    assert not (tmp_path / 'jobs' / 'fixture-language' / 'run.json').exists()

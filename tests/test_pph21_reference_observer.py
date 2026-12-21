@@ -31,17 +31,12 @@ def test_observer_binds_only_exact_get_sequences_after_read_only_form_navigation
 
 
 def test_real_edge_capture_reaches_native_export_without_dom_business_values(browser, tmp_path, monkeypatch):
-    import hashlib
-    import importlib
     import importlib.util
     import coretax_browser as browser_api
-    from pph21_observer_fixture import MAIN, ARTICLE, BUILD, TOTAL
+    from pph21_observer_fixture import TOTAL
     from support_templates import run_for
     from test_pph21_template import export
     assert importlib.util.find_spec('coretax_pph21_projection') is not None, 'PPh21 form assembly is not implemented'
-    projection = importlib.import_module('coretax_pph21_projection')
-    monkeypatch.setattr(projection, 'BUILD_DIGESTS', {MAIN: hashlib.sha256(BUILD).hexdigest(),
-                                                    ARTICLE: hashlib.sha256(BUILD).hexdigest()})
     feature(monkeypatch)
     def forbidden(*args, **kwargs):
         raise AssertionError('Complete JSON must never fall back to DOM business values')

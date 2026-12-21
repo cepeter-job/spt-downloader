@@ -23,6 +23,23 @@ def source_ui(tmp_path, monkeypatch):
     return ui, path, raw
 
 
+
+def test_direct_request_refuses_list_refresh_during_ownership_probe(tmp_path, monkeypatch):
+    ui, _, _ = source_ui(tmp_path, monkeypatch)
+    ui.list_snapshot = {'sequence': 1}
+    ui.observer.latest['list'] = ui.list_snapshot
+    ui.observer.latest['detail'] = {'sequence': 2}
+    previous = ui.observer.latest['detail']
+
+    def refresh():
+        ui.observer.latest['list'] = {'sequence': 3}
+
+    monkeypatch.setattr(ui, '_owned', refresh)
+    with pytest.raises(MpnSafetyError, match='grid changed before direct dispatch'):
+        ui._direct_page('detail', {}, previous)
+    assert ui.observer.direct_action is None
+    ui.observer.close()
+
 @pytest.mark.parametrize('reference_type,kind,detail,number,expected', [
     ('Payment','OtherTaxReturn','DBP','0007','0007'),
     ('ICT_RCIT','OtherTaxReturn','DBP','0007','Tax Return Reference'),

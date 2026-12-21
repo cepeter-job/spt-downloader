@@ -233,7 +233,8 @@ def test_actual_inspected_view_tracks_same_document_spa_without_business_reads(t
     import coretax_browser as driver
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel='msedge', headless=True)
+        browser = playwright.chromium.launch(channel='msedge', headless=True,
+                                             args=['--disable-blink-features=AutomationControlled'])
         context = browser.new_context(service_workers='block')
         context._spt_financial_route_policy = 'service_workers_blocked'
         script = ('history.' + navigation + '({},"",' + json.dumps(DETAIL) + ');'
@@ -445,7 +446,8 @@ def test_real_driver_reports_rapid_history_detours_and_same_url_document_replace
     import coretax_browser as driver
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel='msedge', headless=True)
+        browser = playwright.chromium.launch(channel='msedge', headless=True,
+                                             args=['--disable-blink-features=AutomationControlled'])
         context = browser.new_context(service_workers='block')
         context._spt_financial_route_policy = 'service_workers_blocked'
         action = ('history.pushState({},"",' + json.dumps(DETAIL) + ');'

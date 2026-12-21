@@ -1,9 +1,11 @@
 """Assemble Masa business sections from custody-checked, explicitly bound packets."""
 from copy import deepcopy
+import hashlib
+import json
 
 from coretax_json import ORIGIN, JsonSafetyError, _UnsupportedMetadata, _corporate_request_key
 from coretax_masa_bindings import (
-    BUILD_DIGESTS, FORMS, MAIN_SOURCE, TAX_SOURCES,
+    FORMS, _masa_pins,
     project_ppn_amount, project_ppn_header, project_ppn_asked_to, project_ppn_footer, project_ppn_grid,
     project_unifikasi_footer, project_unifikasi_grid, project_unifikasi_text as project_unifikasi_text,
     project_unifikasi_tree,
@@ -79,7 +81,9 @@ def _forms(tax, observed):
     names = [form.get('name') if isinstance(form, dict) else None for form in observed]
     if any(type(name) is not str for name in names) or len(names) != len(set(names)) or set(names) != set(FORMS[tax]):
         raise _UnsupportedMetadata('incomplete_masa_form_catalog')
-    expected_builds = {url: BUILD_DIGESTS[url] for url in (MAIN_SOURCE, TAX_SOURCES[tax])}
+    expected_builds = _masa_pins(tax)
+    if len(expected_builds) != 2:
+        raise _UnsupportedMetadata('unverified_masa_public_build')
     for form in observed:
         if form.get('builds') != expected_builds:
             raise _UnsupportedMetadata('unverified_masa_public_build')
@@ -94,6 +98,59 @@ def _forms(tax, observed):
         if actual != expected:
             raise _UnsupportedMetadata('incomplete_masa_table_catalog')
     return {form['name']: form for form in observed}
+
+
+def _unifikasi_catalog_receipt(entries, source, bindings):
+    """Keep exact used-code proof; the complete catalogue remains in held bytes.
+
+    All entries have already been validated and all version choices resolved.
+    Do not materialize a second copy of unused reference values in every return.
+    Hash the original full binding ledger, including absent/null distinctions,
+    and keep every version of each consumed code, not only the selected label.
+    """
+    from coretax_unifikasi_json import REFERENCE_TYPES
+
+    used = {kind: set() for kind in REFERENCE_TYPES}
+    kinds = {'TaxCertificate': 'EBUPOT_TAX_CERTIFICATE',
+             'PaymentMethod': 'EBUPOT_PAYMENT_METHOD'}
+    for entry in bindings:
+        destination = entry['destination']
+        if destination.get('field') == 'TaxPeriodCode' and entry.get('path') == ['TaxPeriodCode']:
+            used['PERIOD'].add(entry['value'])
+        lookup = entry.get('lookup')
+        if lookup == 'TaxObject':
+            kind = {'list-ii-sp': 'EBUPOTSP_TAX_OBJECT',
+                    'list-ii-cy': 'EBUPOTCY_TAX_OBJECT'}[destination['table']]
+        else:
+            kind = kinds.get(lookup)
+        if kind is not None:
+            used[kind].add(entry['value'])
+    by_index, consumed = {}, set()
+    for entry in entries:
+        path = entry['path']
+        if len(path) == 2 and path[1] == 'ReferenceDataType':
+            by_index[path[0]] = entry['value']
+        elif len(path) == 4 and path[-1] == 'Code' and entry['value'] in used[by_index[path[0]]]:
+            consumed.add(tuple(path[:3]))
+    digest = hashlib.sha256(b'[')
+    encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    retained = []
+    for index, entry in enumerate(entries):
+        binding, = _evidence([entry], source, ['Payload'], {'form': 'INDUK', 'field': 'reference catalogs'})
+        if index:
+            digest.update(b',')
+        digest.update(encoder.encode(binding).encode('utf-8'))
+        if len(entry['path']) == 2 or tuple(entry['path'][:3]) in consumed:
+            retained.append(binding)
+    digest.update(b']')
+    receipt = {'version': 1, 'sequence': source['event']['sequence'],
+               'source_sha256': source['event']['sha256'],
+               'ledger_sha256': digest.hexdigest(), 'entry_count': len(entries),
+               'retained_entry_count': len(retained)}
+    order_builds = {entry['reference_order_build'] for entry in entries if 'reference_order_build' in entry}
+    if order_builds:
+        receipt['reference_order_build'], = order_builds
+    return retained, receipt
 
 
 def project_masa_forms(packets, *, record, observed_forms):
@@ -118,9 +175,7 @@ def project_masa_forms(packets, *, record, observed_forms):
     if tax == 'PPh Unifikasi':
         from coretax_unifikasi_json import reference_projection, project_field, grid_lookups
         unifikasi_lookups, reference_evidence, reference_source = reference_projection(observed_forms, packets)
-        if reference_source is not None:
-            bindings.extend(_evidence(reference_evidence, reference_source, ['Payload'],
-                                      {'form': 'INDUK', 'field': 'reference catalogs'}))
+
     for observed in observed_forms:
         name = observed['name']
         section = {'name': name, 'fields': [], 'tables': []}
@@ -144,7 +199,9 @@ def project_masa_forms(packets, *, record, observed_forms):
                 if [(f.get('option'), f.get('label'), f.get('tag')) for f in options] != expected:
                     raise _UnsupportedMetadata('unverified_ppn_requested_options')
                 choice = project_ppn_asked_to(source_form, model=source_form.get('ReturnSheetModel'),
-                    clock_interval=primary['event'].get('clock_interval'), period_year=primary['payload'].get('PeriodYear'))
+                    clock_interval=primary['event'].get('clock_interval'), period_year=primary['payload'].get('PeriodYear'),
+                    build_digest=next((digest for url, digest in observed['builds'].items()
+                        if url.rsplit('/', 1)[-1].startswith('640.')), None))
         for field in observed['fields']:
             if (not isinstance(field, dict) or set(field) - {'field', 'label', 'group', 'column_label', 'tag', 'option'}
                     or any(type(field.get(key)) is not str for key in ('field', 'label', 'group', 'column_label', 'tag'))
@@ -276,7 +333,12 @@ def project_masa_forms(packets, *, record, observed_forms):
             result['rows'] = result['rows'] + deepcopy(result['footer'])
             section['tables'].append(result)
         sections.append(section)
+    receipt = None
+    if tax == 'PPh Unifikasi' and reference_source is not None:
+        retained, receipt = _unifikasi_catalog_receipt(reference_evidence, reference_source, bindings)
+        bindings[:0] = retained
     return {'sections': sections, 'bindings': bindings, 'grids': grids, 'omitted_fields': omissions,
+            'reference_catalog_receipt': receipt,
             'source_root_count': len(source_form),
             'evidence_row_count': sum(len(section['fields']) + sum(len(table['rows']) for table in section['tables'])
                                       for section in sections)}

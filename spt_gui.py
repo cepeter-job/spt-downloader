@@ -1,6 +1,8 @@
 """Windows executable entrypoint; runtime preparation starts only from Mulai."""
 import argparse
+import gc
 import json
+from functools import wraps
 from pathlib import Path
 import platform
 import struct
@@ -11,10 +13,13 @@ import tkinter as tk
 from tkinter import messagebox
 from spt_desktop.app import App
 from spt_desktop.ui_copy import copy_text
+from spt_desktop.kkp_plan import TAXES
 from spt_desktop import diagnostics
 from spt_desktop.paths import workspace_root,downloads_folder
 from spt_desktop.runtime import resource_root, WORKER_FILES, python_version
 from spt_desktop.windows import InstanceLock
+from spt_desktop.runtime_ownership import (CacheDirectoryOwnerError, CacheSharingError,
+                                           normalize_process_owner, normalize_cache_ownership)
 
 
 
@@ -28,6 +33,31 @@ def require(condition, description):
         raise SelfTestFailure('GUI self-test failed: ' + description)
 
 
+def _finalize_tk_objects_on_gui_thread(function):
+    """Collect the self-test's Tk objects on the calling thread, not a sink thread."""
+    @wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except BaseException as error:
+            # A traceback keeps the failed self-test's frame (and its Tk
+            # variables) alive; release those locals before collecting.
+            frame = error.__traceback__
+            while frame is not None:
+                if frame.tb_frame is not sys._getframe():
+                    try:
+                        frame.tb_frame.clear()
+                    except RuntimeError:
+                        # Skip a frame that is still running and clear the rest.
+                        pass
+                frame = frame.tb_next
+            raise
+        finally:
+            gc.collect()
+    return call
+
+
+@_finalize_tk_objects_on_gui_thread
 def self_test(report=None):
     class SyntheticController:
         # Injection proves that constructing/rendering the GUI never prepares a worker.
@@ -122,8 +152,24 @@ def self_test(report=None):
             require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
                     "desktop tools window")
             tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
-            require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'), copy_text('tools.close')},
+            require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
+                                          copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')},
                     "desktop tool choices")
+            tool_buttons[copy_text('tools.kkp')].invoke()
+            root.update_idletasks()
+            kkp = app._kkp_dialog
+            require(kkp is not None and kkp.winfo_ismapped()
+                    and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
+                    and not app.controller.active, "KKP form opens offline")
+            require(set(kkp.choice_fields) == set(TAXES)
+                    and all(fields.worksheet.cget('values') for fields in kkp.choice_fields.values())
+                    and kkp.choice_fields['unifikasi'].objects.size() >= 3,
+                    "bundled KKP catalog available offline for every tax")
+            app._close_kkp()
+            app.view.tools_button.invoke()
+            root.update_idletasks()
+            tools = app._tools_dialog
+            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
             tool_buttons[copy_text('tools.close')].invoke()
             require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
                     "desktop tools window closes")
@@ -173,7 +219,7 @@ def self_test(report=None):
             modes=[w for w in widgets if w.winfo_class()=='TCombobox'
                    and tuple(w.cget('values'))==(copy_text('main.source.label.dom'),
                          copy_text('main.source.label.json.hybrid.pilot'))]
-            require(len(modes)==1 and modes[0].get()=='JSON-hybrid (pilot)' and modes[0].instate(['readonly']), "single read-only source selector")
+            require(len(modes)==1 and modes[0].get()=='JSON' and modes[0].instate(['readonly']), "single read-only source selector")
             mode_control={'labels':list(modes[0].cget('values')),'default':app.preferences['detail_source']}
             modes[0].current(1)
             next(w for w in widgets if w.winfo_class()=='TButton' and w.cget('text')==copy_text('settings.widget.simpan')).invoke()
@@ -209,10 +255,11 @@ def self_test(report=None):
             original=[by_id[record['record_id']] for record in app.controller.read_request(None)['records']]
             shortcuts={w.winfo_name():w for w in descendants(selection) if w.winfo_class()=='TCheckbutton'}
             shortcut_report={'labels':[shortcuts['select_'+name].cget('text')
-                                      for name in ('all','latest','potput','ppn')]}
+                                      for name in ('all','latest','pph21','unifikasi','ppn')]}
             require(shortcut_report['labels']==[
                 copy_text('selection.shortcuts.all'), copy_text('selection.shortcuts.latest'),
-                copy_text('selection.shortcuts.potput'), copy_text('selection.shortcuts.ppn')], "selection shortcut labels")
+                copy_text('selection.shortcuts.pph21'), copy_text('selection.shortcuts.unifikasi'),
+                copy_text('selection.shortcuts.ppn')], "selection shortcut labels")
             shortcuts['select_all'].invoke();root.update()
             shortcut_report['all_count']=len(tree.selection())
             require(shortcut_report['all_count']==9, "select-all count")
@@ -223,7 +270,11 @@ def self_test(report=None):
             require((shortcut_report['latest_ids']==[
                 '::synthetic {return}; [literal] / id','synthetic-badan-one','synthetic-21',
                 'synthetic-ppn-feb','synthetic-unifikasi']), "latest-selection shortcut")
-            shortcuts['select_ppn'].invoke();shortcuts['select_potput'].invoke();root.update()
+            shortcuts['select_pph21'].invoke();root.update()
+            require(set(tree.selection())=={by_id['synthetic-21']}, "PPh 21 selection shortcut")
+            shortcuts['select_unifikasi'].invoke();root.update()
+            require(set(tree.selection())=={by_id['synthetic-21'], by_id['synthetic-unifikasi']}, "Unifikasi selection shortcut")
+            shortcuts['select_ppn'].invoke();root.update()
             shortcut_report['combined_ids']=[tree.item(iid,'values')[3] for iid in original if iid in tree.selection()]
             require((shortcut_report['combined_ids']==[
                 '::synthetic {return}; [literal] / id','synthetic-21','synthetic-ppn-feb','synthetic-unifikasi']), "combined-selection shortcuts")
@@ -313,6 +364,17 @@ def main(argv=None):
             if sys.stderr is not None:
                 print(str(error), file=sys.stderr)
             return 1
+    # Set the actual token-user owner before diagnostics or workspace creation.
+    try:
+        normalize_process_owner()
+    except OSError:
+        root=tk.Tk();root.withdraw()
+        try:
+            messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),
+                                 copy_text('bootstrap.dialog.body.runtime.ownership'),parent=root)
+        finally:
+            root.destroy()
+        return 1
     with diagnostics.session(diagnostics.default_root(), 'gui'):
         return _run_gui()
 
@@ -322,6 +384,19 @@ def _run_gui():
     try:
         workspace=workspace_root()
         with InstanceLock(workspace):
+            try:
+                repaired=normalize_cache_ownership(workspace,WORKER_FILES)
+            except OSError as error:
+                diagnostics.record('runtime.cache_ownership',level='ERROR',status='ERROR',error=error)
+                if isinstance(error, CacheDirectoryOwnerError):
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership.directory')
+                elif isinstance(error, CacheSharingError):
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership.sharing')
+                else:
+                    message = copy_text('bootstrap.dialog.body.runtime.ownership')
+                messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),message,parent=root)
+                return 1
+            diagnostics.record('runtime.cache_ownership',ownership_repaired_count=repaired)
             app=App(root,workspace);root.deiconify();root.mainloop()
         return 0
     except RuntimeError as error:

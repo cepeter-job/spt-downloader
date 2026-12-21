@@ -259,6 +259,109 @@ def test_readonly_view_uses_popup_from_the_initiating_page():
     assert not unrelated.closed
 
 
+def test_cli_l11a_catalog_timing_counts_only_exact_requests_at_view(tmp_path, monkeypatch):
+    import coretax
+    from coretax_json import CORPORATE_L11A_REFERENCE_URLS
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    page = SourcePage()
+    frame = SimpleNamespace(parent_frame=None)
+    frame.page = SimpleNamespace(main_frame=frame)
+    exact = CORPORATE_L11A_REFERENCE_URLS['DEDUCTION_METHOD']
+    pair = exact + ',TYPE_OF_FULFILLMENT'
+
+    def emit(**changes):
+        request = {'url': exact, 'method': 'GET', 'resource_type': 'xhr',
+                   'post_data': None, 'frame': frame}
+        page.context.emit('request', SimpleNamespace(**{**request, **changes}))
+
+    click = View.evaluate
+
+    def send_on_view(view, script):
+        emit(url=pair, resource_type='fetch')
+        emit(url=exact + '?syntheticPrivateMarker=value')
+        emit(method='POST')
+        emit(post_data='syntheticPrivateMarker')
+        emit(resource_type='document')
+        emit(frame=SimpleNamespace(parent_frame=frame))
+        return click(view, script)
+
+    def refuse_source():
+        raise RuntimeError('Synthetic View source refusal')
+
+    monkeypatch.setattr(View, 'evaluate', send_on_view)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with coretax._catalog_timing(page.context, l11a=True) as mark_view:
+            emit()
+            with pytest.raises(RuntimeError, match='Synthetic View source refusal'):
+                driver.open_return_readonly(page, Table(page), TAXPAYER,
+                                            verify_source=refuse_source, on_view=mark_view)
+            assert not page.popup.closed
+            driver.open_return_readonly(page, Table(page), TAXPAYER, on_view=mark_view)
+        assert not page.context.listeners.get('request')
+        assert log.flush()
+    events = [row for row in records(tmp_path) if row['event'] == 'corporate.l11a_catalog_timing']
+    assert [(row['l11a_catalog_stage'], row['count']) for row in events] == [
+        ('before_view', 1), ('after_view', 1)]
+    assert all(set(row).isdisjoint({'url', 'payload', 'request_json', 'path'}) for row in events)
+    assert 'syntheticPrivateMarker' not in json.dumps(events)
+
+
+@pytest.mark.parametrize('form', ['l11a', 'l4'])
+def test_cli_catalog_timing_retires_on_stop_without_a_view(tmp_path, form):
+    import coretax
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    context = SignalSource()
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with pytest.raises(driver.CaptureCancelled):
+            with coretax._catalog_timing(context, **{form: True}):
+                raise driver.CaptureCancelled('Synthetic stop')
+        assert not context.listeners.get('request')
+        assert log.flush()
+    events = [row for row in records(tmp_path) if row['event'] == f'corporate.{form}_catalog_timing']
+    assert [(row[f'{form}_catalog_stage'], row['count']) for row in events] == [
+        ('before_view', 0)] * (2 if form == 'l4' else 1)
+
+
+def test_cli_l4_catalog_timing_ignores_unreviewed_routes_and_refuses_unknown_frame(tmp_path):
+    import coretax
+    from coretax_json import CORPORATE_L4_REFERENCE_URLS
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    context = SignalSource()
+    exact = CORPORATE_L4_REFERENCE_URLS['TAX_OBJECT_CODE']
+
+    class UnavailableFrame:
+        method = 'GET'
+        resource_type = 'fetch'
+        post_data = None
+
+        def __init__(self, url):
+            self.url = url
+
+        @property
+        def frame(self):
+            raise RuntimeError('Synthetic private context')
+
+    with diagnostics.session(tmp_path, 'cli') as log:
+        with coretax._catalog_timing(context, l4=True) as mark_view:
+            context.emit('request', UnavailableFrame(exact + ',INCOME_EXCLUDED_FROM_TAX_FOR_CIT'))
+            mark_view()
+        with coretax._catalog_timing(context, l4=True):
+            context.emit('request', UnavailableFrame(exact))
+        assert not context.listeners.get('request')
+        assert log.flush()
+    events = [r for r in records(tmp_path) if r['event'] == 'corporate.l4_catalog_timing']
+    assert [(r['l4_catalog_stage'], r.get('count')) for r in events] == [
+        ('before_view', 0), ('before_view', 0), ('after_view', 0), ('after_view', 0), ('unavailable', None)]
+    assert 'l4_catalog_kind' not in events[-1]
+    assert all(set(r).isdisjoint({'url', 'payload', 'request_json', 'path'}) for r in events)
+
+
 @pytest.mark.parametrize('target', [
     DETAIL_URL.replace('https:', 'http:'),
     'https://untrusted.invalid/returnsheets/' + TAXPAYER + '/' + RECORD,
@@ -444,10 +547,37 @@ def test_exclusive_accordion_is_partial_when_earlier_content_closes(monkeypatch)
     assert any('collapsed' in error['message'] for error in captured['errors'])
 
 
-def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch):
-    page = SourcePage()
+@pytest.mark.parametrize('start,stuck,expected_clicks,reason', [
+    (150, False, 2, 'List restore page limit 2 reached'),
+    (150, True, 1, 'unexpected page offset or size'),
+    (0, True, 0, 'Enabled Previous contradicts verified first page'),
+])
+def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch, start, stuck, expected_clicks, reason):
+    from support_browser_protocol import capture_failures
 
-    class StuckPrevious:
+    class PaginatedPage(SourcePage):
+        offset = start
+
+        def emit_current(self):
+            item = response(total=200)
+            item.request.post_data_json['First'] = self.offset
+            self.emit_grid_response(item)
+
+        def goto(self, url, **kwargs):
+            self.commit_navigation(url)
+            self.emit_current()
+
+    page = PaginatedPage()
+    failures = capture_failures(monkeypatch)
+    opened = []
+
+    def capture(*args, **kwargs):
+        opened.append(True)
+        raise AssertionError('Unverified pagination must not authorize detail capture')
+
+    monkeypatch.setattr(driver, 'capture_detail', capture)
+
+    class Previous:
         clicks = 0
 
         def evaluate(self, script, owner=None):
@@ -456,17 +586,23 @@ def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch):
             self.clicks += 1
             if self.clicks > 2:
                 raise RuntimeError('Synthetic watchdog: unbounded Previous loop')
-            page.emit_grid_response(response())
+            if not stuck:
+                page.offset -= 50
+            page.emit_current()
             return None
 
-    previous = StuckPrevious()
+        def dispose(self):
+            pass
 
-    class StuckContainer(Container):
+    previous = Previous()
+
+    class PaginatedContainer(Container):
         def query_selector(self, selector):
             return previous if 'p-paginator-prev' in selector else None
 
-    monkeypatch.setattr(Table, 'evaluate_handle', lambda self, script: StuckContainer())
+    monkeypatch.setattr(Table, 'evaluate_handle', lambda self, script: PaginatedContainer())
     captured = driver.collect_details(page, run_fixture(), tmp_path, max_pages=2)
-    assert previous.clicks == 2, 'The owned Previous loop must stop at its exact two-page cap'
-    assert not captured['complete']
+    assert previous.clicks == expected_clicks
+    assert not captured['complete'] and not opened
     assert captured['errors'][0]['message'] == 'capture_failed'
+    assert len(failures) == 1 and reason in str(failures[0])

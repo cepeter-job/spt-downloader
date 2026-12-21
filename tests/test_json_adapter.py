@@ -788,3 +788,26 @@ def test_provable_outer_identity_conflict_is_not_hidden_by_unsupported_current_f
         envelope['Payload']['PeriodYear'] = 2024
     with pytest.raises(native.JsonSafetyError):
         adapt([packet(envelope)])
+
+@pytest.mark.parametrize('defect', ['different-path', 'missing-payload', 'non-null-payload'])
+def test_optional_tin_failure_exception_does_not_accept_other_source_shapes(defect):
+    envelope = {'IsSuccessful': False, 'ErrorCode': 0, 'Message': 'NPWP tidak valid!', 'Payload': None}
+    endpoint = LOOKUP_URL
+    if defect == 'different-path':
+        endpoint = ORIGIN + '/returnsheet/api/loadcit/getinfotin'
+    elif defect == 'missing-payload':
+        del envelope['Payload']
+    else:
+        envelope['Payload'] = {'Synthetic': True}
+    failure = packet(envelope, 2, endpoint=endpoint, request=request('LOOKUP'), status=400)
+    ineligible(adapt([primary(), failure]))
+
+
+def test_optional_tin_invalid_response_retains_evidence_and_does_not_retry():
+    failure = packet({'IsSuccessful': False, 'ErrorCode': 0, 'Message': 'NPWP tidak valid!',
+                      'Payload': None}, 2, endpoint=LOOKUP_URL, request=request('LOOKUP'), status=400)
+    before = deepcopy(failure)
+    result = adapt([primary(), failure])
+    eligible(result)
+    assert result['provenance']['events'][-1]['informational_failure'] is True
+    assert failure == before

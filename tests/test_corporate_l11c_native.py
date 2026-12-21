@@ -270,3 +270,34 @@ def test_l11c_unobserved_country_or_changed_vendor_falls_back(browser, tmp_path,
         assert fixture.unexpected == []
     finally:
         fixture.close()
+
+
+@pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])
+@pytest.mark.parametrize('defect', [None, 'missing-contract', 'row', 'cell', 'footer', 'reference',
+                                    'ledger', 'sequence', 'kind', 'state'])
+def test_l11c_closed_contract(model, defect):
+    forms = bindings()
+    result = adapt_corporate_detail(packets(envelope(model)), selected(model), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    table = next(s for s in result['sections'] if s['name'] == 'L11-C')['tables'][0]
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L11-C')
+    if defect == 'missing-contract':
+        result['provenance']['field_contracts'].pop('L11-C')
+    elif defect == 'row':
+        table['rows'].pop(0)
+    elif defect == 'cell':
+        table['rows'][0][3] = 'WRONG'
+    elif defect == 'footer':
+        table['footer'][0][2] = 'WRONG'
+    elif defect == 'reference':
+        report['values'].remove(next(e for e in report['values'] if e['response_sequence'] == 2))
+    elif defect == 'ledger':
+        report['values'].pop(0)
+    elif defect == 'sequence':
+        report['values'][0]['response_sequence'] = 2
+    elif defect == 'kind':
+        report['kind'] = 'unknown'
+    elif defect == 'state':
+        result['provenance']['field_contracts']['L11-C']['body_state'] = 'null'
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

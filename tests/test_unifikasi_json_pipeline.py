@@ -99,3 +99,37 @@ print('isolated native Unifikasi verified')
                             input=json.dumps(fixture), text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stderr or result.stdout
     assert result.stdout.strip() == 'isolated native Unifikasi verified'
+
+def test_unused_catalog_rows_are_bound_by_receipt_not_duplicated_in_run():
+    import hashlib
+    from unifikasi_projection_fixture import URL
+
+    fixture = case()
+    packet = next(item for item in fixture['packets'] if item['context']['url'] == URL)
+    envelope = json.loads(packet['body'])
+    catalogue = envelope['Payload'][0]['Details']
+    catalogue.extend({'Code': f'UNUSED-{n}', 'CodeDescription': 'UNUSED LABEL ' + str(n),
+                      'ValidTo': None} for n in range(2000))
+    packet['body'] = json.dumps(envelope).encode()
+    packet['context'].update(bytes=len(packet['body']), sha256=hashlib.sha256(packet['body']).hexdigest())
+    before = deepcopy(fixture)
+    result = adapt_masa_detail(fixture['packets'], record=fixture['record'], scope=fixture['scope'],
+                              observed_forms=fixture['forms'])
+    assert result['eligible'], result['reason']
+    provenance = result['provenance']
+    receipt = provenance['reference_catalog_receipt']
+    assert receipt['source_sha256'] == packet['context']['sha256']
+    assert receipt['entry_count'] >= 10000
+    assert receipt['retained_entry_count'] < 100
+    from coretax_unifikasi_json import project_references
+    from coretax_masa_projection import _evidence
+    ledger = _evidence(project_references(envelope['Payload'])['provenance'],
+                       {'event': packet['context']}, ['Payload'],
+                       {'form': 'INDUK', 'field': 'reference catalogs'})
+    expected = hashlib.sha256(json.dumps(ledger, ensure_ascii=True, sort_keys=True,
+                                         separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    assert receipt['ledger_sha256'] == expected
+    assert 'UNUSED LABEL' not in json.dumps(provenance)
+    assert fixture == before
+    assert any('SYNTHETIC LABEL' in row for section in result['sections']
+               for table in section['tables'] for row in table['rows'])

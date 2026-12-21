@@ -5,6 +5,7 @@ import json
 import pytest
 
 from coretax_json import JsonSafetyError, adapt_corporate_detail
+import coretax_browser as driver
 import coretax_corporate_projection as projection
 import support_json_corpus as corpus
 from test_corporate_l7_native import selected, envelope, bindings, packet, FRAME, PINS
@@ -236,3 +237,19 @@ def test_both_approved_and_observed_new_pins_must_be_positive_without_touching_v
     observed = offer(pins=pins)
     result = adapt(negative_packet(negative_envelope() if negative else envelope()), observed)
     assert result['eligible'] is (not negative)
+
+
+@pytest.mark.parametrize('defect', [None, 'absence', 'negative-predicate', 'raw-profit'])
+def test_negative_l7_contract_requires_original_profile(defect):
+    forms = offer()
+    result = adapt(observed=forms)
+    assert result['eligible'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    report, = result['provenance']['projections']
+    if defect == 'absence':
+        report['presence_facts'].clear()
+    elif defect == 'negative-predicate':
+        report['values'].pop()
+    elif defect == 'raw-profit':
+        next(s for s in result['sections'] if s['name'] == 'L7')['tables'][0]['rows'][1][2] = '0'
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

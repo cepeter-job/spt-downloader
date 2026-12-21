@@ -35,8 +35,9 @@ FOOTERS = [['JUMLAH', '50', '40', ''],
            ['JUMLAH KREDIT PAJAK', '', '41', '']]
 
 
-def live_fixture(browser, monkeypatch, *, model='Normal', footer_order='early'):
-    fixture = Fixture(browser, monkeypatch, model=model, footer_order=footer_order)
+def live_fixture(browser, monkeypatch, *, model='Normal', footer_order='early', initial_grid_offset=0):
+    fixture = Fixture(browser, monkeypatch, model=model, footer_order=footer_order,
+                      initial_grid_offset=initial_grid_offset)
     # Routes read these bytes only after the trusted View/tab actions. No shared
     # fixture constructor, DOM, request, paginator, catalog or default is changed.
     for first, raw in fixture.grid_raw.items():
@@ -141,6 +142,35 @@ def assert_live_projection(result, bodies):
     return expected
 
 
+def test_owned_l3_last_page_captures_each_query_once_and_projects_in_offset_order(
+        browser, tmp_path, monkeypatch):
+    fixture = live_fixture(browser, monkeypatch, initial_grid_offset=10)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            # Revisit L3 with its original last page already observed in this
+            # attempt. Wait for the SPA to render it before starting the observer.
+            page.get_by_role('tab', name='L3', exact=True).click()
+            page.wait_for_function('window.l3Done===true')
+            page.get_by_role('tab', name='Induk', exact=True).click()
+
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                  approved_digest=fixture.pins[ASSET])
+            assert_owned(forms, fixture)
+            assert capture.drain()['complete'] is True
+            bodies = list(capture.iter_bodies())
+            grid_contexts = [item['context'] for item in bodies if item['context']['url'] == GRID]
+            assert [context['request_json']['First'] for context in grid_contexts] == [10, 0]
+            assert_original_bodies(bodies, fixture)
+            result = adapt_corporate_detail(iter(bodies), fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert_live_projection(result, bodies)
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
 @pytest.mark.parametrize('model,footer_order', [('Normal', 'early'), ('Amendment 002', 'late')])
 def test_owned_live_l3_native_source_held_replay_and_saved_workbook_keep_independent_gates(
         browser, tmp_path, monkeypatch, model, footer_order):
@@ -233,7 +263,7 @@ def test_owned_live_l3_native_source_held_replay_and_saved_workbook_keep_indepen
         finally:
             book.close()
         mapping, = [r for r in run['template_mapping'] if r['form'] == 'L3']
-        assert mapping['complete'] is False and mapping['unmapped_fields'] == 2
+        assert mapping['complete'] is True and mapping['unmapped_fields'] == 0
         assert mapping['unmapped_rows'] == mapping['unmapped_tables'] == 0
         induk, = [r for r in run['template_mapping'] if r['form'] == 'Induk']
         assert induk['complete'] is False

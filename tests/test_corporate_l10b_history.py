@@ -125,7 +125,8 @@ HTML = '''<style>rshshr-corporate-income-tax-return,rshshr-citr-l10b-form{displa
                                     'panel-replace', 'foreign-owner', 'budget'])
 def test_real_history_detects_transient_ownership_changes_without_business_reads(defect):
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel='msedge', headless=True)
+        browser = playwright.chromium.launch(channel='msedge', headless=True,
+                                             args=['--disable-blink-features=AutomationControlled'])
         page = browser.new_page()
         try:
             page.set_content(HTML if defect == 'occupied' else '<body></body>')

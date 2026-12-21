@@ -274,6 +274,22 @@ def test_populated_observer_capture_held_replay_and_both_saved_workbook_blocks(b
             assert result['eligible'] and result['coverage']['complete'], result['reason']
             section, = [s for s in result['sections'] if s['name'] == 'L2']
             assert not has_audit_dump_tables([section])
+            assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+            for defect in ('missing-contract', 'missing-table', 'missing-row', 'missing-field', 'missing-ledger'):
+                changed = deepcopy(result)
+                item = next(s for s in changed['sections'] if s['name'] == 'L2')
+                report = next(p for p in changed['provenance']['projections'] if p['form'] == 'L2')
+                if defect == 'missing-contract':
+                    changed['provenance']['field_contracts'].pop('L2')
+                elif defect == 'missing-table':
+                    item['tables'].pop()
+                elif defect == 'missing-row':
+                    item['tables'][1]['rows'].pop(0)
+                elif defect == 'missing-field':
+                    item['fields'].pop()
+                else:
+                    report['values'].pop()
+                assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=changed)
             assert len(section['tables']) == 2
             assert section['tables'][0]['rows'][0][3] == 'SYNTHETIC COUNTRY LABEL'
             assert section['tables'][1]['rows'][0][2] == 'SYNTHETIC COUNTRY LABEL'
@@ -328,10 +344,11 @@ def test_populated_observer_capture_held_replay_and_both_saved_workbook_blocks(b
             assert sheet.cell(totals[1], 7).value == 1000.25
             assert sheet.cell(totals[1], 10).value == 501
             report, = [r for r in run['template_mapping'] if r['form'] == 'L2']
-            assert report['complete'] is False and report['derived_complete'] is False
-            assert report['unmapped_rows'] == report['unmapped_tables'] == 0
-            assert report['derived_reason'] == 'unmapped_l2_header_controls'
-            assert 'header L2' in ' '.join(str(c.value) for row in resume['Audit'] for c in row)
+            assert report['complete'] and report['mapped_native_header_fields'] == 2
+            assert report['unmapped_rows'] == report['unmapped_tables'] == report['unmapped_fields'] == 0
+            assert sheet['A1'].value == 'Tahun Pajak/Bagian Tahun Pajak'
+            assert sheet['L1'].value == '2025' and sheet['L2'].data_type == 's'
+            assert 'header L2' not in ' '.join(str(c.value) for row in resume['Audit'] for c in row)
         finally:
             book.close()
             resume.close()

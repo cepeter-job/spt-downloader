@@ -14,6 +14,7 @@ import math
 import re
 import sys
 from urllib.parse import urlsplit
+from spt_desktop.json_policy import strict_object_pairs
 from openpyxl import Workbook
 from coretax_pph21 import template_workbook, render_template_form
 from coretax_template_cells import _unmapped_identities
@@ -558,12 +559,7 @@ def workbook_proof(run, *, presentation=True):
 
 
 def _unique_proof_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('Duplicate workbook proof key')
-        result[key] = value
-    return result
+    return strict_object_pairs(pairs, lambda: ValueError('Duplicate workbook proof key'))
 
 
 def read_workbook_proof(workbook):
@@ -610,9 +606,18 @@ def read_workbook_proof(workbook):
         raise ValueError('Workbook scope/PDF proof cannot be verified') from error
 
 
+def checked_title_plan(records, title_plan, *, presentation=True):
+    """Require one title group per record and one title per form before saving."""
+    if len(records) != len(title_plan) or any(
+            len(titles) != len(record_forms(record, presentation=presentation))
+            for record, titles in zip(records, title_plan, strict=True)):
+        raise ValueError('Workbook title plan does not match selected records and forms')
+    return title_plan
+
+
 def _export_form_workbook(run, path):
     reports = []
-    title_plan = workbook_sheet_titles(run['records'])
+    title_plan = checked_title_plan(run['records'], workbook_sheet_titles(run['records']))
     taxes = {record['meta']['Jenis Pajak'] for record in run['records']}
     tax = next(iter(taxes)) if len(taxes) == 1 else None
     if tax == 'PPh Pasal 21/26':
@@ -629,9 +634,9 @@ def _export_form_workbook(run, path):
         templates = {}
     wb.properties.identifier = json.dumps(workbook_proof(run), ensure_ascii=False,
                                           sort_keys=True, allow_nan=False)
-    for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan), 1):
+    for ordinal, (record, titles) in enumerate(zip(run['records'], title_plan, strict=True), 1):
         for form_index, (title, (form, sections)) in enumerate(
-                zip(titles, record_forms(record)), 1):
+                zip(titles, record_forms(record), strict=True), 1):
             if not record.get('sections'):
                 # Option C: never publish a normal-looking empty form. Say what
                 # happened on the sheet, and report it as PARTIAL with a reason.
@@ -643,7 +648,21 @@ def _export_form_workbook(run, path):
                                 'derived_complete': False, 'derived_reason': NO_SECTIONS_REASON})
                 continue
             template = templates.get(canonical_form(tax, form))
-            if template is not None:
+            if tax == 'PPh Pasal 21/26' and form.casefold() == 'branch id summary':
+                from coretax_pph21 import branch_summary_template, render_branch_summary
+                detail = wb.create_sheet(title)
+                branch_summary_template(detail, templates['l-ia'])
+                report = render_branch_summary(detail, sections)
+                if not report['complete']:
+                    # Keep previously visible raw evidence for unsupported
+                    # summary layouts. Do not leave an empty clean worksheet.
+                    wb.remove(detail)
+                    detail = wb.create_sheet(title)
+                    setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A3')
+                    detail.oddFooter.center.text = None
+                    render_form(detail, sections, ordinal, form_index, start_row=1)
+                reports.append({'file': Path(path).name, 'form': form, **report})
+            elif template is not None:
                 detail = wb.copy_worksheet(template)
                 detail.title = title
                 if tax == 'PPh Pasal 21/26':
@@ -681,13 +700,14 @@ def _export_form_workbook(run, path):
 
 
 def export_workbook(run, path, *, include_details=True, detail_targets=None, resume_file=None,
-                    include_administration=True):
+                    include_administration=True) -> list[dict] | None:
     """Write the validated run's administration or selected form workbook to path.
 
     Keep identifiers/source periods as literal text and preserve mapping audit
     results. Forms-only mode requires selected records. Invalid scope/content
     raises before writing; the caller owns staging, collision checks, byte
-    verification and publication. A written workbook does not certify COMPLETE."""
+    verification and publication. A written workbook does not certify COMPLETE.
+    Return mapping reports for forms-only exports, or None for administration."""
     validate_export_run(run)
     if not include_administration:
         if not include_details or not run['records']:
@@ -762,17 +782,68 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 reviewed_note = (f" {report.get('reviewed_redundant_fields', 0)} field dan "
                     f"{report.get('reviewed_redundant_tables', 0)} tabel disetujui sebagai tampilan redundan; "
                     'hitungan belum dipetakan tetap mencakupnya.')
+            if 'other_unmapped_fields' in report:
+                reviewed_note += f" Di luar tampilan redundan: {report['other_unmapped_fields']} field belum dipetakan."
+            if report.get('retained_evidence_tables'):
+                reviewed_note += (f" {report['retained_evidence_tables']} tabel / "
+                    f"{report.get('retained_evidence_rows', 0)} baris merupakan bukti JSON asli pada checkpoint; "
+                    'termasuk dalam hitungan belum dipetakan, bukan bukti semua kontrol telah dipetakan. '
+                    f"Di luar bukti tersebut: {report.get('other_unmapped_tables', 0)} tabel / "
+                    f"{report.get('other_unmapped_rows', 0)} baris belum dipetakan.")
+            if 'reviewed_slot_count' in report:
+                reviewed_note += (f" Slot template Induk: {report['resolved_slot_count']}/"
+                    f"{report['reviewed_slot_count']} terikat, termasuk "
+                    f"{report['bound_blank_slot_count']} kosong; "
+                    f"{report['unresolved_slot_count']} belum terikat/ditolak (termasuk identitas opsional).")
+                if report.get('reviewed_slot_mapping_complete') is True:
+                    reviewed_note += (' Semua slot template yang ditinjau terikat; '
+                                      'status historis PARTIAL dan bukti JSON tetap dipertahankan.')
+                if any(slot['field'] == 'TaxRate' and slot['status'] == 'unbound'
+                       for slot in report['reviewed_slot_dispositions']):
+                    reviewed_note += ' Tarif Pajak (D11) belum terikat; tidak menyimpulkan tarif dari kode.'
+                if any(slot['label'] == 'Ganti SPT sebelumnya' and slot['status'] == 'bound_blank'
+                       for slot in report['reviewed_slot_dispositions']):
+                    reviewed_note += ' Ganti SPT sebelumnya: slot kosong, bukan jawaban Tidak.'
+            if 'reviewed_mapping_status' in report:
+                reviewed_note += (' Pemetaan kontrol yang ditinjau: lengkap dengan bukti asli dipertahankan.'
+                    if report['reviewed_mapping_complete'] else
+                    ' Pemetaan kontrol yang ditinjau: masih ada bagian belum terselesaikan.')
+            der_disposition = report.get('der_disposition')
+            if der_disposition == 'rendered':
+                reviewed_note += ' DER: rumus memakai saldo rata-rata sebelum pembulatan tampilan, dua desimal.'
+            elif der_disposition == 'not_applicable':
+                reviewed_note += ' DER: N/A sesuai tampilan sumber karena salah satu saldo rata-rata nol; bukan DER nol.'
+            elif der_disposition == 'hidden':
+                reviewed_note += ' DER: bagian II tidak ditampilkan pada sumber.'
+            elif 'der_formula_available' in report:
+                reviewed_note += (' Rumus DER tersedia; tidak menjamin presisi tampilan sumber.'
+                    if report['der_formula_available'] else ' Rumus DER belum tersedia.')
+            if report.get('mapped_dom_header_fields'):
+                reviewed_note += (f" {report['mapped_dom_header_fields']} kontrol header DOM "
+                    'dipetakan ke baris header tambahan.')
+            if report.get('mapped_dom_question_fields'):
+                reviewed_note += ' Pertanyaan DOM yang ditinjau dipetakan ke baris tambahan.'
+            if report.get('mapped_dom_recap_fields'):
+                reviewed_note += (f" {report['mapped_dom_recap_fields']} kontrol rekap DOM "
+                    'dipetakan ke bagian IV.B.')
+            if report.get('mapped_native_header_fields'):
+                reviewed_note += (f" {report['mapped_native_header_fields']} kontrol header asli "
+                    'dipetakan ke baris header tambahan.')
+            if report.get('mapped_native_question_fields'):
+                reviewed_note += ' Pertanyaan asli L11-B dipetakan ke baris tambahan.'
             derivation_note = {
                 'missing_average': ' DER belum dihitung: saldo rata-rata utang atau modal belum tersedia.',
                 'unsafe_average': ' DER belum dihitung: saldo rata-rata utang atau modal bukan angka Excel yang aman.',
                 'zero_capital_average': ' DER belum dihitung: saldo rata-rata modal nol.',
-                'unprojected_induk_captions': ' Induk diproyeksikan sebagian: masih ada slot deklarasi yang belum terbukti.',
+                'unprojected_induk_captions': (' Induk masih PARTIAL: cakupan slot template dan bukti JSON '
+                    'dinilai terpisah; belum merupakan sertifikasi seluruh kontrol sumber.'),
                 'l10a_header_slots_omitted': ' L10-A diproyeksikan sebagian: dua kontrol HEADER asli tetap pada checkpoint dan belum mempunyai slot template.',
                 'unprojected_l2_owner_rendering': ' L2 belum setara dengan tampilan sumber; bukti lengkap dipertahankan dan native tetap ditolak.',
                 'unmapped_l2_header_controls': ' Dua kontrol header L2 belum memiliki slot template; kedua blok rincian tetap diproyeksikan lengkap.',
                 'unprojected_l9_grid_rows': ' L9 diproyeksikan sebagian: hanya total rekapitulasi yang terbukti dari payload; rincian dua belas grid belum dipetakan.',
                 'unprojected_l9_detail_grids': ' L9 diproyeksikan sebagian: masih ada grid rincian L9 yang belum terbukti; identitas tabel dan jumlah baris yang belum dipetakan tetap dicatat.',
                 'unprojected_l11b_lifecycle': ' L11-B diproyeksikan sebagian: EBITDA dan blok DER belum dibuktikan untuk siklus tampilan tersimpan.',
+                'unprojected_l11b_der_precision': ' DER L11-B belum terbukti tepat; operand asli tetap dipertahankan.',
                 'unprojected_l11b_header_question': ' Pemetaan header/pertanyaan L11-B belum disetujui; blok nilai terbukti tidak menjadikan seluruh formulir COMPLETE.',
                 'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
                 NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',
@@ -797,14 +868,15 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                         cell.hyperlink = value
                         cell.font = Font(color=BLUE, underline='single')
                 ar += 1
-    title_groups = workbook_sheet_titles(records, reserved=wb.sheetnames) if include_details else []
+    title_groups = (checked_title_plan(records, workbook_sheet_titles(records, reserved=wb.sheetnames))
+                    if include_details else [])
     for ordinal, record in enumerate(records, 1):
         meta = record['meta']
         url = record.get('detail_url', '')
         if include_details:
             title_label, scope_label = detail_labels(run, record)
             titles = title_groups[ordinal - 1]
-            for form_index, (sheet_title, (_, sections)) in enumerate(zip(titles, record_forms(record)), 1):
+            for form_index, (sheet_title, (_, sections)) in enumerate(zip(titles, record_forms(record), strict=True), 1):
                 detail = wb.create_sheet(sheet_title)
                 setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A6')
                 band(detail, 1, title_label, 12)
@@ -858,8 +930,10 @@ def export_split_workbooks(run, folder, *, mapping_reports=None):
     validate_export_run(run)
     folder = Path(folder)
     groups = workbook_groups(run)
-    for records in groups.values():
+    title_plans = {}
+    for filename, records in groups.items():
         validate_excel_value(type_scope_description(run, records[0]['meta']['Jenis Pajak']), 'type scope description')
+        title_plans[filename] = checked_title_plan(records, workbook_sheet_titles(records))
     targets = {}
     reports = []
     files = {'resume.xlsx': folder / 'resume.xlsx'}
@@ -871,7 +945,8 @@ def export_split_workbooks(run, folder, *, mapping_reports=None):
         export_mpn_workbook(run, files[mpn_name])
     ordinals = {id(record): index for index, record in enumerate(run['records'], 1)}
     for filename, records in groups.items():
-        for record, titles in zip(records, workbook_sheet_titles(records)):
+        titles_for_records = title_plans[filename]
+        for record, titles in zip(records, titles_for_records, strict=True):
             global_ordinal = ordinals[id(record)]
             targets[global_ordinal] = (filename, titles[0])
         group_run = {**run, 'records': records,

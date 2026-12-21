@@ -16,7 +16,7 @@ READY_URL='https://coretax.intranet.pajak.go.id/returnsheets/id-ID/taxpayer-sear
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as p:
-        browser=p.chromium.launch(channel='msedge',headless=True)
+        browser=p.chromium.launch(channel='msedge',headless=True,args=['--disable-blink-features=AutomationControlled'])
         yield browser
         browser.close()
 

@@ -6,22 +6,25 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 import re
 
+from spt_desktop import diagnostics
+
 from coretax_json import (ORIGIN, JsonSafetyError, _CorporateNumber, _UnsupportedMetadata,
                           _corporate_request_key, _capture_clock_interval)
-from coretax_build_pins import load_build_pins, resolve_role_url
-
-MAIN_SOURCE = resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')
+MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 TAX_SOURCES = {
-    'PPN': resolve_role_url('l2', ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js'),
-    'PPh Unifikasi': resolve_role_url('l3', ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js'),
+    'PPN': ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js',
+    'PPh Unifikasi': ORIGIN + '/returnsheets/id-ID/693.e51e1569a060aed7.js',
 }
+TAX_ROLES = {'PPN': 'l2', 'PPh Unifikasi': 'l3'}
 
-def _masa_pins():
+
+def _masa_pins(tax):
+    from coretax_build_pins import load_build_pins, resolve_role_url
+    urls = (resolve_role_url('main', MAIN_SOURCE), resolve_role_url(TAX_ROLES[tax], TAX_SOURCES[tax]))
     pins = load_build_pins()
-    return {url: pins[url] for url in (MAIN_SOURCE, TAX_SOURCES['PPN'], TAX_SOURCES['PPh Unifikasi'])
-            if url in pins}
+    return {url: pins[url] for url in urls if url in pins}
 
-BUILD_DIGESTS = _masa_pins()
+
 # Component names come from the reviewed public build, not field-name guessing.
 FORMS = {
     'PPN': {
@@ -382,7 +385,21 @@ def _ppn_facility_clears(form, evidence):
     return not 1 <= turnover <= 4200000000
 
 
-def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year):
+# Positively matched L2 component bytes reviewed for this fixed point.
+_PPN_CARRY_FORWARD_FIXED_POINT_DIGESTS = (
+    'b48dfd2818440942e828c260002c35de20842fc31820238e0ac22505f527ea45',
+    '4ef7ccc65e5cc7beaecb6df3fcdbdbeeaa32b3c7ad0779fc27e60ff9a63a8093',
+)
+
+
+def _calendar_refused(reason):
+    # The adapter keeps its historical refusal category for saved evidence.
+    # Only fixed predicates are logged; no balances, dates or taxpayer values.
+    diagnostics.record('ppn.calendar_gate', ppn_calendar_gate=reason)
+    raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
+
+
+def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year, fixed_point_refusal, build_digest):
     initial = _observed_ppn_number(form, ('ExportTangibleTaxableGoods', 'SellingPrice'), evidence)
     final = _observed_ppn_number(form, ('A1FormListOfExportTaxableGoodsOrServices', 'Total'), evidence)
     if initial != 0 and final != 0:
@@ -395,7 +412,7 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year):
     if any(value != 0 for value in invoice) and any(value == 0 for value in uncollected):
         return 'invoice_blocks_calendar_override'
     if clock_interval is None or type(period_year) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
+        _calendar_refused('clock_or_year_missing')
     year = _checked_ppn_number(_decimal(period_year), integral=True)
     end = _observed_ppn_number(form, ('BookkeepingPeriodEnd',), evidence)
     if not 1970 <= year <= 2100 or not 1 <= end <= 12:
@@ -406,19 +423,34 @@ def _ppn_calendar_blocker(form, evidence, *, clock_interval, period_year):
         dates = [date.astimezone(_JAKARTA) for date in dates]
     except (ValueError, OverflowError):
         raise _UnsupportedMetadata('unsupported_ppn_calendar_interval') from None
-    if any(not 1970 <= date.year <= 2100 or date.year > year
-           or date.year == year and date.month > end for date in dates):
-        raise _UnsupportedMetadata('unbound_ppn_carry_forward_calendar')
+    if any(not 1970 <= date.year <= 2100 for date in dates):
+        _calendar_refused('clock_out_of_range')
+    active = [date.year > year or date.year == year and date.month > end for date in dates]
+    if any(active):
+        if not all(active):
+            # Report the threshold crossing before any fixed-point refusal.
+            _calendar_refused('threshold_crossed')
+        if fixed_point_refusal is not None:
+            _calendar_refused(fixed_point_refusal)
+        # The inspected setAskedToValue only writes literal CARRY_FORWARD.
+        # Negative submitted amendment calculation restores its saved balance;
+        # with the independent facility null-write excluded, the calendar
+        # cannot alter an already stored CARRY_FORWARD, even if it runs.
+        evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
+                         'clock_interval': dict(clock_interval),
+                         'rule': 'active-calendar-carry-forward-fixed-point',
+                         'build_sha256': build_digest})
+        return 'active_calendar_carry_forward_fixed_point'
     evidence.append({**_evidence(period_year, ['PeriodYear']), 'source': 'outer',
                      'clock_interval': dict(clock_interval), 'rule': 'calendar-inactive-throughout-attempt'})
     return 'owned_interval_blocks_calendar_override'
 
 
-def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None):
+def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None, build_digest=None):
     """Resolve reviewed submitted-choice paths without a DOM checked-state read.
 
-    Potential calendar-dependent carry-forward overrides remain unsupported
-    unless a response-bound short circuit proves they cannot execute.
+    Calendar-dependent branches need a source-bound short circuit or the
+    exact reviewed carry-forward fixed point.
     """
     if clock_interval is not None:
         clock_interval = _capture_clock_interval(clock_interval,
@@ -453,7 +485,15 @@ def project_ppn_asked_to(form, *, model, clock_interval=None, period_year=None):
             raise _UnsupportedMetadata('unverified_ppn_forward_refund_clear_event')
         return {'value': None, 'rule': 'not_overpaid_clear', 'provenance': evidence}
     clears = _ppn_facility_clears(form, evidence)
-    rule = _ppn_calendar_blocker(form, evidence, clock_interval=clock_interval, period_year=period_year)
+    fixed_point_refusal = (
+        'stored_choice_other' if choice != 'CARRY_FORWARD' else
+        'facility_null_write' if clears else
+        'build_unreviewed' if build_digest not in _PPN_CARRY_FORWARD_FIXED_POINT_DIGESTS else None
+    )
+    rule = _ppn_calendar_blocker(
+        form, evidence, clock_interval=clock_interval, period_year=period_year,
+        fixed_point_refusal=fixed_point_refusal, build_digest=build_digest,
+    )
     if clears:
         if choice == 'FORWARD_REFUND':
             raise _UnsupportedMetadata('unverified_ppn_forward_refund_clear_event')

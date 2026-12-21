@@ -8,7 +8,7 @@ file yields an empty allowlist, which fails closed to DOM capture.
 A redeploy needs no release. When the observer sees a build it does not
 recognise it discovers what the portal currently serves, re-measures those
 assets, and records them in a user-scoped overlay keyed by *role* rather than
-by URL (build-pins.local.json, version 2). Keying by role is what makes a
+by URL (build-pins.local.json, version 3). Keying by role is what makes a
 rename self-healing: the overlay can follow a chunk to its new filename,
 where a URL-keyed overlay could only ever override digests for URLs the
 reviewed file already listed.
@@ -27,13 +27,48 @@ the page actually loaded, and the structural checks in the observer remain the
 real gate on the build.
 """
 import contextlib
+from contextvars import ContextVar
 import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
+
+# Reviewed 2026-12-07 provider tuple (corporate-l10c-control-mapping report).
+# Only saved v1 corporate replay can select this immutable historical policy.
+DECEMBER_7_CORPORATE_BUILDS = {
+    'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/525.98aaab04bf61e25a.js':
+        'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
+    'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/main.d61f01fa867aea90.js':
+        'b9962ab70f213747fb2c1d9da8caa052c4d3cac419355c560a4930475799134d',
+    'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/vendor.c32c4ee39d966e30.js':
+        '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173',
+}
+DECEMBER_7_VENDOR_SHA256 = next(digest for url, digest in DECEMBER_7_CORPORATE_BUILDS.items()
+                                if '/vendor.' in url)
+_REPLAY_V1 = ContextVar('historical_corporate_replay_v1', default=False)
+
+
+@contextlib.contextmanager
+def historical_corporate_replay(capture):
+    """Scope retired pins to call-time resolution during saved v1 replay.
+
+    Import-time pin constants are not changed. Never persist an overlay.
+    """
+    provider = capture.get('corporate_reference_providers') if isinstance(capture, dict) else None
+    recognized = (isinstance(capture, dict) and type(capture.get('version')) is int
+                  and capture['version'] == 1 and isinstance(provider, dict)
+                  and provider.get('kind') == 'corporate-reference-providers-v1'
+                  and provider.get('builds') == DECEMBER_7_CORPORATE_BUILDS)
+    token = _REPLAY_V1.set(recognized)
+    try:
+        yield
+    finally:
+        _REPLAY_V1.reset(token)
+
 
 _DIGEST = re.compile(r'\A[0-9a-f]{64}\Z')
 _CHUNK_ID = re.compile(r'(\d{3,4})\.[0-9a-f]{16}\.js\Z')
@@ -44,11 +79,15 @@ _OVERLAY_VERSION = 3
 # cycle. The portal has redeployed twice in one day, so this is not the
 # dominant term in how long an override lives.
 _OVERLAY_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+_PARTIAL_RETRY_SECONDS = 30 * 60
+_PARTIAL_RETRY_NAME = 'build-pins.retry'
 
 # The numeric chunk id is stable across rotations; only its hash changes. That
 # is what lets a role follow a rename. Ids are the ones the reviewed bundle
 # pins, so an unrecognised id degrades to a chunkN role instead of colliding.
-_ROLE_BY_CHUNK = {'525': 'cit', '803': 'l1', '640': 'l2', '693': 'l3'}
+# The 2026-12-10 runtime moved Article2126 from 803 to 353.
+# Both IDs are explicitly reviewed aliases of the same semantic role.
+_ROLE_BY_CHUNK = {'525': 'cit', '803': 'l1', '353': 'l1', '640': 'l2', '693': 'l3'}
 
 
 def _valid(digests):
@@ -184,6 +223,10 @@ def resolve_role_url(role, default):
     This is what lets a renamed chunk be picked up without a release: the
     overlay records the new filename under the same role.
     """
+    if _REPLAY_V1.get():
+        for url in DECEMBER_7_CORPORATE_BUILDS:
+            if role_for_url(url) == role:
+                return url
     entry = _roles(_base(_reviewed())).get(role)
     if isinstance(entry, dict):
         url = entry.get('url')
@@ -206,16 +249,112 @@ def load_build_pins(path=None):
     reviewed = _reviewed()
     if not reviewed:
         return {}
-    merged = dict(reviewed)
+    historical = DECEMBER_7_CORPORATE_BUILDS if _REPLAY_V1.get() else {}
+    return {**reviewed, **dict(_overlay_pins(reviewed).values()), **historical}
+
+
+def _overlay_pins(reviewed):
     known = {role_for_url(url) for url in reviewed}
+    pins = {}
     for role, entry in _roles(_base(reviewed)).items():
         if role not in known or not isinstance(entry, dict):
             continue
         url, digest = entry.get('url'), entry.get('digest')
         if not isinstance(url, str) or not _valid({url: digest}):
             continue
-        merged[url] = digest
-    return merged
+        pins[role] = (url, digest)
+    return pins
+
+
+def load_role_pins(roles):
+    """Resolve unique reviewed roles from a single effective bundle snapshot."""
+    reviewed = _reviewed()
+    overlay = _overlay_pins(reviewed)
+    pins = {}
+    for role in roles:
+        known = [(url, digest) for url, digest in reviewed.items() if role_for_url(url) == role]
+        if len(known) != 1:
+            return {}
+        default, = known
+        url, digest = overlay.get(role, default)
+        if (url.rsplit('/', 1)[0] != default[0].rsplit('/', 1)[0]
+                or role_for_url(url) != role
+                or not re.fullmatch(r'(?:[0-9]{3,4}|main|vendor)\.[0-9a-f]{16}\.js',
+                                    url.rsplit('/', 1)[-1])
+                or url in pins):
+            return {}
+        pins[url] = digest
+    return pins
+
+
+def _claim_retry_marker(path, now):
+    """Reserve one optional refresh per cooldown across cooperating processes."""
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    try:
+        # Never write through a redirected/shared file.
+        opened, actual = os.fstat(fd), path.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(actual.st_mode)
+                or opened.st_nlink != 1 or actual.st_nlink != 1
+                or getattr(actual, 'st_file_attributes', 0) & 0x400
+                or (opened.st_dev, opened.st_ino) != (actual.st_dev, actual.st_ino)):
+            return False
+        # Nonblocking, local-only lock. Closing the descriptor releases it.
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        raw = os.read(fd, 32)
+        previous = int(raw) if raw.isdigit() else None
+        if previous is not None and 0 <= now - previous < _PARTIAL_RETRY_SECONDS:
+            return False
+        os.lseek(fd, 0, os.SEEK_SET)
+        stamp = str(int(now)).encode('ascii')
+        if os.write(fd, stamp) != len(stamp):
+            return False
+        os.ftruncate(fd, len(stamp))
+        return True
+    except (OSError, ValueError):
+        # Optional recovery must never block a normal verified capture.
+        return False
+    finally:
+        os.close(fd)
+
+
+def claim_partial_refresh(*, now=None):
+    """Return existing measured pins only for a due, incomplete active overlay.
+
+    A complete, absent, expired, malformed or retired overlay needs no optional
+    retry. Mandatory CIT drift recovery is independent of this cooldown.
+    """
+    current = time.time() if now is None else now
+    target = local_pins_path()
+    reviewed = _reviewed()
+    data = _overlay()
+    if (target is None or not reviewed or not data
+            or data.get('base') != _base(reviewed) or _expired(data, now=current)
+            or current - data['measured_at'] < _PARTIAL_RETRY_SECONDS):
+        return {}
+    known = {role_for_url(url) for url in reviewed}
+    covered = {}
+    for role, entry in data['roles'].items():
+        if role not in known or not isinstance(entry, dict):
+            return {}
+        url, digest = entry.get('url'), entry.get('digest')
+        if not isinstance(url, str) or role_for_url(url) != role or not _valid({url: digest}):
+            return {}
+        covered[url] = digest
+    roles = {role_for_url(url) for url in covered}
+    if 'cit' not in roles or roles == known:
+        return {}
+    if not _claim_retry_marker(target.with_name(_PARTIAL_RETRY_NAME), current):
+        return {}
+    return covered
 
 
 def record_local_pins(digests):

@@ -57,6 +57,39 @@ def test_other_settings_validation_errors_keep_existing_generic_message():
         load_strings()['settings.dialog.body.periksa.akun.password.dan.jumlah']
     )
 
+
+def test_language_warning_uses_xml_value_not_worker_prose(monkeypatch, tmp_path):
+    import json
+    from spt_desktop import ui_copy
+    from spt_desktop.app import _event_display_message
+    from spt_desktop.controller import parse_event
+
+    key = 'download.blocked.coretax_language'
+    event = {'job_id': 'synthetic-language', 'type': 'terminal', 'stage': 'finished',
+             'status': 'BLOCKED', 'output': None, 'percent': 5,
+             'message': 'Fixed worker fallback', 'message_code': 'coretax_language_mismatch'}
+    parsed = parse_event(json.dumps(event), 'synthetic-language')
+    assert parsed == event
+    assert _event_display_message(parsed, 'export') == load_strings()[key]
+    edited = tmp_path / 'edited.xml'
+    import re
+    revised, count = re.subn(r'(<string id="download\.blocked\.coretax_language">).*?(</string>)',
+                             r'\g<1>SYNTHETIC REVISED LANGUAGE WARNING\g<2>',
+                             CATALOG_FILE.read_text(encoding='utf-8'), flags=re.DOTALL)
+    assert count == 1
+    edited.write_text(revised, encoding='utf-8')
+    monkeypatch.setattr(ui_copy, 'COPY', load_strings(edited))
+    assert _event_display_message(parsed, 'export') == load_strings(edited)[key]
+    assert parsed['status'] == 'BLOCKED' and parsed['message'] == 'Fixed worker fallback'
+    legacy = {k: v for k, v in event.items() if k != 'message_code'}
+    assert _event_display_message(legacy, 'export') == legacy['message']
+    assert parse_event(json.dumps(legacy), 'synthetic-language') == legacy
+    for invalid in ({'message_code': 'unknown'}, {'message_code': []}, {'status': 'ERROR'},
+                    {'type': 'progress'}, {'stage': 'details'}, {'output': 'synthetic-output'}):
+        assert parse_event(json.dumps({**event, **invalid}), 'synthetic-language') is None
+    assert parse_event(json.dumps(event), 'synthetic-language', operation='faktur') is None
+
+
 def test_dynamic_copy_does_not_weakly_format_unknown_fields():
     key = 'settings.dialog.body.value1.job.partial.gagal.dipilih'
     with pytest.raises(ValueError):

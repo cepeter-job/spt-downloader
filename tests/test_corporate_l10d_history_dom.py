@@ -22,8 +22,15 @@ def page(context):
     return result
 
 
+def set_fixture_content(page, html):
+    # Only synthetic document setup gets a larger startup allowance on
+    # loaded hosted runners. The 500 ms locator/interaction timeout and
+    # history assertions remain unchanged.
+    page.set_content(html, wait_until='domcontentloaded', timeout=5000)
+
+
 def arm(page):
-    page.set_content('<main id="host"></main>')
+    set_fixture_content(page, '<main id="host"></main>')
     document = page.evaluate_handle('() => document')
     return document.evaluate_handle(owner.HISTORY_JS)
 
@@ -97,7 +104,7 @@ def test_large_unrelated_row_churn_does_not_spend_d_budget_but_later_detach_stil
 @pytest.mark.parametrize('defect', ['stale', 'wrong-caption', 'disabled', 'wrong-panel', 'foreign-main'])
 def test_initial_unproved_profile_never_becomes_complete(page, defect):
     if defect == 'stale':
-        page.set_content(CHAIN)
+        set_fixture_content(page, CHAIN)
         history = page.evaluate_handle('() => document').evaluate_handle(owner.HISTORY_JS)
     else:
         history = arm(page)
@@ -112,7 +119,7 @@ def test_initial_unproved_profile_never_becomes_complete(page, defect):
 
 
 def test_initial_occupied_history_never_adopts_a_later_replacement_as_known_original(page):
-    page.set_content(CHAIN)
+    set_fixture_content(page, CHAIN)
     history = page.evaluate_handle('() => document').evaluate_handle(owner.HISTORY_JS)
     page.evaluate('html => {document.body.innerHTML=html;}', CHAIN)
     state = history.evaluate('(h) => h.sample()')

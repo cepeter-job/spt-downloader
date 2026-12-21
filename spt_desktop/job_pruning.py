@@ -17,6 +17,7 @@ import time
 from . import diagnostics
 from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _identity, _ordinary
+from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
 
 DEFAULT_KEEP_JOBS = 10
 MAX_KEEP_JOBS = 100
@@ -24,16 +25,26 @@ SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
-# Tri-state result of the single authoritative verification path.  Absence is a
+# Issue #413: bounded streaming supports observed ~79 MiB metadata.
+# Larger experimental caps remain benchmark-only; small markers are independent.
+_MAX_RUN_BYTES = 128 * 1024 * 1024
+# Four-state result of the single authoritative verification path.  Absence is a
 # classification *within* that path, never a parallel one, so it can never
-# diverge from the deletion contract.
+# diverge from the deletion contract.  ``_OUTPUT_GONE`` is eligible: every
+# seal, run and source-tree check passed and only the published output is
+# already gone.  ``_ABSENT`` is now only a pre-seal job and never deletes.
 _ELIGIBLE = 'eligible'
+_OUTPUT_GONE = 'output_gone'
 _ABSENT = 'absent'
 _REFUSED = 'refused'
 # Process-local housekeeping serialization only. The normal Windows GUI
 # holds a per-workspace InstanceLock; independent CLI/external filesystem
 # writers do not share this mutex and must be stopped before maintenance.
 _PRUNE_LOCK = threading.Lock()
+
+
+class _MetadataTooLarge(ValueError):
+    """Bounded metadata read exceeded its byte budget."""
 
 
 def validate_keep_jobs(value):
@@ -61,12 +72,6 @@ def _checked_ancestors(path):
         info = _plain(parent, directory=True)
         wanted[parent] = _identity(info)
     return wanted
-
-
-def _read_json(path, *, max_bytes=_MAX_SEAL_BYTES):
-    if _plain(path).st_size > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
-    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def _check_deadline(deadline):
@@ -111,13 +116,14 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
     _check_deadline(deadline)
     initial = _plain(path)
     if initial.st_size > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
     with locked_file(path) as stream:
         opened = os.fstat(stream.fileno())
         if ((opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns)
                 != (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)):
             raise ValueError('Job metadata changed while opening')
-        chunks = []
+        raw = bytearray()
+        digest = hashlib.sha256()
         received = 0
         while True:
             _check_deadline(deadline)
@@ -127,9 +133,9 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
                 break
             received += len(part)
             if received > max_bytes:
-                raise ValueError('Job pruning metadata exceeds its bound')
-            chunks.append(part)
-        raw = b''.join(chunks)
+                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+            raw.extend(part)
+            digest.update(part)
         after = os.fstat(stream.fileno())
         if (len(raw) != initial.st_size or
                 (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
@@ -141,11 +147,75 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
         raise ValueError('Job metadata changed during reading')
     _check_deadline(deadline)
     if len(raw) > max_bytes:
-        raise ValueError('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
     fingerprint = ('F', initial.st_dev, initial.st_ino,
                    initial.st_size, initial.st_mtime_ns,
-                   hashlib.sha256(raw).hexdigest())
-    return json.loads(raw), fingerprint
+                   digest.hexdigest())
+    parsed = json.loads(raw)
+    _check_deadline(deadline)
+    return parsed, fingerprint
+
+
+def _stream_run_metadata(path, *, deadline):
+    """Validate and hash the same original bytes under checked native custody."""
+    _check_deadline(deadline)
+    initial = _plain(path)
+    if initial.st_size > _MAX_RUN_BYTES:
+        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+    state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
+    digest = hashlib.sha256()
+    received = 0
+    with locked_file(path) as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != state:
+            raise ValueError('Job metadata changed while opening')
+
+        def check():
+            _check_deadline(deadline)
+
+        def read(size):
+            nonlocal received
+            check()
+            part = stream.read(min(size, _MAX_RUN_BYTES + 1 - received))
+            check()
+            received += len(part)
+            if received > _MAX_RUN_BYTES:
+                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+            digest.update(part)
+            return part
+
+        projection = parse_run_metadata(read, check)
+        after = os.fstat(stream.fileno())
+        if (received != initial.st_size or
+                (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != state):
+            raise ValueError('Job metadata changed during reading')
+    current = _plain(path)
+    if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != state:
+        raise ValueError('Job metadata changed during reading')
+    _check_deadline(deadline)
+    return projection, ('F', *state, digest.hexdigest())
+
+
+def _read_run_metadata(path, *, deadline, context=None):
+    """Shared streaming policy; a refusal is never evidence of absence."""
+    try:
+        return _stream_run_metadata(path, deadline=deadline)
+    except _MetadataTooLarge:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_too_large', job_metadata_context=context, level='WARNING')
+        raise
+    except RunMetadataBudget:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_budget', job_metadata_context=context, level='WARNING')
+        raise
+    except (InvalidRunMetadata, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='run_metadata_malformed', job_metadata_context=context, level='WARNING')
+        raise
+    except TimeoutError:
+        diagnostics.record('jobs.run_metadata_refused',
+                           reason='deadline', job_metadata_context=context, level='WARNING')
+        raise
 
 
 def _matches_fingerprint(path, fingerprint, *, deadline):
@@ -234,44 +304,79 @@ def _inside_downloads(final, downloads):
     return final
 
 
+def _seal_refused(reason):
+    diagnostics.record('jobs.seal_failed', reason=reason, level='WARNING')
+    return False
+
+
 def seal_completed_job(root, job_id, run, final, downloads):
+    """Issue a private deletion eligibility seal only after verified COMPLETE publication.
+
+    Sealing is optional housekeeping: a refusal or an internal error records
+    a fixed-reason ``jobs.seal_failed`` diagnostic (never job IDs, paths or
+    messages) and returns False, so it can never replace the caller's
+    verified export outcome.
+    """
+    try:
+        return _seal_completed_job(root, job_id, run, final, downloads)
+    except _MetadataTooLarge:
+        return _seal_refused('run_metadata_too_large')
+    except RunMetadataBudget:
+        return _seal_refused('run_metadata_budget')
+    except (InvalidRunMetadata, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return _seal_refused('run_metadata_malformed')
+    except TimeoutError:
+        return _seal_refused('deadline')
+    except Exception as error:  # nosec B110 - Optional seal failure is diagnosed here; it must not mask the verified export.
+        diagnostics.record('jobs.seal_failed', reason='error', error=error, level='WARNING')
+        return False
+
+
+def _seal_completed_job(root, job_id, run, final, downloads):
     """Issue a private deletion eligibility seal only after verified COMPLETE publication."""
     if not _windows() or not _JOB.fullmatch(job_id) or run.get('complete') is not True:
-        return False
+        return _seal_refused('ineligible')
     root = Path(root).absolute()
     job = root / 'jobs' / job_id
     _checked_ancestors(job)
-    saved = _read_json(job / 'run.json', max_bytes=16 * 1024 * 1024)
+    deadline = time.monotonic() + 60
+    saved, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline, context='seal_verification')
     if not isinstance(saved, dict):
-        return False
-    if (saved.get('complete') is not True or any(saved.get(k) != run.get(k)
-            for k in ('npwp', 'year', 'year_basis'))):
-        return False
+        return _seal_refused('run_not_object')
+    if (saved.get('complete') is not True or any(
+            k not in saved or k not in run or type(saved[k]) is not type(run[k])
+            or saved[k] != run[k] for k in ('npwp', 'year', 'year_basis'))):
+        return _seal_refused('run_mismatch')
+    del saved
     if any(entry.name.startswith('publication-recovery-') for entry in job.iterdir()):
-        return False
+        return _seal_refused('recovery_present')
     # Reuse the exact, already-validated publication declarations rather than
     # guessing output names from the filesystem or copying any raw data to logs.
     from .output import _selected
     from .paths import downloads_folder
     if Path(downloads).absolute() != downloads_folder().absolute():
-        return False
+        return _seal_refused('downloads_mismatch')
     final = _inside_downloads(final, downloads)
     published, _ = _selected(run)
     if not published or len(published) > _LIMIT:
-        return False
+        return _seal_refused('no_published_files')
     import coretax
     files = {}
     for name in published:
         target = coretax.output_path(final, name)
         if not target.is_relative_to(final):
-            return False
+            return _seal_refused('target_escape')
         _checked_ancestors(target.parent)
-        files[name] = _hash_file(target)
+        files[name] = _hash_file(target, deadline=deadline)
     if not (final / 'resume.xlsx').is_file():
-        return False
-    count, tree = _tree_digest(job, deadline=time.monotonic() + 60)
+        return _seal_refused('missing_resume')
+    inventory = {}
+    count, tree = _tree_digest(job, deadline=deadline, inventory=inventory)
+    if (inventory.get('run.json') != verified_run
+            or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
+        return _seal_refused('changed')
     receipt = {'schema': 1, 'job_id': job_id,
-               'run_sha256': _hash_file(job / 'run.json')[1],
+               'run_sha256': verified_run[-1],
                'tree_entries': count, 'tree_sha256': tree,
                'output': str(final), 'files': files}
     # No secret-bearing path is logged; receipt stays in private job storage.
@@ -287,6 +392,99 @@ def seal_completed_job(root, job_id, run, final, downloads):
     return True
 
 
+
+def refresh_replaced_output_claims(source, job_id, final, downloads, before, after):
+    """Refresh private cleanup seals after a verified publication transaction.
+
+    Match only bytes actually displaced by this transaction. This is not a
+    retrofit for receipts made stale before the transaction, and never prunes
+    or changes publication files. A later prune still verifies the source,
+    identity, retention policy and every published file under native custody.
+    """
+    if not _windows() or not _JOB.fullmatch(job_id):
+        return
+    source = Path(source).absolute()
+    jobs = source.parent
+    if source.name != job_id or jobs.name != 'jobs' or not before:
+        return
+    from .paths import downloads_folder
+    if Path(downloads).absolute() != downloads_folder().absolute():
+        return
+    final = _inside_downloads(final, downloads)
+    deadline = time.monotonic() + 15
+    changed = {name: ([old[-3], old[-1]], [after[name][-3], after[name][-1]])
+               for name, old in before.items() if name in after and old != after[name]}
+    if not changed:
+        return
+    with DirectoryGuard() as output_guard, ExitStack() as outputs:
+        verified = {}
+        for name, (prior, current) in changed.items():
+            path = _published_target(final, name)
+            output_guard.include(_checked_ancestors(path.parent))
+            stream = outputs.enter_context(locked_file(path))
+            info = os.fstat(stream.fileno())
+            if ((*_identity(info), info.st_size, info.st_mtime_ns, current[1]) != after[name]
+                    or _hash_held_output(stream, deadline=deadline) != current):
+                return
+            verified[name] = prior, current
+
+        with os.scandir(jobs) as entries:
+            candidates = []
+            for entry in entries:
+                _check_deadline(deadline)
+                if len(candidates) >= 4096:
+                    raise ValueError('Job inventory exceeds the safety bound')
+                candidates.append(entry.name)
+        for name in candidates:
+            _check_deadline(deadline)
+            if name == job_id or not _JOB.fullmatch(name):
+                continue
+            job = jobs / name
+            try:
+                with DirectoryGuard() as source_guard:
+                    source_guard.include(_checked_ancestors(job))
+                    seal_path = job / SEAL
+                    seal, fingerprint = _read_json_fingerprinted(seal_path, deadline=deadline)
+                    if (not isinstance(seal, dict)
+                            or set(seal) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
+                                             'tree_sha256', 'output', 'files'}
+                            or type(seal['schema']) is not int or seal['schema'] != 1
+                            or seal['job_id'] != name or seal['output'] != str(final)
+                            or not isinstance(seal['files'], dict)
+                            or not 0 < len(seal['files']) <= _LIMIT):
+                        continue
+                    replacements = {file: new for file, (old, new) in verified.items()
+                                    if seal['files'].get(file) == old}
+                    if not replacements:
+                        continue
+                    seal['files'].update(replacements)
+                    _write_refreshed_seal(seal_path, seal, fingerprint, deadline)
+            except (FileNotFoundError, ValueError, OSError, RecursionError):
+                # A partial capture, unsafe path, or locked/changed receipt
+                # still must not become eligible through another publication.
+                continue
+
+
+def _write_refreshed_seal(path, receipt, fingerprint, deadline):
+    # The exclusive sidecar is part of the normal source inventory until retired,
+    # preventing another process from treating an in-flight refresh as sealed.
+    data = json.dumps(receipt, ensure_ascii=True, sort_keys=True).encode('ascii')
+    if len(data) > _MAX_SEAL_BYTES:
+        return
+    temporary = path.with_name(SEAL + '.refresh.tmp')
+    # Exclusive creation serializes cooperating refreshes of this seal.
+    stream = temporary.open('xb')
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _matches_fingerprint(path, fingerprint, deadline=deadline):
+            temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _published_target(final, name):
     if (not isinstance(name, str) or not name or len(name) > 1024
             or '\\' in name or ':' in name):
@@ -300,14 +498,16 @@ def _published_target(final, name):
     return target
 
 
-def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None):
+def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None,
+            boundary_capture=None):
     """Single authoritative verification path.
 
     Returns ``_ELIGIBLE`` when every seal, source-tree and published-output
-    check passes, ``_ABSENT`` for genuine housekeeping (a job that predates
-    sealing, or a published output that is already gone while the rest of the
-    evidence still verifies), and ``_REFUSED`` for present-but-unverifiable
-    evidence.
+    check passes, ``_OUTPUT_GONE`` when the same seal, run and source-tree
+    checks pass but the published output is already gone (the private job
+    remains eligible; the output itself no longer exists to protect),
+    ``_ABSENT`` only for a job that predates sealing, and ``_REFUSED`` for
+    present-but-unverifiable evidence.
 
     Absence is decided here, inside the guarded path, from the same parsed and
     fingerprinted seal the deletion path uses, and only after the *full* seal
@@ -350,12 +550,12 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
             or not isinstance(data['files'], dict) or not data['files']
             or len(data['files']) > _LIMIT):
         return _REFUSED
-    run, verified_run = _read_json_fingerprinted(
-        job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
+    run, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline, context='prune_eligibility')
     if not isinstance(run, dict):
         return _REFUSED
     if run.get('complete') is not True or verified_run[-1] != data['run_sha256']:
         return _REFUSED
+    del run
     if any(p.name.startswith('publication-recovery-') for p in job.iterdir()):
         return _REFUSED
     output = data['output']
@@ -405,10 +605,13 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # *existing* ancestor between it and the output must still be a real
         # directory: a redirected or non-directory component is a refusal.
         # Missing components are skipped (their descendants cannot be reparse
-        # points); existing ones are checked.  ValueError (redirected/non-dir)
-        # -> refusal; OSError (e.g. permission) propagates to the caller.
+        # points); existing ones are checked and pinned under the caller's
+        # guard (held through deletion) so they cannot be swapped for another
+        # directory during hashing.  ValueError (redirected/non-dir, or a
+        # pinned identity that changed) -> refusal; OSError (e.g. permission)
+        # propagates to the caller.
         try:
-            _checked_ancestors(root)
+            guard.include(_checked_ancestors(root))
             for parent in (final, *final.parents):
                 if parent == root:
                     break
@@ -416,6 +619,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
                     _plain(parent, directory=True)
                 except FileNotFoundError:
                     continue
+                guard.include(_checked_ancestors(parent))
         except ValueError:
             return _REFUSED
     tree = _tree_digest(job, deadline=deadline, include_bytes=preview_bytes is not None,
@@ -426,11 +630,42 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     if output_gone:
         # The output is gone but the rest of the evidence verifies.  Revalidate
         # the seal and run fingerprints *after* hashing the source tree: a seal
-        # or run.json replaced during inspection is a refusal, never an absence.
+        # or run.json replaced during inspection is a refusal, never eligible.
+        # A fully verified seal still authorizes deleting the private job:
+        # the published output was already removed by the operator, so there
+        # is no published evidence left to protect and no hash left to check.
         if (not _matches_fingerprint(job / SEAL, verified_seal, deadline=deadline)
                 or not _matches_fingerprint(job / 'run.json', verified_run, deadline=deadline)):
             return _REFUSED
-        return _ABSENT
+        # Recheck absence *after* hashing and fingerprint verification, as
+        # close to the deletion that follows this return as practical: an
+        # output recreated during inspection is refused (fail closed), never
+        # silently deleted unverified.  Residual limitation: a path that did
+        # not exist cannot be pinned, so creation of that leaf after this
+        # recheck but before deletion under the held guards is not excluded;
+        # the pinned existing ancestors do prevent redirecting the path to a
+        # different directory in the meantime.  Other OSError propagates.
+        try:
+            final.lstat()
+        except FileNotFoundError:
+            pass  # nosec B110 - Absence re-confirmed; continue to inventory/preview accounting below.
+        else:
+            return _REFUSED
+        if source_inventory is not None:
+            if source_inventory.get('run.json') != verified_run:
+                return _REFUSED
+            # Seal is deliberately absent from the publication tree digest.
+            # Its inventory entry must come from the *parsed* original handle.
+            source_inventory[SEAL] = verified_seal
+        if preview_bytes is not None:
+            # Only verified bytes contribute to the read-only estimate.
+            preview_bytes.append(tree[2] + verified_seal[3])
+        if boundary_capture is not None:
+            # The deletion-boundary recheck must be bound to this exact
+            # verified declaration, never to a later fresh seal read.
+            boundary_capture['output'] = final
+            boundary_capture['seal'] = verified_seal
+        return _OUTPUT_GONE
     final = _inside_downloads(data['output'], downloads)
     # These exact output names were checked against the worker's validated
     # publication declarations when the private seal was created.  Keep the
@@ -464,6 +699,46 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # Only verified bytes contribute to the read-only estimate.
         preview_bytes.append(tree[2] + verified_seal[3])
     return _ELIGIBLE
+
+
+def _revalidate_missing_output(job, downloads, *, guard, expected_output,
+                               expected_seal, deadline=None):
+    """Refuse the verified deletion if the missing output (or its path) changed.
+
+    Runs inside ``_remove_tree`` after its final inventory comparison and
+    before the first source mutation, under the caller's held source/output
+    guards.  Bound to the output Path and seal fingerprint captured by
+    ``_eligible`` from the parsed seal that authorized deletion: a seal
+    changed after verification (even to another missing path) is refused by
+    fingerprint mismatch, never trusted as a fresh declaration.  Every
+    currently existing ancestor of the captured path is revalidated and
+    pinned (a newly created redirected ancestor is refused), and the output
+    itself must still be missing.  Creation of the leaf after this check
+    remains the documented residual race; nonexistent paths cannot be pinned.
+    """
+    root = Path(downloads).absolute()
+    final = (Path(expected_output).absolute()
+             if isinstance(expected_output, (str, Path)) else None)
+    if (final is None or expected_seal is None or final == root
+            or not final.is_relative_to(root)):
+        raise ValueError('Published output verification is unavailable before deletion')
+    _data, current_seal = _read_json_fingerprinted(job / SEAL, deadline=deadline)
+    if current_seal != expected_seal:
+        raise ValueError('Published output declaration changed before deletion')
+    guard.include(_checked_ancestors(root))
+    for parent in (final, *final.parents):
+        if parent == root:
+            break
+        try:
+            _plain(parent, directory=True)
+        except FileNotFoundError:
+            continue
+        guard.include(_checked_ancestors(parent))
+    try:
+        final.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError('Published output reappeared before deletion')
 
 
 def _candidates(root, keep, exclude):
@@ -513,15 +788,15 @@ def preview_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *, exclude=N
                 deadline = min(time.monotonic() + 60, global_deadline)
                 measurements = []
                 # Pin before reading the seal, run.json or source tree.  The
-                # same authoritative path classifies a genuinely absent output
-                # as an expected skip, never a partial scan.
+                # same authoritative path classifies a verified missing output
+                # as eligible, never a partial scan.
                 with DirectoryGuard() as source_guard:
                     source_guard.include(_checked_ancestors(job))
                     with DirectoryGuard() as output_guard, ExitStack() as handles:
                         outcome = _eligible(job, Path(downloads), deadline=deadline,
                                             outputs=handles, guard=output_guard,
                                             preview_bytes=measurements)
-                if outcome == _ELIGIBLE:
+                if outcome in (_ELIGIBLE, _OUTPUT_GONE):
                     eligible.append(job.name)
                     bytes_total += measurements[0]
             except (OSError, ValueError, TypeError, KeyError, RecursionError,
@@ -557,19 +832,21 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             raise ValueError('Duplicate approved prune candidates')
         if not approved:
             diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                                reason='no_candidates')
+                                output_gone=0, no_seal=0, reason='no_candidates')
             return {'removed': 0, 'incomplete': False} if report else 0
     else:
         approved = None
     if keep == 0 or not _windows():
         diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                            reason='disabled')
+                            output_gone=0, no_seal=0, reason='disabled')
         return {'removed': 0, 'incomplete': bool(approved)} if report else 0
     with _PRUNE_LOCK:
         try:
             candidates = _candidates(root, keep, exclude)
             removed = 0
             verified_count = 0
+            output_gone_count = 0
+            no_seal_count = 0
             incomplete = False
             interrupted = False
             refused = False
@@ -591,15 +868,17 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                         expected = _checked_ancestors(job)
                         source_guard.include(expected)
                         with DirectoryGuard() as output_guard, ExitStack() as outputs:
+                            boundary_capture = {}
                             outcome = _eligible(job, Path(downloads), deadline=deadline,
                                                 outputs=outputs, guard=output_guard,
-                                                source_inventory=verified)
+                                                source_inventory=verified,
+                                                boundary_capture=boundary_capture)
                             if outcome == _ABSENT:
-                                # Nothing left to verify is normal housekeeping,
-                                # not a failure.  Absence was classified inside
-                                # the guarded path on the same parsed seal.
+                                # A pre-seal job has no deletion permit: normal
+                                # housekeeping, not a failure, and never deleted.
+                                no_seal_count += 1
                                 continue
-                            if outcome != _ELIGIBLE:
+                            if outcome not in (_ELIGIBLE, _OUTPUT_GONE):
                                 # The evidence is present but does not verify: a
                                 # changed tree, a changed workbook, a replaced
                                 # seal, a moved fingerprint. That is a genuine
@@ -607,6 +886,24 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                                 incomplete = True
                                 refused = True
                                 continue
+                            before_first_delete = None
+                            if outcome == _OUTPUT_GONE:
+                                # Counted at verification, before removal: a
+                                # failed removal still counts it (and reports
+                                # verification_failed), never as a removal.
+                                output_gone_count += 1
+
+                                def before_first_delete(verified_job=job,
+                                                        downloads_root=downloads,
+                                                        guard=output_guard,
+                                                        boundary=boundary_capture,
+                                                        boundary_deadline=deadline):
+                                    _revalidate_missing_output(
+                                        verified_job, downloads_root, guard=guard,
+                                        expected_output=boundary.get('output'),
+                                        expected_seal=boundary.get('seal'),
+                                        deadline=boundary_deadline)
+
                             verified_count += 1
                             from .profile_lifecycle import _remove_tree
                             # _remove_tree must refuse any entries not in the
@@ -614,7 +911,8 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                             # Files added after its own scan cannot be removed:
                             # only the approved snapshot drives unlink.
                             _remove_tree(job, expected[job], source_guard,
-                                         expected, deadline, verified_inventory=verified)
+                                         expected, deadline, verified_inventory=verified,
+                                         before_first_delete=before_first_delete)
                             removed += 1
                 except (OSError, ValueError, TypeError, KeyError, RecursionError,
                         TimeoutError, UnicodeError):
@@ -633,8 +931,8 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             # an OS error mid-deletion, or a candidate whose evidence is present
             # but does not verify. It keeps precedence over a partial success so
             # one good deletion cannot hide one bad refusal. A run that only met
-            # absent evidence (a pre-seal job, or output already gone) is normal
-            # housekeeping and is reported as such.
+            # pre-seal jobs is normal housekeeping and is reported as such;
+            # verified output-gone jobs are eligible deletions, counted apart.
             if interrupted or refused:
                 reason = 'verification_failed'
             elif removed:
@@ -644,9 +942,10 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
             else:
                 reason = 'no_eligible_candidates'
             diagnostics.record('jobs.prune_attempt', removed=removed,
-                                eligible=verified_count, reason=reason)
+                                eligible=verified_count, output_gone=output_gone_count,
+                                no_seal=no_seal_count, reason=reason)
             return {'removed': removed, 'incomplete': bool(incomplete)} if report else removed
         except (OSError, ValueError, TypeError):
             diagnostics.record('jobs.prune_attempt', removed=0, eligible=0,
-                                reason='verification_failed')
+                                output_gone=0, no_seal=0, reason='verification_failed')
             return {'removed': 0, 'incomplete': True} if report else 0

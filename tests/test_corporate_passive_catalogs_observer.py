@@ -115,7 +115,7 @@ def test_owned_passive_populated_catalogs_keep_native_held_replay_and_saved_desc
             assert 'SYNTHETIC COUNTRY' in values and 'SYNTHETIC TAX' in values
         finally:
             book.close()
-        assert not next(report for report in run['template_mapping'] if report['form'] == 'L3')['complete']
+        assert next(report for report in run['template_mapping'] if report['form'] == 'L3')['complete']
         assert fixture.unexpected == []
         for kind in NEW_KINDS:
             assert fixture.requests.count((BASE + kind, 'GET')) == 1

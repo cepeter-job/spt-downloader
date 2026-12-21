@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import job_pruning as pruning
-from .output_windows import DirectoryGuard
+from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _remove_tree
 
 TERMINAL = '.spt-terminal-v1.json'
@@ -72,13 +72,57 @@ def _job_directories(root):
     return found, recovery
 
 
-def _terminal_status(job, deadline):
+def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=lambda: None):
+    """Return the newest usable pilot evidence from the app's own short job history."""
+    # Keep worker inventory dependencies out of the GUI job-maintenance startup path.
+    from coretax_inventory import DIRECT_BASELINE_MAX_BYTES, read_direct_baseline
+
+    check_cancel()
+    try:
+        recent, _ = _job_directories(root)
+    except (OSError, ValueError):
+        return None  # Unsafe or unavailable job history never blocks the new capture.
+    remaining = DIRECT_BASELINE_MAX_BYTES
+    for _, _, folder in recent[:9]:
+        check_cancel()
+        if folder == Path(current_job).absolute():
+            continue
+        try:
+            path = folder / 'inventory.json'
+            with DirectoryGuard() as guard:
+                guard.include(pruning._checked_ancestors(folder))
+                with locked_file(path) as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if size > remaining:
+                        continue
+                    remaining -= size
+                    candidate = read_direct_baseline(handle, npwp, year, basis)
+        except (OSError, ValueError):
+            # Deleted, shared or redirected evidence is ineligible for reuse.
+            continue
+        check_cancel()
+        if candidate and any(
+                isinstance(entry, dict) and isinstance(entry.get('direct_pagination_pilot'), dict)
+                and entry['direct_pagination_pilot'].get('result') == 'matched'
+                and type(entry['direct_pagination_pilot'].get('compared_pages')) is int
+                and entry['direct_pagination_pilot']['compared_pages'] > 1
+                for entry in candidate['audit']):
+            return candidate
+    return None
+
+
+def _terminal_status(job, deadline, *, evidence=None):
     path = job / TERMINAL
     try:
-        data, _ = pruning._read_json_fingerprinted(path, max_bytes=2048,
-                                                   deadline=deadline)
+        pruning._plain(path)
     except FileNotFoundError:
+        if evidence is not None:
+            evidence[TERMINAL] = None
         return None
+    data, fingerprint = pruning._read_json_fingerprinted(path, max_bytes=2048,
+                                                         deadline=deadline)
+    if evidence is not None:
+        evidence[TERMINAL] = fingerprint
     if (not isinstance(data, dict) or set(data) != {'schema', 'job_id', 'status'}
             or data['schema'] != 1 or data['job_id'] != job.name
             or data['status'] not in ('PARTIAL', 'ERROR', 'BLOCKED', 'CANCELLED')):
@@ -86,21 +130,25 @@ def _terminal_status(job, deadline):
     return data['status']
 
 
-def _classification(job, deadline):
+def _classification(job, deadline, *, evidence=None):
     """Unknown evidence is protected, not assumed to be a failed job."""
-    terminal = _terminal_status(job, deadline)
+    terminal = _terminal_status(job, deadline, evidence=evidence)
+    path = job / 'run.json'
     try:
-        run, _ = pruning._read_json_fingerprinted(
-            job / 'run.json', max_bytes=16 * 1024 * 1024, deadline=deadline)
+        pruning._plain(path)
     except FileNotFoundError:
-        run = None
+        run, fingerprint = None, None
+    else:
+        run, fingerprint = pruning._read_run_metadata(path, deadline=deadline, context='storage_inventory')
+    if evidence is not None:
+        evidence['run.json'] = fingerprint
     if run is not None and not isinstance(run, dict):
         raise ValueError('Invalid run record')
     if run is not None and run.get('complete') is True:
         return 'COMPLETE'
     if run is not None and run.get('complete') is False:
         return 'FAILED' if terminal in _FAILURES else 'PARTIAL'
-    if terminal in _FAILURES:
+    if run is None and terminal in _FAILURES:
         return 'FAILED'
     return 'PROTECTED'
 
@@ -135,7 +183,8 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
     """
     pruning.validate_keep_jobs(keep)
     result = {'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-              'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+              'protected': 0, 'retained': 0, 'oversized': 0,
+              'estimated_bytes': 0, 'scan_complete': True,
               'removable': ()}
     if not pruning._windows():
         return result
@@ -146,6 +195,7 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
             result['scan_complete'] = False
             return result
         result['total'] = len(entries)
+        result['retained'] = min(keep, len(entries))
         authorized = []
         global_deadline = time.monotonic() + 120
         for index, (modified_ns, job_id, job) in enumerate(entries):
@@ -157,11 +207,15 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
                 deadline = min(time.monotonic() + 60, global_deadline)
                 with DirectoryGuard() as guard:
                     guard.include(pruning._checked_ancestors(job))
-                    status = _classification(job, deadline)
+                    evidence = {}
+                    status = _classification(job, deadline, evidence=evidence)
                     inventory = {}
                     count, _, bytes_used = pruning._tree_digest(
                         job, deadline=deadline, include_bytes=True,
                         inventory=inventory)
+                    if any(inventory.get(name) != fingerprint
+                           for name, fingerprint in evidence.items()):
+                        raise ValueError('Job classification evidence changed')
                     sealed = (job / pruning.SEAL).exists()
                     if sealed:
                         bytes_used += pruning._plain(job / pruning.SEAL).st_size
@@ -179,6 +233,10 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
                                        'bytes': bytes_used,
                                        'digest': _snapshot_digest(job, inventory),
                                        'modified_ns': modified_ns})
+            except pruning._MetadataTooLarge:
+                result['scan_complete'] = False
+                result['protected'] += 1
+                result['oversized'] += 1
             except (OSError, ValueError, TypeError, KeyError, RecursionError,
                     TimeoutError, UnicodeError):
                 result['scan_complete'] = False
@@ -256,7 +314,13 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                             incomplete = True
                             reject('no_terminal')
                             continue
-                        if _classification(job, deadline) not in ('PARTIAL', 'FAILED'):
+                        evidence = {}
+                        status = _classification(job, deadline, evidence=evidence)
+                        if evidence.get(TERMINAL) is None:
+                            incomplete = True
+                            reject('no_terminal')
+                            continue
+                        if status not in ('PARTIAL', 'FAILED'):
                             incomplete = True
                             reject('wrong_status')
                             continue
@@ -269,7 +333,9 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                         inventory = {}
                         pruning._tree_digest(
                             job, deadline=deadline, inventory=inventory)
-                        if _snapshot_digest(job, inventory) != approved_digest:
+                        if (any(inventory.get(name) != fingerprint
+                                for name, fingerprint in evidence.items())
+                                or _snapshot_digest(job, inventory) != approved_digest):
                             incomplete = True
                             reject('changed')
                             continue

@@ -21,7 +21,15 @@ dan dialog startup `spt_gui.py`, termasuk:
 untuk parsing, nama bulan yang dipakai mengidentifikasi masa, status/enum
 COMPLETE/PARTIAL sebagai data, nilai browser `msedge`/`chrome` yang menjadi
 pilihan backend, ID job, data perpajakan, serta pesan yang diterima dari
-worker/controller melalui event. Mengedit XML tidak boleh mengubah keputusan
+worker/controller sebagai data protokol dan diagnostik. Pesan yang ditampilkan
+untuk setup, autentikasi, progres SPT/MPN/faktur, persetujuan, hasil dan kegagalan
+sekarang memakai ID XML `worker.*` atau `download.blocked.coretax_language`.
+Kode presentasi tetap di `spt_desktop/event_messages.py`; fallback worker lama
+hanya dipakai untuk klasifikasi yang tepat pada batas produsen. Event lama tanpa
+kode tetap kompatibel; kode tak dikenal ditolak, dan pesan produsen baru yang
+belum dipetakan menampilkan pesan generik XML. Counter dan versi Python memakai
+parameter terikat; worker tidak membaca XML. CLI dan diagnostik tetap terpisah.
+Mengedit XML tidak boleh mengubah keputusan
 consent, aturan penghapusan, atau keberhasilan scraping.
 
 ## Mengubah teks

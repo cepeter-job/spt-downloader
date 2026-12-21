@@ -18,23 +18,29 @@ Exception-handling policy for this module:
 from spt_desktop import diagnostics
 from spt_desktop import owned_process_cpu
 import time
+import random
 from time import perf_counter as _diagnostic_clock
 import re
 import json
 import os
+import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
+from hashlib import sha256
 from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlparse
 from coretax_exporter import in_scope, validate_scope, deduplicate_inventory
 from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
-                          adapt_inventory_page, validate_inventory_rows)
+                          adapt_inventory_page, read_inventory_page, validate_detail_source,
+                          validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
-from coretax_json import validate_detail_source
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
+                                    CORETAX_SESSION_PREFIX, dispose_owned_document)
 from coretax_corporate import CIT_SOURCE_SHA256
-from coretax_inventory import (InventoryFilterRoute, plan_year_filters, read_period_catalog,
+from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
+                               matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
 
 CELL_JS = r'''(cell) => {
@@ -74,11 +80,14 @@ GROUP_JS = r'''(element) => {
 
 CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  const panel=table.closest('.p-tabview-panel');
- const form=table.closest('rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
+ const form=table.closest('rshshr-citr-l1a-form,rshshr-citr-l1d-form,rshshr-citr-l2-form,rshshr-citr-l9-form,rshshr-citr-l3-form,rshshr-citr-l11a-form,rshshr-citr-l11b-form');
  if(!panel || !form || form.closest('.p-tabview-panel')!==panel) return null;
- const expectedForm=name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
+ const expectedForm=name==='L1-A'?'rshshr-citr-l1a-form':name==='L1-D'?'rshshr-citr-l1d-form':name==='L2'?'rshshr-citr-l2-form':name==='L9'?'rshshr-citr-l9-form':name==='L3'?'rshshr-citr-l3-form':name==='L11-A'?'rshshr-citr-l11a-form':name==='L11-B'?'rshshr-citr-l11b-form':'';
  if(form.localName!==expectedForm) return null;
  const roles={
+  'rsh-citr-l1a-grid1':['L1-A','A. LAPORAN LABA RUGI'],
+  'rsh-citr-l1a-grid2':['L1-A','B. LAPORAN POSISI KEUANGAN'],
+  'rsh-citr-l1a-grid3':['L1-A','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid1':['L1-D','A. LAPORAN LABA RUGI'],
   'rsh-citr-l1d-grid2':['L1-D','B. LAPORAN POSISI KEUANGAN'],
   'rsh-citr-l1d-grid3':['L1-D','B. LAPORAN POSISI KEUANGAN'],
@@ -112,7 +121,7 @@ CORPORATE_STRUCTURE_JS = r'''(table, name) => {
  if(components.length!==1) return null;
  const component=components[0], role=roles[component];
  if(role[0]!==name || groups[0]!==role[1]) return null;
- if(['L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
+ if(['L1-A','L1-D','L2','L3'].includes(name) && groups.length!==1) return null;
  if(name==='L11-A' && (component==='rsh-citr-l11a-grid4'?
     groups.length!==2 || groups[1]!=='IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA':groups.length!==1)) return null;
  if(name==='L11-B' && (component==='rsh-citr-l11b-form-grid3'?groups.length!==1:
@@ -347,6 +356,28 @@ NATIVE_PAGINATOR_INSPECT_JS = r'''(owner, selector) => {
  return {status:controls.length===1?'ready':'absent', marker:markers[0].innerText};
 }'''
 
+# A reverse traversal requires explicit edge controls on the same owned grid.
+# An absent, hidden or ambiguous button cannot prove either edge.
+NATIVE_PAGINATOR_EDGE_JS = r'''(owner, {enabled, disabled}) => {
+ if (!owner.isConnected || owner.ownerDocument!==document) return null;
+ const one = selector => {
+   const matches=owner.querySelectorAll(selector);
+   if (matches.length!==1 || matches[0].closest('p-table')!==owner) return null;
+   const element=matches[0];
+   return element.getClientRects().length &&
+     !element.closest('[hidden],[aria-hidden="true"]') &&
+     getComputedStyle(element).visibility==='visible' ? element : null;
+ };
+ const marker=one('.p-paginator-current');
+ const active=one('.p-paginator-'+enabled);
+ const inactive=one('.p-paginator-'+disabled);
+ const disabledSelector=':disabled,[disabled],.p-disabled';
+ if (!marker || !active || !inactive || !inactive.matches(disabledSelector) ||
+     active.matches(disabledSelector) || active.closest('[aria-disabled="true"]')) return null;
+ const text=marker.innerText;
+ return text.trim() ? text : null;
+}'''
+
 # Recheck the exact inspected marker and the same unique owned control at
 # click time, then delegate to the existing inspected actionability contract.
 # No synthesized request, page-size selection, DOM body read or shortcut.
@@ -533,9 +564,48 @@ class CaptureCancelled(KeyboardInterrupt):
     """Lewati penanganan Exception per SPT agar Stop tetap menghasilkan PARTIAL."""
 
 
+class PortalAccessBlocked(CaptureCancelled):
+    """Confirmed portal access refusal; unwind recovery just as Stop does."""
+
+    public_message = ('Coretax membatasi akses karena pola akses menyerupai bot. '
+                      'Pengambilan dihentikan; checkpoint lokal yang tersedia tetap disimpan.')
+
+
 def _check_cancel(check_cancel):
     if check_cancel:
         check_cancel()
+
+
+_PORTAL_BLOCK_TEXT = re.compile(r'\bpola\s+akses\s+menyerupai\s+bot\b', re.IGNORECASE)
+# Only visible warning/heading or top-level message paragraphs, not grid or
+# taxpayer fields. Do not read or retain arbitrary page/response text.
+_PORTAL_BLOCK_SELECTOR = (
+    ':is(h1,h2,h3,[role="alert"],[role="alertdialog"],.p-toast-message,'
+    '.p-dialog,body > p):visible:not(table *):not([role="grid"] *):not(form *)'
+    ':not(:has(table,[role="grid"],form,input,textarea))')
+
+
+def _refuse_confirmed_portal_block(page, check_cancel, *, stage, point, pages=None):
+    """One read-only, non-waiting probe at a recovery boundary; no retries."""
+    _check_cancel(check_cancel)
+    try:
+        detected = False
+        if trusted_origin(page.url):
+            # innerText excludes hidden child content of otherwise visible
+            # warning containers. Only the boolean crosses the browser boundary.
+            detected = page.locator(_PORTAL_BLOCK_SELECTOR).evaluate_all(
+                '(els, pattern) => els.some(e => new RegExp(pattern, "i").test(e.innerText || ""))',
+                _PORTAL_BLOCK_TEXT.pattern)
+    except (AttributeError, PlaywrightError):
+        # Missing/detached UI is not evidence of an automation block.
+        _check_cancel(check_cancel)
+        return
+    _check_cancel(check_cancel)
+    if detected is True:
+        diagnostics.record('portal.access_blocked', level='WARNING', stage=stage,
+                           portal_block_reason='automation_blocked',
+                           portal_block_point=point, pages=pages, status='BLOCKED')
+        raise PortalAccessBlocked(PortalAccessBlocked.public_message)
 
 
 class _DeadlineExpired(Exception):
@@ -623,6 +693,61 @@ def _overlay_wait_budget(deadline):
     return timeout_ms, remaining < TABLE_OVERLAY_TIMEOUT_MS
 
 
+TABLE_PAGE_PACING_SECONDS = 0.35
+TABLE_PAGE_PACING_JITTER_SECONDS = 0.25
+
+# The poll used to sleep 120 ms in Python and then issue a round trip, so a
+# 30 s page cost ~250 RPCs and that burst is what the portal's WAF reacted to.
+# The wait now runs in the renderer: one call covers a whole slice, and the
+# predicate is re-evaluated on a fixed interval rather than every frame
+# (STATE_JS serialises every row, so raf polling would peg the CPU on a
+# 500-row table).
+TABLE_POLL_SLICE_MS = 1000
+TABLE_POLL_INTERVAL_MS = 500
+
+
+def _wait_for_advance(page, cursor, container, state, timeout_ms):
+    """Block until the grid advances, for at most ``timeout_ms``.
+
+    Returns normally when the state changed and raises PlaywrightTimeoutError
+    when the slice elapsed first; the caller treats the latter as "not yet"
+    rather than as a failure. The predicate runs in the renderer, so waiting
+    costs one RPC per slice instead of one per 120 ms.
+    """
+    if cursor is not None:
+        page.wait_for_function(TABLE_CURSOR_POLL_JS, arg=cursor,
+                               timeout=timeout_ms, polling=TABLE_POLL_INTERVAL_MS)
+        return
+    expression = f'(container) => ({STATE_JS})(container) !== {json.dumps(state)}'
+    page.wait_for_function(expression, arg=container,
+                           timeout=timeout_ms, polling=TABLE_POLL_INTERVAL_MS)
+
+
+def _pace_between_pages(page, deadline, check_cancel):
+    """Pause briefly between page turns.
+
+    The portal's WAF flags bursty access, and a tight pagination loop issues a
+    click and a poll back to back for every page. A sub-second jittered pause
+    removes the burst signature without changing what is read or how much is
+    read, so it costs a few seconds across a ten-page table and nothing else.
+
+    The pause never runs past the deadline, and Stop still wins: it is checked
+    before the wait and again after it.
+    """
+    _check_cancel(check_cancel)
+    if deadline is not None and time.monotonic() >= deadline:
+        return
+    # B311 is about cryptographic randomness; this only spaces out requests.
+    jitter = random.uniform(0, TABLE_PAGE_PACING_JITTER_SECONDS)  # nosec B311
+    delay = TABLE_PAGE_PACING_SECONDS + jitter
+    if deadline is not None:
+        delay = min(delay, max(0.0, deadline - time.monotonic()))
+    if delay <= 0:
+        return
+    page.wait_for_timeout(delay * 1000)
+    _check_cancel(check_cancel)
+
+
 def _renderer_ceiling_ms(capture_ceiling, cursor_started):
     """Remaining time to the absolute table ceiling, never a fresh constant.
 
@@ -707,7 +832,7 @@ def _timed_first_page_operation(stage, ordinal, max_page_size, observer=None):
 
 
 
-def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
+def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
     scope = _FIRST_PAGE_TIMING_SCOPE.get()
     with (_timed_first_page_operation('first_overlay_wait', *scope)
           if scope is not None else nullcontext()):
@@ -722,6 +847,10 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS):
         # the shorter legacy budget.
         page.locator('.p-datatable-loading-overlay:visible,.p-blockui:visible').first.wait_for(
             state='hidden', timeout=timeout_ms)
+    if not settle:
+        # Callers either verify panel readiness next or already observed a
+        # paginator marker change before this overlay wait.
+        return
     with (_timed_first_page_operation('first_settle_wait', *scope)
           if scope is not None else nullcontext()):
         page.wait_for_timeout(180)
@@ -955,7 +1084,8 @@ def _timed_rewind_operation(timings, stage):
 
 # Passive timing wraps existing Playwright RPCs only: it never sends its own
 # browser command, alters JS, sets a timeout or authorizes a capture result.
-# At most 48 fixed-category records per large table, regardless of page count.
+# At most 48 fixed-category timing records and 48 paired start markers per
+# large table, regardless of page count.
 # Python thread CPU excludes CPU on Playwright's Node/browser processes; a
 # tiny CPU time against large wall time proves waiting, not which process caused it.
 PASSIVE_RPC_MAX_EVENTS_PER_TABLE = 48
@@ -991,6 +1121,17 @@ def _timed_existing_rpc(stage, ordinal, max_page_size, slots, host_cpu_slots=Non
     if cpu_selected:
         host_cpu_slots[stage] = host_cpu_slots.get(stage, 0) + 1
         cpu_before = _host_cpu_snapshot()
+    # Queue a bounded marker before the existing RPC wrapper yields. A
+    # forced-stop trace may end before its matching timing event is written.
+    # This is a dispatch boundary, not proof that the renderer received it.
+    rpc_sequence = slots[0] + 1
+    try:
+        diagnostics.record('table.existing_rpc_started',
+                           table_existing_rpc_stage=stage,
+                           table_rpc_sequence=rpc_sequence,
+                           form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal)
+    except Exception:  # nosec B110 - Optional marker must not mask the RPC/Stop.
+        pass  # nosec B110 - Preserve original operation even if the logger fails.
     started = _diagnostic_clock()
     cpu_started = time.thread_time()
     observation = {}
@@ -1008,6 +1149,7 @@ def _timed_existing_rpc(stage, ordinal, max_page_size, slots, host_cpu_slots=Non
         cpu_after = _host_cpu_snapshot() if cpu_selected else None
         slots[0] += 1
         fields = dict(table_existing_rpc_stage=stage,
+                      table_rpc_sequence=rpc_sequence,
                       table_existing_rpc_outcome='returned' if returned else 'raised',
                       form_ordinal=_INITIAL_FORM_ORDINAL.get(), table_ordinal=ordinal,
                       duration_ms=wall_ms, table_rpc_thread_cpu_ms=cpu_ms)
@@ -1090,8 +1232,15 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
 def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
-        return _capture_table(page, table, ordinal, max_pages, check_cancel,
-                              max_page_size=max_page_size, resources=resources)
+        result = _capture_table(page, table, ordinal, max_pages, check_cancel,
+                                max_page_size=max_page_size, resources=resources)
+    # Disposal is allowed during Stop, but must not authorize a successful
+    # return (or another capture probe) if cancellation arrived during it.
+    _check_cancel(check_cancel)
+    if result.get('complete') is False:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details',
+                                       point='table_failure', pages=result.get('pages'))
+    return result
 
 
 def _dispose_table_handle(handle):
@@ -1102,7 +1251,7 @@ def _dispose_table_handle(handle):
         return None
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1124,7 +1273,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     # Diagnostics ON and OFF use the same inspected, read-only owner path.
     # Both handles are registered exactly once with the owned ExitStack.
     container_handle = handle.evaluate_handle(
@@ -1132,7 +1281,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     resources.callback(_dispose_table_handle, container_handle)
     if _preparation_overran(pre_read_deadline, check_cancel):
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     observer = _InitialLoadingDiagnostics(page, ordinal) if diagnostics.active() else None
     if observer is not None:
         resources.callback(observer.close)
@@ -1147,7 +1296,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         raise
     except _DeadlineExpired:
         _record_preparation_overrun(preparation_started)
-        return _empty_partial_table(ordinal)
+        return None
     finally:
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
@@ -1336,7 +1485,18 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     preparation_expired = preparation_expired or time.monotonic() >= pre_read_deadline
     if preparation_expired or time.monotonic() >= capture_ceiling:
         _record_preparation_overrun(preparation_started)
+        return None
+    return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+            pilot_absence_proved, pilot_selected)
+
+
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+    prepared = _prepare_table_capture(
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+    if prepared is None:
         return _empty_partial_table(ordinal)
+    (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+     pilot_absence_proved, pilot_selected) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     first_read_started = _diagnostic_clock()
@@ -1347,6 +1507,9 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                                     {'owner': container_handle, 'selected': pilot_selected})
         else:
             result = table.evaluate(TABLE_JS)
+    # Like advanced snapshots, an initial snapshot returned after Stop is
+    # not accepted or logged as a verified page. No extra browser call.
+    _check_cancel(check_cancel)
     first_read_ms = (_diagnostic_clock() - first_read_started) * 1000
     diagnostics.record('table.page_timing', table_page_stage='initial',
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
@@ -1371,6 +1534,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
     seen = set()
     cursor = None
+    # Only read on the legacy path; the cursor path carries its own state.
+    state = None
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor_started = 0.0
     if max_page_size >= 250 and result['complete']:
@@ -1548,14 +1713,26 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                 if time.monotonic() >= deadline:
                     poll_expired()
                     break
+                # Wait in the renderer for the state to change. This replaces a
+                # blind 120 ms sleep plus a round trip, which cost ~250 RPCs on
+                # a 30 s page; the burst is what the portal's WAF reacted to.
+                slice_ms = max(1, min(TABLE_POLL_SLICE_MS,
+                                      int((capture_deadline - time.monotonic()) * 1000)))
                 try:
-                    if not _bounded_rpc(deadline, capture_deadline, check_cancel, unchanged):
+                    _wait_for_advance(page, cursor, container_handle, state, slice_ms)
+                except PlaywrightTimeoutError:
+                    # The slice elapsed without a change; re-check Stop and the
+                    # polling deadline before waiting again.
+                    continue
+                # Advancement is proven, so only the capture allowance may
+                # reject it: a slow but successful poll stays valid.
+                try:
+                    if not _bounded_rpc(capture_deadline, capture_deadline,
+                                        check_cancel, unchanged):
                         break
                 except _DeadlineExpired:
-                    # The poll RPC itself overran the polling deadline.
                     poll_expired()
                     break
-                page.wait_for_timeout(120)
         except PlaywrightTimeoutError as error:
             _check_cancel(check_cancel)
             result['complete'] = False
@@ -1743,6 +1920,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
                                table_dom_renderer_ms=snapshot.get('renderer_ms') if cursor is not None else None)
         if not result['complete']:
             break
+        _pace_between_pages(page, capture_deadline, check_cancel)
     # Cocokkan baris isi dengan jumlah yang dinyatakan aplikasi bila tersedia.
     # The source-total check is a finalization RPC. It is skipped entirely once
     # the pagination deadline has already expired, and every step is guarded so
@@ -1925,14 +2103,10 @@ def _ppn_catalog_ready(page, check_cancel=None):
         page.wait_for_timeout(100)
 
 
-# Fixed endpoint roles an informational (non-fatal) rejection may name.
-_INFORMATIONAL_ENDPOINTS = frozenset({'getinfotin'})
-
-
 def _informational_endpoint(url):
-    """Map an informational-failure URL to a fixed role, never the URL itself."""
-    name = urlparse(url).path.rsplit('/', 1)[-1] if isinstance(url, str) else ''
-    return name if name in _INFORMATIONAL_ENDPOINTS else 'other'
+    """Map only the exact reviewed lookup to its fixed diagnostic role."""
+    from coretax_json import CORPORATE_TIN_LOOKUP_URL
+    return 'getinfotin' if url == CORPORATE_TIN_LOOKUP_URL else 'other'
 
 
 def _record_informational_failures(decoded):
@@ -1944,7 +2118,12 @@ def _record_informational_failures(decoded):
     so a COMPLETE record reached the operator with no hint the portal had
     refused a lookup. Fixed enums only -- never the URL, status text or body.
     """
-    events = (decoded.get('provenance') or {}).get('events') or []
+    provenance = decoded.get('provenance')
+    if not isinstance(provenance, dict):
+        return
+    events = provenance.get('events', [])
+    if not isinstance(events, list):
+        return
     for event in events:
         if not isinstance(event, dict) or event.get('informational_failure') is not True:
             continue
@@ -2008,6 +2187,210 @@ def _corporate_contract_complete(*, forms, decoded):
                for f in (induk.get('fields') or []))
 
 
+def _corporate_projection_containers_valid(decoded):
+    """Reject malformed projection DTO containers before either old gate reads them.
+
+    Missing optional ledgers remain valid for legacy evidence paths; enabled
+    L6 independently requires its reviewed report. No source or coverage
+    decision is granted by this shape check.
+    """
+    if not isinstance(decoded, dict) or not isinstance(decoded.get('sections'), list):
+        return False
+    provenance = decoded.get('provenance')
+    if not isinstance(provenance, dict):
+        return False
+    reports = provenance.get('projections', [])
+    events = provenance.get('events', [])
+    if (not isinstance(reports, list) or not isinstance(events, list)
+            or any(not isinstance(report, dict) or not isinstance(report.get('form'), str)
+                   for report in reports)):
+        return False
+    for section in decoded['sections']:
+        if not isinstance(section, dict) or not isinstance(section.get('name'), str):
+            return False
+        fields, tables = section.get('fields', []), section.get('tables', [])
+        if (not isinstance(fields, list) or not isinstance(tables, list)
+                or any(not isinstance(field, dict) for field in fields)
+                or any(not isinstance(table, dict) or not isinstance(table.get('headers', []), list)
+                       for table in tables)):
+            return False
+    return True
+
+
+def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
+    """Per-form checks; production additionally requires the closed registry.
+
+    Isolated form fixtures may exercise a contract without projecting Induk.
+    """
+    enabled = [form['name'] for form in forms or ()
+               if isinstance(form, dict) and not form.get('disabled')
+               and (form.get('name') in ('L6', 'L10-A', 'L3', 'L4', 'L9', 'L11-A', 'L7', 'L8', 'L11-C', 'L10-C', 'L2', 'L1-A', 'L1-D', 'L11-B')
+                    # Isolated contract fixtures may omit the Induk proof;
+                    # the production registry never permits that omission.
+                    or form.get('name') == 'Induk' and 'projection' in form)]
+    if not enabled:
+        return True
+    if not _corporate_projection_containers_valid(decoded):
+        return False
+    provenance = decoded['provenance']
+    if 'projections' not in provenance:
+        return False
+    from coretax_corporate_projection import (
+        l6_projection_complete, l10a_projection_complete, l3_projection_complete,
+        l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
+        l7_projection_complete, l8_projection_complete, l11c_projection_complete, l10c_projection_complete,
+        l2_projection_complete, l1a_projection_complete, l1d_projection_complete, l11b_projection_complete)
+    for name in set(enabled):
+        sections = [section for section in decoded['sections'] if section.get('name') == name]
+        reports = [report for report in provenance['projections'] if report.get('form') == name]
+        if enabled.count(name) != 1 or len(sections) != 1 or len(reports) != 1:
+            return False
+        if name == 'L6':
+            if not l6_projection_complete(sections[0], reports[0],
+                                          primary_sequence=provenance.get('primary_sequence')):
+                return False
+        else:
+            contracts = provenance.get('field_contracts')
+            if not isinstance(contracts, dict):
+                return False
+            binding = next(form for form in forms if isinstance(form, dict)
+                           and form.get('name') == name and not form.get('disabled'))
+            if name == 'L10-A':
+                complete = l10a_projection_complete(sections[0], reports[0], contracts.get(name),
+                    decoded.get('coverage'), provenance.get('events'), binding,
+                    primary_sequence=provenance.get('primary_sequence'))
+            else:
+                validator = {'L3': l3_projection_complete, 'L4': l4_projection_complete,
+                             'L9': l9_projection_complete, 'L11-A': l11a_projection_complete,
+                             'Induk': induk_projection_complete, 'L7': l7_projection_complete,
+                             'L8': l8_projection_complete, 'L11-C': l11c_projection_complete,
+                             'L10-C': l10c_projection_complete, 'L2': l2_projection_complete,
+                             'L1-A': l1a_projection_complete, 'L1-D': l1d_projection_complete, 'L11-B': l11b_projection_complete}[name]
+                complete = validator(sections[0], reports[0], contracts.get(name),
+                    decoded.get('coverage'), provenance.get('events'), binding,
+                    primary_sequence=provenance.get('primary_sequence'))
+            if not complete:
+                return False
+    return True
+
+
+# Complete display inventory; L10-B and L10-D have separate non-display
+# custody contracts. L1-B has only a reviewed disabled/inert profile.
+_CORPORATE_REVIEWED_FORMS = frozenset((
+    'Induk', 'L1-A', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
+    'L10-A', 'L10-C', 'L11-A', 'L11-B', 'L11-C'))
+
+
+def _corporate_registry_complete(*, forms, decoded):
+    """Require exact observed inventory before admitting any native record.
+
+    This is a consumer gate over already verified source data. Unknown
+    enabled forms, missing projections and surplus DTOs never inherit a
+    different form's admission. Disabled bindings were checked for inert
+    source roots by the adapter.
+    """
+    from coretax_corporate import FORMS
+    from coretax_corporate_projection import l10b_nondisplay_covered
+    from coretax_corporate_l10d import KIND, FINAL_CUSTODY_BLOCKER
+
+    if (not isinstance(forms, list) or not forms
+            or not _corporate_projection_containers_valid(decoded)
+            or decoded.get('eligible') is not True
+            or not isinstance(decoded.get('coverage'), dict)
+            or decoded['coverage'].get('complete') is not True):
+        return False
+    provenance = decoded['provenance']
+    seen, enabled, custody_only = set(), {}, {}
+    for binding in forms:
+        if not isinstance(binding, dict):
+            return False
+        name = binding.get('name')
+        if not isinstance(name, str) or name not in FORMS or name in seen:
+            return False
+        seen.add(name)
+        if binding.get('paths') != [[FORMS[name][1]]]:
+            return False
+        if 'disabled' in binding:
+            if (binding['disabled'] is not True
+                    or any(k in binding for k in ('projection', 'original_custody', 'primary'))
+                    or any(binding.get(k) for k in ('grids', 'responses', 'dependencies'))):
+                return False
+            continue
+        if name == 'L10-D':
+            proof = binding.get('original_custody')
+            if (not isinstance(proof, dict) or proof.get('kind') != KIND
+                    or 'projection' in binding):
+                return False
+            custody_only[name] = proof
+            continue
+        proof = binding.get('projection')
+        if (name not in _CORPORATE_REVIEWED_FORMS | {'L10-B'}
+                or not isinstance(proof, dict) or not isinstance(proof.get('kind'), str)):
+            return False
+        enabled[name] = binding
+
+    if 'Induk' not in enabled:
+        return False
+    sections = decoded['sections']
+    reports = provenance.get('projections')
+    contracts = provenance.get('field_contracts')
+    if (not isinstance(reports, list) or not isinstance(contracts, dict)
+            or len(sections) != len(enabled) or len(reports) != len(enabled)
+            or any(not isinstance(item, dict) for item in sections + reports)
+            or {item.get('name') for item in sections if isinstance(item.get('name'), str)} != set(enabled)
+            or {item.get('form') for item in reports if isinstance(item.get('form'), str)} != set(enabled)
+            or set(contracts) != set(enabled) - {'L6', 'L10-B'}):
+        return False
+    section_by_name = {item['name']: item for item in sections}
+    primary_sequence = provenance.get('primary_sequence')
+    events = provenance.get('events')
+    if (type(primary_sequence) is not int or primary_sequence <= 0
+            or not isinstance(events, list)):
+        return False
+    primary = [event for event in events if isinstance(event, dict)
+               and type(event.get('sequence')) is int and event['sequence'] == primary_sequence]
+    if len(primary) != 1:
+        return False
+    for report in reports:
+        name, kind = report['form'], report.get('kind')
+        offered = enabled[name]['projection']['kind']
+        if name == 'L7' and kind == 'corporate-l7-stable-negative-v1':
+            negative = enabled[name].get('raw_negative_projection')
+            if not isinstance(negative, dict) or negative.get('kind') != kind:
+                return False
+        elif (name == 'L10-A' and kind == 'corporate-l10a-empty-v1'
+              and offered == 'corporate-l10a-populated-v1'):
+            if report.get('offered_kind') != offered:
+                return False
+        elif kind != offered:
+            return False
+        if name == 'L10-B' and not l10b_nondisplay_covered(section_by_name[name], provenance):
+            return False
+    originals = provenance.get('non_display_originals', [])
+    partials = provenance.get('non_display_partials', [])
+    if 'L10-D' in custody_only:
+        if (not isinstance(originals, list) or len(originals) != 1
+                or not isinstance(originals[0], dict)
+                or partials != [{'kind': KIND, 'blocker': FINAL_CUSTODY_BLOCKER}]):
+            return False
+        candidate = originals[0]
+        source = candidate.get('source')
+        if (candidate.get('form') != 'L10-D' or candidate.get('kind') != KIND
+                or candidate.get('native_admission') is not False
+                or candidate.get('blocker') != FINAL_CUSTODY_BLOCKER
+                or not isinstance(source, dict)
+                or type(source.get('response_sequence')) is not int
+                or source['response_sequence'] != primary_sequence
+                or source.get('body_sha256') != primary[0].get('sha256')
+                or source.get('attempt') != primary[0].get('attempt')
+                or source.get('path') != ['L10dFormData']
+                or source.get('container') != ['Payload', 'CurrentFormData']):
+            return False
+    elif originals != [] or partials != []:
+        return False
+    return True
+
+
 def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded, projection_complete):
     """Classify why the native JSON source was or was not used.
 
@@ -2024,7 +2407,165 @@ def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded
 
 
 @diagnostics.traced('detail')
-def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None):
+def _l9_dom_role(structure):
+    """Map the reviewed DOM owner and captions to an original request role."""
+    from coretax_corporate_projection import L9_GRIDS, l9_grid_structure
+    for index, (name, _) in enumerate(L9_GRIDS):
+        expected = l9_grid_structure(index)
+        if structure == expected or (index in (4, 11) and structure == {
+                **expected, 'groups': [expected['groups'][0], 'LAINNYA']}):
+            return name
+    return None
+
+
+def _l9_dom_count_matches(table, total):
+    rows, footer = table.get('rows'), table.get('footer', [])
+    return (table.get('complete') is True
+            and type(table.get('body_row_count')) is int and table['body_row_count'] == total
+            and ((type(table.get('source_total')) is int and table['source_total'] == total)
+                 or (total == 0 and 'source_total' not in table))
+            and isinstance(rows, list) and isinstance(footer, list)
+            and len(rows) == total + len(footer) and rows[total:] == footer)
+
+
+def _track_l9_original_totals(packets, record, scope, detail_url, totals):
+    """Pass through originals, retaining only negative completeness evidence.
+
+    The capture/held-file custody checks must run before this iterator.
+    Unsupported metadata earns no authority. A contradictory admitted total
+    is fatal, not an excuse to replace the original with a DOM count.
+    """
+    from coretax_corporate_projection import L9_GRIDS
+    from coretax_l9_pagination import valid_query, page_shape
+    from coretax_l3b_pilot import _payload
+    from coretax_json import _UnsupportedMetadata
+    roles = {(url, name.rsplit('/', 1)[1]): name for name, url in L9_GRIDS}
+    for packet in packets:
+        ctx = packet['context']
+        query = ctx.get('request_json')
+        if (isinstance(detail_url, str) and detail_url
+                and isinstance(query, dict) and isinstance(query.get('GroupType'), str)
+                and ctx.get('method') == 'POST' and ctx.get('status') == 200
+                and ctx.get('frame_url') == detail_url and ctx.get('record_id') == record['record_id']
+                and ctx.get('scope') == list(scope)):
+            role = roles.get((ctx.get('url'), query['GroupType']))
+            if role is not None and valid_query(query, record['record_id'], query['GroupType']):
+                try:
+                    total, _ = page_shape(query, _payload(packet['body']), expected_total=totals.get(role))
+                except _UnsupportedMetadata:
+                    pass  # An unreviewed response cannot establish a source total.
+                else:
+                    totals[role] = total
+        yield packet
+
+
+def _reconcile_l9_dom(result, totals):
+    """Never certify a DOM fallback that contradicts a verified original total.
+
+    Keep DOM cells and originals separate. Missing/ambiguous owners cannot
+    discharge a source count; a footer is not a body record.
+    """
+    if not totals:
+        return
+    matches = {name: [] for name in totals}
+    for section in result.get('sections', []):
+        if section.get('name') != 'L9':
+            continue
+        for table in section.get('tables', []):
+            role = _l9_dom_role(table.get('source_structure'))
+            if role in matches:
+                matches[role].append(table)
+    for role, tables in matches.items():
+        total = totals[role]
+        if len(tables) == 1 and _l9_dom_count_matches(tables[0], total):
+            continue
+        result['capture_complete'] = False
+        for table in tables:
+            table['complete'] = False
+            table['warning'] = 'L9 DOM count contradicts verified original response'
+        result.setdefault('errors', []).append({'object': role,
+            'message': 'L9 DOM count or owner contradicts verified original response; capture incomplete'})
+        diagnostics.record('corporate.l9_dom_reconcile', level='WARNING', status='PARTIAL',
+                           total=total, count=len(tables))
+
+
+def _recover_l9_dom_table(page, table, structure, check_cancel):
+    """One bounded, owned UI reset. Never enable disabled controls or edit storage.
+
+    A stale empty paginator can disable First/Previous; a genuinely different
+    inspected page-size option may trigger a fresh portal read. Refuse if the
+    owner or option cannot be established. The subsequent DOM capture must
+    still reconcile with the original API total.
+    """
+    deadline = time.monotonic() + 30
+    _require_deadline(deadline, check_cancel)
+    if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') != structure:
+        return False
+    owner = table.locator('xpath=ancestor::p-table[1]')
+    if owner.count() != 1:
+        return False
+    first = owner.locator('.p-paginator-first:not([disabled]):not(.p-disabled):visible')
+    if first.count() == 1 and first.is_enabled():
+        _require_deadline(deadline, check_cancel)
+        first.click(timeout=min(5000, max(1, int((deadline-time.monotonic())*1000))))
+    else:
+        label = owner.locator('.p-paginator-rpp-options .p-dropdown-label:visible')
+        trigger = owner.locator('.p-paginator-rpp-options .p-dropdown-trigger:visible')
+        lists = page.locator('.p-dropdown-items:visible')
+        if label.count() != 1 or trigger.count() != 1 or lists.count():
+            return False
+        current = label.inner_text(timeout=1000).strip()
+        if current not in ('10', '50'):
+            return False
+        _require_deadline(deadline, check_cancel)
+        trigger.click(timeout=3000)
+        lists.first.wait_for(state='visible', timeout=3000)
+        alternative = '10' if current == '50' else '50'
+        options = lists.locator('li').filter(has_text=re.compile(r'^\s*'+alternative+r'\s*$'))
+        if lists.count() != 1 or options.count() != 1 or not options.is_visible():
+            page.keyboard.press('Escape')
+            return False
+        _require_deadline(deadline, check_cancel)
+        options.click(timeout=3000)
+    _overlay_wait(page, deadline, check_cancel)
+    _require_deadline(deadline, check_cancel)
+    return table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure
+
+
+def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
+                        max_pages, check_cancel, max_page_size):
+    if _l9_dom_count_matches(captured, expected):
+        return captured
+    try:
+        if _recover_l9_dom_table(page, table, structure, check_cancel):
+            retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
+                                  max_page_size=max_page_size)
+            if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
+                retry['source_structure'] = structure
+                if _l9_dom_count_matches(retry, expected):
+                    return retry
+    except (PlaywrightError, _DeadlineExpired):
+        # Recovery is best-effort; retain prior evidence but never mask Stop.
+        _check_cancel(check_cancel)
+    captured['complete'] = False
+    captured['warning'] = 'L9 DOM count contradicts verified original response'
+    return captured
+
+
+def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
+                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None, financial_statement=None):
+    pilot = nullcontext(l3b_comparison)
+    if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+        from coretax_l3b_pilot import L3BDirectPilot
+        pilot = L3BDirectPilot(page, record, check_cancel)
+    with pilot as comparison:
+        return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
+                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals,
+                                   financial_statement=financial_statement)
+
+
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison,
+                        l9_expected_totals=None, financial_statement=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2069,9 +2610,10 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                 continue
             try:
                 max_page_size = 100
-                if financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
-                        'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
-                        'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}:
+                is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
+                    'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
+                    'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
+                if is_l3b:
                     # Live 5 Nov: 250 rows/page exhausted the 180s table
                     # budget on a 2250+ row table (~20s/page server-bound).
                     # Use an inspected <=500 option; the selected option
@@ -2087,14 +2629,30 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
                                   status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                if financial_required and name in ('L1-D', 'L9'):
+                if financial_required and name in ('L1-A', 'L1-D', 'L9'):
                     structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
                     if structure:
                         captured['source_structure'] = structure
+                    if name == 'L9' and l9_expected_totals:
+                        role = _l9_dom_role(structure)
+                        expected = l9_expected_totals.get(role)
+                        if expected is not None:
+                            captured = _retry_l9_dom_table(page, table, structure, captured, expected,
+                                                           i + 1, max_pages, check_cancel, max_page_size)
+                if is_l3b and l3b_comparison is not None:
+                    try:
+                        captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
+                    except Exception:
+                        # Optional comparison failure cannot discard reconciled DOM data.
+                        # Stop and confirmed portal access refusals still propagate.
+                        _check_cancel(check_cancel)
+                        captured['direct_api_pilot'] = {
+                            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
             except Exception as exc:
+                _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='table_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 errors.append({'object': f'{name}/table {i+1}', 'message': _capture_failure_message(exc)})
         sections.append(section)
@@ -2102,7 +2660,9 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
         if financial_required and not financial_attempted and name.rsplit(' / ', 1)[-1] == 'Induk':
             from coretax_attachments import download_financial_attachments
             financial_attempted = True
-            captured_attachments = download_financial_attachments(page, record, folder, check_cancel=check_cancel)
+            pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+            captured_attachments = download_financial_attachments(
+                page, record, folder, check_cancel=check_cancel, **pdf_options)
             _check_cancel(check_cancel)
             attachments.extend(captured_attachments)
             for attachment in captured_attachments:
@@ -2126,20 +2686,29 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
         for i in range(count):
             _check_cancel(check_cancel)
             name = prefix + 'Tab ' + str(i + 1)
+            failure_stage = 'tab_eligibility'
             try:
                 tab = tabs.nth(i)
                 if tab.evaluate('(e)=>e.closest(\"li\").classList.contains(\"p-disabled\")||e.getAttribute(\"aria-disabled\")===\"true\"'):
                     continue
+                failure_stage = 'tab_caption'
                 caption = tab.inner_text().strip()
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
+                    failure_stage = 'tab_click'
                     tab.evaluate('(e)=>e.click()')
-                    wait_idle(page)
+                    failure_stage = 'idle_wait'
+                    wait_idle(page, settle=False)
+                    failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
+                failure_stage = 'panel_capture'
                 capture_panel(panel, name)
             except Exception as exc:
-                diagnostics.record('capture.partial', level='WARNING', error=exc)
+                _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
+                diagnostics.record('capture.partial', level='WARNING', error=exc,
+                                   panel_failure_stage=failure_stage, ordinal=i + 1,
+                                   form_ordinal=len(sections) + 1)
                 errors.append({'object': name, 'message': _capture_failure_message(exc)})
 
     view = root.locator('.p-tabview').first
@@ -2149,6 +2718,7 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
         else:
             capture_panel(root, 'Halaman SPT')
     except Exception as exc:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='detail_failure')
         diagnostics.record('capture.partial', level='WARNING', error=exc)
         errors.append({'object': 'SPT detail', 'message': _capture_failure_message(exc)})
     if financial_required and not financial_attempted:
@@ -2167,7 +2737,6 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
             'errors': errors, 'attachments': attachments}
 
 
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
 
 
@@ -2181,6 +2750,28 @@ def trusted_origin(url):
                 and parsed.port in (None, 443) and parsed.username is None and parsed.password is None)
     except ValueError:
         return False
+
+
+class CoretaxLanguageMismatch(RuntimeError):
+    """The inspected Indonesian portal contract was not established."""
+    public_message = (
+        'Coretax UI tidak sedang dalam Bahasa Indonesia. Buka Coretax, ganti setting '
+        'Bahasa Indonesia (ID) dengan format angka Indonesia, lalu ulangi sedot.'
+    )
+
+    def __init__(self):
+        super().__init__(self.public_message)
+
+
+def require_indonesian_search_route(page):
+    """Check the effective route, not just the configured browser locale."""
+    if not trusted_origin(page.url):
+        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
+    path = urlparse(page.url).path
+    if re.fullmatch(r'/returnsheets/(?!id-ID/)[a-z]{2}(?:-[A-Z]{2})?/taxpayer-search/?', path):
+        raise CoretaxLanguageMismatch()
+    if path != urlparse(SEARCH_URL).path:
+        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
 
 
 def list_taxpayer_id(url):
@@ -2215,6 +2806,8 @@ class ListObserver:
         self.sequence = 0
         self.latest = None
         self.request_filter = None
+        self.direct_pagination_pilot = False
+        self._comparing_direct_pages = False
         self.navigation_source = None
         self.navigation_committed = False
         self.navigation_failed = False
@@ -2246,11 +2839,7 @@ class ListObserver:
 
     def _release_document(self):
         document, self._document = self._document, None
-        if document is not None:
-            try:
-                document.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass  # Cleanup never records browser exception material.
+        dispose_owned_document(document)
 
     def _fail_navigation(self):
         self.navigation_failed = True
@@ -2320,11 +2909,9 @@ class ListObserver:
                 self._binding_document = False
                 if self.navigation_failed:
                     self._release_document()
-            elif document is not None:
-                try:
-                    document.dispose()
-                except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                    pass  # A stale callback owns only its own returned handle.
+            else:
+                # A stale callback owns only its own returned handle.
+                dispose_owned_document(document)
 
     def _grid_request(self, request, url):
         try:
@@ -2371,7 +2958,8 @@ class ListObserver:
                 and getattr(request, 'frame', None) == self.page.main_frame):
             self._fail_navigation()
             return
-        if self.navigation_source is None or not self.navigation_committed or self.navigation_failed:
+        if (self._comparing_direct_pages or self.navigation_source is None
+                or not self.navigation_committed or self.navigation_failed):
             return
         posted = self._grid_request(request, request.url)
         if posted is None:
@@ -2387,6 +2975,8 @@ class ListObserver:
         self.pending.pop(id(request), None)
 
     def on_response(self, response):
+        if self._comparing_direct_pages:
+            return
         request = response.request
         if self.navigation_source is not None and self.pending.pop(id(request), None) is not request:
             return
@@ -2437,6 +3027,10 @@ class ListObserver:
                            'sequence': self.sequence, 'first': posted['First'], 'page_size': posted['Rows'],
                            'successful': 200 <= response.status < 300
                            and data.get('IsSuccessful', data.get('isSuccessful')) is True}
+            if self.direct_pagination_pilot and binding is not None and isinstance(posted, dict):
+                # Refuse extra fields rather than silently changing the observed read.
+                if set(posted) == set(keys) and response.url == ORIGIN + SUBMITTED_ENDPOINT:
+                    self.latest['direct_request'] = posted
         except Exception as exc:
             if self.request_filter is not None and isinstance(exc, JsonSafetyError):
                 self.request_filter.error = exc
@@ -2495,6 +3089,50 @@ class ListObserver:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
 
+    def _fetch_direct_page(self, request):
+        """Read directly from the original submitted document."""
+        source = urlparse(self.navigation_source)
+        javascript = (
+            'async (owned, request) => {'
+            ' const current = () => owned === document && location.origin === request.origin'
+            ' && location.pathname === request.pathname && location.search === request.search;'
+            ' if (!current()) return null;'
+            ' const reply = await (' + CORETAX_BROWSER_REQUEST + ')(request);'
+            ' return current() ? reply : null;'
+            '}'
+        )
+
+        _check_cancel(self.check_cancel)
+        if not self._same_document():
+            return None
+        document = self._document
+        try:
+            reply = document.evaluate(javascript, {
+                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+                'pathname': source.path, 'search': '?' + source.query if source.query else '',
+                'tokenPrefix': CORETAX_SESSION_PREFIX, 'body': request, 'rawResponse': True,
+                'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
+            })
+        except PlaywrightError:
+            # An optional direct request can fail without poisoning the browser path.
+            reply = None
+        _check_cancel(self.check_cancel)
+        return reply if self._same_document() else None
+
+    @contextmanager
+    def direct_requests(self):
+        # Neither the paginator observer nor the filter rewrite owns these POSTs.
+        self._comparing_direct_pages = True
+        try:
+            yield self._fetch_direct_page
+        finally:
+            self._comparing_direct_pages = False
+
+    def compare_direct_pages(self, pages, taxpayer_id):
+        """Replay the exact effective requests after the visible grid is reconciled."""
+        with self.direct_requests() as fetch:
+            return compare_direct_pagination(pages, taxpayer_id, fetch)
+
     def close(self):
         self._navigation_attempt = None
         self._binding_document = False
@@ -2509,7 +3147,7 @@ class ListObserver:
         self._release_document()
 
 
-def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel=None):
+def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel=None, *, history=None):
     """Retry one absent response, never a changed owner or another failure."""
     expected = urlparse(source_url)
 
@@ -2519,21 +3157,66 @@ def _restore_list_response(page, observer, source_url, taxpayer_id, check_cancel
                 or (current.path, current.query) != (expected.path, expected.query)):
             raise RuntimeError('Return-list navigation changed the selected taxpayer or source route; refusing capture')
 
+    # Only the exact predecessor of a successful same-tab View is eligible.
+    # The Navigation API is an optimization hint, not record/response custody.
+    # A cached page must produce a NEW owned list response or use the ordinary
+    # restoration path. Disable history optimization after its first miss.
+    if history is not None and history.get('enabled') and history.get('detail_url') == page.url:
+        _check_cancel(check_cancel)
+        try:
+            predecessor = page.evaluate("""expected => {
+                const n = window.navigation;
+                if (!n || !n.canGoBack || !n.currentEntry) return false;
+                const previous = n.entries().find(e => e.index === n.currentEntry.index - 1);
+                return !!previous && previous.url === expected;
+            }""", source_url)
+        except (AttributeError, PlaywrightError):
+            predecessor = False
+        _check_cancel(check_cancel)
+        if predecessor is True:
+            observer.begin_navigation(source_url)
+            before = observer.sequence
+            try:
+                with diagnostics.measure('list_restore_history_navigation'):
+                    page.go_back(wait_until='domcontentloaded', timeout=3000)
+                _check_cancel(check_cancel)
+            except PlaywrightError:
+                _check_cancel(check_cancel)
+                # A failed optional traversal may have left the original
+                # detail or reached the exact list. A foreign route is fatal.
+                if page.url != history['detail_url']:
+                    verify_owner()
+                if observer.request_filter is not None and observer.request_filter.error:
+                    raise observer.request_filter.error
+                if observer.navigation_failed or observer.failed:
+                    raise
+            else:
+                verify_owner()
+                try:
+                    with diagnostics.measure('list_restore_history_response'):
+                        return observer.wait(before, timeout=3)
+                except ListResponseTimeout:
+                    _check_cancel(check_cancel)
+                    verify_owner()
+        history['enabled'] = False
     for attempt in range(2):
         _check_cancel(check_cancel)
         if attempt:
             verify_owner()
         observer.begin_navigation(source_url)
         before = observer.sequence
-        page.goto(source_url, wait_until='domcontentloaded', timeout=60000)
-        verify_owner()
+        with diagnostics.measure('list_restore_navigation'):
+            page.goto(source_url, wait_until='domcontentloaded', timeout=60000)
+            verify_owner()
         try:
-            return observer.wait(before)
+            with diagnostics.measure('list_restore_response'):
+                return observer.wait(before)
         except ListResponseTimeout:
             _check_cancel(check_cancel)
             verify_owner()
             if attempt:
                 raise
+    raise ListResponseTimeout('No verifiable return-list response after bounded restoration attempts')
 
 
 REFERENCE_ROWS_JS = r'''(table) => {
@@ -2578,50 +3261,34 @@ def _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_nu
     }
 
 
-def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, basis,
-                        page_number, folder, source_number, check_cancel):
-    """Adapt a bound submitted page; read only reference captions, not its grid."""
-    _check_cancel(check_cancel)
-    validate_inventory_rows(response['rows'], taxpayer_id)
-    submitted = urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
-    if not submitted:
-        return {'eligible': False, 'reason': 'unobserved_status_schema', 'rows': []}
-    if not isinstance(response.get('body'), bytes):
-        return {'eligible': False, 'reason': 'unavailable_original_response_bytes', 'rows': []}
-    context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_number)
-    # Safety is evaluated before even the narrow reference read or fallback.
-    probe = adapt_inventory_page(response['body'], context)
-    raw_folder = folder / 'listing-responses'
-    raw_folder.mkdir(exist_ok=True)
-    raw_name = f'{source_number:04d}-{page_number:04d}-{response["sequence"]:08d}.json'
-    with (raw_folder / raw_name).open('xb') as handle:
-        handle.write(response['body'])
-    _check_cancel(check_cancel)
-    if not response['rows']:
-        return probe
+_INVENTORY_FORM_CODES = frozenset(family[0] for family in _INVENTORY_FAMILIES.values())
+
+
+def _validate_inventory_families(rows, check_cancel):
+    # Source-only contradictions remain fatal even when no DOM layout is usable.
+    for api_row in rows:
+        _check_cancel(check_cancel)
+        tax_code, form_code = api_row.get('TaxTypeCode'), api_row.get('ReturnSheetTypeCode')
+        family = _INVENTORY_FAMILIES.get(tax_code) if isinstance(tax_code, str) else None
+        if (family and isinstance(form_code, str)
+                and form_code in _INVENTORY_FORM_CODES and form_code != family[0]):
+            raise JsonSafetyError('Return type contradicts source tax family')
+
+
+def _inventory_reference_rows(rows, captions_by_row, check_cancel):
+    """Apply the exact reviewed source-code and caption contract."""
     verified_labels = {
         'TaxTypeCode': {code: family[1] for code, family in _INVENTORY_FAMILIES.items()},
         'ReturnSheetTypeCode': {family[0]: family[2] for family in _INVENTORY_FAMILIES.values()},
         'ReturnSheetStatusCode': {'SUBMITTED': 'Dilaporkan'},
         'ChannelCode': {'TAXPAYER_PORTAL': 'Portal Wajib Pajak'},
     }
-    # Source-only contradictions remain fatal even when no DOM layout is usable.
-    for api_row in response['rows']:
-        _check_cancel(check_cancel)
-        tax_code, form_code = api_row.get('TaxTypeCode'), api_row.get('ReturnSheetTypeCode')
-        family = _INVENTORY_FAMILIES.get(tax_code) if isinstance(tax_code, str) else None
-        if (family and isinstance(form_code, str)
-                and form_code in verified_labels['ReturnSheetTypeCode'] and form_code != family[0]):
-            raise JsonSafetyError('Return type contradicts source tax family')
-    references = table.evaluate(REFERENCE_ROWS_JS)
-    if not references.get('supported'):
-        return {'eligible': False, 'reason': 'unsupported_reference_layout', 'rows': []}
-    if len(references['rows']) != len(response['rows']):
+    if len(captions_by_row) != len(rows):
         raise JsonSafetyError('Reference DOM rows contradict source count')
     labels = {field: {} for field in LOOKUP_HEADERS}
     period_aliases, period_labels = {}, {}
     unsupported = None
-    for api_row, captions in zip(response['rows'], references['rows']):
+    for api_row, captions in zip(rows, captions_by_row, strict=True):
         _check_cancel(check_cancel)
         if 'ReturnSheetModel' in api_row and captions['Model SPT'] != api_row['ReturnSheetModel']:
             raise JsonSafetyError('Reference row order/model differs from source identity')
@@ -2670,19 +3337,167 @@ def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, 
             raise JsonSafetyError('Conflicting captions for a source reference code')
     # Unsupported rows cannot hide a later known identity/caption contradiction.
     if unsupported:
-        return {'eligible': False, 'reason': unsupported, 'rows': []}
+        return None, unsupported
+    return labels, None
+
+
+def _render_inventory_metadata(body, context, labels, captions, raw_name, reference_source):
     context['lookup_labels'] = labels
-    context['timezone'] = page.evaluate('() => Intl.DateTimeFormat().resolvedOptions().timeZone')
-    _check_cancel(check_cancel)
-    result = adapt_inventory_page(response['body'], context)
-    for row, captions in zip(result['rows'], references['rows']):
+    result = adapt_inventory_page(body, context)
+    for row, row_captions in zip(result['rows'], captions):
         # One code can have both reviewed renderings on the same page. Keep each
         # bound row's literal display rather than normalizing it to one label.
-        row['meta']['Masa Pajak'] = captions['Masa Pajak']
+        row['meta']['Masa Pajak'] = row_captions['Masa Pajak']
         row['source_identity']['body_file'] = 'listing-responses/' + raw_name
         row['source_identity']['rendering'] = {'date_format': context['date_format'], 'timezone': context['timezone'],
-                                             'reference_source': 'bound-current-grid-reference-cells'}
+                                             'reference_source': reference_source}
     return result
+
+
+def _inventory_metadata(page, table, response, source, taxpayer_id, npwp, year, basis,
+                        page_number, folder, source_number, check_cancel):
+    """Adapt a bound submitted page; read only reference captions, not its grid."""
+    _check_cancel(check_cancel)
+    validate_inventory_rows(response['rows'], taxpayer_id)
+    submitted = urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
+    if not submitted:
+        return {'eligible': False, 'reason': 'unobserved_status_schema', 'rows': []}
+    if not isinstance(response.get('body'), bytes):
+        return {'eligible': False, 'reason': 'unavailable_original_response_bytes', 'rows': []}
+    context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, page_number)
+    # Safety is evaluated before even the narrow reference read or fallback.
+    probe = adapt_inventory_page(response['body'], context)
+    raw_folder = folder / 'listing-responses'
+    raw_folder.mkdir(exist_ok=True)
+    raw_name = f'{source_number:04d}-{page_number:04d}-{response["sequence"]:08d}.json'
+    with (raw_folder / raw_name).open('xb') as handle:
+        handle.write(response['body'])
+    _check_cancel(check_cancel)
+    if not response['rows']:
+        return probe
+    _validate_inventory_families(response['rows'], check_cancel)
+    references = table.evaluate(REFERENCE_ROWS_JS)
+    if not references.get('supported'):
+        return {'eligible': False, 'reason': 'unsupported_reference_layout', 'rows': []}
+    captions = references['rows']
+    labels, unsupported = _inventory_reference_rows(response['rows'], captions, check_cancel)
+    if unsupported:
+        return {'eligible': False, 'reason': unsupported, 'rows': []}
+    context['timezone'] = page.evaluate('() => Intl.DateTimeFormat().resolvedOptions().timeZone')
+    _check_cancel(check_cancel)
+    return _render_inventory_metadata(response['body'], context, labels, captions, raw_name,
+                                      'bound-current-grid-reference-cells')
+
+
+def _direct_baseline(value, npwp, year, basis):
+    if isinstance(value, dict):
+        return matched_inventory_baseline(value, npwp, year, basis)
+    if value is not None:
+        try:
+            with Path(value).open('rb') as handle:
+                return read_direct_baseline(handle, npwp, year, basis)
+        except (OSError, TypeError, ValueError):
+            return None  # Invalid or unavailable optional evidence leaves browser capture in charge.
+    return None
+
+
+def _saved_direct_partition(baseline, source, index):
+    if baseline is None or index >= len(baseline['audit']):
+        return None
+    audit = baseline['audit'][index]
+    if not isinstance(audit, dict) or not isinstance(audit.get('direct_pagination_pilot'), dict):
+        return None
+    partition_keys = ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256')
+    records = [row for row in baseline['records'] if isinstance(row, dict)
+               and row.get('list_url') == source['url']
+               and all(row.get(key) == source.get(key) for key in partition_keys)]
+    total = audit.get('total')
+    if (audit.get('status') != source['label'] or audit.get('result') != 'RECONCILED'
+            or audit.get('used_source') != 'json' or type(total) is not int
+            or total != len(records) or not records
+            or any(audit.get(key) != source.get(key) for key in partition_keys)
+            or audit['direct_pagination_pilot'].get('result') != 'matched'):
+        return None
+    size = records[0].get('list_page_size')
+    if type(size) is not int or not 0 < size <= 100:
+        return None
+    for offset, row in enumerate(records):
+        if (row.get('list_page_size') != size or row.get('list_page') != offset // size + 1
+                or row.get('row_position') != offset % size
+                or not isinstance(row.get('meta'), dict) or not isinstance(row.get('source_identity'), dict)):
+            return None
+    return size, records
+
+
+def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
+    """Return staged pages and a fixed, non-sensitive decision reason."""
+    request = response.get('direct_request')
+    if not saved:
+        return None, 'baseline_unavailable'
+    if not request or response['first'] != 0:
+        return None, 'unsupported_request'
+    if not adapted['eligible']:
+        return None, ('unsupported_date_rendering' if adapted.get('reason') == 'unsupported_date_rendering'
+                      else 'page_one_ineligible')
+    size, records = saved
+    total = response['total']
+    if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
+        return None, 'page_shape_mismatch'
+    head = adapted['rows']
+    if (len(head) != size or any(
+            row['record_id'] != baseline.get('record_id') or row['meta'] != baseline['meta']
+            or row['source_fields'] != baseline.get('source_fields')
+            or row['source_identity']['body_sha256'] != baseline['source_identity'].get('body_sha256')
+            for row, baseline in zip(head, records[:size], strict=True))):
+        return None, 'page_one_mismatch'
+    npwp, year, basis, taxpayer_id = scope
+    first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
+    timezone = head[0]['source_identity']['rendering']['timezone']
+    if timezone != 'Asia/Jakarta':
+        return None, 'unsupported_date_rendering'
+
+    staged = []
+    staged_bytes = 0
+    for first in range(size, total, size):
+        _check_cancel(observer.check_cancel)
+        query = {**request, 'First': first}
+        reply = fetch(query)
+        if (not isinstance(reply, dict) or type(reply.get('status')) is not int
+                or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
+            return None, 'request_failed'
+        body = reply['raw'].encode('utf-8')
+        staged_bytes += len(body)
+        if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
+            return None, 'byte_budget'
+        digest = sha256(body).hexdigest()
+        expected = records[first:first + size]
+        if any(row['source_identity'].get('body_sha256') != digest for row in expected):
+            return None, 'body_digest_mismatch'
+        actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
+        if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
+            return None, 'page_identity_mismatch'
+        _validate_inventory_families(rows, observer.check_cancel)
+        page_number = first // size + 1
+        sequence = observer.sequence + len(staged) + 1
+        context = {**first_context, 'request': query, 'http_status': reply['status'],
+                   'sequence': sequence, 'after_sequence': sequence - 1,
+                   'page': page_number, 'timezone': timezone}
+        captions = [row['meta'] for row in expected]
+        if any(not all(isinstance(caption.get(key), str)
+                       for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
+            return None, 'caption_unverified'
+        labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
+        if unsupported:
+            return None, 'reference_unverified'
+        projected = _render_inventory_metadata(body, context, labels, captions, '',
+                                               'bound-verified-browser-snapshot')
+        if (not projected['eligible'] or any(
+                current['source_fields'] != earlier.get('source_fields') or current['meta'] != earlier['meta']
+                for current, earlier in zip(projected['rows'], expected, strict=True))):
+            return None, 'projection_mismatch'
+        staged.append(({'body': body, 'total': total, 'first': first, 'page_size': size,
+                        'sequence': sequence, 'binding': {**response['binding'], 'request': query}}, projected))
+    return staged, 'exact_match'
 
 
 SEARCH_RESULT_TIMEOUT_MS = 45000
@@ -2892,6 +3707,10 @@ def _verify_inventory_source(page, source, taxpayer_id):
 
 def _open_inventory_source(page, source, taxpayer_id, observer):
     before = observer.sequence
+    if observer.direct_pagination_pilot:
+        # Only the pilot needs a document handle for its later in-page reads.
+        # Bind it during the normal navigation, before any grid request.
+        observer.begin_navigation(source['url'])
     try:
         page.goto(source['url'], wait_until='domcontentloaded', timeout=60000)
     except PlaywrightError as exc:
@@ -2904,20 +3723,45 @@ def _open_inventory_source(page, source, taxpayer_id, observer):
 
 
 def _open_taxpayer_search(page, npwp, check_cancel):
+    _check_cancel(check_cancel)
+    # Request the existing inspected Indonesian route, not an account-setting
+    # change. The portal may still redirect or render a different language.
     page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
-    if not trusted_origin(page.url) or urlparse(page.url).path != urlparse(SEARCH_URL).path:
-        raise RuntimeError('Taxpayer search redirected outside the authorized search page; sign in again')
-    return _find_taxpayer_row(page, npwp, check_cancel)
+    _check_cancel(check_cancel)
+    require_indonesian_search_route(page)
+    row, taxpayer_name = _find_taxpayer_row(page, npwp, check_cancel)
+    _check_cancel(check_cancel)
+    require_indonesian_search_route(page)
+    return row, taxpayer_name
 
 
 def _bind_submitted_taxpayer(page, row, observer, check_cancel):
     before = observer.sequence
     _check_cancel(check_cancel)
-    row.get_by_role('button', name='Pilih', exact=True).evaluate('(e)=>e.click()')
+    select = row.get_by_role('button', name='Pilih', exact=True)
+    if select.count() == 0:
+        # Missing controls alone do not establish a language mismatch.
+        # Preserve the bounded locator wait for delayed or absent controls.
+        english = row.get_by_role('button', name='Select', exact=True)
+        select.or_(english).first.wait_for(state='visible')
+        _check_cancel(check_cancel)
+        require_indonesian_search_route(page)
+        if select.count() == 0 and english.count() == 1 and english.is_visible():
+            raise CoretaxLanguageMismatch()
+    if select.count() != 1 or not select.is_visible() or not select.is_enabled():
+        raise RuntimeError('No unique visible taxpayer selection control; refusing capture')
+    _check_cancel(check_cancel)
+    select.evaluate('(e)=>e.click()')
     observer.wait(before)
+    _check_cancel(check_cancel)
+    if (trusted_origin(page.url) and re.fullmatch(
+            r'/returnsheets/(?!id-ID/)[a-z]{2}(?:-[A-Z]{2})?/[^/]*returnsheets/[^/]+/?',
+            urlparse(page.url).path)):
+        raise CoretaxLanguageMismatch()
     taxpayer_id = list_taxpayer_id(page.url)
     links = page.locator('a[href]').evaluate_all('(els)=>els.map(e=>({href:e.getAttribute(\"href\"),label:e.innerText.trim()}))')
     sources = []
+    localized_link_mismatch = False
     for link in links:
         _check_cancel(check_cancel)
         # Fragment variants are one document, not independent status grids.
@@ -2926,10 +3770,15 @@ def _bind_submitted_taxpayer(page, row, observer, check_cancel):
             linked_taxpayer = list_taxpayer_id(url)
         except RuntimeError:
             continue
-        if (linked_taxpayer == taxpayer_id and link['label'] == 'SPT Dilaporkan'
+        if (linked_taxpayer == taxpayer_id
                 and urlparse(url).path.rstrip('/') == '/returnsheets/id-ID/submitted-returnsheets/' + taxpayer_id):
+            if link['label'] != 'SPT Dilaporkan':
+                localized_link_mismatch = True
+                continue
             if url not in [s['url'] for s in sources]:
                 sources.append({'url': url, 'label': link['label']})
+    if not sources and localized_link_mismatch:
+        raise CoretaxLanguageMismatch()
     if len(sources) != 1:
         raise RuntimeError('No unique inspected submitted SPT list; refusing inventory capture')
     return taxpayer_id, sources
@@ -2950,7 +3799,24 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 
 @diagnostics.traced('inventory')
-def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None):
+def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
+                      *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
+    """Collect inventory; classify explicit portal warnings before recovery."""
+    try:
+        return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                                  direct_pagination_pilot=direct_pagination_pilot,
+                                  direct_pagination_baseline=direct_pagination_baseline,
+                                  direct_pagination_auto=direct_pagination_auto)
+    except (PlaywrightError, RuntimeError) as exc:
+        # Invalid input and source-safety refusals are not a reason to query
+        # the page or relabel the original outcome.
+        if not isinstance(exc, JsonSafetyError):
+            _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
+        raise
+
+
+def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
+                       *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -2959,6 +3825,7 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
     SPT detail, MPN, financial PDF or publication completion."""
     _check_cancel(check_cancel)
     npwp, year = validate_scope(npwp, year)
+    baseline = _direct_baseline(direct_pagination_baseline, npwp, year, basis)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     batch_path = folder / 'inventory-batches.jsonl'
@@ -2967,6 +3834,7 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
     batch_path.touch()
     row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
+    observer.direct_pagination_pilot = direct_pagination_pilot or direct_pagination_auto or baseline is not None
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
@@ -3056,6 +3924,14 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
                 if field in source:
                     entry[field] = source[field]
             audit.append(entry)
+            pilot_pages = [] if submitted and (direct_pagination_pilot or direct_pagination_auto) else None
+            saved_partition = _saved_direct_partition(baseline, source, len(audit) - 1) if submitted else None
+            staged = None
+            if direct_pagination_baseline is not None or direct_pagination_auto:
+                entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
+                                              'reason': 'baseline_unavailable' if baseline is None
+                                              else 'partition_unverified' if not saved_partition
+                                              else 'page_shape_mismatch'}
             source_routes = ExitStack()
             try:
                 condition = source.get('list_filter')
@@ -3070,7 +3946,8 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
                 container = table.element_handle().evaluate_handle('e=>e.closest(\"p-table\")||e.parentElement')
                 if entry['total']:
                     before = observer.sequence
-                    if maximize_page_size(page, container):
+                    size_options = {'max_page_size': saved_partition[0]} if saved_partition else {}
+                    if maximize_page_size(page, container, **size_options):
                         response = observer.wait(before)
                 # Daftar tetap menyediakan Prev walaupun First tersembunyi.
                 previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
@@ -3086,16 +3963,48 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
                     raise RuntimeError(f'List reset page limit {max_pages} reached')
                 if response['first'] != 0:
                     raise RuntimeError('List reset did not verify the first page')
+                if (direct_pagination_baseline is not None or direct_pagination_auto) and entry['total'] <= response['page_size']:
+                    entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
                 seen_ids = set()
                 for page_index in range(max_pages):
                     _check_cancel(check_cancel)
                     if response['total'] != entry['total']:
                         raise RuntimeError('Source list changed during capture; rerun with a new output folder')
-                    if condition is not None:
-                        validate_partition_response(response, condition)
-                    adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
-                                                   npwp, year, basis, page_index + 1, folder,
-                                                   len(audit), check_cancel)
+                    direct_page = staged is not None and page_index > 0
+                    if direct_page:
+                        response, adapted = staged[page_index - 1]
+                        raw_name = f'{len(audit):04d}-{page_index + 1:04d}-{response["sequence"]:08d}.json'
+                        with (folder / 'listing-responses' / raw_name).open('xb') as handle:
+                            handle.write(response['body'])
+                        for row in adapted['rows']:
+                            row['source_identity']['body_file'] = 'listing-responses/' + raw_name
+                    else:
+                        if condition is not None:
+                            validate_partition_response(response, condition)
+                        adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
+                                                       npwp, year, basis, page_index + 1, folder,
+                                                       len(audit), check_cancel)
+                    if page_index == 0 and saved_partition and entry['total'] > saved_partition[0]:
+                        filter_route = observer.request_filter
+                        observer.request_filter = None
+                        source_routes.close()
+                        try:
+                            with observer.direct_requests() as fetch:
+                                staged, reason = _verified_direct_tail(
+                                    observer, response, adapted, (npwp, year, basis, taxpayer_id),
+                                    source, saved_partition, max_pages, fetch)
+                        except (JsonSafetyError, UnicodeError):
+                            # Unverified direct data never reaches the browser inventory.
+                            staged, reason = None, 'invalid_response'
+                        finally:
+                            if filter_route is not None:
+                                observer.request_filter = source_routes.enter_context(filter_route)
+                        observer._check_state()
+                        entry['direct_pagination']['reason'] = reason
+                        if staged:
+                            observer.sequence += len(staged)
+                            entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged),
+                                                          'reason': 'exact_match'}
                     entry['requested_source'] = 'json-first'
                     if adapted['eligible']:
                         page_rows = adapted['rows']
@@ -3111,11 +4020,15 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
                         entry['used_source'] = 'dom-fallback' if entry.get('used_source', 'dom-fallback') == 'dom-fallback' else 'mixed-pages'
                         entry['fallback_reason'] = adapted['reason']
                     entry.setdefault('metadata_pages', []).append({
-                        'page': page_index + 1, 'used_source': 'json' if adapted['eligible'] else 'dom-fallback',
+                        'page': page_index + 1, 'used_source': (
+                            'json-direct' if direct_page else 'json' if adapted['eligible'] else 'dom-fallback'),
                         'reason': adapted['reason'], 'sequence': response['sequence'],
                     })
-                    if condition is not None:
+                    if condition is not None and not direct_page:
                         entry['metadata_pages'][-1]['filter_rewrite'] = response['binding']['filter_rewrite']
+                    if pilot_pages is not None:
+                        pilot_pages.append((response.get('direct_request'), response['total'],
+                                            tuple(row['record_id'] for row in page_rows)))
                     entry['scanned'] += len(page_rows)
                     if on_progress:
                         on_progress({'completed': len(audit)-1, 'total': len(sources), 'scanned': entry['scanned']})
@@ -3152,6 +4065,10 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
                         for record in batch:
                             _check_cancel(check_cancel)
                             handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+                    if staged:
+                        if page_index == len(staged):
+                            break
+                        continue
                     next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
                     if not next_button:
                         break
@@ -3175,6 +4092,7 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
             except CaptureCancelled:
                 raise
             except Exception as exc:
+                _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 message = _capture_failure_message(exc)
                 errors.append({'object': label, 'message': message})
@@ -3182,6 +4100,12 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
             finally:
                 observer.request_filter = None
                 source_routes.close()
+            seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
+                    and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
+            if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
+                entry['direct_pagination_pilot'] = (
+                    observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
+                    else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})
             (folder / ('inventory-' + str(len(audit)) + '.json')).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding='utf-8')
             if on_progress:
                 on_progress({'completed': len(audit), 'total': len(sources), 'scanned': entry['scanned']})
@@ -3240,7 +4164,8 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
     return result
 
 
-def open_return_readonly(page, row, taxpayer_id, record_id=None, *, json_capture=None, verify_source=None):
+def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
+                         json_capture=None, verify_source=None, on_view=None):
     """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
@@ -3261,6 +4186,8 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *, json_capture
             begin_view()
         if verify_source is not None:
             verify_source()
+        if on_view is not None:
+            on_view()
         inspected_view.click()
         deadline = time.monotonic() + 20
         while not opened and page.url == previous_url:
@@ -3403,11 +4330,15 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             'request-context-unavailable', 'authorization-rejected')):
         raise JsonSafetyError('Detail JSON privacy or source verification failed')
     bodies = capture.iter_bodies(check_cancel=check_cancel)
+    totals = dict(getattr(capture, 'l9_verified_totals', {})) if corporate else {}
     if corporate:
         bodies = _identity_checked_packets(bodies, record, scope)
+        bodies = _track_l9_original_totals(bodies, record, scope, manifest.get('detail_url'), totals)
+    financial_hints = []
     with diagnostics.measure('json_project'):
         decoded = adapt_corporate_detail(bodies, record=record, scope=scope,
-                                         observed_forms=forms or []) if corporate else None
+                                         observed_forms=forms or [],
+                                         accept_financial_statement=financial_hints.append) if corporate else None
         if masa:
             decoded = adapt_masa_detail(bodies, record=record, scope=scope, observed_forms=forms or [])
         if corporate and decoded is not None:
@@ -3434,8 +4365,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # carries the generic payload dump was never projected into the
         # worksheet, so the complete DOM capture must keep the output.
         from coretax_json import has_audit_dump_tables
-        projection_complete = not has_audit_dump_tables(
-            (decoded or {}).get('sections') or (), provenance=(decoded or {}).get('provenance'))
+        projection_complete = (_corporate_projection_containers_valid(decoded)
+            and not has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance']))
         if not projection_complete:
             eligible = False
         # D: the contract must hold, not merely the structure. A build nobody
@@ -3444,10 +4375,16 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         # falls back to DOM instead of being admitted.
         if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
             eligible = False
+        if eligible and (not _corporate_registry_complete(forms=forms, decoded=decoded)
+                         or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
+            projection_complete = False
+            eligible = False
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,
                                           forms=forms, manifest=manifest, decoded=decoded,
                                           projection_complete=projection_complete)
     strict = detail_source == 'json-only'
+    if not eligible:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
     source_used = 'json' if eligible else 'none' if strict else 'dom'
     diagnostics.record('detail.source', source_requested=detail_source,
                        source_used=source_used, source_reason=source_reason)
@@ -3456,9 +4393,18 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if decoded is not None:
         audit.update(coverage=decoded['coverage'], json=decoded['provenance'])
     audit['projection'] = {'complete': projection_complete}
+    pdf_options = {}
+    if len(financial_hints) == 1 and financial_hints[0]['document_url'] == manifest.get('detail_url'):
+        pdf_options['financial_statement'] = financial_hints[0]
     if eligible:
         if corporate:
-            result = capture_financial_detail(page, record=record, folder=folder, check_cancel=check_cancel)
+            # Preserve the exact observer bindings, not an inventory inferred
+            # from the resulting worksheet. Resume replays these against the
+            # held manifest and re-runs both completeness gates.
+            audit['corporate_registry'] = {'version': 1, 'forms': forms,
+                'manifest_sha256': manifest.get('manifest_sha256')}
+            result = capture_financial_detail(
+                page, record=record, folder=folder, check_cancel=check_cancel, **pdf_options)
         else:
             result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
         result['sections'] = decoded['sections']
@@ -3476,8 +4422,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
+            options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
-                                    record=record, folder=folder)
+                                    record=record, folder=folder, **options, **pdf_options)
+            _reconcile_l9_dom(result, totals)
     result['detail_source'] = audit
     return result
 
@@ -3505,6 +4453,51 @@ def _atomic_checkpoint(path, value):
                 current = temporary.lstat()
                 if (current.st_dev, current.st_ino) == created:
                     temporary.unlink()
+
+
+def _revalidate_corporate_checkpoint(saved, record, scope, audit, packets):
+    """No historical native checkpoint is grandfathered into COMPLETE.
+
+    A binding inventory is a saved observation, not new source authority.
+    Rebuild the projection from held original packets under the current
+    adapter and registry, and compare all saved output and evidence. Do not
+    infer bindings from worksheet names or silently recapture in DOM mode.
+    """
+    from coretax_json import adapt_corporate_detail, has_audit_dump_tables
+    from itertools import zip_longest
+
+    registry = audit.get('corporate_registry')
+    if (not isinstance(registry, dict) or set(registry) != {'version', 'forms', 'manifest_sha256'}
+            or type(registry['version']) is not int or registry['version'] != 1
+            or not isinstance(registry['forms'], list)
+            or not isinstance(audit.get('capture'), dict)
+            or audit['capture'].get('complete') is not True
+            or not isinstance(registry['manifest_sha256'], str)
+            or registry['manifest_sha256'] != audit['capture'].get('manifest_sha256')
+            or audit.get('projection') != {'complete': True}):
+        raise JsonSafetyError('Corporate checkpoint lacks current reviewed binding evidence; use a new output folder')
+    forms = registry['forms']
+    # Keep the fresh inventory identity, never trust the checkpoint to
+    # substitute taxpayer/record source fields.
+    replay_record = {**record, 'detail_url': saved.get('detail_url')}
+    decoded = adapt_corporate_detail(iter(packets), record=replay_record, scope=scope,
+                                     observed_forms=forms)
+    if (not _corporate_registry_complete(forms=forms, decoded=decoded)
+            or has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance'])
+            or not _corporate_contract_complete(forms=forms, decoded=decoded)
+            or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
+        raise JsonSafetyError('Corporate checkpoint no longer satisfies reviewed completeness; use a new output folder')
+
+    # Compare exact JSON types without materializing another giant serialized
+    # copy of the ledger. Tuple/list representation in memory is normalized
+    # by the same JSON encoder used for a checkpoint.
+    encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    for original, held in ((decoded['sections'], saved.get('sections')),
+                           (decoded['coverage'], audit.get('coverage')),
+                           (decoded['provenance'], audit.get('json'))):
+        if not all(left == right for left, right in zip_longest(
+                encoder.iterencode(original), encoder.iterencode(held))):
+            raise JsonSafetyError('Corporate checkpoint projection differs from held source; use a new output folder')
 
 
 def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
@@ -3552,7 +4545,23 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
-            checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+            if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                from coretax_build_pins import historical_corporate_replay
+                # Full custody and current projection checks remain mandatory.
+                with historical_corporate_replay(audit.get('capture')):
+                    packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                    _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+            else:
+                packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
+                if (saved.get('capture_complete') is True and audit['used'] == 'dom'
+                        and record['meta'].get('Jenis Pajak') == 'PPh Badan'):
+                    totals = {}
+                    _check_corporate_request_identities([p['context'] for p in packets], record, scope)
+                    for _ in _track_l9_original_totals(packets, record, scope, saved.get('detail_url'), totals):
+                        pass
+                    _reconcile_l9_dom(saved, totals)
+                    if saved.get('capture_complete') is not True:
+                        raise JsonSafetyError('Corporate DOM checkpoint contradicts verified L9 totals; use a new output folder')
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],
@@ -3642,7 +4651,67 @@ def _verify_restored_metadata(page, run, record, current_meta, api_record, folde
     record['period_equivalence'] = {**proof, 'catalog_file': name}
 
 
-def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel):
+_RESTORED_RECEIPTS_JS = r"""owner => {
+ const visible=e=>e.isConnected && !!e.getClientRects().length &&
+     !['hidden','collapse'].includes(getComputedStyle(e).visibility);
+ const tables=[...document.querySelectorAll('.main-content table')].filter(visible);
+ if(tables.length!==1 || !visible(owner))return null;
+ const t=tables[0];
+ if((t.closest('p-table')||t.parentElement)!==owner)return null;
+ const headers=[...(t.tHead?.rows[0]?.cells??[])];
+ if(headers.some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))return null;
+ const value=cell=>{
+   const copy=cell.cloneNode(true);
+   copy.querySelectorAll('.p-column-title,button,input,svg,script,style').forEach(e=>e.remove());
+   return (copy.textContent??'').replace(/\s+/g,' ').trim();
+ };
+ const columns=headers.flatMap((cell,i)=>value(cell)==='Nomor Bukti Penerimaan'?[i]:[]);
+ if(columns.length!==1)return null;
+ const rows=[...t.tBodies].flatMap(body=>[...body.rows]).filter(
+     row=>visible(row)&&!row.classList.contains('p-datatable-emptymessage'));
+ if(rows.length>500)return null;
+ return rows.map(row=>row.cells.length===headers.length&&
+     [...row.cells].every(cell=>cell.colSpan===1&&cell.rowSpan===1)?
+     value(row.cells[columns[0]]):null);
+}"""
+
+
+def _first_page_receipts_match(container, observer, response, taxpayer_id, check_cancel):
+    """Prove rendered row identity without trusting stale paginator controls."""
+    rows = response['rows']
+    if (response['first'] != 0 or not 0 < len(rows) <= 500
+            or len(rows) != min(response['total'], response['page_size'])):
+        return False
+
+    def still_current():
+        # wait() returns a shallow copy of the latest owned response.
+        latest = observer.latest
+        return (latest is not None and latest.get('sequence') == response['sequence']
+                and latest.get('rows') is rows)
+
+    _check_cancel(check_cancel)
+    validate_inventory_rows(rows, taxpayer_id)
+    api = [row.get('BpsNo') for row in response['rows']]
+    if any(not isinstance(value, str) or not value.strip() for value in api):
+        return False
+    api = [' '.join(value.split()) for value in api]
+    if len(set(api)) != len(api):
+        return False
+    observer._check_state()
+    if not still_current():
+        return False
+    try:
+        dom = container.evaluate(_RESTORED_RECEIPTS_JS)
+    except PlaywrightError:
+        _check_cancel(check_cancel)
+        observer._check_state()
+        return False
+    _check_cancel(check_cancel)
+    observer._check_state()
+    return still_current() and dom == api
+
+
+def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, check_cancel, *, history=None):
     """Restore only the inventoried page through the owned list observer.
 
     Caller installs the original filter route. Keep inspected paginator actions,
@@ -3650,46 +4719,94 @@ def _restore_inventory_page(page, observer, record, taxpayer_id, max_pages, chec
     the original bound response, never a reconstructed listing.
     """
     current_response = _restore_list_response(
-        page, observer, record['list_url'], taxpayer_id, check_cancel)
+        page, observer, record['list_url'], taxpayer_id, check_cancel, history=history)
     table = page.locator('.main-content table').first
     container = table.element_handle().evaluate_handle('e=>e.closest(\"p-table\")||e.parentElement')
-    current_size = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
-    desired = record.get('list_page_size')
-    if desired and current_size and current_size.inner_text().strip() != str(desired):
-        before = observer.sequence
-        if maximize_page_size(page, container):
-            current_response = observer.wait(before)
-        if current_size.inner_text().strip() != str(desired):
-            raise RuntimeError('Could not restore inventory page size; row provenance would be ambiguous')
-    previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
-    for _ in range(max_pages):
-        _check_cancel(check_cancel)
-        previous = _list_paginator(container, previous_selector)
-        if not previous:
-            break
-        before = observer.sequence
-        previous.evaluate('(e)=>e.click()')
-        current_response = observer.wait(before)
-    if _list_paginator(container, previous_selector):
-        raise RuntimeError(f'List reset page limit {max_pages} reached')
-    if current_response['first'] != 0:
-        raise RuntimeError('List reset did not verify the first page')
-    for _ in range(record['list_page'] - 1):
-        _check_cancel(check_cancel)
-        next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
-        if not next_button:
-            raise RuntimeError('Inventory page is no longer available; source changed')
-        before = observer.sequence
-        next_button.evaluate('(e)=>e.click()')
-        current_response = observer.wait(before)
-    if current_response['first'] != (record['list_page'] - 1) * current_response['page_size']:
-        raise RuntimeError('Restored list response has an unexpected page offset')
-    container.dispose()
-    return current_response
+    try:
+        current_size = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+        desired = record.get('list_page_size')
+        if desired and current_size and current_size.inner_text().strip() != str(desired):
+            before = observer.sequence
+            with diagnostics.measure('list_restore_page_size'):
+                if maximize_page_size(page, container, check_cancel=check_cancel):
+                    current_response = observer.wait(before)
+            if current_size.inner_text().strip() != str(desired):
+                raise RuntimeError('Could not restore inventory page size; row provenance would be ambiguous')
+        size = current_response['page_size']
+        if desired and size != desired:
+            raise RuntimeError('Restored list response has an unexpected page size')
+        target = (record['list_page'] - 1) * size
+        # Restore relative to the freshly verified response instead of always
+        # navigating back to page one and replaying pages already reached.
+        for _ in range(max_pages):
+            _check_cancel(check_cancel)
+            if current_response['first'] == target:
+                break
+            forward = current_response['first'] < target
+            direction = 'next' if forward else 'prev'
+            button = _list_paginator(container, f'.p-paginator-{direction}:not([disabled]):not(.p-disabled)')
+            if not button:
+                raise RuntimeError('Inventory page is no longer available; source changed')
+            expected = current_response['first'] + (size if forward else -size)
+            before = observer.sequence
+            try:
+                with diagnostics.measure('list_restore_pagination'):
+                    observer._check_state()
+                    button.evaluate('(e)=>e.click()')
+                    current_response = observer.wait(before)
+            finally:
+                button.dispose()
+            if current_response['first'] != expected or current_response['page_size'] != size:
+                raise RuntimeError('Restored list response has an unexpected page offset or size')
+        if current_response['first'] != target:
+            raise RuntimeError(f'List restore page limit {max_pages} reached')
+        if target == 0:
+            previous = _list_paginator(container, '.p-paginator-prev:not([disabled]):not(.p-disabled)')
+            if previous is not None:
+                previous.dispose()
+                if (record.get('source_status') != 'SPT Dilaporkan'
+                        or not _first_page_receipts_match(
+                            container, observer, current_response, taxpayer_id, check_cancel)):
+                    raise RuntimeError('Enabled Previous contradicts verified first page')
+        return current_response
+    finally:
+        container.dispose()
+
+
+def _close_detail_resources(observer, group_routes, *, active_error):
+    """Attempt every owned teardown without masking the collector outcome.
+
+    Security refusals remain fatal even if raised by cleanup. Otherwise an
+    active capture error (including Stop) owns the outcome; a cleanup error
+    on a successful body must itself fail the collection.
+    """
+    failure = active_error
+    security = (PortalAccessBlocked, JsonSafetyError)
+    callbacks = [group_routes.close]
+    if observer is not None:
+        observer.request_filter = None
+        callbacks.insert(0, observer.close)
+    for close in callbacks:
+        try:
+            close()
+        except (Exception, KeyboardInterrupt) as error:
+            # Contain ordinary teardown failures and explicit Stop only.
+            # Process-exit and generator termination are not intercepted.
+            # Preserve sanitized secondary diagnostics and attempt the other
+            # resource for the supported browser/interrupt failure classes.
+            diagnostics.record('operation.failed', level='WARNING', phase='details', error=error)
+            if (failure is None
+                    or isinstance(error, security) and not isinstance(failure, security)
+                    or active_error is None and isinstance(error, KeyboardInterrupt)
+                    and isinstance(failure, Exception) and not isinstance(failure, security)):
+                failure = error
+    if failure is not None and failure is not active_error:
+        raise failure
 
 
 @diagnostics.traced('details')
-def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None, check_cancel=None, *, detail_source='dom'):
+def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
+                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False, l3b_api_first=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -3707,11 +4824,15 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     observer = None
     active_group, current_response = None, None
+    # Keep owned goto as the default until a controlled live comparison.
+    history = {'enabled': os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1',
+               'detail_url': None, 'group': None}
     group_routes = ExitStack()
     run['errors'] = [e for e in run.get('errors', []) if e.get('phase') != 'details']
     scope = [run['npwp'], run['year'], run['year_basis']]
     run['complete'] = False
     attempted = 0
+    body_completed = False
     try:
         observer = ListObserver(page, check_cancel=check_cancel)
         for ordinal, record in enumerate(run['records'], 1):
@@ -3741,6 +4862,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                         record['scope'] = [run['npwp'], run['year'], run['year_basis']]
                         print(f"Detail {ordinal}/{len(run['records'])}: {record['meta'].get('Jenis Pajak', '')} | {record['meta'].get('Masa Pajak', '')}", flush=True)
                         detail, is_popup, json_capture = None, False, None
+                        portal_blocked = False
                         try:
                             taxpayer_id = list_taxpayer_id(record['list_url'])
                             condition = record.get('list_filter')
@@ -3756,7 +4878,10 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                         observer.request_filter = group_routes.enter_context(
                                             InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
                                     current_response = _restore_inventory_page(
-                                        page, observer, record, taxpayer_id, max_pages, check_cancel)
+                                        page, observer, record, taxpayer_id, max_pages, check_cancel,
+                                        history=history if history['group'] == group else None)
+                                    history['detail_url'] = None
+                                    history['group'] = None
                                     active_group = group
                             observer._check_state()
                             if condition is not None:
@@ -3804,19 +4929,34 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             session = nullcontext(None)
                             if detail_source in ('json-first', 'json-only'):
                                 from coretax_json_capture import DetailJsonCapture
+                                api_options = {'l3b_api_first': True} if l3b_api_first and detail_source == 'json-first' else {}
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
-                                                            ordinal=ordinal, check_cancel=check_cancel)
-                            with session as json_capture:
+                                                            ordinal=ordinal, check_cancel=check_cancel, **api_options)
+                            pilot_session = nullcontext(None)
+                            if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
+                                from coretax_l3b_pilot import L3BDirectPilot
+                                pilot_session = L3BDirectPilot(page, record, check_cancel, before_view=True)
+                            with session as json_capture, pilot_session as l3b_comparison:
+                                def before_view():
+                                    if on_view is not None:
+                                        on_view()
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.begin_readonly_view()
+
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
-                                                                            verify_source=observer._check_state)
+                                                                            verify_source=observer._check_state,
+                                                                            on_view=before_view if l3b_comparison is not None else on_view)
+                                    if l3b_comparison is not None:
+                                        l3b_comparison.bind_detail_page(detail)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'
                                     diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
+                                    options = {'l3b_comparison': l3b_comparison} if l3b_comparison is not None else {}
                                     capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                             record=record, folder=folder)
+                                                             record=record, folder=folder, **options)
                                 else:
                                     capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
                                                              check_cancel, detail_source=detail_source)
@@ -3828,7 +4968,8 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             for error in capture['errors']:
                                 _check_cancel(check_cancel)
                                 run['errors'].append({'object': record['record_id'] + '/' + error['object'], 'phase': 'details', 'message': error['message']})
-                        except CaptureCancelled:
+                        except CaptureCancelled as exc:
+                            portal_blocked = isinstance(exc, PortalAccessBlocked)
                             record.update(capture_complete=False, sections=[], attachments=[])
                             record.pop('detail_source', None)
                             raise
@@ -3837,6 +4978,15 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             active_group = None
                             record['capture_complete'] = False
                             if isinstance(exc, JsonSafetyError) and json_capture is not None:
+                                record.update(sections=[], attachments=[])
+                                record.pop('detail_source', None)
+                                raise
+                            try:
+                                _refuse_confirmed_portal_block(
+                                    detail if detail is not None else page, check_cancel,
+                                    stage='details', point='detail_failure')
+                            except PortalAccessBlocked:
+                                portal_blocked = True
                                 record.update(sections=[], attachments=[])
                                 record.pop('detail_source', None)
                                 raise
@@ -3850,17 +5000,24 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 detail.close()
                             elif detail is not None:
                                 active_group = None
+                                if detail is page and record.get('capture_complete') is True:
+                                    history['detail_url'] = record.get('detail_url')
+                                    history['group'] = group
                             _atomic_checkpoint(checkpoint, record)
                             _atomic_checkpoint(folder / 'run.json', run)
-                            if on_progress:
+                            # CLI progress may export every fifth return. A
+                            # confirmed refusal must not trigger that export.
+                            if on_progress and not portal_blocked:
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))
+        body_completed = True
     finally:
-        if observer is not None:
-            observer.request_filter = None
-            observer.close()
-        group_routes.close()
+        # sys.exception() is the unwinding body exception, if any. Ignore
+        # an exception being handled by the caller after normal completion.
+        # No catch-all is needed to preserve fatal errors through teardown.
+        active_error = None if body_completed else sys.exception()
+        _close_detail_resources(observer, group_routes, active_error=active_error)
     # Baca ulang checkpoint tersimpan dan agregasikan sebelum menetapkan COMPLETE.
     for ordinal, record in enumerate(run['records'], 1):
         _check_cancel(check_cancel)

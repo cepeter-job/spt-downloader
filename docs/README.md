@@ -7,8 +7,9 @@ Gate yang dipelihara: [typing dan keamanan yang dipin](audits/2026-10-29-quality
 Tindak lanjut issue134: [kebijakan metadata, impor dan triase lint](audits/2026-11-01-issue134-hygiene.md).
 
 Untuk memakai aplikasi atau memulihkan checkpoint, baca [README utama](../README.md).
-Kontributor mulai dari panduan di bawah dan [AGENTS.md](../AGENTS.md). Instruksi akses,
-privasi dan lingkungan eksekusi di AGENTS tetap berlaku; dokumentasi tidak memperluas izin.
+Kontributor mulai dari [AGENTS.md](../AGENTS.md), lalu gunakan [indeks kontrak pengembangan](contracts/README.md) untuk membaca hanya topik yang diubah. Instruksi akses, privasi dan lingkungan eksekusi di AGENTS tetap berlaku; dokumentasi tidak memperluas izin.
+
+Status integrasi, penerimaan dan backlog pada 10 Desember 2026: [snapshot proyek](status-2026-12-10.md). Gunakan [PR terbuka](https://github.com/cepeter-job/spt-downloader/pulls) dan [issue terbuka](https://github.com/cepeter-job/spt-downloader/issues) untuk status setelah tanggal tersebut.
 
 ## Mulai dari kebutuhan Anda
 
@@ -43,7 +44,7 @@ artifact hanya membuktikan revisi serta scope yang tertulis pada laporannya.
 | Interpreter, uv dan resource worker | [runtime.py](../spt_desktop/runtime.py) |
 | Dependensi langsung dan hash resolusi | [requirements.txt](../requirements.txt), [requirements-test.txt](../requirements-test.txt), [requirements-build.txt](../requirements-build.txt), [requirements-audit.txt](../requirements-audit.txt), dan [locks/](../locks/) |
 | Default desktop, pilihan tersimpan dan consent | [app.py](../spt_desktop/app.py), [interaction.py](../spt_desktop/interaction.py) |
-| Teks dan status GUI | [ui_copy.py](../spt_desktop/ui_copy.py), [ui_state.py](../spt_desktop/ui_state.py) |
+| Teks dan status GUI | [id-ID.xml](../resources/ui/id-ID.xml) (sumber teks), [compile_ui_copy.py](../scripts/compile_ui_copy.py), [ui_copy.py](../spt_desktop/ui_copy.py), [ui_state.py](../spt_desktop/ui_state.py) |
 | Workload dan routing CI | [ci_tests.py](../scripts/ci_tests.py), [ci_route.py](../scripts/ci_route.py) |
 | Pipeline dan distribusi | [windows-build.yml](../.github/workflows/windows-build.yml), [build_desktop.py](../build_desktop.py), [ci_artifact.py](../scripts/ci_artifact.py) |
 

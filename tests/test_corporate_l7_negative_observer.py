@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_corporate as observer
 import coretax_browser as driver
-from coretax_json import JsonSafetyError, adapt_corporate_detail
+from coretax_json import JsonSafetyError, adapt_corporate_detail, has_audit_dump_tables
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l7_observer_fixture import Fixture, mutate, churn
 from l1d_observer_fixture import ASSET
@@ -65,8 +65,39 @@ def test_actual_spa_negative_observer_held_replay_and_reopened_workbook(
             'used': 'json', 'reason': 'native_verified', 'capture': saved}
         checkpoint = tmp_path / 'returns' / '0001.json'
         driver._atomic_checkpoint(checkpoint, fixture.record)
-        reusable = driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
-        assert reusable['detail_source']['capture'] == saved
+        # An isolated L7 export is not a complete corporate checkpoint.
+        # Keep original custody/replay and offline workbook coverage below,
+        # but never grandfather this old descriptor into native admission.
+        original = checkpoint.read_bytes()
+        with pytest.raises(JsonSafetyError, match='lacks current reviewed binding evidence'):
+            driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
+        assert checkpoint.read_bytes() == original
+
+        # The full decoded result (Induk + L7) is valid. Only the saved
+        # L7-only export is incomplete. Prove that replay's source gates
+        # succeed, then require the exact saved-section comparison to refuse
+        # the truncated record, even with authentic registry metadata.
+        assert driver._corporate_registry_complete(forms=forms, decoded=result)
+        assert not has_audit_dump_tables(result['sections'], provenance=result['provenance'])
+        assert driver._corporate_contract_complete(forms=forms, decoded=result)
+        assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+        assert {item['name'] for item in result['sections']} == {'Induk', 'L7'}
+        assert [item['name'] for item in fixture.record['sections']] == ['L7']
+        claimed = deepcopy(fixture.record)
+        claimed['detail_source'].update(
+            corporate_registry={'version': 1, 'forms': forms,
+                                'manifest_sha256': saved['manifest_sha256']},
+            projection={'complete': True}, coverage=result['coverage'], json=result['provenance'])
+        driver._atomic_checkpoint(checkpoint, claimed)
+        claimed_bytes = checkpoint.read_bytes()
+        with pytest.raises(JsonSafetyError, match='projection differs from held source'):
+            driver.read_detail_checkpoint(checkpoint, fixture.record, corpus.SCOPE, detail_source='json-first')
+        assert checkpoint.read_bytes() == claimed_bytes
+
+        # Restore the original isolated-export fixture, not a fabricated
+        # complete production checkpoint. Offline export is a separate seam.
+        driver._atomic_checkpoint(checkpoint, fixture.record)
+        assert checkpoint.read_bytes() == original
         run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
                'complete': True, 'errors': [], 'records': [fixture.record]}
         folder = tmp_path / 'export'

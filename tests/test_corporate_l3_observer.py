@@ -85,7 +85,7 @@ def test_owned_l3_view_to_original_packets_checkpoint_and_compact_saved_form(
         finally:
             book.close()
         mapping, = [r for r in run['template_mapping'] if r['form'] == 'L3']
-        assert not mapping['complete'] and mapping['unmapped_fields'] == 2
+        assert mapping['complete'] and mapping['unmapped_fields'] == 0
         assert mapping['unmapped_rows'] == mapping['unmapped_tables'] == 0
         assert fixture.unexpected == []
         assert fixture.requests.count((GRID, 'POST')) == 2 and fixture.requests.count((FOOTER, 'POST')) == 1

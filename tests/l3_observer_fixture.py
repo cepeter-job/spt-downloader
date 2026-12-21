@@ -65,8 +65,10 @@ def l3_form_html(defect=None):
 
 
 class Fixture(BaseFixture):
-    def __init__(self, browser, monkeypatch, *, model='Normal', defect=None, footer_order='early'):
+    def __init__(self, browser, monkeypatch, *, model='Normal', defect=None, footer_order='early',
+                 initial_grid_offset=0):
         self.footer_order = footer_order
+        self.initial_grid_offset = initial_grid_offset
         if defect in ('timezone', 'locale'):
             new_context = browser.new_context
             key, value = ('timezone_id', 'UTC') if defect == 'timezone' else ('locale', 'en-US')
@@ -131,6 +133,7 @@ class Fixture(BaseFixture):
             references.pop()
         if self.defect == 'missing-footer': footer = 'Promise.resolve()'
         else: footer = 'fetchFooterL3()'
+        first_grid = f'moveL3({self.initial_grid_offset})'
         script = ('<script>window.l3Started=false;window.l3Done=false;window.l3FooterDone=false;window.l3FooterReplies=0;'
             'const baseShowL3=window.show;window.show=function(i){baseShowL3(i);if(i===1&&!window.l3Started)'
             '{window.l3Started=true;startL3();}};'
@@ -148,7 +151,8 @@ class Fixture(BaseFixture):
                 '<td>SYNTHETIC BODY BAIT<input value="SYNTHETIC INPUT"></td>' * 8)
             + '+"</tr>").repeat(first===0?10:2);window.l3Done=true;});}'
             'function startL3(){const refs=' + json.dumps(references) + ';'
-            + ('moveL3(0).then(()=>{' + footer + ';});' if self.footer_order == 'late' else footer + ';moveL3(0);')
+            + (first_grid + '.then(()=>{' + footer + ';});' if self.footer_order == 'late'
+               else footer + ';' + first_grid + ';')
             + 'refs.forEach(url=>window.sptNaturalRefs([url]));'
             + ('setTimeout(fetchFooterL3,200);' if self.defect == 'conflicting-footer' else '') + '}</script>')
         if self.defect == 'slow-reference-body':

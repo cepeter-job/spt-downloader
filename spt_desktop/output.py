@@ -1,7 +1,6 @@
 """Publish verified workbooks with explicit consent and private recovery copies."""
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
-from datetime import datetime
 from spt_desktop import diagnostics
 import hashlib
 import os
@@ -20,7 +19,8 @@ from coretax_pdf import (attachment_declarations, verified_declarations, pdf_cus
                          copy_held_pdfs, _verify_stream)
 from coretax_json_capture import verified_json_names, json_custody, copy_held_json, verify_existing_json
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_CSV_FILENAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER,
-                    UNVERIFIED_TAXPAYER_FOLDER_NAME, safe_taxpayer_name, reject_windows_device_component)
+                    UNVERIFIED_TAXPAYER_FOLDER_NAME, safe_taxpayer_name, reject_windows_device_component,
+                    unified_year_folder, separate_output_child)
 from .output_windows import DirectoryGuard, locked_file, move_no_replace as _move_no_replace
 
 
@@ -109,16 +109,143 @@ def _case_component(parent, name):
             raise ValueError('Downloads/output filename collision')
 
 
-def _parent(run, downloads):
+def taxpayer_directories(downloads, npwp):
+    """Enumerate matching literal NPWP roots, independently of their display names."""
+    npwp, _ = validate_scope(npwp, 2025)
+    downloads = _safe_path(downloads)
+    if not downloads.exists():
+        return []
+    if not downloads.is_dir():
+        raise ValueError('Invalid Downloads directory')
+    roots = []
+    for child in downloads.iterdir():
+        if child.name.startswith(f'{npwp} - '):
+            child = _safe_path(child)
+            if not child.is_dir() or not child.name.split(' - ', 1)[1].strip():
+                raise ValueError('Invalid Downloads taxpayer directory')
+            roots.append(child)
+    return sorted(roots, key=lambda path: path.name.casefold())
+
+
+def _scope_receipt(path, npwp, year, *, reader=locked_file):
+    with reader(_safe_path(path)) as stream:
+        workbook = coretax.load_workbook(stream, read_only=True)
+        try:
+            scope = coretax.summary_scope(workbook)
+            if scope['npwp'] != npwp or scope['year'] != year:
+                raise ValueError('Existing SPT workbook scope differs from requested scope')
+            cell = workbook['Ringkasan']['B4' if scope['layout'] == 'operator-v1' else 'B6']
+            if cell.data_type != 's':
+                raise ValueError('Existing SPT workbook name is not literal text')
+            return scope, safe_taxpayer_name(cell.value)
+        finally:
+            workbook.close()
+
+
+def _year_receipts(folder, npwp, year, *, read_receipt=_scope_receipt):
+    """Read all recognizable receipts without modifying any historical run."""
+    folder = _safe_path(folder)
+    if not folder.exists():
+        return []
+    if not folder.is_dir():
+        raise ValueError('Invalid Downloads taxpayer year directory')
+    receipts = [folder / 'resume.xlsx']
+    receipts.extend(child / 'resume.xlsx' for child in sorted(folder.iterdir(), reverse=True)
+                    if SPT_EXPORT_FOLDER.fullmatch(child.name))
+    result = []
+    for receipt in receipts:
+        receipt = _safe_path(receipt)
+        if receipt.exists():
+            scope, name = read_receipt(receipt, npwp, year)
+            result.append((receipt, scope, name))
+    return result
+
+
+def _matching_scope_receipt(folder, run, *, read_receipt=_scope_receipt):
+    receipts = _year_receipts(folder, run['npwp'], run['year'], read_receipt=read_receipt)
+    if not receipts:
+        return None
+    canonical = folder / 'resume.xlsx'
+    if receipts[0][0] == canonical:
+        if receipts[0][1]['year_basis'] != run['year_basis']:
+            raise ValueError('Existing SPT workbook scope differs from requested scope')
+        return canonical
+    for receipt, scope, _ in receipts:
+        if scope['year_basis'] == run['year_basis']:
+            return receipt
+    raise ValueError('Existing SPT workbook scope differs from requested scope')
+
+
+def _authoritative_root(root, npwp, *, read_receipt=_scope_receipt):
+    """Resolve a root-wide display label across years using matching SPT receipts.
+
+    Contradictory receipts in another year can still disqualify this root.
+    The requested year's publication scope is checked separately.
+    """
+    authoritative = False
+    for folder in root.iterdir():
+        if not re.fullmatch(r'[0-9]{4}', folder.name) or not 1900 <= int(folder.name) <= 2100:
+            continue
+        for _, _, name in _year_receipts(folder, npwp, int(folder.name), read_receipt=read_receipt):
+            authoritative |= root.name == f'{npwp} - {name}'
+    return authoritative
+
+
+def _parent(run, downloads, *, read_receipt=_scope_receipt):
     npwp, year = validate_scope(run['npwp'], run['year'])
     name = safe_taxpayer_name(run.get('taxpayer_name', ''))
     downloads = _safe_path(downloads)
-    parent = downloads
-    for component in (f'{npwp} - {name}', str(year)):
+    roots = taxpayer_directories(downloads, npwp)
+    if len(roots) > 1:
+        authoritative = [root for root in roots if _authoritative_root(root, npwp, read_receipt=read_receipt)]
+        if len(authoritative) != 1:
+            raise ValueError('Ambiguous taxpayer-year output directory; verified migration required')
+        root = authoritative[0]
+    elif roots:
+        # Reuse even a Faktur-first provisional label. Renaming populated
+        # roots would change historical publication paths; migration is separate.
+        root = roots[0]
+    else:
+        component = f'{npwp} - {name}'
         reject_windows_device_component(component)
-        _case_component(parent, component)
-        parent = _safe_path(parent / component)
+        _case_component(downloads, component)
+        root = _safe_path(downloads / component)
+    _case_component(root, str(year))
+    parent = _safe_path(root / str(year))
+    if parent.exists() and not parent.is_dir():
+        raise ValueError('Invalid Downloads taxpayer year directory')
+    _matching_scope_receipt(parent, run, read_receipt=read_receipt)
     return parent
+
+
+DESKTOP_OUTPUT_POLICY = 'workbooks-pdfs-v1'
+
+
+def _private_json(run):
+    # An absent marker belongs to the historical publication/recovery contract.
+    if 'desktop_output_policy' not in run:
+        return False
+    if run['desktop_output_policy'] != DESKTOP_OUTPUT_POLICY:
+        raise ValueError('Unsupported desktop output policy')
+    return True
+
+
+def _published_json_names(run):
+    names = verified_json_names(run)
+    return [] if _private_json(run) else names
+
+
+def _verify_published_outputs(run, folder, *, allow_extra=False):
+    if not _private_json(run):
+        coretax.verify_outputs(run, folder, **({'allow_extra': True} if allow_extra else {}))
+        return None
+    # Source JSON is held by publish_workbooks; only verify deliverable files here.
+    _case_component(Path(folder), 'json')
+    if (Path(folder) / 'json').exists():
+        raise ValueError('Desktop result must not contain a JSON folder')
+    with pdf_custody(run, folder):
+        coretax._verify_workbook_outputs(run, folder, allow_extra=allow_extra)
+    return None
 
 
 def _selected(run):
@@ -136,7 +263,7 @@ def _selected(run):
     identities = _group_identities(groups)
     if mpn_name is not None:
         identities[mpn_name] = _mpn_identity(run)
-    return [*pdf_names, *verified_json_names(run), *names], identities
+    return [*pdf_names, *_published_json_names(run), *names], identities
 
 
 def _mpn_identity(run):
@@ -254,7 +381,10 @@ def _workbook_scope(run, path, relative):
 
 def _pdf_files(folder):
     # The existing workbook scan rejects every reparse point before this scan.
-    return {path.relative_to(folder).as_posix() for path in folder.rglob('*')
+    roots = (child for child in folder.iterdir()
+             if not (unified_year_folder(folder) and child.is_dir() and separate_output_child(child.name)))
+    return {path.relative_to(folder).as_posix() for child in roots
+            for path in ((child,) if child.is_file() else child.rglob('*'))
             if path.suffix.casefold() == '.pdf' and path.is_file()}
 
 
@@ -335,11 +465,11 @@ def _approved_existing_pdfs(run, target, actual, corporate_files, *, validate_al
     with pdf_custody(previous, target):
         pass
 
-def _inspect(run, downloads, target):
+def _inspect(run, downloads, target, *, historical=False):
     names, selected_identities = _selected(run)
     parent = _parent(run, downloads)
     target = _safe_path(target)
-    if target.parent != parent or not SPT_EXPORT_FOLDER.fullmatch(target.name) or not target.is_dir():
+    if not (target == parent or (target.parent == parent and SPT_EXPORT_FOLDER.fullmatch(target.name))) or not target.is_dir():
         raise ValueError('Output destination changed or is outside the approved Downloads scope')
     directories = _directories(target)
     actual = coretax.workbook_files(target)
@@ -351,7 +481,12 @@ def _inspect(run, downloads, target):
             raise ValueError('Existing workbook filename collision')
         folded[name.casefold()] = name
     if 'resume.xlsx' not in actual:
-        raise ValueError('Existing output scope has no known resume.xlsx')
+        if target != parent or actual or actual_pdfs or actual_json:
+            raise ValueError('Existing output scope has no known resume.xlsx')
+        return {'target': str(target), 'scope': (run['npwp'], run['year'], run['year_basis']),
+                'selected_files': names, 'files': [], 'directories': directories,
+                'workbooks': {}, 'attachments': {}, 'json': {},
+                'legacy_layout': False, 'period_identity_conflict': False}
     fingerprints, identities, indexed = {}, {}, {}
     physical_references, resume_references = [], []
     physical_ids = {}
@@ -408,7 +543,8 @@ def _inspect(run, downloads, target):
         _include_directories(directories, path.parent)
         json_states[name] = _fingerprint(path)
     # Existing selected paths are immutable evidence, even with overwrite consent.
-    verify_existing_json(run, target)
+    if not _private_json(run):
+        verify_existing_json(run, target)
     corporate_files = [name for name, (_, entries) in identities.items()
                        if any(tax == 'PPh Badan' for tax, period, model in entries)]
     flat_selected_pdfs = any('/' not in item['relative_path'] for item in verified_declarations(run))
@@ -416,7 +552,7 @@ def _inspect(run, downloads, target):
     legacy_layout = (any(layout == 'legacy' for layout, entries in identities.values())
                      or (flat_selected_pdfs and nested_pdfs))
     _approved_existing_pdfs(run, target, actual_pdfs, corporate_files,
-                            validate_all=legacy_layout or period_identity_conflict)
+                            validate_all=historical or legacy_layout or period_identity_conflict)
     for name, fingerprint in {**fingerprints, **pdf_states, **json_states}.items():
         if _fingerprint(coretax.output_path(target, name)) != fingerprint:
             raise ValueError('Existing output bytes changed during consent inspection')
@@ -435,20 +571,22 @@ def existing_outputs(run, downloads):
     parent = _parent(run, downloads)
     if not parent.exists():
         return None
-    candidates = []
-    for child in parent.iterdir():
-        if SPT_EXPORT_FOLDER.fullmatch(child.name):
-            _safe_path(child)
-            if not child.is_dir():
-                raise ValueError('Unknown existing output destination')
-            candidates.append(child)
-    if not candidates:
-        return None
-    if len({path.name.casefold() for path in candidates}) != len(candidates):
-        raise ValueError('Existing output folder filename collision')
-    snapshot = _inspect(run, downloads, max(candidates, key=lambda path: path.name))
-    # Never leave an old combined workbook declaring PDFs we replace in-place.
-    return None if snapshot['legacy_layout'] or snapshot['period_identity_conflict'] else snapshot
+    snapshot = _inspect(run, downloads, parent)
+    if not snapshot['workbooks']:
+        # A new canonical index must not silently bypass the validation that
+        # previously guarded the separate-result migration. Inspect matching
+        # historical receipts in place, including every declared complete PDF
+        # and the resume-to-first-form links. Never authorize their replacement.
+        for receipt, scope, _ in _year_receipts(parent, run['npwp'], run['year']):
+            if receipt.parent != parent and scope['year_basis'] == run['year_basis']:
+                _inspect(run, downloads, receipt.parent, historical=True)
+
+    # Historical timestamp folders are read-only. A conflicting canonical
+    # scope must be explicitly resolved; never fork or silently overwrite it.
+    if (_private_json(run) and (parent / 'json').exists()
+            or snapshot['legacy_layout'] or snapshot['period_identity_conflict']):
+        raise ValueError('Canonical SPT output requires migration or scope conflict resolution')
+    return snapshot
 
 
 def _revalidate(run, downloads, snapshot):
@@ -457,7 +595,7 @@ def _revalidate(run, downloads, snapshot):
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get('target'), str):
         raise ValueError('Invalid output consent snapshot')
     try:
-        current = _inspect(run, downloads, snapshot['target'])
+        current = existing_outputs(run, downloads)
     except FileNotFoundError as error:
         raise ValueError('Output changed since consent') from error
     if current != snapshot:
@@ -523,42 +661,82 @@ def _remove_owned(folder, identity, guard, directories):
         folder.rmdir()
 
 
-def _faktur_scope_folder(run, downloads, stamp, job_id, check_cancel):
-    npwp, year = validate_scope(run['npwp'], run['year'])
-    candidates = []
-    if downloads.is_dir():
-        for taxpayer in downloads.iterdir():
-            check_cancel()
-            if not taxpayer.name.startswith(f'{npwp} - '):
-                continue
-            year_folder = _safe_path(taxpayer / str(year))
-            if year_folder.is_dir():
-                candidates.extend(_safe_path(child) for child in year_folder.iterdir()
-                                  if SPT_EXPORT_FOLDER.fullmatch(child.name))
-    if candidates:
-        newest = max(candidates, key=lambda path: path.name)
-        if sum(path.name.casefold() == newest.name.casefold() for path in candidates) != 1:
-            raise ValueError('The SPT output destination is ambiguous')
-        return newest, _safe_path(newest / 'resume.xlsx'), False
+def _attachment_scope_folder(run, downloads, check_cancel, *, suffix, read_receipt=_scope_receipt):
+    """Resolve the same SPT destination for independently published attachments."""
+    if suffix not in ('faktur', 'kkp-ews'):
+        raise ValueError('Invalid attachment output type')
+    check_cancel()
     audit_only = not run.get('taxpayer_name')
     scope = dict(run, taxpayer_name=UNVERIFIED_TAXPAYER_FOLDER_NAME) if audit_only else run
-    year_folder = _parent(scope, downloads)
-    name = f'{stamp}-{job_id[:12]}-faktur'
-    _case_component(year_folder, name)
-    return _safe_path(year_folder / name), None, audit_only
+    year_folder = _parent(scope, downloads, read_receipt=read_receipt)
+    resume = _matching_scope_receipt(year_folder, scope, read_receipt=read_receipt)
+    return year_folder, resume, audit_only and resume is None
 
 
-def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False):
+def _folder_snapshot(folder, guard, directories):
+    """Bind a flat existing output folder to the exact files approved for replacement."""
+    _include_directories(directories, folder)
+    guard.include(directories)
+    snapshot = {}
+    for child in sorted(folder.iterdir()):
+        info = child.lstat()
+        if (not stat.S_ISREG(info.st_mode)
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError('Existing output folder contains an unsupported entry')
+        snapshot[child.name] = _fingerprint(child)
+    return snapshot
+
+
+def _replace_faktur_output(staging, final, prior, states, guard, directories, check_cancel, confirm):
+    """Replace a consented Detail Faktur folder and restore it on any failure."""
+    from coretax_browser import CaptureCancelled
+
+    if not confirm(final, sorted(prior)):
+        raise CaptureCancelled('Existing Detail Faktur output was kept by user choice')
+    check_cancel()
+    if _folder_snapshot(final, guard, directories) != prior:
+        raise ValueError('Output changed since consent')
+    identity = _identity(staging.lstat())
+    backup = final.parent / f'.spt-previous-faktur-{uuid.uuid4().hex}'
+    _release_tree(final, guard, directories)
+    _move_no_replace(final, backup)
+    backup_identity = _identity(backup.lstat())
+    _include_directories(directories, backup)
+    guard.include(directories)
+    _release_tree(staging, guard, directories)
+    try:
+        _move_no_replace(staging, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        check_cancel()
+        if (_identity(final.lstat()) != identity or {child.name for child in final.iterdir()} != set(states)
+                or any(_fingerprint(final / name) != state for name, state in states.items())):
+            raise ValueError('Invoice output set changed during publication')
+    except BaseException:
+        if final.exists():
+            _remove_owned(final, identity, guard, directories)
+        _release_tree(backup, guard, directories)
+        _move_no_replace(backup, final)
+        _include_directories(directories, final)
+        guard.include(directories)
+        raise
+    _remove_owned(backup, backup_identity, guard, directories)
+
+
+def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, complete=False,
+                   confirm_replacement=None):
     """Publish the checked workbook and audit, retaining CSV exports for partial jobs."""
     if not re.fullmatch(r'[0-9a-f]{32}', job_id):
         raise ValueError('Invalid invoice job identifier')
     check_cancel()
     source, downloads = _safe_path(source), _safe_path(downloads)
-    stamp = datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y%m%d-%H%M%S-%f')
-    home, resume, audit_only = _faktur_scope_folder(scope, downloads, stamp, job_id, check_cancel)
+    home, resume, audit_only = _attachment_scope_folder(scope, downloads, check_cancel, suffix='faktur')
     _case_component(home, FAKTUR_OUTPUT_FOLDER)
-    parent = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
-    final = parent / job_id
+    parent = home
+    final = _safe_path(home / FAKTUR_OUTPUT_FOLDER)
+    replacing = final.exists()
+    if replacing and confirm_replacement is None:
+        raise FileExistsError('Existing Detail Faktur output requires explicit replacement consent')
     directories = _directories(source)
     _include_directories(directories, parent)
     with DirectoryGuard() as guard, ExitStack() as opened:
@@ -572,13 +750,14 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
             finally:
                 workbook.close()
         _prepare_directory(parent, guard, directories)
-        _case_component(parent, job_id)
+        _case_component(parent, FAKTUR_OUTPUT_FOLDER)
         files = sorted(child.name for child in source.iterdir())
         if FAKTUR_AUDIT_NAME not in files or set(files) != set(digests) or any(
                 name != FAKTUR_AUDIT_NAME and not FAKTUR_CSV_FILENAME.fullmatch(name) for name in files):
             raise ValueError('Unexpected invoice output set')
         if audit_only:
             files = [FAKTUR_AUDIT_NAME]
+        prior = _folder_snapshot(final, guard, directories) if replacing else None
         staging = Path(tempfile.mkdtemp(prefix='.spt-faktur-', dir=parent))
         identity = _identity(staging.lstat())
         states = {}
@@ -586,12 +765,13 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
         try:
             _include_directories(directories, staging)
             guard.include(directories)
-            for name in files:
-                check_cancel()
-                with locked_file(source / name):
-                    states[name] = _copy_verified(source / name, staging / name)
-                    if states[name][-1] != digests[name]:
-                        raise ValueError('Invoice CSV changed after capture')
+            with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_copy'):
+                for name in files:
+                    check_cancel()
+                    with locked_file(source / name):
+                        states[name] = _copy_verified(source / name, staging / name)
+                        if states[name][-1] != digests[name]:
+                            raise ValueError('Invoice CSV changed after capture')
             if not audit_only:
                 from .faktur import FakturIncomplete
                 from .faktur_excel import write_faktur_workbook
@@ -610,15 +790,21 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
                 except (FakturIncomplete, OSError):
                     workbook_path.unlink(missing_ok=True)
                 else:
-                    states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
-                    if complete:
-                        for name in files:
-                            check_cancel()
-                            if name != FAKTUR_AUDIT_NAME:
-                                (staging / name).unlink()
-                                del states[name]
+                    with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_finalize'):
+                        states[FAKTUR_WORKBOOK_NAME] = _fingerprint(workbook_path)
+                        if complete:
+                            for name in files:
+                                check_cancel()
+                                if name != FAKTUR_AUDIT_NAME:
+                                    (staging / name).unlink()
+                                    del states[name]
             check_cancel()
             _check_directories(directories)
+            if replacing:
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_replace'):
+                    _replace_faktur_output(staging, final, prior, states, guard, directories,
+                                           check_cancel, confirm_replacement)
+                return final, audit_only
             _release_tree(staging, guard, directories)
             _move_no_replace(staging, final)
             verified = False
@@ -639,7 +825,8 @@ def publish_faktur(source, downloads, job_id, digests, check_cancel, *, scope, c
             return final, audit_only
         finally:
             if not retain_staging:
-                _remove_owned(staging, identity, guard, directories)
+                with diagnostics.measure('faktur', operation='faktur', faktur_boundary='pub_cleanup'):
+                    _remove_owned(staging, identity, guard, directories)
 
 
 @dataclass
@@ -785,7 +972,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
     entries = []
     pdf_locks = ExitStack()
     pdf_names = {item['relative_path'] for item in verified_declarations(run)}
-    json_names = set(verified_json_names(run))
+    json_names = set(_published_json_names(run))
     try:
         for name in names:
             _cancel(check_cancel)
@@ -825,7 +1012,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
         _cancel(check_cancel)
         _check_directories(directories)
         _check_files(target, states)
-        coretax.verify_outputs(run, target, allow_extra=True)
+        _verify_published_outputs(run, target, allow_extra=True)
         _cancel(check_cancel)
         journal.finish('committed')
     except BaseException as failure:
@@ -857,7 +1044,7 @@ def _replace_selected(run, downloads, snapshot, staging, recovery, check_cancel,
             for item in (entry.original, entry.removed):
                 if item is not None:
                     item.close()
-    return target, journal.notice
+    return target, journal.notice, new_states
 
 
 @diagnostics.traced('publish')
@@ -870,7 +1057,10 @@ def publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
     PDF and physical workbook proof. Return the final folder after readback;
     cancellation, changed evidence or replacement races raise and preserve the
     rollback/recovery contract. Never copy arbitrary private job files."""
-    with coretax.mpn_custody(run, source, check_cancel):
+    with ExitStack() as custody:
+        custody.enter_context(coretax.mpn_custody(run, source, check_cancel))
+        if _private_json(run):
+            custody.enter_context(json_custody(run, source, published=False, check_cancel=check_cancel))
         return _publish_workbooks(run, source, downloads, job_id, check_cancel,
                                   overwrite=overwrite, expected_outputs=expected_outputs)
 
@@ -919,8 +1109,8 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
     _include_directories(directories, source)
     with DirectoryGuard() as guard:
         guard.include(directories)
-        _prepare_directory(parent, guard, directories)
-        staging = Path(tempfile.mkdtemp(prefix='.spt-', dir=parent))
+        _prepare_directory(parent.parent, guard, directories)
+        staging = Path(tempfile.mkdtemp(prefix='.spt-', dir=parent.parent))
         staging_identity = _identity(staging.lstat())
         recovery = None
         recovery_notice = None
@@ -931,7 +1121,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
             guard.include(directories)
             attachments = verified_declarations(run)
             pdf_names = {item['relative_path'] for item in attachments}
-            json_names = set(verified_json_names(run))
+            json_names = set(_published_json_names(run))
             for item in attachments:
                 staged = coretax.output_path(staging, item['relative_path'])
                 _prepare_directory(staged.parent, guard, directories)
@@ -941,8 +1131,9 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 copy_held_pdfs(items, streams, staging)
             for name in json_names:
                 _prepare_directory(coretax.output_path(staging, name).parent, guard, directories)
-            with json_custody(run, source, check_cancel=check_cancel) as (items, streams):
-                copy_held_json(items, streams, staging, check_cancel)
+            if not _private_json(run):
+                with json_custody(run, source, check_cancel=check_cancel) as (items, streams):
+                    copy_held_json(items, streams, staging, check_cancel)
             for name in names:
                 if name in pdf_names | json_names:
                     continue
@@ -952,14 +1143,15 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 _prepare_directory(staged.parent, guard, directories)
                 _copy_verified(original, staged)
             with pdf_custody(run, staging):
-                coretax.verify_outputs(run, staging)
+                _verify_published_outputs(run, staging)
                 # A real staged-PDF cancellation barrier runs with native
                 # deny-write/delete readers held, not an unprotected checksum.
                 _cancel(check_cancel)
                 _check_directories(directories)
             if snapshot is not None:
                 _revalidate(run, downloads, snapshot)
-                coretax.write_folder_resume(run, snapshot['target'], staging / 'resume.xlsx')
+                if snapshot['workbooks']:
+                    coretax.write_folder_resume(run, snapshot['target'], staging / 'resume.xlsx')
                 _revalidate(run, downloads, snapshot)
                 # Private copies may be on another drive; actual file moves never are.
                 recovery = Path(tempfile.mkdtemp(prefix='.spt-publish-', dir=source.parent))
@@ -967,14 +1159,21 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                 retain_recovery = True
                 _include_directories(directories, recovery)
                 guard.include(directories)
-                result, recovery_notice = _replace_selected(run, downloads, snapshot, staging, recovery,
+                result, recovery_notice, installed = _replace_selected(run, downloads, snapshot, staging, recovery,
                     check_cancel, guard, directories, source=source)
                 retain_recovery = False
+                if run['complete'] is True:
+                    # Only a committed, verified replacement supplies old/new proof.
+                    from .job_pruning import refresh_replaced_output_claims
+                    prior = {**snapshot['workbooks'], **snapshot['attachments'], **snapshot.get('json', {})}
+                    try:
+                        refresh_replaced_output_claims(source, job_id, result, downloads, prior, installed)
+                    except (OSError, ValueError, RecursionError, TimeoutError) as error:
+                        diagnostics.record('jobs.seal_failed', reason='error', error=error, level='WARNING')
                 return result
             if existing_outputs(run, downloads) is not None:
                 raise FileExistsError('An export appeared during publication; overwrite consent is required')
-            stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-            final = parent / f'{stamp}-{job_id[:12]}'
+            final = parent
             if final.exists():
                 raise FileExistsError('Result folder already exists; overwrite consent is required')
             _cancel(check_cancel)
@@ -996,7 +1195,7 @@ def _publish_workbooks(run, source, downloads, job_id, check_cancel=None, *,
                     for name, state in pdf_states.items():
                         if _fingerprint(coretax.output_path(final, name)) != state:
                             raise ValueError('Financial PDF changed across native directory publication')
-                    coretax.verify_outputs(run, final)
+                    _verify_published_outputs(run, final)
                     if attachments or json_names:
                         _cancel(check_cancel)
                 return final

@@ -21,6 +21,25 @@ class ConsentTimeout(TimeoutError):
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
+                      'kkp': ('kkp',)}
+_REQUEST_MESSAGES = {
+    'selection': 'Pilih SPT yang akan disedot.',
+    'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
+    'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
+}
+
+
+def replacement_consent(requests, percent):
+    """Ask the operator to approve replacing an existing complete tool result."""
+    def confirm(folder, files):
+        reply = requests.request('overwrite', {'files': [str(name) for name in files],
+                                               'folder': str(folder)}, percent())
+        if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
+                or type(reply['overwrite']) is not bool):
+            raise ValueError('Invalid overwrite response')
+        return reply['overwrite']
+    return confirm
 
 
 def select_records(run, selected_ids):
@@ -129,7 +148,7 @@ class Requests:
             return True
 
     def request(self, kind, payload, percent, *, timeout=600):
-        if kind not in ('selection', 'overwrite') or type(percent) is not int or not 0 <= percent < 100:
+        if kind not in REQUEST_OPERATIONS or type(percent) is not int or not 0 <= percent < 100:
             raise ValueError('Invalid interaction request')
         self.check_cancel()
         request_id = uuid.uuid4().hex
@@ -142,8 +161,7 @@ class Requests:
         try:
             self.emit({'job_id': self.job_id, 'type': kind + '_required', 'request_id': request_id,
                        'stage': kind, 'percent': percent,
-                       'message': 'Pilih SPT yang akan disedot.' if kind == 'selection' else
-                                  'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.'})
+                       'message': _REQUEST_MESSAGES[kind]})
             deadline = time.monotonic() + timeout
             while not self._ready.wait(min(0.1, max(0, deadline - time.monotonic()))):
                 self.check_cancel()
@@ -167,3 +185,11 @@ class Requests:
         finally:
             with self._lock:
                 self._pending = None
+            if kind == 'kkp':
+                for is_reply in (False, True):
+                    try:
+                        _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)
+                    except (OSError, ValueError):
+                        # Leave inaccessible or rejected paths untouched and
+                        # preserve the request's original outcome.
+                        pass

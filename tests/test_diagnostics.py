@@ -56,6 +56,87 @@ def test_corporate_missing_forms_keeps_only_fixed_sheet_names(tmp_path):
         'L10-C,L10-D,L6,L11-B', None, None]
 
 
+def test_kkp_diagnostics_only_record_reviewed_generic_dropdown_captions(tmp_path):
+    d = diagnostics()
+    worksheet = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    private = 'SYNTHETIC_PRIVATE_TERMINAL_TEXT'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.dropdown', kkp_dropdown='WorkingPaperType', kkp_requested_label=worksheet,
+                 kkp_visible_options=[worksheet, private] + [worksheet] * 20,
+                 kkp_displayed_label=private)
+        d.record('kkp.dropdown', kkp_dropdown='WorkingPaperOwner', kkp_requested_label='Audit',
+                 kkp_visible_options=['Audit'], kkp_displayed_label='Audit')
+        d.record('kkp.dropdown', kkp_dropdown='TaxReturnType', kkp_requested_label='SPT Masa PPh Pasal 21/26',
+                 kkp_visible_options=['SPT Masa  PPh Pasal 21/26', private],
+                 kkp_displayed_label='SPT Masa\u00a0PPh Pasal 21/26')
+        d.record('kkp.dropdown', kkp_dropdown='TaxPayerTIN', kkp_requested_label=private,
+                 kkp_visible_options=[private], kkp_displayed_label=private)
+        assert log.flush()
+    worksheet_row, owner_row, tax_row, refused = [row for row in records(tmp_path) if row['event'] == 'kkp.dropdown']
+    assert worksheet_row['kkp_requested_label'] == worksheet
+    assert worksheet_row['kkp_visible_options'] == [worksheet, '<unreviewed>'] + [worksheet] * 18
+    assert worksheet_row['kkp_displayed_label'] == '<unreviewed>'
+    assert owner_row['kkp_displayed_label'] == 'Audit'
+    assert tax_row['kkp_requested_label'] == 'SPT Masa PPh Pasal 21/26'
+    assert tax_row['kkp_visible_options'] == ['SPT Masa  PPh Pasal 21/26', '<unreviewed>']
+    assert tax_row['kkp_displayed_label'] == 'SPT Masa\u00a0PPh Pasal 21/26'
+    assert 'kkp_requested_label' not in refused
+    assert private not in json.dumps(records(tmp_path))
+
+
+def test_kkp_object_and_load_diagnostics_keep_reviewed_values_only(tmp_path):
+    d = diagnostics()
+    tax_object = 'Pajak Penghasilan Badan Umum, Perdagangan, dan Jasa'
+    private = 'SYNTHETIC_PRIVATE_OBJECT_TEXT'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.dropdown', kkp_dropdown='TaxObjectType', kkp_requested_label=tax_object,
+                 kkp_visible_options=[tax_object, private], kkp_displayed_label=private)
+        d.record('kkp.load_timing', operation='kkp', kkp_load_step='open_button', duration_ms=12.5)
+        d.record('kkp.load_timing', operation='kkp', kkp_load_step=private, duration_ms=1)
+        d.record('kkp.grid_readiness', operation='kkp', kkp_grid_state='table_hidden',
+                 kkp_grid_read_timeouts=3)
+        d.record('kkp.pagination_recovery', operation='kkp', kkp_pagination_recovery='primary_reload')
+        d.record('kkp.inventory_difference', operation='kkp', kkp_inventory_stage='result_transient',
+                 kkp_expected_rows=6, kkp_observed_rows=0, kkp_missing_rows=6, kkp_extra_rows=0)
+        assert log.flush()
+    rows = records(tmp_path)
+    [dropdown] = [row for row in rows if row['event'] == 'kkp.dropdown']
+    assert dropdown['kkp_requested_label'] == tax_object
+    assert dropdown['kkp_visible_options'] == [tax_object, '<unreviewed>']
+    assert dropdown['kkp_displayed_label'] == '<unreviewed>'
+    reviewed, unreviewed = [row for row in rows if row['event'] == 'kkp.load_timing']
+    assert reviewed['kkp_load_step'] == 'open_button' and reviewed['duration_ms'] == 12.5
+    assert 'kkp_load_step' not in unreviewed
+    [readiness] = [row for row in rows if row['event'] == 'kkp.grid_readiness']
+    assert readiness['kkp_grid_state'] == 'table_hidden' and readiness['kkp_grid_read_timeouts'] == 3
+    [recovery] = [row for row in rows if row['event'] == 'kkp.pagination_recovery']
+    assert recovery['kkp_pagination_recovery'] == 'primary_reload'
+    [difference] = [row for row in rows if row['event'] == 'kkp.inventory_difference']
+    assert difference['kkp_inventory_stage'] == 'result_transient'
+    assert difference['kkp_missing_rows'] == 6
+    assert private not in json.dumps(rows)
+
+
+def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):
+    d = diagnostics()
+    private = 'SYNTHETIC_PRIVATE_ROW_ID'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('kkp.inventory_difference', operation='kkp', kkp_inventory_stage='verification',
+                 kkp_expected_rows=4, kkp_observed_rows=4, kkp_missing_rows=1, kkp_extra_rows=1,
+                 kkp_identifier_only_rows=0, kkp_different_columns='period,tax_object', row_id=private)
+        d.record('kkp.inventory_difference', kkp_inventory_stage=private, kkp_observed_rows=501,
+                 kkp_different_columns='period,' + private)
+        assert log.flush()
+    first, second = [row for row in records(tmp_path) if row['event'] == 'kkp.inventory_difference']
+    assert first['kkp_inventory_stage'] == 'verification'
+    assert first['kkp_different_columns'] == 'period,tax_object'
+    assert first['kkp_expected_rows'] == first['kkp_observed_rows'] == 4
+    assert first['kkp_missing_rows'] == first['kkp_extra_rows'] == 1
+    assert first['kkp_identifier_only_rows'] == 0
+    assert not any(field.startswith('kkp_') for field in second)
+    assert private not in json.dumps(records(tmp_path))
+
+
 @pytest.mark.parametrize('field', ['table_advance_renderer_ms', 'table_dom_renderer_ms'])
 def test_renderer_timing_schema_drops_invalid_private_values_without_coercion(field, tmp_path):
     d = diagnostics()
@@ -153,6 +234,20 @@ def test_mpn_source_rejection_schema_keeps_only_fixed_stage_and_safe_error(tmp_p
     assert rows[0]['error']['type'] == 'ValueError'
     assert 'mpn_source_stage' not in rows[1]
     assert secret not in json.dumps(rows)
+
+
+def test_mpn_scoped_only_and_reference_guard_diagnostics_are_admitted(tmp_path):
+    d = diagnostics()
+    secret = 'SYNTHETIC_PRIVATE_MPN_VALUE'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('mpn.scoped_only_verified', pages=2, mpn_actual_rows=3, npwp=secret, body=secret)
+        d.record('mpn.reference_guard_failed', mpn_guard_error='timeout', url=secret)
+        assert log.flush()
+    events = {row['event']: row for row in records(tmp_path)}
+    assert events['mpn.scoped_only_verified']['pages'] == 2
+    assert events['mpn.scoped_only_verified']['mpn_actual_rows'] == 3
+    assert events['mpn.reference_guard_failed']['mpn_guard_error'] == 'timeout'
+    assert secret not in json.dumps(events)
 
 
 @pytest.mark.parametrize('reason', [
@@ -982,16 +1077,29 @@ def test_large_dom_reset_diagnostic_only_emits_fixed_bounded_metadata(tmp_path, 
     assert private not in json.dumps(entries)
 
 
-def test_large_dom_reset_diagnostic_does_not_stringify_untrusted_fields(tmp_path):
+def test_large_dom_reset_diagnostic_does_not_stringify_untrusted_fields(tmp_path, monkeypatch):
     d = diagnostics()
+    # Finalize unreachable Tk objects on the test/UI thread, before a writer
+    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    gc.collect()
+    written = threading.Event()
+    original_write = d.SegmentStore.write
+
+    def observe_write(store, line):
+        original_write(store, line)
+        if json.loads(line)['event'] == 'table.reset_timing':
+            written.set()
+
+    monkeypatch.setattr(d.SegmentStore, 'write', observe_write)
 
     class Untrusted:
         def __str__(self):
             raise AssertionError('Reset diagnostics cannot stringify private objects')
 
-    with d.session(tmp_path, 'worker') as log:
-        d.record('table.reset_timing', table_reset_step=Untrusted(),
-                 duration_ms=-1, count=True, request=Untrusted())
+    with d.session(tmp_path, 'worker', level='INFO') as log:
+        assert d.record('table.reset_timing', table_reset_step=Untrusted(),
+                        duration_ms=-1, count=True, request=Untrusted())
+        assert written.wait(10), 'The real writer did not persist the reset event'
         assert log.flush()
     event, = [row for row in records(tmp_path) if row['event'] == 'table.reset_timing']
     assert 'table_reset_step' not in event
@@ -1128,6 +1236,9 @@ def test_pilot_label_rpc_stage_accepts_only_exact_diagnostic_enum(tmp_path):
 def test_gui_host_cpu_start_marker_is_immutable_and_exact(
         tmp_path, monkeypatch, value, enabled):
     d = diagnostics()
+    # Finalize unreachable Tk objects on the test/UI thread, before a writer
+    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    gc.collect()
     private = 'SYNTHETIC_PRIVATE_ENVIRONMENT_CONTENT'
     if value is None:
         monkeypatch.delenv('SPT_DIAG_HOST_CPU', raising=False)
@@ -1212,3 +1323,68 @@ def test_host_cpu_event_schema_and_run_marker_are_bounded(tmp_path, monkeypatch)
     assert 'table_rpc_direct_child_cpu_ms' not in cpu_rows[1]
     assert 'table_rpc_nested_child_cpu_ms' not in cpu_rows[1]
     assert secret not in json.dumps(rows)
+
+
+def test_passive_rpc_dispatch_pair_budget_and_failed_observer(tmp_path, monkeypatch):
+    import coretax_browser as driver
+
+    d = diagnostics()
+    slots = [0]
+    with d.session(tmp_path, 'worker') as log:
+        for _ in range(driver.PASSIVE_RPC_MAX_EVENTS_PER_TABLE + 2):
+            with driver._timed_existing_rpc('cursor_turn', 3, 500, slots):
+                pass
+        assert log.flush()
+    rows = records(tmp_path)
+    starts = [row for row in rows if row['event'] == 'table.existing_rpc_started']
+    ends = [row for row in rows if row['event'] == 'table.existing_rpc_timing']
+    assert len(starts) == len(ends) == 48
+    assert [row['table_rpc_sequence'] for row in starts] == list(range(1, 49))
+    assert [row['table_rpc_sequence'] for row in ends] == list(range(1, 49))
+    assert all(a['sequence'] < b['sequence'] for a, b in zip(starts, ends))
+
+    def unavailable(*args, **kwargs):
+        raise OSError('Synthetic logger failure')
+
+    monkeypatch.setattr(driver.diagnostics, 'active', lambda: True)
+    monkeypatch.setattr(driver.diagnostics, 'record', unavailable)
+    with pytest.raises(driver.CaptureCancelled, match='synthetic stop'):
+        with driver._timed_existing_rpc('cursor_turn', 3, 500, [0]):
+            raise driver.CaptureCancelled('synthetic stop')
+
+
+def test_rpc_dispatch_pair_index_is_strictly_bounded(tmp_path):
+    d = diagnostics()
+    with d.session(tmp_path, 'worker') as log:
+        for value in (1, 48, 0, 49, True, 'PRIVATE'):
+            d.record('table.existing_rpc_started',
+                     table_existing_rpc_stage='cursor_turn', table_rpc_sequence=value)
+        assert log.flush()
+    rows = [row for row in records(tmp_path)
+            if row['event'] == 'table.existing_rpc_started']
+    assert [row.get('table_rpc_sequence') for row in rows] == [
+        1, 48, None, None, None, None]
+
+
+def test_kkp_rpc_profile_fields_accept_only_bounded_numeric_values():
+    from spt_desktop.diagnostics import _safe_fields
+
+    fields = _safe_fields({'kkp_eval_ms': 10.123, 'kkp_script_ms': 'private',
+                           'kkp_fetch_ms': float('nan'), 'kkp_fetch_body_ms': True,
+                           'kkp_fetch_headers_ms': -1, 'kkp_guard_rpc_ms': 604800001,
+                           'kkp_guard_renderer_ms': 1.234, 'kkp_guard_residual_ms': 2.0})
+    assert fields == {'kkp_eval_ms': 10.12, 'kkp_guard_renderer_ms': 1.23,
+                      'kkp_guard_residual_ms': 2.0}
+
+
+def test_kkp_visibility_and_resource_profile_rejects_untrusted_fields():
+    from spt_desktop.diagnostics import _safe_fields
+
+    assert _safe_fields({'kkp_visibility_start': 'visible', 'kkp_visibility_end': 'private',
+                         'kkp_focus_start': False, 'kkp_focus_end': 1,
+                         'kkp_resource_state': 'matched', 'kkp_response_chars': 123,
+                         'kkp_resource_encoded_bytes': True, 'kkp_resource_decoded_bytes': 2 ** 31,
+                         'kkp_resource_ttfb_ms': 1.234, 'kkp_body_await_residual_ms': float('inf'),
+                         'resource_url': 'private'}) == {
+        'kkp_visibility_start': 'visible', 'kkp_focus_start': False,
+        'kkp_resource_state': 'matched', 'kkp_response_chars': 123, 'kkp_resource_ttfb_ms': 1.23}

@@ -409,6 +409,11 @@ def test_absent_main_migrated_flag_falls_back_to_the_outer_payload():
         item['context'].update(frame_url=ROUTE, component_lifetime=lifetime())
     result = adapt_corporate_detail(iter(body), selected(), corpus.SCOPE, observed())
     assert result['eligible'], result['reason']
+    report, = [p for p in result['provenance']['projections'] if p['form'] == 'L9']
+    flag, = [entry for entry in report['values']
+             if entry.get('rule') == 'retained-original-nonmigrated-initialization']
+    assert flag['container'] == ['Payload'] and flag['path'] == ['IsMigrated']
+    assert flag['response_sequence'] == 1 and flag['type'] == 'boolean' and flag['value'] is False
 
 
 def test_absent_main_and_outer_migrated_flag_still_refuses():

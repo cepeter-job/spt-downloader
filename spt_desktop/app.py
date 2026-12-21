@@ -10,19 +10,24 @@ import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk,messagebox
+from tkinter import font as tkfont
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
 from .ui_copy import copy_text, format_text
+from .event_messages import message_presentation
+from .ui_text_schema import DISPLAY_PARAMETERS
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder
+from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
+from .kkp_catalog import load_catalog
+from .kkp_window import KkpWindow
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -184,6 +189,16 @@ def _settings_validation_message(error):
     return copy_text(key)
 
 
+def _event_display_message(event, operation):
+    """Resolve a reviewed event code as presentation only, never as status."""
+    if 'message_code' not in event:
+        return event.get('message', '')  # legacy event compatibility
+    key, values = message_presentation(event, operation)
+    if key in DISPLAY_PARAMETERS:
+        return format_text(key, **values)
+    return copy_text(key, **values)
+
+
 def _record_update_check(outcome, manual, duration_ms=None):
     """Record only fixed update outcomes and duration, never response metadata."""
     fields = {'update_check_result': outcome,
@@ -224,6 +239,9 @@ class App:
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False;self._result=None
         self._tools_dialog = None
+        self._tool_scope_dialog = None
+        self._kkp_dialog = None
+        self._kkp_catalog_dialog = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
@@ -329,7 +347,8 @@ class App:
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
-                                   or self._tools_dialog is not None
+                                   or self._tools_dialog is not None or self._tool_scope_dialog is not None
+                                   or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
                                    or self._settings_dialog is not None and not manual
                                    or not manual and self.root.state() == 'iconic'):
             # Automatic checks also wait for a restored main window; a manual
@@ -512,12 +531,13 @@ class App:
         if self._storage_vars is None:
             return
         fields = self._storage_vars
+        count_fields = ('total', 'complete', 'partial', 'failed', 'protected', 'retained', 'oversized')
         if self._storage_pending or self._storage_snapshot is None:
-            for name in ('total', 'complete', 'partial', 'failed', 'protected', 'size'):
+            for name in (*count_fields, 'size'):
                 fields[name].set(copy_text('settings.storage.checking' if self._storage_pending else 'settings.storage.unavailable'))
             return
         snapshot = self._storage_snapshot
-        for name in ('total', 'complete', 'partial', 'failed', 'protected'):
+        for name in count_fields:
             fields[name].set(str(snapshot[name]))
         size = snapshot['estimated_bytes'] / (1024 * 1024)
         prefix = copy_text('settings.storage.lower_bound' if not snapshot['scan_complete'] else 'settings.storage.approximate')
@@ -844,29 +864,31 @@ class App:
         self._tools_dialog = dialog
         dialog.title(copy_text('tools.title'))
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 390))
+        configure_dialog(dialog, self.root, size_dip=(600, 520))
 
         px = self.view.px
-        body = ttk.Frame(dialog, padding=px(24), style='SPT.Card.TFrame')
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
-        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.TLabel',
-                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(12)))
+        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.Caption.TLabel',
+                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
         choices = (
             (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
             (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
+            (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
+            (copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.help'), self.download_kkp_ews),
         )
         for row, (caption, detail, command) in enumerate(choices, start=1):
             body.rowconfigure(row, weight=1, uniform='tools')
             option = ttk.Frame(body, style='SPT.Card.TFrame')
-            option.grid(row=row, column=0, sticky='ew', pady=px(8))
-            ttk.Button(option, text=caption, style='SPT.Primary.TButton',
-                       command=command).pack(fill='x', ipady=px(4))
-            ttk.Label(option, text=detail, style='SPT.TLabel', wraplength=px(460)).pack(
-                anchor='w', pady=(px(6), 0))
-        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.TButton',
+            option.grid(row=row, column=0, sticky='ew', pady=px(4))
+            ttk.Button(option, text=caption, style='SPT.Tools.Primary.TButton',
+                       command=command).pack(anchor='w')
+            ttk.Label(option, text=detail, style='SPT.Caption.TLabel', wraplength=px(460)).pack(
+                anchor='w', pady=(px(4), 0))
+        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                            command=self._close_tools)
-        close.grid(row=3, column=0, sticky='e', pady=(px(12), 0))
+        close.grid(row=len(choices) + 1, column=0, sticky='e', pady=(px(8), 0))
         dialog.protocol('WM_DELETE_WINDOW', self._close_tools)
         dialog.bind('<Escape>', lambda _event: self._close_tools())
         dialog.grab_set()
@@ -890,29 +912,345 @@ class App:
             pass
 
     def start_mpn(self):
-        self.start(mpn_only=True)
+        self._show_tool_scope(faktur=False)
 
-    def download_faktur(self):
-        self.start(faktur=True)
-
-    def start(self, *, mpn_only=False, faktur=False):
-        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+    def download_kkp_ews(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None or self._kkp_dialog is not None
+                or self._kkp_catalog_dialog is not None):
             return
         self._close_tools()
-        errors = scope_errors(self.npwp.get(), self.year.get())
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
+        title = copy_text('tools.kkp_ews')
+        dialog.title(title)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(600, 290))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=copy_text('tools.kkp_ews.case'), style='SPT.Caption.TLabel',
+                  wraplength=px(520)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        url_value = tk.StringVar(dialog)
+        entry = ttk.Entry(body, textvariable=url_value)
+        entry.grid(row=1, column=0, sticky='ew')
+        # Display the example independently of the actual entry value.
+        # Hide it while focused so the text caret remains visible.
+        hint = ttk.Label(entry, text=copy_text('tools.kkp_ews.case_hint'),
+                         foreground='SystemGrayText', background='SystemWindow',
+                         font=entry.cget('font'), anchor='w', cursor='xterm')
+
+        example = copy_text('tools.kkp_ews.case_hint')
+        hint_font = tkfont.Font(root=dialog, font=entry.cget('font'))
+
+        def refresh_hint(*_args):
+            if url_value.get() or dialog.focus_get() is entry:
+                hint.place_forget()
+                return
+            inset, vertical = px(8), px(2)
+            available = entry.winfo_width() - 2 * inset - px(4)
+            if available <= 0 or entry.winfo_height() <= 2 * vertical:
+                hint.place_forget()
+                return
+            shown = example
+            if hint_font.measure(shown) > available:
+                while shown and hint_font.measure(shown + '?') > available:
+                    shown = shown[:-1]
+                shown = shown + '?' if shown else ''
+            hint.configure(text=shown)
+            hint.place(x=inset, y=vertical, relwidth=1, width=-2 * inset,
+                       relheight=1, height=-2 * vertical)
+
+        def focus_entry(_event):
+            entry.focus_set()
+            entry.icursor(0)
+            hint.place_forget()
+            return 'break'
+
+        entry.bind('<FocusIn>', lambda _event: hint.place_forget(), add='+')
+        entry.bind('<FocusOut>', refresh_hint, add='+')
+        entry.bind('<Configure>', refresh_hint, add='+')
+        hint.bind('<Button-1>', focus_entry)
+        trace = url_value.trace_add('write', refresh_hint)
+        entry.bind('<Destroy>', lambda _event: url_value.trace_remove('write', trace), add='+')
+        refresh_hint()
+        unblock_value = tk.BooleanVar(dialog, value=False)
+        ttk.Checkbutton(
+            body, text=copy_text('tools.kkp_ews.trust_macro'),
+            variable=unblock_value,
+        ).grid(row=2, column=0, sticky='w', pady=(px(8), 0))
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=px(520)).grid(row=3, column=0, sticky='w', pady=(px(4), 0))
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=4, column=0, sticky='e', pady=(px(12), 0))
+
+        def submit():
+            if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                    or self._disposed or self._manual_prune_busy):
+                return
+            url = entry.get().strip()
+            try:
+                kkp_ews_case_parts(url)
+            except ValueError:
+                error.set(copy_text('tools.kkp_ews.invalid_case'))
+                entry.state(['invalid'])
+                entry.focus_set()
+                return
+            unblock = bool(unblock_value.get())
+            self._close_tool_scope_dialog()
+            self._start_kkp_ews(url, unblock=unblock)
+
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=title, style='SPT.Tools.Primary.TButton', command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        dialog.focus_set()
+
+    def _start_kkp_ews(self, url, *, unblock=False):
+        title = copy_text('tools.kkp_ews')
+        try:
+            job_id = self.controller.start_kkp_ews(
+                url, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], unblock=unblock)
+        except (RuntimeError, ValueError, OSError):
+            messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
+            return
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('tools.kkp_ews.preparing'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
+
+    def show_kkp(self, *, catalog_refresh=False):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
+            return
+        self._close_tools()
+        if self._kkp_catalog_dialog is not None:
+            self._kkp_catalog_dialog.lift()
+            return
+        if not catalog_refresh and self._kkp_dialog is not None:
+            self._kkp_dialog.set_catalog(load_catalog(self.workspace))
+            self._kkp_dialog.lift()
+            return
+        parent = self._settings_dialog if catalog_refresh else self.root
+        if parent is None:
+            return
+        year = self.year.get()
+        if not re.fullmatch(r'[0-9]{4}', year):
+            year = str(date.today().year)
+        dialog = KkpWindow(self.root, year, self._start_kkp, self._reply_kkp,
+                           lambda: self._close_kkp(catalog_refresh=catalog_refresh),
+                           catalog=None if catalog_refresh else load_catalog(self.workspace),
+                           catalog_refresh=catalog_refresh, parent=parent)
+        if catalog_refresh:
+            self._kkp_catalog_dialog = dialog
+            dialog.grab_set()
+        else:
+            self._kkp_dialog = dialog
+
+    def _start_kkp(self, config):
+        if self._closing or self._disposed or self._manual_prune_busy:
+            raise RuntimeError('KKP cannot start')
+        self.controller.start_kkp(config, self.preferences['browser'],
+                                  self.preferences['headless'], account=self.preferences['identifier'])
+        self._poll_failed = False
+        self.open_button.state(['disabled'])
+        self.view.set_busy(True)
+        if self._settings_refresh is not None:
+            self._settings_refresh(preserve_status=True)
+
+    def _reply_kkp(self, request_id, payload):
+        return self.controller.respond('kkp', request_id, payload)
+
+    def _close_kkp(self, *, catalog_refresh=False):
+        dialog = self._kkp_catalog_dialog if catalog_refresh else self._kkp_dialog
+        if dialog is None:
+            return
+        current = self._kkp_catalog_dialog or self._kkp_dialog
+        if dialog is current and self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
+            if not self._disposed:
+                self.stop()
+                return
+            self.controller.stop()
+        if catalog_refresh:
+            self._kkp_catalog_dialog = None
+        else:
+            self._kkp_dialog = None
+        try:
+            dialog.destroy()
+            if catalog_refresh and self._settings_dialog is not None and not self._disposed:
+                self._settings_dialog.grab_set()
+                self._settings_dialog.focus_set()
+        except tk.TclError:
+            # Root teardown may already have destroyed the dialog.
+            pass
+
+    def _on_kkp_event(self, event):
+        dialog = self._kkp_catalog_dialog or self._kkp_dialog
+        kind = event['type']
+        if kind == 'kkp_required':
+            if dialog is None:
+                self.controller.stop()
+                return
+            try:
+                dialog.present(event['request_id'], self.controller.read_request(event))
+            except (KeyError, OSError, RuntimeError, ValueError):
+                self.stop()
+            return
+        display_message = _event_display_message(event, 'kkp')
+        self.status.set(display_message[:500])
+        if dialog is not None:
+            dialog.update_job({**event, 'message': display_message[:500]})
+        if kind == 'terminal':
+            self.view.render(self._ui_state, active=False)
+            if self._settings_refresh is not None:
+                self._settings_refresh(preserve_status=True)
+            if (event.get('status') == 'COMPLETE' and self._kkp_dialog is not None
+                    and (self._kkp_catalog_dialog is not None
+                         or (dialog is not None and dialog._batch_config
+                             and dialog._batch_config.get('catalog_refresh') is True))):
+                self._kkp_dialog.set_catalog(load_catalog(self.workspace))
+
+    def download_faktur(self):
+        self._show_tool_scope(faktur=True)
+
+    def _show_tool_scope(self, *, faktur):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
+        if self._tool_scope_dialog is not None:
+            self._tool_scope_dialog.lift()
+            self._tool_scope_dialog.focus_lastfor().focus_set()
+            return
+        self._close_tools()
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
+        caption = copy_text('tools.faktur') if faktur else copy_text('tools.mpn')
+        prompt = copy_text('tools.faktur.scope') if faktur else copy_text('tools.mpn.scope')
+        dialog.title(caption)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(540, 390))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=prompt, style='SPT.Caption.TLabel',
+                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        # Never copy or mutate the SPT form's StringVars.
+        npwp, year = tk.StringVar(dialog, value=''), tk.StringVar(dialog, value='')
+        entries, errors = {}, {}
+        fields = (('npwp', npwp, copy_text('form.npwp.label')),
+                  ('year', year, copy_text('form.year.label')))
+        for row, (key, value, label) in enumerate(fields):
+            index = 1 + 3 * row
+            ttk.Label(body, text=label, style='SPT.Label.TLabel').grid(
+                row=index, column=0, sticky='w', pady=(px(8), 0))
+            entry = ttk.Entry(body, textvariable=value)
+            entry.grid(row=index + 1, column=0, sticky='ew', pady=(px(4), 0))
+            entries[key] = entry
+            error = tk.StringVar(dialog)
+            errors[key] = error
+            ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                      wraplength=px(460)).grid(row=index + 2, column=0, sticky='w')
+        scoped_only = tk.BooleanVar(dialog, value=False)
+        if not faktur:
+            ttk.Checkbutton(body, name='scoped_only', variable=scoped_only,
+                            text=copy_text('tools.mpn.scoped_only')).grid(
+                row=7, column=0, sticky='w', pady=(px(8), 0))
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=8, column=0, sticky='e', pady=(px(12), 0))
+
+        def submit():
+            if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                    or self._disposed or self._manual_prune_busy):
+                return
+            values = npwp.get(), year.get()
+            invalid = scope_errors(*values)
+            for key, entry in entries.items():
+                errors[key].set(copy_text(invalid[key]) if key in invalid else '')
+                entry.state(['invalid' if key in invalid else '!invalid'])
+            if invalid:
+                entries['npwp' if 'npwp' in invalid else 'year'].focus_set()
+                return
+            mpn_scoped_only = scoped_only.get()
+            self._close_tool_scope_dialog()
+            self._start_scope(*values, faktur=faktur, mpn_only=not faktur,
+                              mpn_scoped_only=mpn_scoped_only)
+
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=caption, style='SPT.Tools.Primary.TButton',
+                   command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        entries['npwp'].focus_set()
+
+    def _close_tool_scope_dialog(self):
+        dialog, self._tool_scope_dialog = self._tool_scope_dialog, None
+        if dialog is None:
+            return
+        try:
+            if dialog.grab_current() is dialog:
+                dialog.grab_release()
+            if dialog.winfo_exists():
+                dialog.destroy()
+            if not self._disposed:
+                self.view.tools_button.focus_set()
+        except tk.TclError:
+            # Closing is best effort: the dialog or the Tools button can
+            # already be destroyed while the main window shuts down.
+            pass
+
+    def start(self, *, mpn_only=False):
+        if mpn_only:
+            self.start_mpn()
+            return
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
+            return
+        self._close_tools()
+        values = self.npwp.get(), self.year.get()
+        errors = scope_errors(*values)
         self.view.show_errors(errors)
         if errors:
             self.status.set(copy_text('main.status.periksa.kembali.npwp.dan.tahun'))
             (self.npwp_entry if 'npwp' in errors else self.year_entry).focus_set()
             return
+        self._start_scope(*values)
+
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False, mpn_scoped_only=False):
+        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+            return
         self._close_interaction()
         try:
-            npwp, year = validate_job_scope(self.npwp.get(), self.year.get())
+            npwp, year = validate_job_scope(npwp, year)
             options = {} if self.preferences['detail_source']=='dom' else {'detail_source':self.preferences['detail_source']}
             if self.preferences['identifier']:
                 options['account']=self.preferences['identifier']
             if mpn_only:
                 options['mpn_only'] = True
+                if mpn_scoped_only:
+                    options['mpn_scoped_only'] = True
             if faktur:
                 job_id = self.controller.start_faktur(
                     npwp, str(year), self.preferences['browser'], self.preferences['headless'])
@@ -940,11 +1278,28 @@ class App:
         if not self.controller.active:
             self._close_interaction()
             return
+        if getattr(self.controller, 'operation', '') == 'kkp':
+            if self.controller.stop() is False:
+                self.stop_button.state(['disabled'])
+                return
+            dialog = self._kkp_catalog_dialog or self._kkp_dialog
+            catalog_refresh = (self._kkp_catalog_dialog is not None or
+                               (dialog is not None and dialog._batch_config
+                                and dialog._batch_config.get('catalog_refresh') is True))
+            message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
+            self.status.set(message)
+            self.view.set_busy(True, stopping=True)
+            dialog = self._kkp_catalog_dialog or self._kkp_dialog
+            if dialog is not None:
+                dialog.update_job({'type': 'stopping', 'message': message})
+            return
         if self._interaction_stopped_job == job_id:
             return
-        self._interaction_stopped_job = job_id
         self._close_interaction()
-        self.controller.stop()
+        if self.controller.stop() is False:
+            self.stop_button.state(['disabled'])
+            return
+        self._interaction_stopped_job = job_id
         self._ui_state = mark_stopping(self._ui_state)
         self.status.set(copy_text('main.status.menghentikan.unduhan.data.sementara.tetap'))
         self.view.render(self._ui_state, active=True)
@@ -959,19 +1314,23 @@ class App:
         kind = event['type']
         if kind == 'terminal' and self.controller.active:
             return
+        if getattr(self.controller, 'operation', '') == 'kkp':
+            self._on_kkp_event(event)
+            return
         if kind in ('selection_required', 'overwrite_required'):
-            if (not self._export_job_active(job_id)
+            if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
                 return
         state = reduce_export(self._ui_state, event, controller_active=self.controller.active)
         if state is self._ui_state:
             return
         self._ui_state = state
-        self.status.set(event.get('message', '')[:500])
+        display_message = _event_display_message(event, getattr(self.controller, 'operation', None))
+        self.status.set(display_message[:500])
         if kind == 'terminal':
             self._interaction_stopped_job = job_id
             self._close_interaction()
-            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=event.get('message', '')[:450]))
+            self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=display_message[:450]))
             self._result = Path(state.output) if state.output else None
         self.view.render(state, active=self.controller.active)
         if kind == 'selection_required':
@@ -1026,6 +1385,9 @@ class App:
             return
         self._disposed = True
         self._close_tools()
+        self._close_tool_scope_dialog()
+        self._close_kkp()
+        self._close_kkp(catalog_refresh=True)
         self.root.report_callback_exception = self._previous_callback
         if self._poll_after is not None:
             try:
@@ -1073,11 +1435,13 @@ class App:
         if self._disposed or self._manual_prune_busy:
             return  # Keep the window and its worker alive until cleanup finishes.
         if self._settings_close is not None and not self.controller.active:
+            if self._kkp_catalog_dialog is not None:
+                self._close_kkp(catalog_refresh=True)
             self._settings_close(on_closed=self.request_close)
             return
         if self.controller.active:
             if not messagebox.askyesno(copy_text('main.dialog.title.hentikan.pekerjaan'), copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
-                                       parent=self.root, default='no'):
+                                       parent=self._kkp_catalog_dialog or self.root, default='no'):
                 return
             self._closing = True
             self.stop()
@@ -1091,14 +1455,20 @@ class App:
         if self._result and self._result.is_dir():os.startfile(str(self._result))  # nosec B606 - Open an inspected existing output/log folder, not a generated command.
         else:messagebox.showerror(copy_text('main.dialog.title.hasil.tidak.ditemukan'),copy_text('main.dialog.body.folder.hasil.tidak.lagi.tersedia'),parent=self.root)
 
-    def _export_job_active(self,job_id):
-        return (isinstance(job_id,str) and bool(job_id) and not self._closing
-                and self.controller.active and getattr(self.controller,'operation','export')=='export'
-                and job_id==getattr(self.controller,'job_id',None) and job_id!=self._interaction_stopped_job)
+    def _consent_job_active(self, job_id, kind):
+        operation = getattr(self.controller, 'operation', 'export')
+        allowed = ('export',) if kind == 'selection' else ('export', 'faktur', 'kkp_ews')
+        return (isinstance(job_id, str) and bool(job_id) and not self._closing
+                and self.controller.active and operation in allowed
+                and job_id == getattr(self.controller, 'job_id', None)
+                and job_id != self._interaction_stopped_job)
+
+    def _export_job_active(self, job_id):
+        return self._consent_job_active(job_id, 'selection')
 
     def _read_interaction(self,event,kind):
         job_id=event.get('job_id');request_id=event.get('request_id')
-        if (not self._export_job_active(job_id) or event.get('type')!=kind+'_required'
+        if (not self._consent_job_active(job_id, kind) or event.get('type')!=kind+'_required'
                 or not isinstance(request_id,str) or len(request_id)!=32
                 or any(character not in '0123456789abcdef' for character in request_id)):
             return None
@@ -1114,14 +1484,17 @@ class App:
             self._interaction_error(job_id,'Daftar konfirmasi belum bisa dibuka.');return None
         return (job_id,kind,request_id),payload
 
-    def _new_interaction(self,key,title):
+    def _new_interaction(self,key,title,*,maximizable=False):
         previous_focus=self.root.focus_get()
         # A transient can stay hidden with its minimized owner while holding
         # the input grab. Restore the owner before creating the modal.
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
         dialog=tk.Toplevel(self.root);dialog.title(title)
-        dialog.transient(self.root)
+        # A normal decorated window exposes native maximize/restore on Windows.
+        # The interaction grab and explicit close lifecycle still own modality.
+        if not maximizable:
+            dialog.transient(self.root)
         interaction={'key':key,'dialog':dialog,'focus':previous_focus,'traces':[],
                      'layout_after':None,'bindings':[]}
         self._interaction=interaction
@@ -1130,7 +1503,8 @@ class App:
         return interaction
 
     def _interaction_current(self,interaction):
-        return (self._interaction is interaction and self._export_job_active(interaction['key'][0])
+        return (self._interaction is interaction
+                and self._consent_job_active(interaction['key'][0], interaction['key'][1])
                 and interaction['dialog'].winfo_exists())
 
     def _close_interaction(self,interaction=None):
@@ -1181,7 +1555,7 @@ class App:
         return 'break'
 
     def _interaction_error(self,job_id,message):
-        if self._export_job_active(job_id):
+        if self._consent_job_active(job_id, 'overwrite'):
             self.stop()
             self.status.set(format_text('main.status.value1.menghentikan.unduhan', value1=message))
 
@@ -1194,7 +1568,7 @@ class App:
             # A stale response may arrive during terminal cleanup. Do not turn
             # that dismissal into a new cancellation of the worker's result.
             if not self.controller.respond(kind,request_id,payload):return 'break'
-            if self._export_job_active(job_id):
+            if self._consent_job_active(job_id, kind):
                 self._ui_state = record_reply(self._ui_state, job_id=job_id, kind=kind,
                     request_id=request_id,
                     selected_count=len(payload['selected_ids']) if kind == 'selection' else None,
@@ -1235,7 +1609,7 @@ class App:
             return
         if not self._export_job_active(key[0]):
             return
-        interaction = self._new_interaction(key, copy_text('selection.title'))
+        interaction = self._new_interaction(key, copy_text('selection.title'), maximizable=True)
         dialog = interaction['dialog']
         # Resolve native size before mapping the full child tree at a temporary
         # geometry, which otherwise makes Windows arrange every child twice.
@@ -1275,7 +1649,8 @@ class App:
         entry.grid(row=1, column=0, sticky='ew', pady=(px(4), 0))
         shortcuts = ttk.Frame(search_group, name='selection_shortcuts', style='SPT.Card.TFrame')
         shortcuts.grid(row=0, column=0, sticky='ew', pady=(0, px(4)))
-        shortcut_vars = {name: tk.BooleanVar(dialog, False) for name in ('all', 'latest', 'potput', 'ppn')}
+        category_names = ('pph21', 'unifikasi', 'ppn')
+        shortcut_vars = {name: tk.BooleanVar(dialog, False) for name in ('all', 'latest', *category_names)}
         shortcut_controls = {}
         shortcut_help = ttk.Label(search_group, text=copy_text('selection.shortcuts.help'),
                                   style='SPT.Caption.TLabel', wraplength=px(700))
@@ -1326,8 +1701,8 @@ class App:
         scope_year = str(snapshot.year) if snapshot is not None and snapshot.job_id == key[0] else ''
         latest_iids, unresolved_latest = _selection_latest_iids(records, scope_year)
         category_iids = {
-            'potput': {iid for iid, row in rows.items()
-                       if row[1][0].casefold() in ('pph pasal 21/26', 'pph unifikasi')},
+            'pph21': {iid for iid, row in rows.items() if row[1][0].casefold() == 'pph pasal 21/26'},
+            'unifikasi': {iid for iid, row in rows.items() if row[1][0].casefold() == 'pph unifikasi'},
             'ppn': {iid for iid, row in rows.items() if row[1][0].casefold() == 'ppn'}}
         preset_selection = None
 
@@ -1342,16 +1717,16 @@ class App:
             if not self._interaction_current(interaction):
                 return
             if name == 'all':
-                for other in ('latest', 'potput', 'ppn'):
+                for other in ('latest', *category_names):
                     shortcut_vars[other].set(False)
                 scope_all = shortcut_vars['all'].get()
             else:
                 shortcut_vars['all'].set(False)
                 scope_all = name == 'latest' and shortcut_vars['latest'].get() and not any(
-                    shortcut_vars[category].get() for category in ('potput', 'ppn'))
+                    shortcut_vars[category].get() for category in category_names)
             visible = tree.get_children()
             scope = set(visible) if scope_all else set().union(*(
-                category_iids[category] for category in ('potput', 'ppn') if shortcut_vars[category].get()))
+                category_iids[category] for category in category_names if shortcut_vars[category].get()))
             chosen = set(visible) & scope
             if shortcut_vars['latest'].get():
                 chosen &= latest_iids
@@ -1503,7 +1878,7 @@ class App:
                 if int(label.cget('wraplength') or 0) != text_width:
                     label.configure(wraplength=text_width)
             shortcut_width = sum(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values())
-            columns = 4 if shortcut_width <= text_width else 2
+            columns = len(shortcut_controls) if shortcut_width <= text_width else 2
             if max(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values()) * 2 > text_width:
                 columns = 1
             for position, control in enumerate(shortcut_controls.values()):
@@ -1583,7 +1958,7 @@ class App:
             self._interaction_error(key[0], copy_text('overwrite.context_missing'))
             return
         # The active job can change while the private request is being read.
-        if not self._export_job_active(key[0]):
+        if not self._consent_job_active(key[0], 'overwrite'):
             return
         interaction = self._new_interaction(key, copy_text('overwrite.title'))
         dialog = interaction['dialog']
@@ -1777,8 +2152,10 @@ class App:
 
     def settings(self):
         if self._settings_dialog is not None:
-            self._settings_dialog.focus_set();return
-        if self.controller.active:return
+            self._settings_dialog.focus_set()
+            return None
+        if self.controller.active:
+            return None
         dialog=tk.Toplevel(self.root);dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
         dialog.transient(self.root);dialog.grab_set()
@@ -1813,26 +2190,29 @@ class App:
         buttons=ttk.Frame(frame);buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
-        ttk.Button(frame, text=copy_text('settings.widget.cek.pembaruan'), command=lambda:self.check_updates(manual=True)).grid(
-            row=12,column=0,columnspan=2,sticky='w',pady=(4,0))
+        update_actions = ttk.Frame(frame)
+        update_actions.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ttk.Button(update_actions, text=copy_text('settings.widget.cek.pembaruan'),
+                   command=lambda: self.check_updates(manual=True)).pack(side='left', padx=(0, 8))
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
         storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
-            for name in ('total','complete','partial','failed','protected','size')}
+            for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
         for index,(key,caption) in enumerate((
                 ('total',copy_text('settings.storage.label.total.job')),('complete',copy_text('settings.storage.label.complete')),
                 ('partial',copy_text('settings.storage.label.partial')),('failed',copy_text('settings.storage.label.gagal.dibatalkan')),
-                ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')))):
+                ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')),
+                ('retained',copy_text('settings.storage.label.retained')),('oversized',copy_text('settings.storage.label.oversized')))):
             cell=ttk.Frame(storage_frame, padding=(8,4))
             cell.grid(row=index // 3,column=index % 3,sticky='w',padx=(0,12))
             ttk.Label(cell,text=caption).pack(anchor='w')
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
         ttk.Label(storage_frame,text=copy_text('settings.widget.protected.dapat.termasuk.complete.partial'),
-                  wraplength=540).grid(row=2,column=0,columnspan=3,sticky='w',pady=(6,4))
+                  wraplength=540).grid(row=3,column=0,columnspan=3,sticky='w',pady=(6,4))
         storage_refresh_button=ttk.Button(storage_frame,text=copy_text('settings.widget.perbarui.penggunaan.storage'),
                                           command=self._refresh_storage)
-        storage_refresh_button.grid(row=3,column=0,columnspan=3,sticky='w')
+        storage_refresh_button.grid(row=4,column=0,columnspan=3,sticky='w')
         self._paint_storage()
         traces=[]
         decision_dialog = None
@@ -1869,7 +2249,7 @@ class App:
                 shutdown_request()
         def close(*, on_closed=None):
             nonlocal decision_dialog, shutdown_request
-            if self._manual_prune_busy:
+            if self._manual_prune_busy or self._kkp_catalog_dialog is not None:
                 return
             if on_closed is not None:
                 shutdown_request = on_closed

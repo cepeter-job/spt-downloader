@@ -1,6 +1,6 @@
 """Read and write this application's Windows Credential Manager entries."""
 import ctypes
-from ctypes import wintypes
+import ctypes.wintypes as wintypes
 from dataclasses import dataclass, field
 import sys
 

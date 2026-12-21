@@ -12,16 +12,36 @@ from pathlib import Path
 import re
 import stat
 from urllib.parse import urlsplit
+from spt_desktop.json_policy import MPN_SENSITIVE_KEYS as SENSITIVE_KEYS
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
 
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 MAX_BODY = 20 * 1024 * 1024
 MAX_EVIDENCE = 256 * 1024 * 1024
 MAX_RESPONSES = 4096
 REQUEST_LANGUAGES = ('en-US', 'id-ID')
+DEBIT_INVENTORY = 'debit-v1'
+DEBIT_NONZERO_INVENTORY = 'debit-nonzero-v1'
+DEBIT_SCOPES = (DEBIT_INVENTORY, DEBIT_NONZERO_INVENTORY)
+DIRECT_API_TRANSPORT = 'direct-api-v1'
+DIRECT_LIST_FIRST_TRANSPORT = 'direct-list-first-v1'
+# Reviewed current Accounting bundle; required for the list-first bootstrap.
+CURRENT_SOURCE_PINS = {
+    '/accounting/id-ID/main.f298e8d090419ba2.js': '3f161f3313b888e80d651f1d2dd62b547361101bef186fbcfa487c686561f8f7',
+    '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
+}
+DIRECT_POST_ORIGIN = 'direct-post-v1'
+TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
+SCOPED_POST_ORIGIN = 'scoped-post-v1'
+SCOPED_BOOTSTRAP_ORIGIN = 'scoped-bootstrap-post-v1'
+PROBE_ORIGIN = 'period-probe-diagnostic-v1'
+MPN_PAGE_SIZES = (10, 25, 50)
+MPN_PROBE_PAGE_SIZE = 50
+SCOPED_ONLY_MODE = 'scoped-only'
+LEGACY_SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
+# Older checkpoints and workbooks used the receipt format as their mode.
+SCOPED_ONLY_MODES = (SCOPED_ONLY_MODE, LEGACY_SCOPED_ONLY_FORMAT)
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
-SENSITIVE_KEYS = frozenset(('authorization', 'cookie', 'setcookie', 'password',
-                            'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret'))
 ROW_KEYS = ('record_id', 'header_id', 'period_code', 'period_label', 'transaction_date',
             'posting_date', 'transaction_number', 'accounting_type', 'accounting_detail',
             'currency', 'currency_amount', 'exchange_rate', 'amount', 'reference',
@@ -130,7 +150,7 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
     if mode not in ('fixed-v1', 'frontier-v1'):
         raise MpnSafetyError('MPN original page total mode is unknown')
     if (not isinstance(payload, dict) or type(first) is not int or first < 0
-            or type(size) is not int or size not in (10, 25, 50) or first % size
+            or type(size) is not int or size not in MPN_PAGE_SIZES or first % size
             or previous is not None and (type(previous) is not int or previous < 0)):
         raise MpnSafetyError('MPN original page position/size is invalid')
     total = source_integer(payload.get('TotalRecords'))
@@ -154,14 +174,146 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
     return total
 
 
+def rounded_terminal_total(payload, first, size, previous):
+    # The rounded bound is relative to the actual approved page size.
+    # A first-page short/empty candidate still needs an independent probe.
+    if (type(first) is not int or first < 0 or type(size) is not int or size not in MPN_PAGE_SIZES
+            or first % size or (previous is not None if first == 0 else
+                                type(previous) is not int or previous != first + 1)
+            or not isinstance(payload, dict)
+            or 'Index' not in payload or payload['Index'] is not None
+            or not isinstance(payload.get('Data'), list)
+            or not (0 if first == 0 else 1) <= len(payload['Data']) < size
+            or source_integer(payload.get('TotalRecords')) != first + size):
+        raise MpnSafetyError('MPN rounded terminal page is unproved')
+    return first + size
+
+
+def validate_terminal_probe(payload, first, size, actual):
+    # A single aligned next-page read, never a row-bearing continuation.
+    # Metadata may be zero, exact, or rounded without a continuation bit.
+    if (type(first) is not int or type(size) is not int or size not in MPN_PAGE_SIZES
+            or first < size or first % size or type(actual) is not int
+            or not (first - size <= actual < first)
+            or actual == first - size and first != size
+            or not isinstance(payload, dict) or 'Index' not in payload
+            or payload['Index'] is not None or payload.get('Data') != []
+            or source_integer(payload.get('TotalRecords')) not in (0, actual, first, first + size)):
+        raise MpnSafetyError('MPN terminal probe contradicts the rounded frontier')
+
+
+def mpn_filter_matches(rule, name, value, mode):
+    return (isinstance(rule, dict)
+            and set(rule) <= {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
+            and rule.get('PropertyName') == name
+            and type(rule.get('Value')) is type(value) and rule['Value'] == value
+            and rule.get('MatchMode') == mode
+            and rule.get('CaseSensitive', True) is True and rule.get('AsString', False) is False)
+
+
+def mpn_scope_filters(inventory_scope):
+    filters = []
+    if inventory_scope == DEBIT_NONZERO_INVENTORY:
+        filters.append(('Amount', 0, 'notEquals'))
+    if inventory_scope in DEBIT_SCOPES:
+        filters.append(('TransactionType', 'Debit', 'equals'))
+    return filters
+
+
+def mpn_parent_filters_match(request, *, inventory_scope):
+    filters = request.get('Filters') if isinstance(request, dict) else None
+    expected = [('IsCancelled', '0', 'equals'), *mpn_scope_filters(inventory_scope)]
+    return (isinstance(filters, list) and len(filters) == len(expected)
+            and all(any(mpn_filter_matches(rule, *spec) for rule in filters) for spec in expected))
+
+
+def mpn_scoped_filters_match(request, codes):
+    if (not isinstance(request, dict) or not isinstance(request.get('Filters'), list)
+            or not isinstance(codes, list) or not codes):
+        return False
+    rules = request['Filters']
+    matches = [rule for rule in rules if mpn_filter_matches(rule, 'PeriodCode', codes, 'in')]
+    return (len(matches) == 1
+            and mpn_parent_filters_match({'Filters': [r for r in rules if r is not matches[0]]},
+                                         inventory_scope=DEBIT_NONZERO_INVENTORY))
+
+
+def mpn_preparation_date_query(request, *, inventory_scope):
+    filters = request.get('Filters') if isinstance(request, dict) else None
+    if not isinstance(filters, list) or any(not isinstance(rule, dict) for rule in filters):
+        return False
+    dates = [rule for rule in filters if rule.get('PropertyName') == 'TransactionDate']
+    if len(dates) != 1:
+        return False
+    date = dates[0]
+    value = date.get('Value')
+    return (set(date) <= {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
+            and date.get('MatchMode') == 'between'
+            and date.get('CaseSensitive', True) is True and date.get('AsString', False) is False
+            and isinstance(value, list) and len(value) == 2
+            and all(type(part) is str for part in value)
+            and mpn_parent_filters_match({'Filters': [rule for rule in filters if rule is not date]},
+                                         inventory_scope=inventory_scope))
+
+
+def mpn_experimental_anchor_matches(request, baseline):
+    # The held baseline is the only query allowed to seed the experiment.
+    # A UI Search can retain an offset and the reviewed default date interval;
+    # neither is accepted as inventory or copied into the experimental query.
+    scope = DEBIT_NONZERO_INVENTORY
+    if (not isinstance(request, dict) or not isinstance(baseline, dict)
+            or type(baseline.get('First')) is not int or baseline['First'] != 0
+            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in MPN_PAGE_SIZES
+            or type(request.get('First')) is not int or request['First'] < 0
+            or type(request.get('Rows')) is not int or request['Rows'] not in MPN_PAGE_SIZES
+            or request['First'] % request['Rows']
+            or not mpn_parent_filters_match(baseline, inventory_scope=scope)):
+        return False
+    if mpn_preparation_date_query(request, inventory_scope=scope):
+        request = {**request, 'Filters': [rule for rule in request['Filters']
+                                         if rule['PropertyName'] != 'TransactionDate']}
+    if not mpn_parent_filters_match(request, inventory_scope=scope):
+        return False
+    return normalized_mpn_query(request) == normalized_mpn_query(
+        {**baseline, 'Rows': request['Rows']})
+
+
+def mpn_parent_matches_scope(header, inventory_scope):
+    if inventory_scope in DEBIT_SCOPES and header.get('TransactionType') != 'Debit':
+        return False
+    if inventory_scope == DEBIT_NONZERO_INVENTORY:
+        amount = header.get('Amount')
+        return type(amount) is MpnNumber and source_number(amount) != 0
+    return True
+
+
+def mpn_reviewed_filter_shape(request):
+    # Only the exact three independent predicates of the current Debit scope.
+    # No arbitrary names, values, or unreviewed operators enter diagnostics.
+    if (not isinstance(request, dict) or 'TaxpayerAggregateIdentifier' not in request
+            or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
+        return {}
+    abbreviations = {'Amount': 'a', 'IsCancelled': 'c', 'TransactionType': 'd'}
+    order = ''.join(abbreviations[rule['PropertyName']] for rule in request['Filters'])
+    by_name = {rule['PropertyName']: rule for rule in request['Filters']}
+    mask = sum(1 << (index * 2 + flag)
+               for index, name in enumerate(abbreviations)
+               for flag, key in enumerate(('CaseSensitive', 'AsString'))
+               if key in by_name[name])
+    return {'mpn_filter_order': order, 'mpn_filter_default_mask': mask}
+
+
 def normalized_mpn_query(request):
     """Query identity without First, with filter defaults filled in.
 
     The Search and paginator actions serialize the same logical filter
     differently: one omits the optional CaseSensitive/AsString keys, the
     other writes their reviewed defaults explicitly. Comparison only;
-    the raw request and stored evidence are never rewritten. Non-default
-    explicit values stay distinct, as does every other field.
+    the raw request and stored evidence are never rewritten. For the exact
+    reviewed nonzero Debit list predicates, order is also immaterial: each
+    required predicate has already been independently type/value validated.
+    No other filter set is reordered. Non-default values and other fields
+    stay distinct; direct dispatch retains its original request order.
     """
     if not isinstance(request, dict):
         return request
@@ -174,6 +326,8 @@ def normalized_mpn_query(request):
                 rule = {**rule, 'CaseSensitive': rule.get('CaseSensitive', True),
                         'AsString': rule.get('AsString', False)}
             normalized.append(rule)
+        if mpn_reviewed_filter_shape(request):
+            normalized.sort(key=lambda rule: rule['PropertyName'])
         query['Filters'] = normalized
     return query
 
@@ -223,7 +377,13 @@ def period_year(code, catalog=None):
     return year
 
 
-def project_payment(header, detail, *, year, catalog=None):
+def supports_blank_detail_classification(capture):
+    return (capture.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+            and capture.get('inventory_scope') == DEBIT_NONZERO_INVENTORY
+            and capture.get('source_pins') == CURRENT_SOURCE_PINS)
+
+
+def project_payment(header, detail, *, year, catalog=None, allow_blank_classification=False):
     if not isinstance(header, dict) or not isinstance(detail, dict):
         raise MpnUnsupported('MPN header/detail source is unsupported')
     parent, identifier, owner = header.get('RecordId'), detail.get('RecordId'), detail.get('HeaderRecordId')
@@ -252,13 +412,22 @@ def project_payment(header, detail, *, year, catalog=None):
     label = catalog.get(code, code) if isinstance(catalog, dict) else code
     if type(label) is not str or not label:
         raise MpnUnsupported('MPN period label is unsupported')
+    fields = ('AccountingTypeCode', 'AccountingTypeDetailCode')
+    if (allow_blank_classification
+            and all(field in detail and detail[field] is None for field in fields)
+            and all(type(header.get(field)) is str and header[field]
+                    and type(detail.get('Header' + field)) is str
+                    and detail['Header' + field] == header[field] for field in fields)):
+        accounting_type, accounting_detail = '', ''
+    else:
+        accounting_type, accounting_detail = (_text(detail, field) for field in fields)
     return {
         'record_id': identifier, 'header_id': parent, 'period_code': code, 'period_label': label,
         'transaction_date': _text(detail, 'TransactionDate'),
         'posting_date': _text(detail, 'PostingDate'),
         'transaction_number': _text(detail, 'TransactionNumber'),
-        'accounting_type': _text(detail, 'AccountingTypeCode'),
-        'accounting_detail': _text(detail, 'AccountingTypeDetailCode'),
+        'accounting_type': accounting_type,
+        'accounting_detail': accounting_detail,
         'currency': _text(detail, 'CurrencyCode'),
         'currency_amount': str(detail['CurrencyAmount']),
         'exchange_rate': str(detail['HeaderExchangeRate']), 'amount': str(detail['Amount']),
@@ -441,6 +610,32 @@ def mpn_filename(run):
     return f"MPN_{run['year']}.xlsx"
 
 
+def mpn_scoped_bootstrap_query(taxpayer):
+    """The reviewed initial list request for fresh scoped-only acquisition."""
+    return {'TaxpayerAggregateIdentifier': taxpayer, 'First': 0, 'Rows': MPN_PROBE_PAGE_SIZE,
+            'SortField': 'PostingDate', 'SortOrder': -1, 'LanguageId': 'id-ID',
+            'Filters': [
+                {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals',
+                 'CaseSensitive': True, 'AsString': False},
+                {'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'},
+                {'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'},
+            ]}
+
+
+def mpn_scoped_bootstrap_matches(request, taxpayer, pins):
+    return (pins == CURRENT_SOURCE_PINS
+            and request == mpn_scoped_bootstrap_query(taxpayer)
+            and all(type(request[key]) is int for key in ('First', 'Rows', 'SortOrder'))
+            and mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY))
+
+
+def mpn_list_first_detail_query(parent_id, language):
+    """Fixed detail request verified for the reviewed Accounting providers."""
+    return {'RecordId': parent_id, 'First': 0, 'Rows': 10,
+            'SortField': 'TransactionDate', 'SortOrder': -1,
+            'LanguageId': language, 'Filters': []}
+
+
 def validate_mpn(run):
     """Validate optional MPN declarations and refuse contradictory completion.
 
@@ -520,12 +715,43 @@ def validate_mpn(run):
         raise ValueError('MPN private evidence byte budget exceeded')
     if 'attempt' in value or 'provenance' in value:
         validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
+    if 'inventory_scope' in value and value['inventory_scope'] not in DEBIT_SCOPES:
+        raise MpnSafetyError('MPN inventory scope is unsupported')
+    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
+    if 'capture_transport' in value and (not direct_api or 'attempt' not in value):
+        raise MpnSafetyError('MPN capture transport is unsupported')
+    if 'blank_detail_classification' in value and (
+            value['blank_detail_classification'] is not True
+            or not supports_blank_detail_classification(value)):
+        raise MpnSafetyError('MPN blank detail classification policy is unsupported')
+    scope_mode = value.get('year_scope_mode')
+    scope_proof = value.get('year_scope_proof')
+    if scope_mode is not None or scope_proof is not None:
+        if scope_mode not in ('guarded-in-v1', *SCOPED_ONLY_MODES) or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+            raise MpnSafetyError('MPN year scope declaration is unsupported')
+        if scope_proof is None:
+            if value['status'] == 'COMPLETE':
+                raise MpnSafetyError('MPN guarded year scope lacks original proof')
+        else:
+            if not value['evidence'] or 'attempt' not in value:
+                raise MpnSafetyError('MPN scoped proof lacks original evidence')
+            if scope_mode in SCOPED_ONLY_MODES:
+                from coretax_mpn_period_probe import validate_scoped_only_proof
+                validate_scoped_only_proof(scope_proof)
+            else:
+                from coretax_mpn_period_probe import validate_year_scope_proof
+                validate_year_scope_proof(scope_proof)
     for binding in value.get('bindings', []):
-        if isinstance(binding, dict) and 'origin' in binding and (
-                binding.get('kind') != 'catalog'
-                or type(binding['origin']) is not str
-                or binding['origin'] not in ('observed-get-v1', 'adapter-get-v1')):
-            raise MpnSafetyError('MPN reference evidence origin is unsupported')
+        if not isinstance(binding, dict) or 'origin' not in binding:
+            continue
+        kind, origin = binding.get('kind'), binding['origin']
+        if type(origin) is not str or not (
+                kind == 'catalog' and origin in ('observed-get-v1', 'adapter-get-v1')
+                or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN
+                or kind == 'list' and origin == SCOPED_POST_ORIGIN and scope_mode in SCOPED_ONLY_MODES
+                or kind == 'list' and origin == TERMINAL_PROBE_ORIGIN
+                and binding.get('terminal_role') == 'empty-probe-v1'):
+            raise MpnSafetyError('MPN evidence origin is unsupported')
 
 
 def validate_provenance(rows, provenance, evidence):
@@ -558,7 +784,7 @@ def validate_provenance(rows, provenance, evidence):
                 raise MpnSafetyError('MPN qualified provenance has an invalid original row binding')
 
 
-def _reconcile_held(run, readers):
+def _reconcile_held(run, readers, scoped_context=None):
     value = run.get('mpn', {})
     if 'attempt' not in value:
         return  # Pure/legacy render fixtures declare no browser-attempt custody.
@@ -573,6 +799,27 @@ def _reconcile_held(run, readers):
     list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}
     request_language = None
     seen_paths = set()
+    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
+    inventory_scope = value.get('inventory_scope')
+    scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES
+    scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
+
+    def list_filters(request):
+        if scoped_only:
+            return (scoped_context is not None
+                    and mpn_scoped_filters_match(request, scoped_context['plan']['codes'])
+                    and request == {**scoped_context['initial'], 'First': request['First']})
+        return mpn_parent_filters_match(request, inventory_scope=inventory_scope)
+
+    original_list_query = None
+    list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+    direct_list_started = False
+    direct_detail_parents = set()
+    direct_started = False
+    observed_detail_parent = None
+    current_list_ids = set()
+    rounded_tail = None
+    terminal_proved = False
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get('path') not in by_path:
             raise MpnSafetyError('MPN captured page binding is invalid')
@@ -589,7 +836,11 @@ def _reconcile_held(run, readers):
         kind = binding.get('kind')
         if kind not in ('catalog', 'list', 'detail') or not path.endswith('-' + kind + '.json'):
             raise MpnSafetyError('MPN page kind differs from its evidence namespace')
+        if terminal_proved:
+            raise MpnSafetyError('MPN evidence follows terminal probe')
         if kind == 'catalog':
+            if 'terminal_role' in binding:
+                raise MpnSafetyError('MPN catalog cannot carry a terminal role')
             if catalogs:
                 raise MpnSafetyError('MPN selected reference source is duplicated')
             catalogs = captured_catalogs(body)
@@ -602,14 +853,20 @@ def _reconcile_held(run, readers):
         total = source_integer(payload.get('TotalRecords'))
         rows = payload.get('Data')
         identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+        role = binding.get('terminal_role')
+        if (role not in (None, 'rounded-tail-v1', 'empty-probe-v1')
+                or role is not None and (kind != 'list' or inventory_scope != DEBIT_NONZERO_INVENTORY
+                                         or binding.get('total_mode') != 'frontier-v1')):
+            raise MpnSafetyError('MPN terminal role is unsupported')
         if (set(request) != {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
                 or type(request['First']) is not int or request['First'] < 0
-                or type(request['Rows']) is not int or request['Rows'] not in (10, 25, 50)
-                or request['First'] % request['Rows'] or request['First'] > total
+                or type(request['Rows']) is not int or request['Rows'] not in MPN_PAGE_SIZES
+                or request['First'] % request['Rows'] or role is None and request['First'] > total
                 or type(request['LanguageId']) is not str or request['LanguageId'] not in REQUEST_LANGUAGES
                 or type(request['SortOrder']) is not int or request['SortOrder'] != -1
                 or request['SortField'] != ('PostingDate' if kind == 'list' else 'TransactionDate')
-                or not isinstance(rows, list) or len(rows) != min(request['Rows'], max(0, total - request['First']))):
+                or not isinstance(rows, list) or role is None
+                and len(rows) != min(request['Rows'], max(0, total - request['First']))):
             raise MpnSafetyError('MPN held original query/count is invalid')
         if request_language is None:
             request_language = request['LanguageId']
@@ -617,35 +874,120 @@ def _reconcile_held(run, readers):
             raise MpnSafetyError('MPN held original request language changed')
         mode = binding.get('total_mode', 'fixed-v1')
         query = normalized_mpn_query(request)
+        if role == 'empty-probe-v1':
+            if (rounded_tail is None or binding.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
+                    or request != {**original_list_query, 'First': rounded_tail}
+                    or not list_filters(request)
+                    or query != list_query or list_first != len(headers)
+                    or binding.get('parent_id') is not None
+                    or list_total != rounded_tail):
+                raise MpnSafetyError('MPN held terminal probe binding changed')
+            validate_terminal_probe(payload, request['First'], request['Rows'], list_first)
+            terminal_proved = True
+            list_total = list_first
+            continue
+        if binding.get('origin') == TERMINAL_PROBE_ORIGIN:
+            raise MpnSafetyError('MPN terminal probe origin has no proof role')
+        if rounded_tail is not None and kind == 'list':
+            raise MpnSafetyError('MPN list page follows rounded tail without probe')
+        if scoped_only and kind == 'list':
+            if (binding.get('origin') != SCOPED_POST_ORIGIN or not list_filters(request)
+                    or not scoped_list_first and request['First'] != 0 and headers and (
+                        observed_detail_parent not in detail_offsets
+                        or detail_offsets[observed_detail_parent][0] != detail_offsets[observed_detail_parent][1])):
+                raise MpnSafetyError('MPN scoped-only native list lacks its reviewed bootstrap')
+            direct_list_started = scoped_list_first
+        elif direct_api:
+            direct = binding.get('origin') == DIRECT_POST_ORIGIN
+            if direct:
+                observed_progress = detail_offsets.get(observed_detail_parent)
+                if (kind == 'list' and (original_list_query is None or request['First'] == 0)
+                        or not list_first_transport and (observed_progress is None
+                            or observed_progress[0] != observed_progress[1])):
+                    raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
+                if kind == 'list' and request != {**original_list_query, 'First': request['First']}:
+                    raise MpnSafetyError('MPN direct list query changed from its observed bootstrap')
+                if kind == 'list':
+                    direct_list_started = True
+                else:
+                    if observed_detail_parent is None and list_first_transport and direct_list_started:
+                        if value.get('source_pins') != CURRENT_SOURCE_PINS:
+                            raise MpnSafetyError('MPN direct detail query lacks its reviewed provider pair')
+                        expected = mpn_list_first_detail_query(request[identity], original_list_query['LanguageId'])
+                        if request != {**expected, 'First': request['First']}:
+                            raise MpnSafetyError('MPN direct detail query changed from its fixed bootstrap')
+                    else:
+                        if (observed_progress is None or observed_progress[0] != observed_progress[1]
+                                or request[identity] == observed_detail_parent
+                                or any(query[key] != expected
+                                       for key, expected in detail_queries[observed_detail_parent].items()
+                                       if key != identity)):
+                            raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
+                    direct_detail_parents.add(request[identity])
+                direct_started = True
+            elif direct_started or (kind == 'list' and observed_detail_parent is not None
+                                    and (observed_progress := detail_offsets.get(observed_detail_parent)) is not None
+                                    and observed_progress[0] == observed_progress[1]):
+                raise MpnSafetyError('MPN observed grids cannot resume after the direct bootstrap')
+            elif kind == 'detail':
+                if observed_detail_parent is not None and observed_detail_parent != request[identity]:
+                    raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
+                if scoped_only and (scoped_context is None or not scoped_context['year_rows']
+                        or request[identity] != scoped_context['year_rows'][0]['RecordId']
+                        or request[identity] not in current_list_ids):
+                    raise MpnSafetyError('MPN scoped-only observed detail lacks its bootstrap parent')
+                observed_detail_parent = request[identity]
         if kind == 'list':
-            filters = request['Filters']
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
                     or list_query is not None and list_query != query
-                    or not isinstance(filters, list) or len(filters) != 1
-                    or not isinstance(filters[0], dict) or filters[0].get('PropertyName') != 'IsCancelled'
-                    or filters[0].get('Value') != '0' or filters[0].get('MatchMode') != 'equals'
-                    or set(filters[0]) - {'PropertyName', 'Value', 'MatchMode', 'CaseSensitive', 'AsString'}
-                    or filters[0].get('CaseSensitive', True) is not True or filters[0].get('AsString', False) is not False):
+                    or not list_filters(request)):
                 raise MpnSafetyError('MPN held parent inventory query changed')
-            validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
+            if original_list_query is None:
+                original_list_query = request
+            if role == 'rounded-tail-v1':
+                rounded_terminal_total(payload, request['First'], request['Rows'], list_total)
+                if (list_mode != 'frontier-v1' and list_first != 0) or len(headers) != list_first:
+                    raise MpnSafetyError('MPN rounded terminal prior inventory is not unique')
+                rounded_tail = total
+            else:
+                validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
             list_first += len(rows)
             list_total = total
             list_mode, list_query = mode, query
+            current_list_ids.clear()
             for header_index, header in enumerate(rows):
                 if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
                         or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
-                        or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False):
+                        or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
+                        or not mpn_parent_matches_scope(header, inventory_scope)):
                     raise MpnSafetyError('MPN held parent identity/scope changed')
                 identifier, fingerprint = header['RecordId'], _source_digest(header)
+                if scoped_only:
+                    if (type(header.get('PeriodCode')) is not str
+                            or header['PeriodCode'] not in scoped_context['plan']['codes']
+                            or identifier in headers
+                            or identifier in scoped_context['year_fingerprints']
+                            and scoped_context['year_fingerprints'][identifier] != fingerprint):
+                        raise MpnSafetyError('MPN scoped-only held parent period/identity changed')
+                    if not headers and not scoped_list_first and (not scoped_context['year_rows']
+                            or identifier != scoped_context['year_rows'][0]['RecordId']):
+                        raise MpnSafetyError('MPN scoped-only first held parent differs from observed bootstrap')
+                if role == 'rounded-tail-v1' and identifier in header_hashes:
+                    raise MpnSafetyError('MPN rounded terminal parent is duplicated')
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:
                     raise MpnSafetyError('MPN held duplicate parent changed')
                 header_hashes[identifier] = fingerprint
                 headers.setdefault(identifier, header)
                 header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
+                current_list_ids.add(identifier)
         else:
             parent = request[identity]
             previous_first, previous_total = detail_offsets.get(parent, (0, None))
+            if (binding.get('origin') == DIRECT_POST_ORIGIN
+                    and (parent not in current_list_ids
+                         or period_code_year(headers[parent].get('PeriodCode')) not in (None, run['year']))):
+                raise MpnSafetyError('MPN direct detail parent is outside its current list page or year')
             if (parent not in headers or request['Filters'] != [] or request['First'] != previous_first
                     or parent in detail_modes and detail_modes[parent] != mode
                     or parent in detail_queries and detail_queries[parent] != query
@@ -681,6 +1023,15 @@ def _reconcile_held(run, readers):
             if year_of_code is not None and year_of_code != run['year']:
                 detail_offsets[parent] = (0, 0)
     complete = value['status'] == 'COMPLETE'
+    if scoped_only and complete and (
+            scoped_context is None
+            or any(header_hashes.get(key) != digest for key, digest in scoped_context['year_fingerprints'].items())
+            or headers and not scoped_list_first and observed_detail_parent != next(iter(headers))
+            or {key:header_hashes[key] for key,header in headers.items()
+                if header['PeriodCode'] in scoped_context['controls']} != scoped_context['selected_control']):
+        raise MpnSafetyError('MPN scoped-only held inventory/observed detail coverage is incomplete')
+    if rounded_tail is not None and not terminal_proved and (complete or value['inventory_complete']):
+        raise MpnSafetyError('MPN rounded terminal inventory has no original empty probe')
     if complete and (list_total is None or list_first != list_total or any(
             parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1] for parent in headers)):
         raise MpnSafetyError('MPN original inventories do not prove COMPLETE')
@@ -692,7 +1043,9 @@ def _reconcile_held(run, readers):
             continue
         for detail in details.get(parent, []):
             try:
-                projected = project_payment(header, detail, year=run['year'], catalog=catalogs.get('PERIOD'))
+                projected = project_payment(
+                    header, detail, year=run['year'], catalog=catalogs.get('PERIOD'),
+                    allow_blank_classification=value.get('blank_detail_classification') is True)
             except MpnUnsupported:
                 if complete:
                     raise MpnSafetyError('MPN COMPLETE includes an unqualified original detail') from None
@@ -716,6 +1069,8 @@ def _reconcile_held(run, readers):
     for row in value['rows']:
         detail, expected = originals[row['record_id']]
         if row['source'] == 'dom':
+            if row['header_id'] in direct_detail_parents:
+                raise MpnSafetyError('MPN direct detail has no DOM source')
             dates = [source_display_date(detail.get(key)) for key in ('TransactionDate', 'PostingDate')]
             if any(date is None for date in dates):
                 raise MpnSafetyError('MPN DOM date lacks its bounded original projection')
@@ -760,9 +1115,19 @@ def mpn_custody(run, folder, check_cancel=None):
             decode_mpn(raw)
             stream.seek(0)
             readers.append((item, stream))
-        _reconcile_held(run, readers)
+        scoped_readers, scoped_context = [], None
+        value = run.get('mpn', {})
+        proof = value.get('year_scope_proof')
+        if proof is not None and value.get('year_scope_mode') in SCOPED_ONLY_MODES:
+            from coretax_mpn_period_probe import hold_scoped_only_proof
+            scoped_context, scoped_readers = hold_scoped_only_proof(
+                run, root, readers, stack, guard, check_cancel)
+        _reconcile_held(run, readers, scoped_context)
+        if proof is not None and value.get('year_scope_mode') not in SCOPED_ONLY_MODES:
+            from coretax_mpn_period_probe import hold_year_scope_proof
+            scoped_readers = hold_year_scope_proof(run, root, readers, stack, guard, check_cancel)
         yield readers
-        for item, stream in readers:
+        for item, stream in readers + scoped_readers:
             if check_cancel:
                 check_cancel()
             stream.seek(0)

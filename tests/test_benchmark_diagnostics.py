@@ -141,7 +141,7 @@ def test_real_collector_reports_requested_and_actual_source(tmp_path, monkeypatc
     decisions = [r for r in rows if r['event'] == 'detail.source']
     assert len(decisions) == 1 and decisions[0]['source_used'] == expected
     phases = {r.get('phase') for r in rows if r['event'] == 'phase.completed'}
-    assert {'list_restore', 'open_detail'} <= phases
+    assert {'list_restore', 'list_restore_navigation', 'list_restore_response', 'open_detail'} <= phases
     if mode == 'json-first':
         assert {'json_observe', 'json_project'} <= phases
     else:

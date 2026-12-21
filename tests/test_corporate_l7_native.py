@@ -346,3 +346,34 @@ def test_l7_native_fixture_is_independently_valid_before_native_support(browser,
         assert fixture.unexpected == []
     finally:
         fixture.close()
+
+
+@pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])
+@pytest.mark.parametrize('defect', [None, 'missing-contract', 'missing-row', 'cell', 'footer',
+                                    'ledger', 'sequence', 'kind', 'headers'])
+def test_l7_closed_contract(model, defect):
+    forms = bindings()
+    result = adapt_corporate_detail(iter([packet(envelope(model))]), selected(model), corpus.SCOPE, forms)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section = next(s for s in result['sections'] if s['name'] == 'L7')
+    table = section['tables'][0]
+    report = next(p for p in result['provenance']['projections'] if p['form'] == 'L7')
+    if defect == 'missing-contract':
+        result['provenance']['field_contracts'].pop('L7')
+    elif defect == 'missing-row':
+        table['rows'].pop(0)
+    elif defect == 'cell':
+        table['rows'][0][2] = 'WRONG'
+    elif defect == 'footer':
+        table['footer'][0][1] = 'WRONG'
+    elif defect == 'ledger':
+        report['values'].pop()
+    elif defect == 'sequence':
+        for entry in report['values']:
+            entry['response_sequence'] = 99
+    elif defect == 'kind':
+        report['kind'] = 'unreviewed'
+    elif defect == 'headers':
+        table['headers'].pop()
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result) is (defect is None)

@@ -43,9 +43,18 @@ def attachments():
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as engine:
-        owned = engine.chromium.launch(channel='msedge', headless=True)
+        owned = engine.chromium.launch(channel='msedge', headless=True,
+                                       args=['--disable-blink-features=AutomationControlled'])
         yield owned
         owned.close()
+
+
+@pytest.fixture
+def static_financial_discovery(monkeypatch):
+    """Only for static refusal fixtures; keep real rescans and ownership checks."""
+    module = attachments()
+    assert module._DISCOVERY_READY_SECONDS == 10
+    monkeypatch.setattr(module, '_DISCOVERY_READY_SECONDS', 1)
 
 
 @pytest.fixture

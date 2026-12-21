@@ -164,7 +164,13 @@ def test_large_pilot_guard_uses_one_owner_bound_label_read_without_remote_handle
 @pytest.mark.parametrize('label', ['1000', '501', '500x', '５００', '', None])
 def test_large_pilot_owner_read_rejects_invalid_or_missing_label_before_pagination(
         page, monkeypatch, label):
+    # This test proves semantic refusal, not a 500ms browser RPC deadline.
+    # Give the real locator acquisition headroom on loaded hosted runners;
+    # the separate production timeout/budget tests keep their original bounds.
+    page.set_default_timeout(3000)
     table = fixture(page, total=601, selected=500)
+    table.wait_for(state='attached', timeout=5000)
+    assert table.count() == 1
     monkeypatch.setattr(driver, 'maximize_page_size',
                         lambda *a, **kw: False)
     if label is None:
@@ -1115,3 +1121,30 @@ def test_host_cpu_sampler_missing_process_data_does_not_invent_cpu(
     assert events[0]['table_host_cpu_state'] == 'unavailable'
     assert 'table_rpc_direct_child_cpu_ms' not in events[0]
     assert 'table_rpc_nested_child_cpu_ms' not in events[0]
+
+
+@pytest.mark.parametrize('cancelled', [False, True])
+def test_l3b_pilot_failure_preserves_dom_or_propagates_stop(page, monkeypatch, cancelled):
+    from coretax_l3b_pilot import L3BDirectPilot
+
+    fixture(page, total=3, selected=100)
+    baseline = capture(page)
+    fixture(page, total=3, selected=100)
+
+    def fail(*args):
+        if cancelled:
+            raise driver.CaptureCancelled('synthetic stop')
+        raise RuntimeError('private synthetic exception must not be retained')
+
+    monkeypatch.setattr(L3BDirectPilot, 'compare', fail)
+    if cancelled:
+        with pytest.raises(driver.CaptureCancelled):
+            capture(page, l3b_direct_pilot=True)
+    else:
+        result = capture(page, l3b_direct_pilot=True)
+        table = captured_table(result)
+        pilot_result = table.pop('direct_api_pilot')
+        assert pilot_result == {
+            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
+        assert table == captured_table(baseline)
+        assert result['errors'] == baseline['errors']

@@ -148,6 +148,8 @@ def test_absent_tax_haven_body_projects_empty_table_not_refusal():
     del form[BODY]
     result = project(form)
     assert result['table']['body_row_count'] == 0
+    entry, = [e for e in result['provenance'] if e['path'] == [ROOT, BODY]]
+    assert entry['type'] == 'missing' and entry['value'] is None
 
 
 @pytest.mark.parametrize('value', [None, '', '0', '1', False, True, Number('0'), Number('1')])

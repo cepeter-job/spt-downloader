@@ -79,7 +79,9 @@ def test_unknown_or_incomplete_structure_never_claims_observed_coverage(browser,
 def test_source_contradictions_fail_closed_even_without_build_eligibility(browser, tmp_path, monkeypatch, defect, unknown_build):
     with observed(browser, tmp_path, monkeypatch, defect=defect) as (module, fixture, capture):
         if unknown_build:
-            monkeypatch.setitem(module.BUILD_DIGESTS, MAIN, '0' * 64)
+            from conftest import pin_override
+            from coretax_build_pins import load_build_pins
+            pin_override(monkeypatch, {**load_build_pins(), MAIN: '0' * 64})
         with pytest.raises(JsonSafetyError):
             module.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture, max_pages=5)
 
@@ -124,7 +126,7 @@ def test_foreign_footer_request_cannot_hide_behind_final_tab_or_fallback(browser
     ('extra-form', 'catalog'),
     ('duplicate-form', 'catalog'),
     ('extra-table', 'grid_structure'),
-    ('filtered', 'evaluation_error'),
+    ('filtered', 'request_binding'),
     ('business-dropdown', 'fields'),
 ])
 def test_masa_observer_gate_records_which_strict_gate_refused(browser, tmp_path, monkeypatch, defect, gate):
@@ -235,3 +237,23 @@ def test_masa_observer_gate_covers_remaining_real_browser_refusals(
     gates = [row['masa_observer_gate'] for row in records(root)
              if row['event'] == 'masa.observer_gate']
     assert gates == ['grid_structure' if gate == 'grid_structure_physical' else gate]
+
+def test_ppn_catalog_readiness_precedes_loaded_pin_probe(browser, tmp_path, monkeypatch):
+    with observed(browser, tmp_path, monkeypatch, 'PPN') as (module, fixture, capture):
+        order = []
+        actual_ready = driver._ppn_catalog_ready
+        actual_builds = module._masa_builds
+
+        def ready(*args, **kwargs):
+            order.append('catalog')
+            return actual_ready(*args, **kwargs)
+
+        def builds(*args, **kwargs):
+            assert order == ['catalog']
+            order.append('builds')
+            return actual_builds(*args, **kwargs)
+
+        monkeypatch.setattr(driver, '_ppn_catalog_ready', ready)
+        monkeypatch.setattr(module, '_masa_builds', builds)
+        assert module.observe_masa_forms(fixture.page, fixture.record, SCOPE, capture) is not None
+        assert order == ['catalog', 'builds']

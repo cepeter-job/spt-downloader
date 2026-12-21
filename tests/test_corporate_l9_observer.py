@@ -19,7 +19,8 @@ import support_json_corpus as corpus
 
 
 class Fixture(BaseFixture):
-    def __init__(self, browser, monkeypatch, *, migrated=False, natural_refs=None):
+    def __init__(self, browser, monkeypatch, *, migrated=False, natural_refs=None, persisted_pagination=False):
+        self.persisted_pagination = persisted_pagination
         super().__init__(browser, monkeypatch, natural_refs=natural_refs)
         # _observe_l9 resolves the allowlist per call.
         pin_override(monkeypatch, {ASSET: self.pins[ASSET]})
@@ -33,11 +34,18 @@ class Fixture(BaseFixture):
         if route.request.url in {url for _, url in projection.L9_GRIDS}:
             self.requests.append((route.request.url, route.request.method))
             request = route.request.post_data_json
-            assert request['ReturnSheetRecordId'] == corpus.RECORD_ID and request['First'] == 0
+            assert request['ReturnSheetRecordId'] == corpus.RECORD_ID
             assert request['LanguageId'] == 'id-ID'
+            first = request['First']
+            if self.persisted_pagination:
+                total = 11 if route.request.url.endswith('/l9-table-1-grid') and request['GroupType'] == 'Group 1' else 0
+            else:
+                assert first == 0
+                total = 2
+            count = max(0, min(request['Rows'], total - first))
             return route.fulfill(content_type='application/json', body=corpus.wire({
-                'IsSuccessful': True, 'Payload': {'TotalRecords': 2, 'Index': None,
-                    'Data': [{'AssetCode': 'SYNTHETIC-001', 'FiscalYearValue': 7}] * 2}}))
+                'IsSuccessful': True, 'Payload': {'TotalRecords': total, 'Index': None,
+                    'Data': [{'AssetCode': 'SYNTHETIC-001', 'FiscalYearValue': 7}] * count}}))
         return super().route(route)
 
     def detail(self):
@@ -50,6 +58,7 @@ class Fixture(BaseFixture):
                 '<table><thead><tr><th>SYNTHETIC STRUCTURE</th></tr></thead>'
                 '<tbody><tr><td>SYNTHETIC BUSINESS BAIT</td></tr></tbody></table>'
                 '<div class="p-paginator"><span class="p-paginator-current">Showing 1 to 2 of 2</span>'
+                '<button class="p-paginator-first" disabled>First</button>'
                 '<button class="p-paginator-prev" disabled>Prev</button>'
                 '<button class="p-paginator-next" disabled>Next</button></div></p-table>'
                 '</rshshr-citr-l9-form-grid' + family + '>')
@@ -76,11 +85,53 @@ class Fixture(BaseFixture):
             p.style.display=i===j?'block':'none';
             if(i===j)p.querySelectorAll('p-table[data-grid]').forEach(g=>{
                 if(g.dataset.started)return;g.dataset.started='yes';const c=JSON.parse(g.dataset.grid);
-                fetch(c.endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-                    ReturnSheetRecordId:RECORD,GroupType:c.group,First:0,Rows:10,SortField:'',SortOrder:1,
-                    Filters:[],LanguageId:'id-ID'})});});});}'''.replace('RECORD', json.dumps(corpus.RECORD_ID))
+                const request = first => fetch(c.endpoint,{method:'POST',
+                    headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                    ReturnSheetRecordId:RECORD,GroupType:c.group,First:first,Rows:10,SortField:'',SortOrder:1,
+                    Filters:[],LanguageId:'id-ID'})});
+                LOAD_GRID
+            });});}'''.replace('RECORD', json.dumps(corpus.RECORD_ID))
+        load_grid = 'request(0);'
+        if self.persisted_pagination:
+            load_grid = '''const total = c.endpoint.endsWith('/l9-table-1-grid') && c.group === 'Group 1' ? 11 : 0;
+                const controls = Object.fromEntries(['first','prev','next'].map(
+                    key => [key,g.querySelector('.p-paginator-'+key)]));
+                function draw(first) {
+                    g.querySelector('.p-paginator-current').textContent = first+' of '+total;
+                    controls.first.disabled = controls.prev.disabled = first===0 || total===0;
+                    controls.next.disabled = first+10 >= total;
+                    const move = offset => {localStorage.setItem(c.endpoint,offset);draw(offset);};
+                    controls.first.onclick = () => move(0);
+                    controls.prev.onclick = () => move(first-10);
+                    controls.next.onclick = () => move(first+10);
+                    request(first);
+                }
+                draw(Number(localStorage.getItem(c.endpoint) || 0));'''
         assert old in source
-        return source.replace(old, new)
+        return source.replace(old, new.replace('LOAD_GRID', load_grid))
+
+
+def test_l9_paginated_group_leaves_saved_first_page_for_the_next_view(browser, tmp_path, monkeypatch):
+    fixture = Fixture(browser, monkeypatch, persisted_pagination=True)
+    try:
+        for ordinal in range(2):
+            if ordinal:
+                fixture.page.evaluate('() => {openList(); window.primaryDone = false;}')
+            out = tmp_path / str(ordinal)
+            out.mkdir()
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, out) as capture:
+                page = open_selected(fixture, capture)
+                forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                               approved_digest=fixture.pins[ASSET])
+                assert forms is not None
+                l9 = next(form for form in forms if form['name'] == 'L9')
+                assert [[p['offset'] for p in grid['pages']] for grid in l9['grids']] == [[0, 10]] + [[0]] * 11
+                capture.drain()
+                requests = [p['context']['request_json'] for p in capture.iter_bodies()
+                            if p['context']['url'].endswith('/l9-table-1-grid')]
+                assert [q['First'] for q in requests if q['GroupType'] == 'Group 1'] == [0, 10, 0]
+    finally:
+        fixture.close()
 
 
 @pytest.mark.parametrize('migrated', [False, True])

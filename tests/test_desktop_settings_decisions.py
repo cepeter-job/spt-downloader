@@ -1,6 +1,7 @@
 """Settings decisions exercise native Tk with synthetic credential boundaries."""
 import gc
 import json
+import time
 import tkinter as tk
 
 import pytest
@@ -666,6 +667,8 @@ def test_storage_dashboard_shows_aggregate_fields_and_manual_action(settings):
     assert copy_text('settings.storage.label.partial') in labels
     assert copy_text('settings.storage.label.gagal.dibatalkan') in labels
     assert copy_text('settings.storage.label.protected.auto.clean') in labels
+    assert copy_text('settings.storage.label.retained') in labels
+    assert copy_text('settings.storage.label.oversized') in labels
     assert button(dialog, copy_text('settings.widget.hapus.job.partial.gagal'))
     assert button(dialog, 'Perbarui penggunaan storage')
 
@@ -689,7 +692,7 @@ def test_incomplete_manual_cleanup_requires_selected_rows_and_confirmation(
 
     monkeypatch.setattr(gui, 'threading', SimpleNamespace(Thread=ImmediateThread))
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': True,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -742,7 +745,7 @@ def test_incomplete_select_all_tracks_manual_selection_without_skipping_confirma
 
     preview = {
         'total': 3, 'complete': 0, 'partial': 2, 'failed': 1,
-        'protected': 3, 'estimated_bytes': 6144, 'scan_complete': True,
+        'protected': 3, 'retained': 0, 'oversized': 0, 'estimated_bytes': 6144, 'scan_complete': True,
         'removable': tuple(
             {'id': job_id, 'status': 'FAILED' if i == 2 else 'PARTIAL',
              'bytes': (i + 1) * 1024, 'digest': digests[i],
@@ -831,7 +834,7 @@ def test_owned_app_starts_inventory_and_async_auto_prune_only(
         tmp_path, monkeypatch):
     from types import SimpleNamespace
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 1234,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 1234,
                'scan_complete': True, 'removable': ()}
     calls = []
 
@@ -871,7 +874,7 @@ def test_startup_auto_prune_respects_zero_retention(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: pytest.fail('keep_jobs=0 disables pruning'))
@@ -905,7 +908,7 @@ def test_startup_auto_prune_excludes_active_job(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 1, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 1, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: calls.append(kw.get('exclude')) or 0)
@@ -928,7 +931,7 @@ def test_gui_close_does_not_block_on_startup_prune(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.App, 'check_updates', lambda *args, **kwargs: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     monkeypatch.setattr(gui, 'prune_published_jobs',
                         lambda *a, **kw: release.wait(10))
@@ -992,7 +995,7 @@ def test_startup_prune_swallows_downloads_and_prune_failures(tmp_path, monkeypat
     monkeypatch.setattr(gui.App, 'check_updates', lambda *a, **kw: None)
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: {
         'total': 0, 'complete': 0, 'partial': 0, 'failed': 0,
-        'protected': 0, 'estimated_bytes': 0, 'scan_complete': True,
+        'protected': 0, 'retained': 0, 'oversized': 0, 'estimated_bytes': 0, 'scan_complete': True,
         'removable': ()})
     failures = []
 
@@ -1055,7 +1058,7 @@ def test_incomplete_cleanup_partial_scan_offers_verified_candidates_only(
             self.target()
 
     preview = {'total': 2, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 2, 'estimated_bytes': 4096,
+               'protected': 2, 'retained': 0, 'oversized': 0, 'estimated_bytes': 4096,
                'scan_complete': False,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -1102,7 +1105,7 @@ def test_incomplete_cleanup_partial_scan_without_candidates_stops(
             self.target()
 
     preview = {'total': 1, 'complete': 0, 'partial': 0, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': False, 'removable': ()}
     monkeypatch.setattr(gui, 'threading', SimpleNamespace(Thread=ImmediateThread))
     monkeypatch.setattr(gui, 'inspect_job_storage', lambda *a, **kw: preview)
@@ -1119,6 +1122,25 @@ def test_incomplete_cleanup_partial_scan_without_candidates_stops(
                    for w in widgets(root))
     assert not app._manual_prune_busy and not ctl.active
 
+def _wait_for_cleanup_ui(root, predicate):
+    """Pump real Tk callbacks until the expected UI state, with a test-only bound."""
+    deadline = time.monotonic() + 10
+    while True:
+        root.update()
+        result = predicate()
+        if result:
+            return result
+        if time.monotonic() >= deadline:
+            pytest.fail('The expected incomplete-cleanup UI state did not arrive')
+        time.sleep(0.01)
+
+
+def _cleanup_picker(root):
+    return next((w for w in widgets(root)
+                 if isinstance(w, tk.Toplevel) and w.title() ==
+                 copy_text('settings.window.title.pilih.job.partial.gagal')), None)
+
+
 def test_incomplete_cleanup_records_counts_without_job_identity(
         settings, monkeypatch):
     from types import SimpleNamespace
@@ -1129,7 +1151,7 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
     token, digest = 'a' * 32, 'b' * 64
     notices = []
     preview = {'total': 1, 'complete': 0, 'partial': 1, 'failed': 0,
-               'protected': 1, 'estimated_bytes': 2048,
+               'protected': 1, 'retained': 0, 'oversized': 0, 'estimated_bytes': 2048,
                'scan_complete': True,
                'removable': ({'id': token, 'status': 'PARTIAL',
                               'bytes': 2048, 'digest': digest,
@@ -1149,28 +1171,16 @@ def test_incomplete_cleanup_records_counts_without_job_identity(
                                           'rejected': ()})
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
 
-    def notify(title, *args, **kwargs):
-        notices.append(title)
-        root.quit()
-
-    monkeypatch.setattr(gui.messagebox, 'showinfo', notify)
+    monkeypatch.setattr(gui.messagebox, 'showinfo', lambda title, *a, **kw: notices.append(title))
     # Finalize stale Tk variables on their owning thread before creating the sink thread.
     gc.collect()
     with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
-        _pump_manual_prune(root)
-        picker = next(w for w in widgets(root)
-                      if isinstance(w, tk.Toplevel) and w.title() ==
-                      copy_text('settings.window.title.pilih.job.partial.gagal'))
+        picker = _wait_for_cleanup_ui(root, lambda: _cleanup_picker(root))
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(token)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        if not notices:
-            deadline = root.after(3000, root.quit)
-            try:
-                root.mainloop()
-            finally:
-                root.after_cancel(deadline)
+        _wait_for_cleanup_ui(root, lambda: notices and not app._manual_prune_busy)
         assert notices == [copy_text('settings.dialog.title.pembersihan.selesai')]
         assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
@@ -1192,7 +1202,7 @@ def test_incomplete_cleanup_counts_rejected_jobs_not_reason_rows(
     ids = ('a' * 32, 'b' * 32)
     digests = ('c' * 64, 'd' * 64)
     preview = {'total': 2, 'complete': 0, 'partial': 2, 'failed': 0,
-               'protected': 2, 'estimated_bytes': 4096,
+               'protected': 2, 'retained': 0, 'oversized': 0, 'estimated_bytes': 4096,
                'scan_complete': True,
                'removable': tuple(
                    {'id': job_id, 'status': 'PARTIAL', 'bytes': 2048,
@@ -1213,20 +1223,22 @@ def test_incomplete_cleanup_counts_rejected_jobs_not_reason_rows(
                         lambda *a, **kw: calls.append(kw.get('report_reasons')) or
                         {'removed': 1, 'incomplete': True,
                          'rejected': ('changed', 'error')})
+    notices = []
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *a, **kw: True)
-    monkeypatch.setattr(gui.messagebox, 'showwarning', lambda *a, **kw: None)
+    monkeypatch.setattr(gui.messagebox, 'showwarning', lambda title, *a, **kw: notices.append(title))
     monkeypatch.setattr(gui.messagebox, 'showinfo', lambda *a, **kw: None)
 
-    with diagnostics.session(path, 'gui'):
+    # Do not let the diagnostic sink thread finalize stale Tk variables.
+    gc.collect()
+    with diagnostics.session(path, 'gui', level='INFO') as log:
         button(dialog, copy_text('settings.widget.hapus.job.partial.gagal')).invoke()
-        _pump_manual_prune(root)
-        picker = next(w for w in widgets(root)
-                      if isinstance(w, tk.Toplevel) and w.title() ==
-                      copy_text('settings.window.title.pilih.job.partial.gagal'))
+        picker = _wait_for_cleanup_ui(root, lambda: _cleanup_picker(root))
         table = next(w for w in widgets(picker) if w.winfo_class() == 'Treeview')
         table.selection_set(*ids)
         button(picker, copy_text('settings.widget.hapus.terpilih')).invoke()
-        _pump_manual_prune(root)
+        _wait_for_cleanup_ui(root, lambda: notices and not app._manual_prune_busy)
+        assert notices == [copy_text('settings.dialog.title.pembersihan.tidak.tuntas')]
+        assert log.flush(), 'The diagnostic writer did not flush the cleanup result'
 
     assert calls == [True]
     rows = records(path)

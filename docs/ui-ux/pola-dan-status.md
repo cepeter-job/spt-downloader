@@ -52,10 +52,10 @@ Progress berbobot tahap tetap berbeda dari jumlah SPT terpilih, waktu tersisa, a
 
 ## Pemilihan SPT
 
-Empat checkbox di atas tabel menyiapkan pilihan: **All** memilih seluruh baris
+Lima checkbox di atas tabel menyiapkan pilihan: **All** memilih seluruh baris
 terlihat; **Pemb. Terakhir** memilih nomor pembetulan tertinggi per jenis dan
-masa/tahun sumber, atau Normal jika belum ada pembetulan. **PPh Potput** mencakup
-PPh Pasal 21/26 serta PPh Unifikasi; **PPN** mencakup PPN. Kedua kategori dapat
+masa/tahun sumber, atau Normal jika belum ada pembetulan. **SPT PPh 21** mencakup
+PPh Pasal 21/26; **SPT Unifikasi** mencakup PPh Unifikasi; **PPN** mencakup PPN. Ketiga kategori dapat
 digabung dengan Pemb. Terakhir. All mengganti preset sebelumnya; memilih kategori
 setelah All mempersempit pilihan. Melepas kategori terakhir mengosongkan pilihan.
 Melepas Pemb. Terakhir mengembalikan seluruh model kategori aktif, atau kosong
@@ -105,7 +105,7 @@ Folder hilang: jelaskan mungkin dipindahkan/dihapus. Folder ada tetapi gagal dib
 
 ## Pengaturan dan login tersimpan
 
-Urutan widget existing: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. Sumber detail menyediakan **DOM** dan **JSON-hybrid (pilot)**; profil desktop baru/mode hilang atau tidak sah memakai `json-first`, preferensi `dom` atau `json-first` yang sah dipertahankan. CLI/library tetap default DOM tanpa opsi eksplisit. **Buka folder log** sudah tersedia; tindakan membuka folder tidak mengirim isinya ke pihak lain. Origin Satu ditetapkan aplikasi, bukan combobox atau URL bebas. Helper menjelaskan login otomatis dan mode akun kosong/manual. Microsoft Edge/Google Chrome dipetakan ke `msedge`/`chrome`.
+Urutan widget existing: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. Sumber detail menyediakan **DOM** dan **JSON**; profil desktop baru/mode hilang atau tidak sah memakai `json-first`, preferensi `dom` atau `json-first` yang sah dipertahankan. CLI/library tetap default DOM tanpa opsi eksplisit. **Buka folder log** sudah tersedia; tindakan membuka folder tidak mengirim isinya ke pihak lain. Origin Satu ditetapkan aplikasi, bukan combobox atau URL bebas. Helper menjelaskan login otomatis dan mode akun kosong/manual. Microsoft Edge/Google Chrome dipetakan ke `msedge`/`chrome`.
 
 Password kosong mempertahankan entri sesuai kontrak; perubahan akun yang perlu password baru dijelaskan dekat field. Hapus login hanya menghapus entri aplikasi pada origin Satu tetap (`LOGIN_ORIGIN`), bukan pilihan situs pengguna, akun portal, entri legacy Coretax, atau seluruh Credential Manager. Jangan menjanjikan transaksi atomik Credential Manager dan file preferensi.
 

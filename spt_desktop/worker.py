@@ -10,21 +10,32 @@ import threading
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
-from coretax_browser import (CaptureCancelled, TaxpayerSearchTimeout, bind_mpn_taxpayer,
+from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAccessBlocked, TaxpayerSearchTimeout,
+                             bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
+from .event_messages import annotate_message
 from .credentials import APPPORTAL_ORIGIN
 from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
-                     authenticate_faktur, capture_faktur, faktur_browser_step, open_faktur)
+                     authenticate_faktur, capture_faktur, faktur_browser_step,
+                     faktur_checkpoint_scope, open_faktur)
+from .faktur_checkpoint import FakturCheckpointUnavailable, open_checkpoint
 from . import diagnostics
-from .interaction import ConsentTimeout, Requests, select_records
-from .output import existing_outputs, publish_faktur, publish_workbooks
+from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
+from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
+from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
+from .kkp_catalog import save_catalog
+from .kkp_ews import run_kkp_ews
+from .kkp_runtime_probe import monitor as kkp_runtime_monitor
+from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
+from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
+from .job_maintenance import recent_direct_inventory
 from .job_pruning import seal_completed_job
 
 
@@ -33,7 +44,8 @@ def playwright_factory():
     return sync_playwright()
 
 
-def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=None,detail_source='dom',account=None,mpn_only=False):
+def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
+            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
 
     Validate literal scope/job identity, obtain operator selection/overwrite
@@ -45,8 +57,14 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
     progress=Progress(job_id,emit)
     run=None
     folder=None
+    stop_observed = False
     def check_cancel():
-        if cancelled():raise CaptureCancelled('Stop requested')
+        nonlocal stop_observed
+        if cancelled():
+            if not stop_observed:
+                stop_observed = True
+                diagnostics.record('worker.stop_observed', job_id=job_id)
+            raise CaptureCancelled('Stop requested')
     def auth_event(kind,message):
         emit({'job_id':job_id,'type':kind,'stage':'authentication',
               'percent':progress.percent,'message':message})
@@ -81,13 +99,22 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
                     run = {**scope, 'records': [], 'complete': True,
                            'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan.',
                            'started_at': datetime.now().astimezone().isoformat()}
+                    mpn_options = {'scoped_only': True} if mpn_scoped_only else {}
                     run = collect_mpn(page, run, folder, detail_source=detail_source,
-                                      on_progress=progress.mpn, check_cancel=check_cancel)
+                                      on_progress=progress.mpn, check_cancel=check_cancel,
+                                      direct_api=True, **mpn_options)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
+                    inventory_options = {}
+                    if detail_source == 'json-first':
+                        inventory_options = {
+                            'direct_pagination_auto': True,
+                            'direct_pagination_baseline': recent_direct_inventory(
+                                root, folder, npwp, year, 'period', check_cancel),
+                        }
                     run=collect_inventory(page,npwp,year,'period',folder,
                         on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
-                        check_cancel=check_cancel)
+                        check_cancel=check_cancel, **inventory_options)
                     check_cancel()
                     if requests is None:
                         raise RuntimeError('A private selection channel is required before detail capture')
@@ -122,6 +149,7 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         # Browser dan driver sudah ditutup sebelum ekspor workbook dimulai;
         # COMPLETE/PARTIAL baru dikirim setelah publikasi selesai.
         check_cancel()
+        run['desktop_output_policy'] = DESKTOP_OUTPUT_POLICY
         coretax.save_output(run,folder)
         progress.exported()
         check_cancel()
@@ -155,19 +183,28 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
         progress.finished(bool(run['complete']),final)
         return 0 if run['complete'] else 2
     except CaptureCancelled as error:
-        diagnostics.record('operation.cancelled', job_id=job_id, error=error, status='CANCELLED')
+        blocked = isinstance(error, PortalAccessBlocked)
+        status = 'BLOCKED' if blocked else 'CANCELLED'
+        diagnostics.record('operation.failed' if blocked else 'operation.cancelled',
+                           job_id=job_id, error=error, status=status,
+                           level='WARNING' if blocked else 'INFO')
         if run is not None and folder is not None:
             run['complete']=False
-            run.setdefault('errors',[]).append({'object':'Cancellation','message':'User stopped the job; capture is PARTIAL'})
+            run.setdefault('errors',[]).append({
+                'object': 'Portal access' if blocked else 'Cancellation',
+                'message': ('Portal access blocked; capture is PARTIAL' if blocked
+                            else 'User stopped the job; capture is PARTIAL')})
             try:
                 _atomic_checkpoint(folder/'run.json',run)
             except Exception as checkpoint_error:
                 # Preserve the last durable checkpoint and the Stop terminal
                 # even when storage is full or the aggregate is locked.
                 diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
-                                   error=checkpoint_error, status='CANCELLED')
-        progress.finished(False,None,status='CANCELLED',message='Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.')
-        return 4
+                                   error=checkpoint_error, status=status)
+        progress.finished(False,None,status=status,
+                          message=(PortalAccessBlocked.public_message if blocked else
+                                   'Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.'))
+        return 3 if blocked else 4
     except ConsentTimeout as error:
         # No publication without affirmative consent. A 10-minute prompt
         # expiry is operator BLOCKED, not a failed Coretax DOM scrape.
@@ -183,6 +220,11 @@ def run_job(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests=Non
     except AuthBlocked as error:
         diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
         progress.finished(False,None,status='BLOCKED',message=str(error))
+        return 3
+    except CoretaxLanguageMismatch as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING', error=error, status='BLOCKED')
+        progress.finished(False,None,status='BLOCKED',message=error.public_message,
+                          message_code='coretax_language_mismatch')
         return 3
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
@@ -204,7 +246,8 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
         with faktur_browser_step('browser_launch'):
             context = playwright.chromium.launch_persistent_context(
                 str(profile), channel=browser, headless=headless, accept_downloads=True,
-                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta')
+                service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta',
+                args=['--disable-blink-features=AutomationControlled'])
             page = context.pages[0] if context.pages else context.new_page()
         yield context, page
     except BaseException:
@@ -220,7 +263,7 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
                     raise
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True):
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None):
     diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
@@ -232,6 +275,7 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication',
               'percent': progress.percent, 'message': 'Selesaikan login Appportal di browser aplikasi.'})
 
+    checkpoint_resources = contextlib.ExitStack()
     try:
         npwp, year = validate_scope(npwp, year)
         if not re.fullmatch(r'[0-9a-f]{32}', job_id):
@@ -241,8 +285,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         source.mkdir(parents=True, exist_ok=False)
         with temporary_profile(root, 'login-run') as profile, system_ca_manager(playwright_factory()) as playwright:
             with _faktur_browser(playwright, profile, browser, headless, check_cancel) as (context, page):
+                account = None
                 try:
-                    open_faktur(page, login_required, check_cancel, headless=headless)
+                    account = open_faktur(page, login_required, check_cancel, headless=headless)
                 except FakturManualLogin:
                     with temporary_profile(root, 'login-run') as visible_profile, _faktur_browser(
                             playwright, visible_profile, browser, False, check_cancel) as (visible, login_page):
@@ -259,22 +304,33 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                         finally:
                             del cookies
                     open_faktur(page, login_required, check_cancel, headless=True, reuse_session=True)
+                checkpoint = None
+                options = {}
+                if headless and account:
+                    binding = faktur_checkpoint_scope(account, npwp, year)
+                    check_cancel()
+                    checkpoint = checkpoint_resources.enter_context(open_checkpoint(source, binding))
+                    options['checkpoint'] = checkpoint
                 progress.faktur(0, 24)
                 with diagnostics.measure('faktur', operation='faktur', faktur_boundary='capture'):
                     complete, digests, taxpayer_name = capture_faktur(
-                        page, source, npwp, year, progress.faktur, check_cancel)
+                        page, source, npwp, year, progress.faktur, check_cancel, **options)
         check_cancel()
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
         with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
             final, audit_only = publish_faktur(
-                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete)
+                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete,
+                confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
+                                     if requests is not None else None))
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2
         if not (final / FAKTUR_WORKBOOK_NAME).is_file():
             progress.finished(False, final, message='PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.')
             return 2
+        if complete and checkpoint is not None:
+            checkpoint.retire()
         progress.finished(complete, final, message=('Unduhan detail faktur selesai.' if complete else
             'PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.'))
         return 0 if complete else 2
@@ -295,14 +351,182 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.finished(False, None, status='ERROR',
                           message='Appportal mengembalikan pencarian atau unduhan yang tidak dapat diverifikasi.')
         return 1
+    except FakturCheckpointUnavailable:
+        progress.finished(False, None, status='BLOCKED', message='Checkpoint faktur tidak dapat diperbarui.')
+        return 3
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
         return 1
+    finally:
+        checkpoint_resources.close()
+
+
+def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
+    """Run one KKP operation in its owned authenticated browser session."""
+    percent = 0
+    confirmed = False
+    catalog_refresh = False
+    deleting = False
+    listing = False
+    catalog_entries = None
+    inventory_rows = None
+    api = None
+    processed = total_rows = 0
+    create_row = 0
+
+    def send(kind, message, **fields):
+        emit({'job_id': job_id, 'type': kind, 'stage': 'kkp',
+              'percent': percent, 'message': message, **fields})
+
+    def auth_event(kind, _message):
+        if kind == 'login_required':
+            send(kind, 'Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.')
+
+    def ask(packet):
+        nonlocal confirmed, total_rows
+        if packet['step'] == 'confirm':
+            confirmed = False
+            total_rows = len(packet['rows'])
+        reply = requests.request('kkp', packet, percent)
+        if packet['step'] == 'delete':
+            total_rows = len(select_kkp_deletion(packet, reply))
+        if (packet['step'] == 'confirm' and set(reply) == {'confirm', 'digest'}
+                and reply['confirm'] is True and reply['digest'] == preview_digest(packet)):
+            confirmed = True
+        return reply
+
+    def verified(done, total):
+        nonlocal percent, processed, total_rows
+        processed, total_rows = done, total
+        percent = 15 + 84 * done // total
+        send('progress', 'Memverifikasi Kertas Kerja di Coretax…', processed=done, total=total)
+
+    def creating(index):
+        nonlocal create_row
+        create_row = index
+        send('progress', 'Memverifikasi Kertas Kerja di Coretax…',
+             processed=processed, total=total_rows, kkp_create_row=create_row)
+
+    def finish(status, message, code, *, create_rejected=False):
+        diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,
+                           processed=processed, total=total_rows)
+        fields = {'kkp_create_row': create_row} if create_row and api.dispatch_attempted else {}
+        if create_rejected and fields:
+            fields['kkp_create_rejected'] = True
+        send('terminal', message, status=status, processed=processed, total=total_rows, **fields)
+        return code
+
+    try:
+        check_cancel()
+        if not isinstance(payload, dict) or set(payload) != {'input', 'account'}:
+            raise KkpRefused('input')
+        job = parse_input(payload['input'])
+        deleting = isinstance(job, KkpDeletion)
+        listing = isinstance(job, KkpInventory)
+        catalog_refresh = not (deleting or listing) and job.catalog_refresh
+        account = payload['account']
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise KkpRefused('account')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp', headless=headless)
+        action = 'update' if catalog_refresh else 'read' if listing else 'delete' if deleting else 'write'
+        with (kkp_runtime_monitor(job_id, action), temporary_profile(root, 'login-run') as profile,
+              system_ca_manager(playwright_factory()) as playwright):
+            # The batch needs an owned page throughout preflight and execution.
+            context, page = authenticate_owned(playwright, profile, browser, headless,
+                                               auth_event, check_cancel, account=account)
+            try:
+                percent = 5
+                send('progress', 'Memuat pilihan Kertas Kerja dari Coretax…')
+                # The owned page binds the exact case and working-paper iframe.
+                # All reads and writes then use Coretax's own API in that iframe.
+                portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting or listing
+                          else WorkingPaperPage(page, job.url, check_cancel))
+                api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
+                if catalog_refresh:
+                    catalog_entries = read_api_catalog(api, job)
+                elif listing:
+                    inventory_rows = read_api_inventory(api)
+                elif deleting:
+                    processed = run_api_deletion(api, ask, check_cancel, on_verified=verified)
+                else:
+                    run_api_batch(api, job, ask, check_cancel, verified, on_create=creating)
+            finally:
+                context.close()
+        check_cancel()
+        message = 'Semua baris batch Kertas Kerja terverifikasi di Coretax.'
+        if catalog_refresh:
+            save_catalog(root, catalog_entries)
+            message = 'Daftar Jenis KKP SPT berhasil diperbarui dari Coretax.'
+        elif listing:
+            packet = {'step': 'inventory', 'rows': inventory_rows}
+            # Private delivery acknowledgement only; never grants write consent.
+            reply = requests.request('kkp', packet, percent)
+            if reply != {'received': True, 'digest': preview_digest(packet)} or reply.get('received') is not True:
+                raise KkpRefused('api_shape')
+            check_cancel()
+            processed = total_rows = len(inventory_rows)
+            message = 'Daftar KKP yang sudah ada berhasil dimuat dari Coretax.'
+        elif deleting:
+            if not processed:
+                return finish('CANCELLED', 'Penghapusan dibatalkan oleh pengguna.', 4)
+            message = 'Penghapusan seluruh Kertas Kerja terpilih terverifikasi di Coretax.'
+        percent = 100
+        return finish('COMPLETE', message, 0)
+    except CaptureCancelled:
+        return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
+    except (AuthBlocked, ConsentTimeout):
+        return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
+    except Exception as error:
+        reason = error.reason if isinstance(error, KkpRefused) else None
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp', error=error, level='ERROR',
+                           kkp_refusal_reason=reason, processed=processed, total=total_rows)
+        if catalog_refresh:
+            return finish('BLOCKED', 'Daftar Jenis KKP SPT belum dapat diperbarui dari Coretax.', 3)
+        if listing:
+            return finish('BLOCKED', 'Daftar KKP yang sudah ada belum dapat diverifikasi dari Coretax.', 3)
+        if deleting:
+            if reason == 'delete_rejected':
+                return finish('PARTIAL', 'Coretax menolak penghapusan Kertas Kerja.', 2)
+            if reason == 'delete_unacknowledged':
+                return finish('PARTIAL', 'Baris Kertas Kerja sudah tidak ada di daftar Coretax. Respons penghapusan belum terkonfirmasi.', 2)
+            if api is not None and api.dispatch_attempted:
+                return finish('PARTIAL', 'Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.', 2)
+            deletion_blocked = {
+                'delete_empty': 'Kasus ini tidak memiliki draf Kertas Kerja yang dapat dihapus.',
+                'delete_case_closed': 'Kertas Kerja tidak dapat dihapus karena kasus sudah ditutup.',
+                'delete_ews_approved': 'Kertas Kerja tidak dapat dihapus karena sudah disetujui di EWS.',
+                'delete_context_missing': 'Konteks Kertas Kerja belum tersedia atau tidak valid di Coretax.',
+            }
+            return finish('BLOCKED', deletion_blocked.get(
+                reason, 'Penghapusan dibatalkan karena kasus atau daftar Kertas Kerja belum dapat diverifikasi.'), 3)
+        if reason == 'retry_unverified':
+            return finish('BLOCKED', 'Batch sebelumnya belum dapat dicocokkan. Periksa baris yang belum pasti di Coretax.', 3)
+        if reason == 'inventory_changed' and (api is None or not api.dispatch_attempted):
+            return finish(
+                'BLOCKED', 'Daftar Kertas Kerja di Coretax belum cocok. Pembuatan Kertas Kerja belum dimulai.', 3)
+        if reason == 'api_token' and (api is None or not api.dispatch_attempted):
+            return finish('BLOCKED', 'Sesi Coretax berakhir. Login ulang lalu jalankan kembali batch ini.', 3)
+        if confirmed and api is not None and not api.dispatch_attempted:
+            return finish(
+                'BLOCKED', 'Persiapan Kertas Kerja terhenti. Pembuatan Kertas Kerja belum dimulai.', 3)
+        if not confirmed and reason == 'catalog_stale':
+            return finish('BLOCKED', 'Pilihan katalog tidak tersedia di Coretax. Gunakan Update Jenis KKP SPT Coretax di KKP Generator.', 3)
+        if not confirmed and reason in OPEN_BUTTON_REFUSALS:
+            return finish('BLOCKED', 'Tombol Buat Kertas Kerja belum dapat diverifikasi pada kasus Coretax ini.', 3)
+        return finish('PARTIAL' if confirmed else 'BLOCKED',
+                      'Verifikasi berhenti. Periksa baris terakhir di Coretax sebelum menjalankan ulang.'
+                      if confirmed else 'Halaman, pilihan, atau daftar Kertas Kerja belum dapat diverifikasi.',
+                      2 if confirmed else 3, create_rejected=reason == 'create_rejected')
+    finally:
+        try:
+            requests.folder.rmdir()
+        except OSError:
+            pass
 
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description='Owned read-only Coretax GUI worker')
+    parser=argparse.ArgumentParser(description='Owned Coretax GUI worker')
     parser.add_argument('--npwp')
     parser.add_argument('--year')
     parser.add_argument('--account')
@@ -313,28 +537,41 @@ def main(argv=None):
     tool = parser.add_mutually_exclusive_group()
     tool.add_argument('--mpn-only', action='store_true')
     tool.add_argument('--faktur', action='store_true')
+    tool.add_argument('--kkp', action='store_true')
+    tool.add_argument('--kkp-ews', action='store_true')
+    parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
+    if args.mpn_scoped_only and not args.mpn_only:
+        parser.error('--mpn-scoped-only requires --mpn-only')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    try:validate_scope(args.npwp,args.year)
-    except ValueError:return 1
+    if not (args.kkp or args.kkp_ews):
+        try:validate_scope(args.npwp,args.year)
+        except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
     return _authorized(args)
 
 
 def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
+    kkp = getattr(args, 'kkp', False)
+    kkp_ews = getattr(args, 'kkp_ews', False)
+    operation = 'kkp_ews' if kkp_ews else 'kkp' if kkp else 'faktur' if args.faktur else 'export'
+    start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
     def emit(item):
-        output.write(json.dumps(item,ensure_ascii=True)+'\n');output.flush()
+        packet = (annotate_message(item, operation)
+                  if 'message' in item else item)
+        output.write(json.dumps(packet,ensure_ascii=True)+'\n');output.flush()
     def check_cancel():
         if cancelled.is_set():raise CaptureCancelled('Stop requested')
     requests = Requests(
         args.root/'jobs'/args.job_id, args.job_id, emit, check_cancel)
     def listen():
+        nonlocal start_payload
         while True:
             line=sys.stdin.readline(8193)
             if not line:
@@ -344,11 +581,21 @@ def _authorized(args):
             try:item=json.loads(line)
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
-            if item.get('command')=='start':started.set()
-            elif item.get('command')=='stop':cancelled.set();started.set()
+            if item.get('command')=='start':
+                if (kkp or kkp_ews) and not started.is_set():
+                    start_payload = item.get('payload')
+                started.set()
+            elif item.get('command')=='stop':
+                first_stop = not cancelled.is_set()
+                cancelled.set()
+                # Existing process-local logger is thread-safe. Do not create
+                # a session or a file for a pre-authorization Stop.
+                if first_stop:
+                    diagnostics.record('worker.stop_received', job_id=args.job_id)
+                started.set()
             elif (requests is not None and not cancelled.is_set()
                   and set(item)=={'job_id','command','request_id'}
-                  and item['command'] in ('selection','overwrite')):
+                  and item['command'] in (('kkp',) if kkp else ('selection','overwrite'))):
                 requests.respond(item['command'],item['request_id'])
     threading.Thread(target=listen,daemon=True).start()
     if not started.wait(30):
@@ -359,13 +606,22 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
+        if kkp_ews:
+            return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
+                               headless=not args.visible, playwright_factory=playwright_factory,
+                               requests=requests)
+        if kkp:
+            return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
+                           emit, check_cancel, requests)
         if args.faktur:
             return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible)
+                              headless=not args.visible, requests=requests)
         source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
         source_options['account']=args.account or ''
         if args.mpn_only:
             source_options['mpn_only'] = True
+        if args.mpn_scoped_only:
+            source_options['mpn_scoped_only'] = True
         return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
                        emit,cancelled.is_set,requests=requests,**source_options)
 

@@ -36,36 +36,180 @@ Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontra
 
 GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prosesnya. Worker memasang dependensi pada runtime terisolasi. `WORKER_FILES` merupakan allowlist eksplisit; modul worker baru harus ditambahkan di sana bersama tes kontraknya. Jangan menggantinya dengan penyalinan direktori rekursif, karena checkout dapat berdampingan dengan profil, hasil, atau environment lokal.
 
+## Coretax KKP Generator
+
+Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
+dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
+Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
+mengikat iframe daftar `closing-conference` milik kasus dan komponen yang sama
+serta menunggu tombol **Buat Kertas Kerja** sebagai tanda komponen siap.
+Tombol itu tidak pernah diklik. Sejak 14 Desember 2026 seluruh pembacaan dan
+pembuatan memakai API working-paper Coretax sendiri (`spt_desktop/kkp_api.py`)
+di dalam iframe tersebut dengan sesi operator; token tidak pernah keluar dari
+halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
+dihapus.
+
+Katalog bawaan berisi label hasil pembaruan referensi Coretax untuk kelima
+jenis SPT (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, dan PPN) dan
+langsung tersedia di Tools pada profil baru. Jika ada beberapa jenis kertas
+kerja atau objek, operator memilih secara eksplisit; tidak ada pilihan jamak
+Unifikasi otomatis. Data lokal yang sah tetap menggantikan daftar bawaan per
+jenis SPT; pilihan yang masih sah dipertahankan saat memuat ulang. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
+menggunakan URL Komponen yang Disematkan yang sama dan membaca data referensi
+untuk semua jenis SPT yang didukung dengan filter yang sama seperti formulir.
+Katalog berhasil dimuat ulang tanpa meninggalkan jendela KKP; pembaruan gagal
+mempertahankan katalog sebelumnya. **List KKP yang Sudah Ada** membaca
+inventory lengkap kasus yang terikat pada wajib pajak, termasuk baris yang
+tidak memenuhi syarat penghapusan, lalu menampilkan label di panel kanan.
+Mode list tidak menjalankan create, context update atau delete, tidak meminta
+persetujuan tulis, dan tidak menggunakan filter periode/pilihan SPT.
+Daftar kosong adalah hasil sukses yang sah. Hanya caption yang lewat kanal
+privat job dengan receipt terikat digest; tidak ada ID sumber atau payload
+di stdout/log. Preview dibersihkan jika pengambilan gagal atau URL berubah.
+Saat jenis pajak belum tercantum di katalog, pilihannya diambil dari data
+referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
+pratinjau serta hasil tetap di kanan.
+
+Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
+bulan dan objek terpilih untuk setiap jenis Masa. Rentang maksimal 12 bulan
+inklusif boleh melintasi tahun (contoh Oktober 2024 - September 2025).
+Untuk Badan, rentang tahun buku tetap satu baris; dua kandidat kode tahun
+awal/akhir diperiksa terhadap caption persis dalam referensi PERIOD aktif.
+Jika kode hilang atau ambigu, batch ditolak sebelum konfirmasi dan penulisan.
+Daftar dan pratinjau hapus KKP lintas tahun menggunakan caption referensi
+asli, bukan tebakan tahun dari kode. PPh 21, Unifikasi, dan PPN
+mendukung satu, beberapa, atau seluruh objek yang tersedia dalam satu jenis
+kertas kerja. Tidak ada pembatasan khusus kombinasi Unifikasi; objek harus
+unik dan cocok dengan referensi Coretax terkini. Proses bisnis
+Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
+Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
+Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk
+setiap baris yang belum ada. Jika pembacaan terakhir daftar sebelum `create`
+mencapai batas waktu 30 detik, worker boleh mengulang pembacaan sekali dengan
+cek Stop, iframe kasus, dan sesi yang sama. Daftar lengkap harus tetap sama
+sebelum `create` dan bertambah tepat satu baris yang cocok sesudahnya.
+Baris yang sudah ada ikut diverifikasi melalui pemeriksaan daftar lengkap
+sebelum atau sesudah `create`. Jika semua baris sudah ada, worker memeriksa
+daftar lengkap sekali setelah konfirmasi sebelum menyatakan COMPLETE.
+Permintaan tulis dikirim sekali. Perubahan lain, hasil ambigu, atau Stop
+mengakhiri batch.
+
+Setelah pembuatan dimulai dan batch gagal atau terhenti, **Coba lagi** muncul
+di sebelah **Load dan Buat KKP**. Worker baru membaca ulang daftar
+untuk kasus, wajib pajak, dan urutan pilihan yang sama. Baris yang ditemukan
+ditandai **Sudah ada**. Jika baris yang mungkin sudah dikirim masih belum
+ditemukan, periksa statusnya di Coretax sebelum melanjutkan. Baris yang
+ditolak secara eksplisit dapat kembali ditawarkan. Setiap kelanjutan
+memerlukan konfirmasi baru.
+
+Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
+workbook.
+
+Jika URL Komponen yang Disematkan kosong, kedua tombol **Load dan Buat KKP**
+dan **Pilih dan Hapus KKP** menampilkan pesan merah di bawah kolom URL,
+tanpa membuka browser atau memulai worker. Pesan hilang saat URL diisi;
+URL yang tidak sesuai kontrak tetap ditolak.
+
+**Pilih dan Hapus KKP** memuat draf Audit lokal dari kasus yang sama.
+Operator memilih satu atau beberapa baris (Ctrl/Shift), atau seluruh draf
+yang memenuhi syarat melalui checklist Pilih Semua KKP, lalu mengonfirmasi jumlah.
+Worker mengikat pilihan ke ID pemilik KKP dari Coretax. Sebelum setiap
+penghapusan, kasus dan inventaris lengkap diperiksa ulang. Setiap permintaan
+dikirim sekali dan diverifikasi sebelum melanjutkan baris berikutnya.
+Batch berhenti pada penolakan, perubahan inventaris, atau hasil tidak pasti;
+baris sebelumnya tetap terhitung terverifikasi. Tidak ada penghapusan ulang
+otomatis. COMPLETE hanya jika semua baris yang dikonfirmasi terverifikasi.
+Popup **hapus kkp selesai** muncul sekali setelah COMPLETE yang cocok
+dengan seluruh pilihan terkonfirmasi. PARTIAL, CANCELLED, ERROR, BLOCKED
+atau hasil yang tidak cocok tidak memunculkan popup sukses.
+Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
+dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
+membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,
+KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
+
+## Download KKP EWS
+
+Tools meminta tautan kasus **My Cases** dan meneruskannya lewat izin start privat.
+Worker mengikuti pengaturan headless dengan profil milik aplikasi dan login Satu
+Kemenkeu; browser terlihat hanya diperlukan untuk login manual. Di tab kasus yang sama, detail-assignment mengikat identitas kasus dan
+daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
+`typeField=ORIGINAL`. Sesi tetap di browser. Worker memeriksa nama yang aman
+sebelum unduhan dan mengikat file yang diterima pada respons GET tersebut.
+
+NPWP 16 digit dan nama WP diambil dari halaman kasus EWS. Tata letak Informasi Penugasan mendukung nilai input readonly/disabled yang terlihat dan terikat pada label tepat. Kedua identitas harus berasal dari kontrol terverifikasi bila menggunakan tata letak ini. Diagnosis metadata mencatat status NPWP, nama WP, periode dan bentuk sumber tanpa identitas atau nilai mentah.
+
+Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan `102024-092025` berarti 2024. Jika label Periode kasus tidak ada, gunakan `taxYear` dari `result.excelfiles.ewsfiles` yang terikat pada kasus yang sama. Daftar harus terisi dan setiap baris, termasuk baris tanpa file atau baris dengan jenis pajak yang tidak didukung, harus memiliki tahun bilangan bulat 1900–2100 yang sama. Label Periode kosong, tidak valid, atau bertentangan tetap memblokir pekerjaan. Periode di tabel Kertas Kerja berlaku untuk masing-masing baris.
+
+Seperti Detail Faktur, gunakan resolver NPWP dan tahun bersama, dengan pemeriksaan scope resume.xlsx bila tersedia. Hasil diterbitkan di `Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Retry PARTIAL memeriksa monitor dan membandingkan file lama dengan unduhan dari kasus EWS yang sama. Publikasi hanya menambah file yang belum ada dan memperbarui monitor. Hasil COMPLETE tetap dilindungi. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
+Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
+diverifikasi (tidak membuat folder SPT kosong). File yang disimpan dinamai sesuai label `Masa Pajak` dari `taxPeriodCode` (dengan pembeda jenis pajak/nomor urut bila dalam satu folder ada masa yang sama, atau mempertahankan `originFile` yang tervalidasi bila `taxPeriodCode` kosong/tidak terbaca), sedangkan monitor BIFF8 `monitor.xls` (`no`, `file name`, `Jenis Pajak`, `Masa Pajak`) tetap mencatat nama asli `originFile` untuk file asli `.xlsm`
+yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan dan unggahan KKP tetap dilakukan oleh
+operator di portal.
+
 ## Detail faktur Appportal
 
 Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`
 ke dalam `portal/index.php`. Pada pengamatan live, halaman modul yang dibuka
 langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
 Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
-menampilkan fragmen HTML. Field pencarian adalah `thpj`, `masa`, `faktur`,
-`pkpm`, `status`, dan `npwp`. Bukti ini menunjukkan kontrak HTML.
-Judul kolom hasil dicocokkan dengan teks sumber sel DOM dalam urutan yang
-diperiksa. Pemenggalan baris visual tidak mengubah identitas kolom.
+menampilkan fragmen HTML. Field lingkup pencarian adalah `thpj`, `masa`,
+`faktur`, `pkpm`, `status`, dan `npwp`. Probe struktur live 10 Desember
+2026 pada dua peran mengonfirmasi satu field tambahan `kasus` yang kosong.
+Probe memakai identitas sintetis dan membatalkan POST sebelum dikirim.
+Worker memeriksa bahwa modul menawarkan filter yang diminta, lalu mengirim
+enam field tersebut dan satu `kasus` kosong melalui sesi browser milik worker.
+Setiap POST berjalan sendiri dari dokumen portal yang sudah diverifikasi.
+Worker memeriksa status, tipe dan URL respons tanpa mengikuti redirect.
+Fragmen tidak dipasang ke halaman. Parser mencocokkan NPWP, judul masa,
+dan teks sumber judul kolom dalam urutan yang diperiksa.
 
-Pada baris yang cocok, kontrol CSV faktur memicu `download_oracle1.php` dan
-kontrol CSV detail memicu `download_oracle_detil.php`. Nilai `enwp1` berasal
-dari masing-masing kontrol dan tetap di memori selama pengikatan unduhan.
-Pencarian dan unduhan memakai klik UI yang sudah diperiksa. Audit membedakan
-unduhan lengkap, hasil kosong terverifikasi, hasil PARTIAL, dan scope yang belum
-diproses. Bukti struktur portal tidak menyatakan penerimaan live aplikasi.
+Setelah identitas dan periode hasil terverifikasi, diagnostik
+`faktur.result_shape` dan `faktur.result_cell_shape` mencatat jumlah sel,
+posisi, colspan/rowspan, klasifikasi label tetap serta jumlah kontrol unduhan
+yang dikenal (maksimum 12 sel). Tidak ada teks bebas, HTML, identitas wajib
+pajak, URL, atau nilai token unduhan yang dicatat. Diagnostik ini tidak
+mengubah kontrak hasil maupun membuka akses ke unduhan yang belum terverifikasi.
+
+Konfirmasi operator pada 11 Desember 2026: hasil Penjual untuk masa tanpa
+faktur dapat berisi tujuh sel tanpa kontrol unduhan dan label
+`hanya ada di masa 02, 03, ...` (daftar masa lain). Kontrak menerima daftar
+bulan eksplisit 01?12 yang unik, tidak memuat masa yang sedang diminta,
+dan berada pada sel biasa tanpa kontrol unduhan. Notasi elipsis pada
+dokumentasi bukan bagian dari label yang diterima. Setiap masa dan peran
+tetap dicari sendiri; daftar tersebut bukan bukti unduhan untuk masa lain.
+Label tak dikenal, daftar bertentangan atau kontrol tak terverifikasi tetap
+ditolak. Bukti ini berasal dari konfirmasi operator, bukan penerimaan
+live atas implementasi baru.
+
+Worker memeriksa kedua kontrol sebelum mengambil CSV lewat
+`download_oracle1.php` dan `download_oracle_detil.php`. Nilai `enwp1` berasal
+dari masing-masing kontrol dan hanya dipegang di memori. Nama lampiran harus
+mengikat jenis berkas, NPWP, tahun, masa, dan peran. Worker mengambil kedua CSV
+secara berurutan dengan byte asli, batas ukuran dan waktu, serta pemeriksaan
+Stop. Audit membedakan unduhan lengkap, hasil kosong terverifikasi, hasil
+PARTIAL, dan scope yang belum diproses. Penerimaan live transport ini
+memerlukan pengujian EXE dari revisi yang sama.
 
 Jika mode background memerlukan login manual, worker memverifikasi sesi yang
 baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
-memakai folder SPT terverifikasi dengan NPWP dan tahun yang sama jika tersedia.
-Run faktur tersendiri memakai folder bertanggal dengan akhiran `-faktur`, di
-luar pemilihan target penggantian workbook SPT. Jika nama belum terverifikasi
-dan belum ada hasil SPT, hanya audit PARTIAL yang dipublikasikan.
+memakai folder tahun berdasarkan NPWP yang sama, di subfolder Detail Faktur.
+Nama portal bukan kunci identitas. Resolver memakai kembali satu root NPWP yang
+ada; untuk duplikasi, hanya satu root dengan label terbukti oleh resume.xlsx
+SPT yang sah dapat dipilih. Bukti scope historis dibaca tanpa dipindahkan.
+Jika nama belum terverifikasi dan tidak ada bukti SPT yang sesuai, hanya audit
+PARTIAL yang dipublikasikan. Penggabungan serta perubahan label folder lama
+memerlukan migrasi terverifikasi tersendiri.
 
 ## Bukti JSON SPT
 
 Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang
 dideklarasikan record terpilih di `json/<nama SPT>/<ordinal>/<attempt>/` dalam folder hasil
-SPT, baik melalui CLI maupun publikasi desktop ke Downloads. Nama tetapnya adalah
+SPT untuk CLI dan penyimpanan job privat. Publikasi desktop baru ke Downloads
+hanya berisi Excel dan PDF; bukti JSON asli tetap diverifikasi dan disimpan di
+job privat. Jika run historis memiliki folder JSON, bukti lama dipertahankan.
+Konflik JSON di folder tahun kanonis menolak publikasi tanpa menghapus bukti lama. Metadata job mencatat
+`desktop_output_policy=workbooks-pdfs-v1`; job lama tetap dapat dipulihkan.
+Nama tetap folder bukti privat adalah
 `PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, dan `PPN`; jenis lain memakai
 `SPT Lainnya`. Ordinal asli tetap memisahkan setiap record. Metadata run baru
 mendeklarasikan `json_output_layout=tax-kind-v1`; tanpa field ini pembaca memakai
@@ -217,6 +361,13 @@ yang berubah lintas endpoint tetap fatal sebelum fallback,
 termasuk metadata, urutan
 duplicate, jenis JSON dan token angka. Identitas/snapshot/count grid diketahui
 juga fatal tanpa binding; count dibedakan per endpoint dan query selain First.
+Profil `corporate-l11a-entertainment-only-v1` dapat dipakai saat observer tidak
+melihat permintaan katalog L11-A dan tidak ada paket katalog L11-A dalam capture.
+Profil ini mensyaratkan `Facilities` eksplisit `null`, Entertainment berisi data,
+serta tiga grid server lain terbukti lengkap dengan total nol dan `Data` kosong.
+Aturan provider, kepemilikan form, cakupan halaman, provenance dan rekonsiliasi
+rekap yang sama tetap berlaku. Bukti katalog yang hanya sebagian tetap tidak
+memenuhi syarat.
 L3 dan L11-A memeriksa paket auxiliary masing-masing. Tidak mengubah template,
 dua belas field IV.B unresolved, batas capture/PDF atau syarat penerimaan live.
 
@@ -434,11 +585,11 @@ Publikasi lokal oleh `coretax.save_output` mengikuti urutan berikut:
 4. Buat backup, lalu bandingkan digest berkas staging dan hasil setiap pemindahan. Sebelum menyatakan selesai, verifikasi ulang keseluruhan workbook terpasang dan byte `run.json` saat backup masih tersedia. Pengecualian direktori staging hanya boleh mengarah ke `.spt-export-*` milik folder itu sendiri.
 5. Bila penggantian atau verifikasi akhir gagal, coba rollback. Pertahankan staging/backup bila publikasi atau pemulihan tidak selesai. Jalur CLI ini tidak menjamin transaksi atomik lintas beberapa file ketika proses mati atau listrik padam; journal pemulihan proses mati merupakan tanggung jawab jalur desktop.
 
-Unduhan PDF keuangan baru memakai nama file datar `LK_<record-key>_<document-key>.pdf` langsung berdampingan dengan Excel di folder hasil, tanpa subfolder `attachments`. Kunci record dan dokumen menjaga keunikan lintas SPT; `relative_path` tetap menjadi target tautan dan deklarasi byte yang sama, tanpa mengubah penyalin atau writer Excel. Proof/capture lama dengan path bersubfolder tetap dapat dibaca tanpa ditulis ulang; bila unduhan datar baru bertemu hasil lama dengan PDF bersubfolder, validasi semua deklarasi COMPLETE lama lalu pilih folder hasil baru, bukan memindahkan file lama.
+Unduhan PDF keuangan baru memakai nama file datar `LK_<record-key>_<document-key>.pdf` langsung berdampingan dengan Excel di folder hasil, tanpa subfolder `attachments`. Kunci record dan dokumen menjaga keunikan lintas SPT; `relative_path` tetap menjadi target tautan dan deklarasi byte yang sama, tanpa mengubah penyalin atau writer Excel. Proof/capture lama dengan path bersubfolder tetap dapat dibaca tanpa ditulis ulang; bila unduhan datar baru bertemu hasil lama dengan PDF bersubfolder, validasi semua deklarasi COMPLETE lama sebelum publikasi ke folder tahun kanonis, tanpa memindahkan file lama. Konflik pada folder kanonis ditolak.
 
 Desktop menyalin set Excel serta PDF COMPLETE yang dideklarasikan ke staging di Downloads, mencocokkan SHA-256 setiap salinan dan memegang stream PDF yang diverifikasi, lalu memverifikasi ulang workbook sebelum publikasi. Target baru memakai folder final baru; target lama mengganti hanya file terpilih melalui journal/rollback native. Path harus tetap berada dalam Downloads hasil Known Folder setelah resolusi; junction/symlink tidak boleh mengalihkan publikasi ke luar tujuan. JSON pemulihan dan profil tetap berada di LocalAppData.
 
-Hasil gabungan lama tetap dibaca melalui proof/header/index/Audit fisik serta tautan resume yang cocok; scope yang salah ditolak. Untuk layout lama yang terverifikasi, desktop memilih folder baru tanpa mengganti workbook/PDF lama; CLI meminta folder baru bila set nama berbeda. Pada target dengan layout terpisah yang lolos pemeriksaan, resume mengindeks workbook lama yang sah bersama hasil baru; COMPLETE job tetap hanya untuk pilihan saat ini, bukan bukti file lama diunduh ulang. Penggantian resume saja tidak meminta consent. Penggantian file SPT/PDF terpilih tetap meminta consent; worker tidak mencantumkan resume pada daftar consent tersebut. Snapshot folder/file, fingerprint, revalidation, native directory guards, Stop dan rollback tetap berlaku pada jalur otomatis. Penolakan consent membatalkan seluruh publikasi dan tidak memperbarui resume.
+Hasil gabungan lama tetap dibaca melalui proof/header/index/Audit fisik serta tautan resume yang cocok; scope yang salah ditolak. Untuk layout run historis yang terverifikasi, desktop memilih folder tahun kanonis tanpa mengganti workbook/PDF lama; CLI meminta folder baru bila set nama berbeda. Konflik layout, identitas periode atau JSON lama pada folder tahun kanonis ditolak dan hasil baru dipertahankan di job privat. Pada target dengan layout terpisah yang lolos pemeriksaan, resume mengindeks workbook lama yang sah bersama hasil baru; COMPLETE job tetap hanya untuk pilihan saat ini, bukan bukti file lama diunduh ulang. Penggantian resume saja tidak meminta consent. Penggantian file SPT/PDF terpilih tetap meminta consent; worker tidak mencantumkan resume pada daftar consent tersebut. Snapshot folder/file, fingerprint, revalidation, native directory guards, Stop dan rollback tetap berlaku pada jalur otomatis. Penolakan consent membatalkan seluruh publikasi dan tidak memperbarui resume.
 
 Bila ID SPT yang sama sudah berada pada nama workbook dengan periode literal berbeda, desktop memvalidasi seluruh scope, tautan indeks dan deklarasi PDF COMPLETE lama lalu memilih folder baru. File lama tetap utuh; resume baru hanya mengindeks hasil job baru, termasuk status PARTIAL yang sebenarnya. Identitas jenis pajak/model yang berubah atau bukti fisik lama yang tidak valid tetap ditolak. Jalur ini tidak menyamakan dua periode dan tidak mengendurkan consent untuk penggantian nama file yang sama; lihat [bukti alias periode](period-metadata-conflict.md).
 
@@ -449,3 +600,16 @@ Penggantian beberapa berkas tetap bukan transaksi filesystem atomik saat listrik
 ## Saat mengubah perilaku
 
 Tambahkan fixture sintetis untuk kondisi yang berubah, lalu verifikasi invariant yang relevan: identitas, scope, byte/nilai output setelah gagal, tautan pembetulan, COMPLETE/PARTIAL, Stop, dan kepemilikan proses. Perbaikan tampilan tidak perlu mengubah kontrak event atau capture. Perubahan resource/dependensi harus disertai pembaruan fingerprint, allowlist, dan tes readiness bila kontraknya berubah. Lihat [pengembangan](pengembangan.md) dan [kebijakan Python](python-314.md).
+
+
+Pemetaan tambahan Induk PPN memakai tanggal sumber yang valid secara kalender
+dan pilihan Ganti SPT sebelumnya yang tertangkap pada Pembetulan. Pilihan ini
+tetap terpisah dari sel nominal pembetulan. Identitas tampilan dan rekening
+yang sudah disetujui untuk tidak ditampilkan tetap dicatat dalam Audit.
+
+Induk Badan DOM dapat menampilkan kontrol laporan keuangan, pernyataan
+transaksi dan penandatangan dari pemilik yang telah diperiksa. Grid dokumen
+tetap berada pada checkpoint, dengan PDF terverifikasi diterbitkan terpisah.
+Untuk Induk JSON, rotasi penyedia hanya menambah satu kombinasi hash v9 yang
+ditinjau. Bukti kontrol dan katalog dari pengambilan yang sama tetap wajib.
+Ekspor ulang dari checkpoint v3 tidak memperoleh bukti v9 dari build baru.

@@ -88,8 +88,7 @@ def configure_dialog(dialog: tk.Toplevel, parent: tk.Tk, *, size_dip: tuple[int,
         return scale
     width = min(dip_to_px(size_dip[0], scale), available_width)
     height = min(dip_to_px(size_dip[1], scale), available_height)
-    dialog.minsize(min(dip_to_px(540, scale), available_width),
-                   min(dip_to_px(390, scale), available_height))
+    dialog.minsize(min(dip_to_px(540, scale), width), min(dip_to_px(390, scale), height))
     dialog.geometry(f'{width}x{height}')
     dialog.update_idletasks()
     outer_width, outer_height = width + border_width, height + border_height
@@ -114,6 +113,7 @@ def configure_theme(root: tk.Tk) -> None:
         family = 'Segoe UI'
     for name, size, weight in [('SPTBody', 11, 'normal'), ('SPTLabel', 11, 'bold'),
                                 ('SPTCaption', 9, 'normal'), ('SPTContact', 12, 'normal'),
+                                ('SPTToolsBody', 10, 'normal'), ('SPTToolsLabel', 10, 'bold'),
                                 ('SPTHeading', 14, 'bold'),
                                 ('SPTTitle', 18, 'bold')]:
         # Tcl-owned named fonts survive this function without Python Font GC.
@@ -132,6 +132,9 @@ def configure_theme(root: tk.Tk) -> None:
     style.configure('SPT.ActiveStage.TLabel', font='SPTLabel', background='SystemButtonFace', foreground='SystemHighlight')
     style.configure('SPT.TButton', font='SPTBody', padding=(dip_to_px(12, scale), dip_to_px(8, scale)))
     style.configure('SPT.Primary.TButton', font='SPTLabel', padding=(dip_to_px(12, scale), dip_to_px(8, scale)))
+    tools_padding = (dip_to_px(8, scale), dip_to_px(4, scale))
+    style.configure('SPT.Tools.TButton', font='SPTToolsBody', padding=tools_padding)
+    style.configure('SPT.Tools.Primary.TButton', font='SPTToolsLabel', padding=tools_padding)
     style.configure('SPT.TEntry', font='SPTBody', padding=dip_to_px(8, scale))
     root.update_idletasks()
     try:

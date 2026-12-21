@@ -28,6 +28,14 @@ def test_pdf_discovery_reports_control_shape_without_leaking_or_acting(routed, t
     rows = records(tmp_path / 'diagnostics')
     observed = [row for row in rows if row['event'] == 'pdf.discovery' and row.get('control_kind') == kind]
     assert len(observed) == 1
+    pdf_events = [row['event'] for row in rows if row.get('phase') == 'pdf']
+    assert pdf_events.count('phase.started') == pdf_events.count('phase.completed') == 1
+    assert pdf_events.index('phase.started') < pdf_events.index('pdf.discovery')
+    assert pdf_events.index('pdf.discovery') < pdf_events.index('phase.completed')
+    if kind == 'none':
+        assert 'pdf_discovery_source' not in observed[0]
+    else:
+        assert observed[0]['pdf_discovery_source'] == 'dom'
     assert observed[0]['attachment_tables'] == 1
     assert observed[0]['candidate_controls'] == (0 if kind == 'none' else 1)
     assert observed[0]['href_present'] is href

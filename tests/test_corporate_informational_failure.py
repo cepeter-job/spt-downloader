@@ -85,3 +85,6 @@ def test_a_non_informational_400_is_not_reported(tmp_path):
         assert log.flush()
     assert not [row for row in records(tmp_path)
                 if row['event'] == 'corporate.informational_failure']
+def test_same_suffix_is_not_the_reviewed_lookup():
+    assert browser._informational_endpoint(
+        'https://coretax.intranet.pajak.go.id/returnsheet/api/loadcit/getinfotin') == 'other'

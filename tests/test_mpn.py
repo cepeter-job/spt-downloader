@@ -19,7 +19,7 @@ def payment_source(*, amount='-1250.50', period='01012025', paid='2026-02-01T00:
                    header_period='01012025'):
     header = {'RecordId': HEADER, 'TaxpayerAggregateIdentifier': TAXPAYER,
               'TaxpayerTIN': '0000000000000001', 'PeriodCode': header_period,
-              'ReferenceNumber': 'SYNTHETIC-PARENT-0001', 'IsCancelled': False}
+              'ReferenceNumber': 'SYNTHETIC-PARENT-0001', 'IsCancelled': False, 'TransactionType': 'Debit', 'Amount': 1}
     detail = {'RecordId': DETAIL, 'HeaderRecordId': HEADER, 'PeriodCode': period,
               'Amount': '__amount__', 'CurrencyAmount': '__amount__',
               'HeaderExchangeRate': 1, 'CurrencyCode': 'IDR',
@@ -60,6 +60,39 @@ def test_detail_tax_year_cannot_rescue_out_of_year_header():
 def test_zero_and_positive_details_are_excluded(amount):
     header, detail = payment_source(amount=amount)
     assert adapter().project_payment(header, detail, year=2025) is None
+
+
+@pytest.mark.parametrize('amount', ['-25.00', '25.00'])
+def test_detail_null_classifications_do_not_copy_the_parent_codes_without_proof(amount):
+    header, detail = payment_source(amount=amount)
+    header.update(AccountingTypeCode='OtherTaxReturn', AccountingTypeDetailCode='DBP')
+    detail.update(AccountingTypeCode=None, AccountingTypeDetailCode=None,
+                  HeaderAccountingTypeCode='OtherTaxReturn', HeaderAccountingTypeDetailCode='DBP')
+
+    if amount.startswith('-'):
+        with pytest.raises(adapter().MpnUnsupported):
+            adapter().project_payment(header, detail, year=2025)
+    else:
+        assert adapter().project_payment(header, detail, year=2025) is None
+
+
+@pytest.mark.parametrize('change', ['absent', 'single_null', 'echo_mismatch', 'untyped_amount'])
+def test_blank_detail_classification_requires_the_original_null_pair_and_bound_parent(change):
+    header, detail = payment_source()
+    header.update(AccountingTypeCode='OtherTaxReturn', AccountingTypeDetailCode='DBP')
+    detail.update(AccountingTypeCode=None, AccountingTypeDetailCode=None,
+                  HeaderAccountingTypeCode='OtherTaxReturn', HeaderAccountingTypeDetailCode='DBP')
+    if change == 'absent':
+        del detail['AccountingTypeDetailCode']
+    elif change == 'single_null':
+        detail['AccountingTypeDetailCode'] = 'SYNTHETIC-DETAIL'
+    elif change == 'echo_mismatch':
+        detail['HeaderAccountingTypeDetailCode'] = 'SYNTHETIC-MISMATCH'
+    else:
+        detail['Amount'] = '-1250.50'
+
+    with pytest.raises(adapter().MpnUnsupported):
+        adapter().project_payment(header, detail, year=2025, allow_blank_classification=True)
 
 
 def test_known_other_tax_year_is_excluded():

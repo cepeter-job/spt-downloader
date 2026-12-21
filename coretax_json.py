@@ -10,11 +10,13 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
-from coretax_build_pins import load_build_pins, resolve_role_url
+from spt_desktop.json_policy import (
+    SECRET_KEYS as _CIT_SECRET_KEYS, SECRET_TEXT as _CIT_SECRET_TEXT, strict_object_pairs,
+)
+from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
 
-
-ORIGIN = 'https://coretax.intranet.pajak.go.id'
 PPH21_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
                        'EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS')
 PPH21_MODEL_REFERENCE_URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/RETURN_SHEET_MODEL'
@@ -22,6 +24,7 @@ PPH21_REFERENCE_URLS = (PPH21_REFERENCE_URL, PPH21_MODEL_REFERENCE_URL)
 UNIFIKASI_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
     'EBUPOT_TAX_CERTIFICATE,EBUPOT_PAYMENT_METHOD,EBUPOTSP_TAX_OBJECT,EBUPOTCY_TAX_OBJECT,PERIOD')
 CORPORATE_COUNTRY_REFERENCE_URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/COUNTRY_CODE'
+CORPORATE_TIN_LOOKUP_URL = ORIGIN + '/returnsheet/api/prefillreturnsheet/getinfotin'
 CORPORATE_L3_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'CURRENCY', 'FOREIGN_INCOME_TYPE_CIT', 'TAX_TYPE_BY_OTHER_PARTIES')}
 CORPORATE_L10A_GRID_URL = ORIGIN + '/returnsheet/api/loadcit/l10a-grid'
@@ -32,8 +35,13 @@ CORPORATE_L11A_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentrefer
                  'NON_PERFORMING_LOAN_CATEGORY', 'DEDUCTION_METHOD', 'TYPE_OF_FULFILLMENT')}
 CORPORATE_L10_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATIONSHIP_TYPE', 'TRANSACTION_TYPE', 'PRICING_METHOD')}
+CORPORATE_L10A_ACQUISITION_URLS = tuple(CORPORATE_L10_REFERENCE_URLS[kind]
+    for kind in ('TRANSACTION_TYPE', 'PRICING_METHOD'))
 CORPORATE_L4_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')}
+L4_CATALOG_MAX_BYTES = 8 * 1024 * 1024
+L10A_CATALOG_MAX_BYTES = 8 * 1024 * 1024
+INDUK_RATE_CATALOG_MAX_BYTES = 128 * 1024
 CORPORATE_L2_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
     for kind in ('COUNTRY_CODE', 'RELATED_PERSON_TYPE')}
 CORPORATE_L9_REFERENCE_URLS = {kind: ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind
@@ -52,10 +60,17 @@ CORPORATE_L11A_GRID_URLS = tuple(ORIGIN + f'/returnsheet/api/loadcit/l11a-table-
                                   for index in (1, 2, 3, 5))
 REFERENCE_ORDER_SOURCE = resolve_role_url('vendor', ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js')
 REFERENCE_ORDER_SHA256 = load_build_pins().get(REFERENCE_ORDER_SOURCE)
-CORPORATE_REFERENCE_SOURCES = (
-    resolve_role_url('cit', ORIGIN + '/returnsheets/id-ID/525.4e63a9d496f5561d.js'),
-    resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'),
-    REFERENCE_ORDER_SOURCE)
+_CORPORATE_REFERENCE_DEFAULTS = tuple(ORIGIN + '/returnsheets/id-ID/' + name
+    for name in ('525.4e63a9d496f5561d.js', 'main.cc3b47ac53bd3440.js',
+                 'vendor.c32c4ee39d966e30.js'))
+
+
+def _current_corporate_reference_sources():
+    """Use reviewed defaults after overlay retirement, not import-time URLs."""
+    return tuple(resolve_role_url(role, default) for role, default in
+                 zip(('cit', 'main', 'vendor'), _CORPORATE_REFERENCE_DEFAULTS))
+
+
 SUBMITTED_ENDPOINT = '/returnsheet/api/returnsheetssubmitted'
 LOOKUP_HEADERS = {
     'TaxTypeCode': 'Jenis Pajak',
@@ -102,11 +117,15 @@ def _reference_locale(payload):
                     raise JsonSafetyError('Reference detail locale contradicts bound request')
 
 
-def _reference_order_proof(induk, projected):
+def _reference_order_proof(induk, projected, *, historical_v1=False):
     """Duplicate ordinary codes depend on the positively hashed loaded vendor."""
     present = 'reference_order_build' in induk
+    expected = REFERENCE_ORDER_SHA256
+    if historical_v1:
+        # The exact vendor reviewed for the December 7 historical capture.
+        expected = DECEMBER_7_VENDOR_SHA256
     if (present and (type(induk['reference_order_build']) is not str
-                     or induk['reference_order_build'] != REFERENCE_ORDER_SHA256)
+                     or induk['reference_order_build'] != expected)
             or projected['requires_vendor'] and not present):
         raise _UnsupportedMetadata('unverified_reference_order_build')
     if present:
@@ -250,16 +269,20 @@ def _capture_l8_lifetime(value, *, attempt, record_id, source_url, detail_url):
 def _corporate_reference_builds(value):
     """Positive configured loaded pins, never missing==missing or SHA shape alone."""
     pins = load_build_pins()
-    return (isinstance(value, dict) and set(value) == set(CORPORATE_REFERENCE_SOURCES)
+    sources = _current_corporate_reference_sources()
+    return (isinstance(value, dict) and set(value) == set(sources)
             and all(type(value[url]) is str and re.fullmatch(r'[0-9a-f]{64}', value[url])
                     and type(pins.get(url)) is str and re.fullmatch(r'[0-9a-f]{64}', pins[url])
-                    and value[url] == pins[url] for url in CORPORATE_REFERENCE_SOURCES))
+                    and value[url] == pins[url] for url in sources))
 
 
 def _capture_corporate_reference_providers(value, *, attempt, record_id, source_url, detail_url):
     """Optional manifest-owned provider fact bound to the original owned Document."""
     keys = {'kind', 'attempt', 'record_id', 'source_url', 'detail_url', 'builds'}
-    if (not isinstance(value, dict) or set(value) != keys
+    acquisitions = {'l4_acquisition': CORPORATE_L4_REFERENCE_URLS.values(),
+                    'l10a_acquisition': CORPORATE_L10A_ACQUISITION_URLS,
+                    'induk_rate_acquisition': CORPORATE_INDUK_REFERENCE_URLS.values()}
+    if (not isinstance(value, dict) or set(value) - acquisitions.keys() != keys
             or value.get('kind') != 'corporate-reference-providers-v1'
             or value.get('attempt') != attempt or value.get('record_id') != record_id
             or value.get('source_url') != source_url or value.get('detail_url') != detail_url
@@ -269,7 +292,36 @@ def _capture_corporate_reference_providers(value, *, attempt, record_id, source_
         'record_id': record_id, 'source_url': source_url, 'detail_url': detail_url,
         'transition_count': 1, 'same_document': True, 'source_owner': True, 'detail_owner': True},
         attempt=attempt, record_id=record_id, source_url=source_url, detail_url=detail_url)
-    return {**value, 'builds': dict(value['builds'])}
+    result = {**value, 'builds': dict(value['builds'])}
+    claimed_sequences = set()
+    for name, urls in acquisitions.items():
+        if name not in value:
+            continue
+        receipt = value[name]
+        country = None
+        # L4 has a flat endpoint-to-sequence map; L10-A additionally proves
+        # the earlier country packet. Keep the two persisted shapes distinct.
+        if name == 'l10a_acquisition':
+            if (not isinstance(receipt, dict) or set(receipt) != {'country_sequence', 'responses'}
+                    or type(receipt['country_sequence']) is not int or receipt['country_sequence'] <= 0):
+                raise JsonSafetyError('Captured L10-A country sequence is invalid')
+            country = receipt['country_sequence']
+            acquired = receipt['responses']
+        else:
+            acquired = receipt
+        if (not isinstance(acquired, dict) or not acquired
+                or not acquired.keys() <= set(urls)
+                or any(type(sequence) is not int or sequence <= 0 for sequence in acquired.values())
+                or len(set(acquired.values())) != len(acquired)
+                or claimed_sequences.intersection(acquired.values())
+                or country is not None and (country in claimed_sequences or country >= min(acquired.values()))):
+            raise JsonSafetyError('Captured corporate acquisition sequences are invalid')
+        claimed_sequences.update(acquired.values())
+        if country is None:
+            result[name] = dict(acquired)
+        else:
+            result[name] = {'country_sequence': country, 'responses': dict(acquired)}
+    return result
 
 
 def _reference_consumer_order(details, kind):
@@ -388,12 +440,7 @@ def _trusted_origin(value):
 
 
 def _object_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise JsonSafetyError('Duplicate JSON field makes source evidence ambiguous')
-        result[key] = value
-    return result
+    return strict_object_pairs(pairs, lambda: JsonSafetyError('Duplicate JSON field makes source evidence ambiguous'))
 
 
 def _reject_constant(value):
@@ -560,14 +607,27 @@ def _render_row(row, context):
     return meta
 
 
-def adapt_inventory_page(body: bytes, context: dict) -> dict:
-    """Adapt one original submitted-list response using its owned request context.
+def _validate_page_request(request):
+    """Reject a page request whose own shape cannot be trusted.
 
-    Return page eligibility and literal display/source metadata without changing
-    source bytes or identifiers. Unsupported layouts require whole-page DOM
-    fallback. JsonSafetyError rejects request, identity, snapshot or known caption
-    contradictions; native eligibility does not certify inventory completeness."""
-    request = validate_inventory_binding(context)
+    The browser path validates the full binding before it reaches this reader.
+    The direct-pagination pilot only observes the request, so the fields this
+    reader indexes must be checked here rather than assumed.
+    """
+    if not isinstance(request, dict):
+        raise JsonSafetyError('Page request is not an object')
+    if type(request.get('First')) is not int or request['First'] < 0:
+        raise JsonSafetyError('Invalid page request First')
+    if type(request.get('Rows')) is not int or request['Rows'] <= 0:
+        raise JsonSafetyError('Invalid page request Rows')
+    filters = request.get('Filters')
+    if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
+        raise JsonSafetyError('Invalid page request Filters')
+
+
+def read_inventory_page(body, request, taxpayer_id):
+    """Read the strict submitted envelope for a request validated here."""
+    _validate_page_request(request)
     if not isinstance(body, bytes):
         raise JsonSafetyError('Original list response bytes are required')
     try:
@@ -588,10 +648,10 @@ def adapt_inventory_page(body: bytes, context: dict) -> dict:
     first = request['First']
     if first > total or len(rows) != min(request['Rows'], total - first):
         raise JsonSafetyError('Data row count contradicts request page or declared total')
-    identifiers = validate_inventory_rows(rows, context['taxpayer_id'])
+    identifiers = validate_inventory_rows(rows, taxpayer_id)
     unsupported_filter = False
     for row in rows:
-        if row.get('TaxpayerAggregateIdentifier') != context['taxpayer_id']:
+        if row.get('TaxpayerAggregateIdentifier') != taxpayer_id:
             raise JsonSafetyError('Missing or foreign taxpayer identity in submitted record')
         if 'ReturnSheetStatusCode' in row and row['ReturnSheetStatusCode'] != 'SUBMITTED':
             raise JsonSafetyError('Record status contradicts submitted source')
@@ -615,6 +675,18 @@ def adapt_inventory_page(body: bytes, context: dict) -> dict:
                 unsupported_filter = True
             elif row[field] != condition.get('Value'):
                 raise JsonSafetyError('Record period/filter contradicts request scope')
+    return total, rows, identifiers, unsupported_filter
+
+
+def adapt_inventory_page(body: bytes, context: dict) -> dict:
+    """Adapt one original submitted-list response using its owned request context.
+
+    Return page eligibility and literal display/source metadata without changing
+    source bytes or identifiers. Unsupported layouts require whole-page DOM
+    fallback. JsonSafetyError rejects request, identity, snapshot or known caption
+    contradictions; native eligibility does not certify inventory completeness."""
+    request = validate_inventory_binding(context)
+    total, rows, identifiers, unsupported_filter = read_inventory_page(body, request, context['taxpayer_id'])
     if unsupported_filter:
         return {'eligible': False, 'reason': 'unsupported_request_filter', 'total': total, 'rows': []}
     rendered = []
@@ -700,10 +772,6 @@ def has_audit_dump_tables(sections, *, provenance=None):
     return False
 
 
-_CIT_SECRET_KEYS = frozenset({'password', 'passwd', 'pwd', 'authorization', 'cookie',
-                              'setcookie', 'token', 'accesstoken', 'refreshtoken',
-                              'idtoken', 'apikey', 'clientsecret', 'secret', 'sessionid'})
-_CIT_SECRET_TEXT = re.compile(r'\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', re.I)
 _CIT_INVALID_XML = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 
@@ -1255,8 +1323,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     # Null omissions are proven inert only as exact nulls; data keys below
     # validate type, range and relation before any value is recorded.
     omitted = []
+    owned_l1a = any(path == ('L1aFormData',) and section.get('name') == 'L1-A' and not section.get('disabled') for path, section in paths)
     for key, value in list(root.items()):
-        if key in _CIT_NULL_OMISSIONS:
+        if key in _CIT_NULL_OMISSIONS and not (key == 'L1aFormData' and owned_l1a):
             if value is not None:
                 raise _UnsupportedMetadata('unverified_corporate_null_omission_value')
             omitted.append(key)
@@ -1325,6 +1394,14 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         if name not in root:
             continue
         value = root[name]
+        if name == 'AuditOpinion' and value is None:
+            # Submitted returns without an audit-opinion document retain an
+            # explicit null as source evidence, not as a document or PDF.
+            item_rows = []
+            _corporate_rows(value, (name,), item_rows)
+            metadata_rows.extend(item_rows)
+            metadata[name] = {'count': 0, 'types': [], 'rows': item_rows}
+            continue
         items = [value] if name == 'AuditOpinion' else value
         if not isinstance(items, list) or len(items) > 32:
             raise _UnsupportedMetadata('unverified_corporate_document_metadata')
@@ -1344,11 +1421,19 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
                           'types': sorted({item['DocumentType'] for item in items}),
                           'rows': item_rows}
     provenance['corporate_metadata'] = metadata
+    # Only the verified L1-A-only projection profile can omit explicit
+    # null L1-D. Do not create an L1-D binding or swallow non-null data.
+    main = root.get('MainFormData')
+    inert_l1d = (owned_l1a and isinstance(main, dict) and main.get('BusinessClassification') == 'BC01'
+                 and payload.get('BusinessClassification', 'BC01') == 'BC01'
+                 and not any(path[:1] == ('L1dFormData',) for path, _ in paths))
     # Every leaf/empty container outside control roots needs exactly one path.
     evidence = []
     for key, value in root.items():
+        if key == 'L1dFormData' and value is None and inert_l1d:
+            continue  # No display section; original primary packet remains intact.
         if (key not in _CIT_CONTROLS and key not in _CIT_METADATA_KEYS
-                and key not in _CIT_NULL_OMISSIONS):
+                and (key not in _CIT_NULL_OMISSIONS or key == 'L1aFormData' and owned_l1a)):
             # A null data-conditional form root with no observed path is inert:
             # the SPA omits the tab and serializes the root as an explicit
             # null. A data-bearing root still requires its observed path.
@@ -1445,7 +1530,28 @@ def _corporate_catalog_fingerprint(value):
     return digest.digest()
 
 
-def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) -> dict:
+_FINANCIAL_STATEMENT_DOCUMENT_TYPE = 'CIT_DOC_001'
+
+
+def _financial_statement_hint(root, document_url):
+    """Return one PDF name from metadata already validated by the primary decoder."""
+    documents = root.get('FinancialStatement')
+    if not isinstance(documents, list) or len(documents) != 1:
+        return None
+    item = documents[0]
+    name = item['FileName']
+    # Live FinancialStatement documents carry CIT_DOC_001; other uploads are
+    # numbered differently (AuditOpinion is CIT_DOC_003), so the code is the
+    # slot discriminator.
+    if (item['DocumentType'] != _FINANCIAL_STATEMENT_DOCUMENT_TYPE or name != name.strip()
+            or not name.lower().endswith('.pdf') or len(name) <= 4
+            or any(char in '/\\:' or ord(char) < 32 or ord(char) == 127 for char in name)):
+        return None
+    return {'document_url': document_url, 'filenames': (name,)}
+
+
+def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
+                           accept_financial_statement=None) -> dict:
     """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
 
     Observed UI paths and exact request/offset bindings are trusted caller input,
@@ -1462,6 +1568,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
     query_counts, catalog_snapshots = {}, {}
     attempt, primary_hash, total_bytes = None, None, 0
     primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
+    financial_statement = None
     grid_packets = {}
     supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
     if not supported_tax:
@@ -1581,6 +1688,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                     primary_hash = ctx['sha256']
                     roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance)
                     primary_source = (root, payload, event)
+                    if success and supported_tax and accept_financial_statement is not None:
+                        financial_statement = _financial_statement_hint(root, ctx['frame_url'])
                     coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows
                     wrapper_rows = []
                     for field, value in envelope.items():
@@ -1648,12 +1757,17 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
                                     raise JsonSafetyError('Corporate L4 footer contradicts stored totals')
                             except (KeyError, TypeError, ValueError, InvalidOperation):
                                 raise _UnsupportedMetadata('unverified_corporate_l4_footer') from None
-                        if is_auxiliary:
-                            # Keep decoded original values, never reconstruct
-                            # business data from the rendered leaf rows.
+                        if is_auxiliary or (state['section']['name'] == 'L9'
+                                and state['kind'] == 'dependencies'):
+                            # Explicit L9 initialization dependencies retain
+                            # original empty out-of-range packets for replay;
+                            # they never enter generic page coverage.
                             auxiliary_packets[key] = {'payload': payload, 'event': event}
-            elif (urlparse(ctx['url']).path.endswith('/getinfotin') and ctx['status'] == 400
-                  and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False and payload is None):
+            elif (ctx['url'] == CORPORATE_TIN_LOOKUP_URL and ctx['method'] == 'POST' and ctx['status'] == 400
+                  and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False
+                  and 'Payload' in envelope and payload is None):
+                # Exact passive lookup only. Do not retry, invent an identifier
+                # or suppress a declared dependency (handled above).
                 event['informational_failure'] = True
             elif (ctx['url'] in (CORPORATE_L4_GRID_URL, CORPORATE_L4_FOOTER_URL) and success
                   and _empty_absent_l4_payload(payload)):
@@ -1736,14 +1850,22 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list) ->
         from coretax_corporate_projection import apply_projections
         try:
             root, payload, event = primary_source
+            # Bind downstream completeness checks to the actual verified
+            # primary selected by this adapter, independently of the ledger.
+            provenance['primary_sequence'] = event['sequence']
+            contracts = {}
             projected = apply_projections(sections, observed_forms, root=root, payload=payload,
                 record=record, event=event, country_packets=country_packets,
                 reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
-                grid_packets=grid_packets)
+                grid_packets=grid_packets, contracts=contracts)
+            if contracts:
+                provenance['field_contracts'] = contracts
             if projected:
                 provenance['projections'] = projected
         except _UnsupportedMetadata as error:
             reasons.append(str(error))
+    if financial_statement is not None and accept_financial_statement is not None:
+        accept_financial_statement(financial_statement)
     if reasons:
         return {'eligible': False, 'reason': ','.join(dict.fromkeys(reasons)), 'sections': [],
                 'coverage': coverage, 'provenance': provenance}

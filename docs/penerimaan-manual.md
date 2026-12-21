@@ -74,3 +74,18 @@ Kegagalan file terkunci atau listrik padam tidak perlu dibuat pada data nyata. G
 Gunakan salah satu hasil per skenario: **lulus**, **gagal**, **terblokir**, atau **tidak diuji**. Catat perbedaan yang terlihat, tahap, versi build, dan referensi catatan privat yang dapat diperiksa. Jangan menyalin identitas, isi halaman, cookie, atau password ke ringkasan publik.
 
 Penerimaan produksi perlu mencatat commit, artifact ID, versi GUI dan managed worker yang benar-benar dipakai. Lulus pada satu mesin/scope tidak membuktikan seluruh portal atau semua jenis SPT. Migrasi konfigurasi produksi dapat digabung setelah gate otomatis lengkap; status **penerimaan manual** tetap belum diuji sampai operator melakukannya pada seluruh fitur/UI terkonsolidasi.
+
+
+## Bahasa sesi Coretax
+
+Gunakan profil browser aplikasi yang terpisah dan data uji berizin yang sama.
+Ulangi pengujian dengan bahasa bawaan akun ID dan EN, tanpa mengubah pengaturan
+akun melalui scraper. Catat bahasa rute dan tampilan efektif, serta format angka
+yang terlihat; browser locale saja bukan bukti. Jika navigasi ID tetap
+menampilkan EN atau format angka berbeda, jangan anggap sesi terverifikasi.
+Gunakan sesi ID dengan format angka Indonesia sebelum mengulang ekspor.
+Bandingkan mode JSON-first, DOM, dan JSON-only (khusus PPh Badan) pada lingkup
+yang sama: jumlah SPT, identitas, nilai sumber dan angka bertipe, lembar/rumus,
+status, provenance dan seal hasil. Simpan bukti secara privat. Kegagalan
+normalisasi tidak boleh dianggap hasil kosong atau COMPLETE. Pengujian
+sintetis tidak membuktikan perubahan bahasa/format akun Coretax secara langsung.

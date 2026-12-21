@@ -53,3 +53,58 @@ def test_stop_while_waiting_for_panel_propagates(page,monkeypatch):
     def cancel():
         if page.evaluate('Boolean(window.middle)'):raise driver.CaptureCancelled()
     with pytest.raises(driver.CaptureCancelled):driver.capture_detail(page,check_cancel=cancel)
+
+
+
+def test_portal_block_during_detail_keeps_checkpoint_and_skips_progress_export(monkeypatch, tmp_path):
+    import json
+    source = SourcePage()
+    monkeypatch.setattr(driver, 'wait_idle', lambda page: None)
+
+    def blocked(*args, **kwargs):
+        raise driver.PortalAccessBlocked(driver.PortalAccessBlocked.public_message)
+
+    monkeypatch.setattr(driver, 'capture_detail', blocked)
+    progress = []
+    run = run_fixture()
+    with pytest.raises(driver.PortalAccessBlocked):
+        driver.collect_details(source, run, tmp_path, max_pages=2,
+                               on_progress=lambda *args: progress.append(args))
+    assert not progress
+    assert not run['complete']
+    record = json.loads((tmp_path / 'returns' / '0001.json').read_text(encoding='utf-8'))
+    assert record['capture_complete'] is False
+    assert record['sections'] == []
+    assert json.loads((tmp_path / 'run.json').read_text(encoding='utf-8'))['complete'] is False
+
+
+
+def test_tab_eligibility_timeout_is_not_panel_activation_failure(page, monkeypatch, tmp_path):
+    import json
+    from test_diagnostics import records
+
+    install(page, ['First', 'Middle', 'Last'])
+    locator_type = type(page.locator('body'))
+    original = locator_type.evaluate
+    failures = []
+
+    def evaluate(locator, expression, *args, **kwargs):
+        if 'p-disabled' in expression and locator.get_attribute('aria-controls') == 'panel-1':
+            failures.append(True)
+            raise driver.PlaywrightTimeoutError('SYNTHETIC_PRIVATE_TAB_PROBE')
+        return original(locator, expression, *args, **kwargs)
+
+    monkeypatch.setattr(locator_type, 'evaluate', evaluate)
+    with driver.diagnostics.session(tmp_path, 'worker') as log:
+        result = driver.capture_detail(page)
+        assert log.flush()
+    assert failures == [True]
+    assert result['capture_complete'] is False
+    assert [s['name'] for s in result['sections']] == ['First', 'Last']
+    rows = records(tmp_path)
+    failed, = [r for r in rows if r['event'] == 'capture.partial']
+    assert failed['panel_failure_stage'] == 'tab_eligibility'
+    assert failed['ordinal'] == 2
+    assert failed['error']['type'] == 'TimeoutError'
+    assert 'SYNTHETIC_PRIVATE_TAB_PROBE' not in json.dumps(rows)
+    assert not any(r['event'] == 'capture.panel_timeout' for r in rows)

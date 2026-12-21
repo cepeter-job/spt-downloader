@@ -62,6 +62,19 @@ def saved_dom(tmp_path, *, footer=None, spans=None, fields=None, complete=True, 
     return load_workbook(tmp_path / saved), reports[0]
 
 
+def assert_mapped_headers(sheet, report):
+    assert [sheet[f'A{row}'].value for row in (1, 2)] == [
+        'Tahun Pajak/Bagian Tahun Pajak', 'Nomor Identitas WP']
+    for row, value in [(1, '2025'), (2, '0000000000000002')]:
+        assert sheet[f'P{row}'].value == value
+        assert sheet[f'P{row}'].data_type == 's'
+        assert sheet[f'P{row}'].number_format == '@'
+        assert f'A{row}:O{row}' in sheet.merged_cells
+    assert sheet['A3'].value.strip() == 'LAPORAN UTANG SWASTA LUAR NEGERI'
+    assert report['mapped_dom_header_fields'] == 2
+    assert report.get('reviewed_redundant_fields', 0) == 0
+
+
 @pytest.mark.parametrize('label', ['TOTAL', 'JUMLAH'])
 def test_observed_dom_l11c_footer_is_bound_to_reviewed_merged_total(tmp_path, label):
     footer = list(FOOTER)
@@ -69,27 +82,28 @@ def test_observed_dom_l11c_footer_is_bound_to_reviewed_merged_total(tmp_path, la
     book, report = saved_dom(tmp_path, footer=footer)
     try:
         sheet = book['L11-C']
-        assert sheet.max_row == 4
+        assert sheet.max_row == 6
         assert sheet.max_column == 16
-        assert 'A4:F4' in sheet.merged_cells
-        assert sheet['A3'].value == '1'
-        assert sheet['B3'].value == 'SYNTHETIC CREDITOR'
-        assert sheet['P3'].value == 'SYNTHETIC PURPOSE'
-        assert [sheet[f'{column}3'].value for column in 'GHIJ'] == [
+        assert_mapped_headers(sheet, report)
+        assert 'A6:F6' in sheet.merged_cells
+        assert sheet['A5'].value == '1'
+        assert sheet['B5'].value == 'SYNTHETIC CREDITOR'
+        assert sheet['P5'].value == 'SYNTHETIC PURPOSE'
+        assert [sheet[f'{column}5'].value for column in 'GHIJ'] == [
             1000000, 200000, 0, 1200000]
-        assert sheet['N3'].value == 12500 and sheet['O3'].value == 0
-        assert sheet['A4'].value == 'JUMLAH'
-        assert [sheet[f'{column}4'].value for column in 'GHIJ'] == [
+        assert sheet['N5'].value == 12500 and sheet['O5'].value == 0
+        assert sheet['A6'].value == 'JUMLAH'
+        assert [sheet[f'{column}6'].value for column in 'GHIJ'] == [
             1000000, 200000, 0, 1200000]
-        assert sheet['N4'].value == 12500 and sheet['O4'].value == 0
-        assert sheet['M3'].value == '4,38'
+        assert sheet['N6'].value == 12500 and sheet['O6'].value == 0
+        assert sheet['M5'].value == '4,38'
         assert not any('Data sumber tambahan' in str(cell.value)
                        for row in sheet for cell in row)
         assert not any('SYNTHETIC READ-ONLY DOM PAGE CONTEXT' in str(cell.value)
                        for row in sheet for cell in row)
         assert report['unmapped_tables'] == report['unmapped_rows'] == 0
-        assert report['unmapped_fields'] == report['reviewed_redundant_fields'] == 2
-        assert not report['complete']  # Redundant metadata remains audited.
+        assert report['unmapped_fields'] == 0
+        assert report['complete']
     finally:
         book.close()
 
@@ -105,7 +119,12 @@ def test_unproved_l11c_footer_keeps_raw_and_does_not_claim_mapping(tmp_path, foo
     book, report = saved_dom(tmp_path, footer=footer, spans=spans)
     try:
         sheet = book['L11-C']
-        assert sheet['A3'].value in (None, '')
+        assert_mapped_headers(sheet, report)
+        assert sheet['A5'].value in (None, '')
+        assert report['unmapped_fields'] == 0
+        # The reference footer merge is retained even when source binding fails.
+        # Check the actual amount destinations rather than the template geometry.
+        assert all(sheet[f'{column}6'].value in (None, '') for column in 'GHIJNO')
         assert any(cell.value == 'Data sumber tambahan / belum dipetakan'
                    for row in sheet for cell in row)
         assert any('SYNTHETIC READ-ONLY DOM PAGE CONTEXT' in str(cell.value)
@@ -119,8 +138,16 @@ def test_unproved_l11c_footer_keeps_raw_and_does_not_claim_mapping(tmp_path, foo
 def test_incomplete_capture_does_not_become_complete_due_to_footer_alias(tmp_path):
     book, report = saved_dom(tmp_path, complete=False)
     try:
-        assert book['L11-C']['A3'].value in (None, '')
+        sheet = book['L11-C']
+        assert_mapped_headers(sheet, report)
+        assert sheet['A5'].value in (None, '')
+        assert report['unmapped_fields'] == 0
+        assert report['unmapped_rows'] == 2
         assert report['unmapped_tables'] == 1 and not report['complete']
+        assert any(cell.value == 'Data sumber tambahan / belum dipetakan'
+                   for row in sheet for cell in row)
+        assert any('SYNTHETIC READ-ONLY DOM PAGE CONTEXT' in str(cell.value)
+                   for row in sheet for cell in row)
     finally:
         book.close()
 
@@ -131,10 +158,15 @@ def test_unreviewed_l11c_field_is_not_silently_hidden_from_sheet(tmp_path):
     book, report = saved_dom(tmp_path, fields=[*HEADER_FIELDS, extra])
     try:
         sheet = book['L11-C']
-        assert sheet['B3'].value == 'SYNTHETIC CREDITOR'
+        assert_mapped_headers(sheet, report)
+        assert sheet['B5'].value == 'SYNTHETIC CREDITOR'
         assert any(cell.value == 'Data sumber tambahan / belum dipetakan'
                    for row in sheet for cell in row)
-        assert report['unmapped_fields'] == 3 and report['reviewed_redundant_fields'] == 2
+        assert any(cell.value == 'SYNTHETIC UNMAPPED' for row in sheet for cell in row)
+        assert report['unmapped_fields'] == 1
+        assert report['unmapped_tables'] == report['unmapped_rows'] == 0
+        assert report['unmapped_field_identities'] == [
+            {'group': extra['group'], 'field': extra['field'], 'label': extra['label']}]
         assert not report['complete']
     finally:
         book.close()
@@ -146,6 +178,7 @@ def test_duplicate_reviewed_l11c_header_is_visibly_unresolved(tmp_path):
     try:
         assert any(cell.value == 'Data sumber tambahan / belum dipetakan'
                    for row in book['L11-C'] for cell in row)
+        assert report.get('mapped_dom_header_fields', 0) == 0
         assert report['unmapped_fields'] == report['reviewed_redundant_fields'] == 3
         assert not report['complete']
     finally:
@@ -160,6 +193,7 @@ def test_missing_dom_l11c_table_never_suppresses_source_context(tmp_path):
                    for row in sheet for cell in row)
         assert any('SYNTHETIC READ-ONLY DOM PAGE CONTEXT' in str(cell.value)
                    for row in sheet for cell in row)
+        assert report.get('mapped_dom_header_fields', 0) == 0
         assert report['unmapped_fields'] == 2 and not report['complete']
     finally:
         book.close()

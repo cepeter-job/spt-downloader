@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess  # nosec B404 - Reviewed owned process/runtime lifecycle; no untrusted command text.
 import sys
 import tempfile
@@ -14,17 +15,18 @@ from .windows import ProcessJob
 from . import diagnostics
 from .build_info import read_build_info
 
-UV_VERSION = '0.13.10'
+UV_VERSION = '0.13.16'
 PYTHON_PROFILES = {'production': '3.14.8'}
 RUNTIME_LOCK = 'locks/runtime.txt'
 # Daftar eksplisit ini adalah batas paket worker; jangan salin workspace
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
+    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
-    'coretax_mpn_export.py', 'coretax_mpn_ui.py',
+    'coretax_mpn_export.py', 'coretax_mpn_ui.py', 'coretax_mpn_period_probe.py',
     'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',
     'coretax_corporate_projection.py', 'coretax_corporate_l10d.py',
     'coretax_pph21_json_bindings.py', 'coretax_pph21_observer.py', 'coretax_pph21_projection.py',
@@ -36,17 +38,22 @@ WORKER_FILES = (
     'coretax_attachments.py', 'coretax_financial_post.py', 'coretax_pdf.py', 'requirements.txt',
     'coretax_build_pins.py', 'resources/build-pins.json',
     RUNTIME_LOCK,
-    'spt_desktop/__init__.py', 'spt_desktop/paths.py',
+    'spt_desktop/__init__.py', 'spt_desktop/paths.py', 'spt_desktop/json_policy.py',
     'spt_desktop/credentials.py', 'spt_desktop/windows.py',
     'spt_desktop/events.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
-    'spt_desktop/faktur.py', 'spt_desktop/faktur_excel.py',
+    'spt_desktop/faktur.py', 'spt_desktop/faktur_checkpoint.py', 'spt_desktop/faktur_excel.py',
+    'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
+    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
+    'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
-    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py',
+    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py', 'spt_desktop/job_maintenance.py',
+    'spt_desktop/run_metadata.py',
     'coretax_detail_source.py',
     'spt_desktop/owned_process_cpu.py',
     'coretax_transport.py',
+    'spt_desktop/event_messages.py',
 )
 
 
@@ -123,6 +130,20 @@ def worker_environment():
     # Separate read-only Win32 child-CPU sampling for existing RPCs.
     if os.environ.get('SPT_DIAG_HOST_CPU') == '1':
         environment['SPT_DIAG_HOST_CPU'] = '1'
+    # Opt-in KKP host memory/paging/process telemetry, never passed to bootstrap.
+    if os.environ.get('SPT_DIAG_KKP_RUNTIME') == '1':
+        environment['SPT_DIAG_KKP_RUNTIME'] = '1'
+    # Controlled comparison for returning to an exact inspected list.
+    if os.environ.get('SPT_LIST_RESTORE_HISTORY') == '1':
+        environment['SPT_LIST_RESTORE_HISTORY'] = '1'
+    # Exact comparison/rollback values for KKP reads only, not bootstrap.
+    kkp_read_rpc = os.environ.get('SPT_KKP_COMBINED_READ_RPC')
+    if kkp_read_rpc in ('0', '1'):
+        environment['SPT_KKP_COMBINED_READ_RPC'] = kkp_read_rpc
+    # Independent exact comparison/rollback values for KKP writes, not bootstrap.
+    kkp_write_rpc = os.environ.get('SPT_KKP_COMBINED_WRITE_RPC')
+    if kkp_write_rpc in ('0', '1'):
+        environment['SPT_KKP_COMBINED_WRITE_RPC'] = kkp_write_rpc
     return environment
 
 
@@ -250,16 +271,97 @@ def locked_requirements(path):
     return expected
 
 
+# Five attempts, at most 750 ms of deliberate waiting per filesystem operation.
+_RESOURCE_RETRY_DELAYS = (0.05, 0.10, 0.20, 0.40)
+
+
+def _resource_access(name, stage, operation, cancelled):
+    for attempt in range(1, len(_RESOURCE_RETRY_DELAYS) + 2):
+        _cancel(cancelled)
+        try:
+            return operation()
+        except OSError as error:
+            retry = ((isinstance(error, PermissionError)
+                      or getattr(error, 'winerror', None) in (32, 33))
+                     and attempt <= len(_RESOURCE_RETRY_DELAYS))
+            diagnostics.record('runtime.resource_access', level='WARNING' if retry else 'ERROR',
+                               runtime_resource=name, runtime_resource_stage=stage,
+                               runtime_resource_outcome='retry' if retry else 'failed',
+                               runtime_resource_attempt=attempt, error=error)
+            if not retry:
+                raise
+            _cancel(cancelled)
+            time.sleep(_RESOURCE_RETRY_DELAYS[attempt - 1])
+    raise AssertionError('Unreachable resource retry state')
+
+
+def _resource_is_file(path):
+    # Path.is_file() can suppress access errors on Python 3.14. Only genuine
+    # absence is a cache miss; permission failures must be retried or refused.
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _atomic_resource_write(destination, data, name, cancelled, *, mode_source=None):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.resource-',
+                                         suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode_source is not None:
+            shutil.copymode(mode_source, temporary)
+        _cancel(cancelled)
+        os.replace(temporary, destination)
+        temporary = None
+    finally:
+        if temporary is not None:
+            # Retry only our own uniquely named file, never scan or remove
+            # another process's staged resource. Cleanup cannot mask the outcome.
+            for cleanup_attempt in range(2):
+                try:
+                    temporary.unlink(missing_ok=True)
+                    break
+                except OSError as error:
+                    if (cleanup_attempt == 0 and not cancelled()
+                            and (isinstance(error, PermissionError)
+                                 or getattr(error, 'winerror', None) in (32, 33))):
+                        time.sleep(0.05)
+                        continue
+                    diagnostics.record('runtime.resource_access', level='ERROR',
+                                       runtime_resource=name, runtime_resource_stage='temporary_cleanup',
+                                       runtime_resource_outcome='failed', error=error)
+                    break
+
+
+def _sync_resource(name, destination, data, cancelled, *, mode_source=None):
+    _resource_access(name, 'destination_mkdir',
+                     lambda: destination.parent.mkdir(parents=True, exist_ok=True), cancelled)
+    present = _resource_access(name, 'destination_check',
+                               lambda: _resource_is_file(destination), cancelled)
+    if present:
+        current = _resource_access(name, 'destination_read', destination.read_bytes, cancelled)
+        if current == data:
+            return
+    _resource_access(name, 'destination_write',
+                     lambda: _atomic_resource_write(destination, data, name, cancelled,
+                                                    mode_source=mode_source), cancelled)
+
+
 def _uv(root, source, env, cancelled):
     # Frozen builds own their verified tool; even --version must not execute PATH uv.
     installed = None if getattr(sys, 'frozen', False) else shutil.which('uv')
     candidates = [Path(installed)] if installed else []
     bundled = source / 'tools' / 'uv.exe'
-    if bundled.is_file():
-        target = root / 'tools' / 'uv.exe'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.is_file() or target.read_bytes() != bundled.read_bytes():
-            shutil.copy2(bundled, target)
+    name = 'tools/uv.exe'
+    if _resource_access(name, 'source_check', lambda: _resource_is_file(bundled), cancelled):
+        target = root / name
+        data = _resource_access(name, 'source_read', bundled.read_bytes, cancelled)
+        _sync_resource(name, target, data, cancelled, mode_source=bundled)
         candidates.append(target)
     for candidate in candidates:
         try:
@@ -271,35 +373,36 @@ def _uv(root, source, env, cancelled):
     raise RuntimeError('uv yang sesuai tidak tersedia. Gunakan executable resmi beserta resource-nya.')
 
 
-def _resources(source, root):
+def _resources(source, root, cancelled=lambda: False):
     digest = hashlib.sha256()
     app = root / 'app'
     for name in WORKER_FILES:
         original = source / name
-        if not original.is_file():
+        if not _resource_access(name, 'source_check', lambda: _resource_is_file(original), cancelled):
             raise RuntimeError(f'Resource aplikasi tidak lengkap: {name}')
-        data = original.read_bytes()
+        data = _resource_access(name, 'source_read', original.read_bytes, cancelled)
         digest.update(name.encode('utf-8') + b'\0' + data)
-        destination = app / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.is_file() or destination.read_bytes() != data:
-            destination.write_bytes(data)
-    identity = source / 'build-info.json'
-    destination = app / 'build-info.json'
-    if identity.is_file():
-        metadata = read_build_info(source)
+        _sync_resource(name, app / name, data, cancelled)
+    name = 'build-info.json'
+    identity = source / name
+    destination = app / name
+    if _resource_access(name, 'source_check', lambda: _resource_is_file(identity), cancelled):
+        metadata = _resource_access(name, 'source_read',
+                                    lambda: read_build_info(source, strict_io=True), cancelled)
         if metadata is None:
             raise RuntimeError('Metadata build aplikasi tidak valid.')
         data = json.dumps(metadata, sort_keys=True).encode('ascii')
         digest.update(b'build-info.json\0' + data)
-        if not destination.is_file() or destination.read_bytes() != data:
-            destination.write_bytes(data)
+        _sync_resource(name, destination, data, cancelled)
     else:
         # A source checkout must not inherit the identity of an older frozen build.
-        destination.unlink(missing_ok=True)
-    expected = locked_requirements(app / RUNTIME_LOCK)
+        _resource_access(name, 'destination_remove', lambda: destination.unlink(missing_ok=True), cancelled)
+    expected = _resource_access(RUNTIME_LOCK, 'destination_read',
+                                lambda: locked_requirements(app / RUNTIME_LOCK), cancelled)
     direct = {}
-    for line in (app / 'requirements.txt').read_text(encoding='utf-8').splitlines():
+    requirements = _resource_access('requirements.txt', 'destination_read',
+                                    lambda: (app / 'requirements.txt').read_text(encoding='utf-8'), cancelled)
+    for line in requirements.splitlines():
         line = line.strip()
         if not line or line.startswith('#'):
             continue
@@ -328,7 +431,7 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
     root.mkdir(parents=True, exist_ok=True)
     source = resource_root()
     on_status('Memeriksa resource dan Python worker…')
-    fingerprint, expected = _resources(source, root)
+    fingerprint, expected = _resources(source, root, cancelled)
     fingerprint = hashlib.sha256(f'{fingerprint}\0{version}\0{UV_VERSION}'.encode('ascii')).hexdigest()
     environment = bootstrap_environment(root)
     python = root / 'runtime' / 'Scripts' / 'python.exe'
@@ -337,13 +440,17 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
     # Penanda ready hanya berlaku bila sumber, lock, Python, dan uv masih cocok;
     # versi paket serta asal interpreter tetap diperiksa ulang sebelum dipakai.
     if (_compatible(info, python_profile) and _managed(info, root)
-            and info.get('packages') == expected and ready.is_file()
-            and ready.read_text(encoding='ascii').strip() == fingerprint):
+            and info.get('packages') == expected
+            and _resource_access('runtime-ready.txt', 'destination_check',
+                                 lambda: _resource_is_file(ready), cancelled)
+            and _resource_access('runtime-ready.txt', 'destination_read',
+                                 lambda: ready.read_text(encoding='ascii'), cancelled).strip() == fingerprint):
         diagnostics.record('runtime.reused')
         on_status('Python dan dependensi siap.')
         return python
     diagnostics.record('runtime.install')
-    ready.unlink(missing_ok=True)
+    _resource_access('runtime-ready.txt', 'destination_remove',
+                     lambda: ready.unlink(missing_ok=True), cancelled)
     uv = _uv(root, source, environment, cancelled)
     if not _compatible(info, python_profile) or not _managed(info, root):
         # Gunakan versi patch terkelola yang tepat, termasuk saat mengganti worker 3.11 lama.
@@ -374,8 +481,6 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
             or info.get('packages') != expected):
         raise RuntimeError('Verifikasi Python/dependensi gagal; persiapan belum selesai.')
     # Terbitkan penanda siap hanya setelah probe interpreter dan seluruh paket lolos.
-    temporary = root / 'runtime-ready.tmp'
-    temporary.write_text(fingerprint, encoding='ascii')
-    temporary.replace(ready)
+    _sync_resource('runtime-ready.txt', ready, fingerprint.encode('ascii'), cancelled)
     on_status('Python dan dependensi siap.')
     return python
