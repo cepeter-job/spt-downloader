@@ -36,3 +36,17 @@ negative payments with explicitly null accounting classifications under the
 ## Desktop boundaries
 
 Keep the GUI stdlib/Tk-only; isolate Playwright/openpyxl in the owned worker. Follow the [desktop contract](docs/contracts/desktop.md) for credentials, consent, process cleanup and minimal subprocess environments. Keep `spt_desktop.runtime.WORKER_FILES` and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` in sync. `resources/ui/id-ID.xml` owns presentation copy; freeze compiled copy into the EXE, never load editable runtime overrides, and keep protocol/diagnostic codes separate.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues in `cepeter-job/spt-downloader`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default canonical triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the repo root and ADRs in `docs/adr/`. See `docs/agents/domain.md`.
