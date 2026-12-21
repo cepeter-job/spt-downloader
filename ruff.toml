@@ -42,6 +42,7 @@ select = [
 "./coretax_pph21_json_bindings.py" = ["C901"]
 "./coretax_pph21_observer.py" = ["C901"]
 "./coretax_pph21_projection.py" = ["C901"]
+"./coretax_resume.py" = ["C901"]
 "./coretax_resume_layout.py" = ["C901"]
 "./coretax_template_cells.py" = ["C901"]
 "./coretax_unifikasi_json.py" = ["C901"]
