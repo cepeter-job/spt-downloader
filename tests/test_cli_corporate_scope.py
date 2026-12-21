@@ -91,17 +91,11 @@ def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
         coretax._main([*argv, '--non-interactive'])
 
 
-@pytest.mark.parametrize('mode,diag_timing', [
-    ('dom', ()), ('json-only', ()), ('json-only', ('l11a',)),
-    ('json-only', ('l4',)), ('json-only', ('l4', 'l11a')),
-])
-def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mode, diag_timing):
+@pytest.mark.parametrize('mode', ['dom', 'json-only'])
+def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
     import coretax
-    from coretax_json import CORPORATE_L4_REFERENCE_URLS, CORPORATE_L11A_REFERENCE_URLS
-    from spt_desktop import diagnostics
     from support_browser_protocol import SignalSource
-    from test_diagnostics import records
 
     inv = {
         'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
@@ -125,10 +119,6 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
     def make_details(page, run, folder, **kwargs):
         captured_modes.append(kwargs['detail_source'])
         selected_kinds.extend(r['meta']['Jenis Pajak'] for r in run['records'])
-        if kwargs['on_view'] is not None:
-            kwargs['on_view']()
-            emit(CORPORATE_L11A_REFERENCE_URLS['DEDUCTION_METHOD'])
-            emit(CORPORATE_L4_REFERENCE_URLS['INCOME_EXCLUDED_FROM_TAX_FOR_CIT'])
         run['records'][0]['capture_complete'] = True
         run['complete'] = True
 
@@ -140,16 +130,8 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
     context = SignalSource()
     context.new_page = lambda: page
     context.close = lambda: None
-    frame = SimpleNamespace(parent_frame=None)
-    frame.page = SimpleNamespace(main_frame=frame)
-    def emit(url):
-        context.emit('request', SimpleNamespace(url=url, method='GET', resource_type='xhr',
-                                                post_data=None, frame=frame))
-
     def authenticate(*args):
-        assert len(context.listeners.get('request', ())) <= 1
-        emit(CORPORATE_L11A_REFERENCE_URLS['DEDUCTION_METHOD'])
-        emit(CORPORATE_L4_REFERENCE_URLS['TAX_OBJECT_CODE'])
+        pass
 
     class Driver:
         def __enter__(self):
@@ -171,24 +153,10 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
         return folder / 'resume.xlsx'
 
     monkeypatch.setattr(coretax, 'save_output', saved)
-    options = ['--diag-' + form + '-catalog-timing' for form in diag_timing]
-    with diagnostics.session(tmp_path, 'cli') as log:
-        code = coretax._main(['--npwp', inv['npwp'], '--year', '2025',
-                              '--output', str(output), '--spt-badan-only',
-                              '--detail-source', mode, '--non-interactive', *options])
-        assert log.flush()
+    code = coretax._main(['--npwp', inv['npwp'], '--year', '2025',
+                          '--output', str(output), '--spt-badan-only',
+                          '--detail-source', mode, '--non-interactive'])
     assert code == 0
-    assert not context.listeners.get('request')
-    events = records(tmp_path)
-    counts = [(r['l11a_catalog_stage'], r['count']) for r in events
-              if r['event'] == 'corporate.l11a_catalog_timing']
-    assert counts == ([('before_view', 1), ('after_view', 1)] if 'l11a' in diag_timing else [])
-    l4_counts = {(r['l4_catalog_stage'], r['l4_catalog_kind']): r['count'] for r in events
-                 if r['event'] == 'corporate.l4_catalog_timing'}
-    assert l4_counts == ({
-        ('before_view', 'TAX_OBJECT_CODE'): 1, ('before_view', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT'): 0,
-        ('after_view', 'TAX_OBJECT_CODE'): 0, ('after_view', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT'): 1,
-    } if 'l4' in diag_timing else {})
     assert selected_kinds == ['PPh Badan']
     assert (output / 'selection.json').exists()
     # The saved DOM/Corporate subset must survive resume, without MPN.
@@ -382,16 +350,3 @@ def test_invalid_persisted_scope_refused_before_browser(tmp_path, monkeypatch, b
 
     with pytest.raises(SystemExit, match='2'):
         coretax._main(['--resume', str(folder), '--non-interactive'])
-
-
-@pytest.mark.parametrize('flag', ['--diag-l11a-catalog-timing', '--diag-l4-catalog-timing'])
-@pytest.mark.parametrize('extra', [
-    ['--detail-source', 'dom'],
-    ['--detail-source', 'json-only', '--resume', 'synthetic-resume'],
-    ['--detail-source', 'json-only', '--reuse-browser', 'http://127.0.0.1:9001'],
-])
-def test_catalog_timing_requires_a_fresh_owned_json_only_run(flag, extra, capsys):
-    import coretax
-    with pytest.raises(SystemExit, match='2'):
-        coretax._main(['--spt-badan-only', flag, *extra])
-    assert 'requires a fresh --detail-source json-only --spt-badan-only' in capsys.readouterr().err

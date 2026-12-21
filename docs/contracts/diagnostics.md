@@ -266,24 +266,6 @@ it with arbitrary exception class names or serialize exception text. Optional
 diagnostic root lookup, including RuntimeError and logging OFF, cannot prevent
 CLI execution. Keep old private checkpoints readable.
 
-## L11-A catalog timing opt-in
-
-The opt-in CLI `--diag-l11a-catalog-timing` adds one temporary listener in a
-fresh Corporate JSON-only run and only with diagnostics active. It counts
-exact reviewed, no-body L11-A GETs from top-level frames in the CLI-owned
-browser context. The observer attaches before authentication and changes
-stage immediately before dispatching the first inspected View. Each stage
-reports only a fixed category and a count capped at 10,000. No dispatched
-View omits the after-View stage. Unreliable observations report unavailable.
-Remove the listener on every exit. Diagnostic counts never bind a source,
-trigger a request, or authorize a view or completion.
-The opt-in `--diag-l4-catalog-timing` uses the same listener, owned-browser
-scope, View boundary and failure behavior. It counts the two reviewed L4
-singleton GETs independently by kind and stage. Both flags may share the
-single listener. Only the fixed stage, L4 kind and bounded count may be
-reported. When `corporate.l4_catalog_acquisition` appears, the timing counts
-can include downloader-issued GETs alongside portal-issued GETs.
-
 ## Detail failure reporting
 
 Detail collection records only the existing fixed capture error categories in

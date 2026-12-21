@@ -57,38 +57,22 @@ dan `stale_document` alih-alih melaporkannya sebagai `grid_structure`. Kegagalan
 pelepasan handle tabel dicatat sebagai `masa.direct_grid_cleanup_failed` tanpa
 mengubah hasil operasi. Event ini tidak memuat payload, identitas, atau teks error.
 
-## Hitung GET katalog L4 dan L11-A di CLI
+## Akuisisi ulang katalog L4 di CLI
 
-Jalankan `coretax.py` dengan `--detail-source json-only --spt-badan-only
---diag-l11a-catalog-timing` dan folder output baru. CLI memakai browser
-miliknya sendiri. Profil CLI yang sudah dipakai boleh digunakan kembali
-melalui `--profile`.
+Event `corporate.l4_catalog_acquisition` mencatat jumlah GET katalog L4 yang
+belum teramati pada portal (`missing`) dan dijadwalkan untuk diambil ulang
+oleh downloader. Hitungan ini bukan jumlah gabungan GET portal dan GET
+downloader, bukan jumlah permintaan portal yang teramati, dan bukan bukti
+bahwa permintaan terkirim atau responsnya berhasil. Bukti keberhasilan tiap
+respons tetap berasal dari manifest privat dan verifikasi adapter.
 
-Untuk L4, gunakan `--diag-l4-catalog-timing` dengan batas CLI yang sama. Event
-`corporate.l4_catalog_timing` memakai `l4_catalog_stage` dan melaporkan hitungan
-terpisah untuk `TAX_OBJECT_CODE` serta `INCOME_EXCLUDED_FROM_TAX_FOR_CIT` melalui
-`l4_catalog_kind`. Setiap hitungan dibatasi 10.000 per jenis dan tahap. Kedua
-flag bisa dipakai bersamaan dan berbagi satu listener. Run pembanding memakai
-versi sumber dan SPT yang sama, profil khusus yang berbeda, dan folder output
-privat baru untuk masing-masing run.
+## Flag timing katalog CLI yang dihapus
 
-Cari event `corporate.l11a_catalog_timing` di log CLI. `before_view` menghitung
-GET yang teramati sejak listener dipasang sebelum autentikasi. `after_view`
-menghitung sejak panggilan View pertama dimulai sampai listener dilepas.
-Keduanya hanya menghitung endpoint L11-A yang sudah ditinjau pada frame
-tingkat atas, dengan batas 10.000 per tahap. Tanpa View, tahap `after_view`
-tidak muncul. `unavailable` berarti hitungan tidak dapat dipakai.
-
-Hitungan nol berarti listener tidak melihat GET yang memenuhi syarat pada
-tahap itu. Permintaan batch L4 di luar dua endpoint singleton yang ditinjau
-tidak masuk hitungan. Cocokkan event dengan status akhir dari sesi yang sama.
-Diagnostik ini menyimpan tahap dan jumlah saja, serta tetap pasif terhadap
-request dan kelayakan capture.
-
-Event `corporate.l4_catalog_acquisition` menandai jumlah GET yang dijadwalkan
-oleh jalur pengambilan ulang L4. Jika event itu muncul, hitungan setelah View
-dapat mencakup GET downloader dan GET Coretax. Bukti keberhasilan tiap respons
-tetap berasal dari manifest privat dan verifikasi adapter.
+Flag `--diag-l11a-catalog-timing` dan `--diag-l4-catalog-timing` sudah
+dihapus. Invocation atau skrip yang masih memuat flag tersebut akan gagal
+pada parsing argumen CLI; hapus flag itu dari invocation yang tersimpan.
+Tidak ada hitungan timing pengganti. Untuk pengambilan ulang katalog L4,
+gunakan event `corporate.l4_catalog_acquisition` di atas.
 
 ## Kegagalan akses resource runtime
 
