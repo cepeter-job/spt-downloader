@@ -10,8 +10,7 @@ from coretax_mpn import (
 )
 import coretax_mpn_period_probe as probe
 from test_mpn import scope_run, payment_source
-from test_mpn_capture_protocol import snapshot
-from test_mpn_guarded_year_scope import packet
+from test_mpn_capture_protocol import packet, snapshot
 from test_mpn_period_probe import catalog
 from support_isolated_browser import browser as browser
 
@@ -351,7 +350,6 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
 
 
 @pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],
-    ['--mpn-only','--mpn-direct-api','--mpn-year-scoped'],
     ['--mpn-only','--mpn-direct-api','--mpn-all-years'],
     ['--mpn-only','--mpn-direct-api','--mpn-period-probe'],
     ['--mpn-only','--mpn-direct-api','--mpn-coverage-probe']])

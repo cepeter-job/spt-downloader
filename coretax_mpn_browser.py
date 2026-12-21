@@ -691,9 +691,9 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
 
 
 def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
-                on_progress=None, check_cancel=None, direct_api=False, year_scoped=False, scoped_only=False):
-    if (year_scoped or scoped_only) and not direct_api or year_scoped and scoped_only:
-        raise ValueError('MPN scoped mode requires explicit exclusive direct API')
+                on_progress=None, check_cancel=None, direct_api=False, scoped_only=False):
+    if scoped_only and not direct_api:
+        raise ValueError('MPN scoped-only mode requires explicit direct API')
     if check_cancel:
         check_cancel()
     from spt_desktop.output_windows import DirectoryGuard
@@ -702,11 +702,11 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
         guard.include(_mpn_directories(root))
         return _collect_mpn_owned(page, run, root, detail_source=detail_source,
             max_pages=max_pages, on_progress=on_progress, check_cancel=check_cancel, guard=guard,
-            direct_api=direct_api, year_scoped=year_scoped, scoped_only=scoped_only)
+            direct_api=direct_api, scoped_only=scoped_only)
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard, direct_api=False, year_scoped=False, scoped_only=False):
+                       on_progress, check_cancel, guard, direct_api=False, scoped_only=False):
     """Capture owned non-cancelled Debit parents, then qualify complete details.
 
 The preceding SPT component's completion is separate from the required MPN gate.
@@ -728,9 +728,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     value.pop('year_scope_mode', None)
     value.pop('year_scope_proof', None)
     value.pop('blank_detail_classification', None)
-    if year_scoped:
-        value['year_scope_mode'] = 'guarded-in-v1'
-    elif scoped_only:
+    if scoped_only:
         value['year_scope_mode'] = SCOPED_ONLY_MODE
     if direct_api:
         value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
@@ -751,7 +749,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
     last_checkpoint = time.monotonic()
 
     def clear_unproved_year_inventory():
-        if value['status'] != 'COMPLETE' and (scoped_only or year_scoped and 'year_scope_proof' not in value):
+        if value['status'] != 'COMPLETE' and scoped_only:
             value['inventory_complete'] = False
 
     def checkpoint():
@@ -1025,7 +1023,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             ui.finish()
             if value['audit']:
                 value['status'] = 'PARTIAL'
-            elif not year_scoped and not scoped_only:
+            elif not scoped_only:
                 value['status'] = 'COMPLETE'
         if scoped_only and not value['audit']:
             capture_stage = 'year_scope'
@@ -1036,27 +1034,6 @@ No partial DOM page is combined with another source. Raw pages stay private.
             stop()
             value['status'] = 'COMPLETE'
             diagnostics.record('mpn.scoped_only_verified', pages=pages, mpn_actual_rows=value['headers'])
-        if year_scoped and not value['audit']:
-            # Keep the actual checkpoint incomplete until native IN coverage
-            # has been independently established. The observed bootstrap and
-            # all-years original details are not discarded or rewritten.
-            capture_stage = 'year_scope'
-            from coretax_mpn_period_probe import guarded_year_scope
-            try:
-                proof = guarded_year_scope(page, run, folder, max_pages=max_pages, check_cancel=check_cancel)
-            except OSError:
-                # A required original could not be retained; use the normal
-                # PARTIAL path without recording private filesystem paths.
-                raise MpnUnsupported('MPN guarded scope evidence storage failed') from None
-            from coretax_mpn import mpn_custody
-            candidate = {**run, 'complete': True, 'mpn': {**value, 'status': 'COMPLETE',
-                                                        'year_scope_proof': proof}}
-            with mpn_custody(candidate, folder, check_cancel=check_cancel):
-                pass
-            value['year_scope_proof'] = proof
-            value['status'] = 'COMPLETE'
-            diagnostics.record('mpn.guarded_year_scope_verified', pages=len(proof['pages']),
-                               mpn_actual_rows=proof['parents'])
     except MpnSafetyError as error:
         clear_unproved_year_inventory()
         if ui is not None:

@@ -36,6 +36,11 @@ def snapshot(rows, *, kind='list', first=0, total=None, parent=None, language='e
             'first': first, 'page_size': 10, 'sequence': first + 1, 'parent_id': parent, 'request': request}
 
 
+def packet(rows, first, total):
+    return snapshot(rows, first=first, total=total)['raw'].replace(
+        b'"Payload":{', b'"Payload":{"Index":null,', 1)
+
+
 class SyntheticUI:
     headers = []
     children = {}
