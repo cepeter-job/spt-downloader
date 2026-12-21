@@ -1572,6 +1572,100 @@ class App:
             self._interaction_error(job_id,'Keputusan belum bisa diproses.')
         return 'break'
 
+    def _install_dialog_scroll(self, *, dialog, canvas, body, body_window, tree,
+                               interaction, px, labels, shortcut_controls=None):
+        """Own the modal canvas-scroll, reflow-debounce, focus-reveal and wheel bindings.
+
+        labels are the dialog-specific widgets whose wraplength follows the
+        viewport. shortcut_controls, when given, regrid between one and two
+        columns as the selection dialog narrows. Returns request_reflow.
+        """
+        layout_size = None
+
+        def update_scrollregion(event=None):
+            if self._interaction_current(interaction):
+                # Wrapping finishes in idle geometry work after reflow returns.
+                # Match the measured body so its final lines remain reachable.
+                height = max(body.winfo_reqheight(), canvas.winfo_height())
+                if int(canvas.itemcget(body_window, 'height') or 0) != height:
+                    canvas.itemconfigure(body_window, height=height)
+                canvas.configure(scrollregion=canvas.bbox('all'))
+
+        def reflow():
+            nonlocal layout_size
+            interaction['layout_after'] = None
+            if not self._interaction_current(interaction):
+                return
+            width = canvas.winfo_width()
+            if width <= 1:
+                # Native Map/Configure supplies the first usable viewport.
+                # Do not spin idle callbacks while the modal is not mapped.
+                return
+            layout_size = (width, canvas.winfo_height())
+            canvas.itemconfigure(body_window, width=width)
+            text_width = max(px(80), width - px(8))
+            for label in labels:
+                if int(label.cget('wraplength') or 0) != text_width:
+                    label.configure(wraplength=text_width)
+            if shortcut_controls is not None:
+                shortcut_width = sum(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values())
+                columns = len(shortcut_controls) if shortcut_width <= text_width else 2
+                if max(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values()) * 2 > text_width:
+                    columns = 1
+                for position, control in enumerate(shortcut_controls.values()):
+                    control.grid_configure(row=position // columns, column=position % columns)
+            # The body can scroll on short displays; the fixed actions remain outside it.
+            canvas.itemconfigure(body_window, height=max(body.winfo_reqheight(), canvas.winfo_height()))
+            update_scrollregion()
+
+        def request_reflow(event=None):
+            if (not self._interaction_current(interaction)
+                    or (event is not None and event.widget not in (dialog, canvas))):
+                return
+            if event is not None and (canvas.winfo_width(), canvas.winfo_height()) == layout_size:
+                # Windows can deliver obsolete/duplicate Configure messages
+                # after the viewport is already arranged at its actual size.
+                return
+            if event is None or layout_size is None:
+                # Initial and content layout must not wait for resize debounce.
+                # Reuse the modal's owned token so Stop retires either kind.
+                if interaction['layout_after'] is not None:
+                    dialog.after_cancel(interaction['layout_after'])
+                interaction['layout_after'] = dialog.after_idle(reflow)
+            elif interaction['layout_after'] is None:
+                interaction['layout_after'] = dialog.after(75, reflow)
+
+        def reveal_focus(event):
+            if not self._interaction_current(interaction) or not str(event.widget).startswith(str(body) + '.'):
+                return
+            top = event.widget.winfo_rooty() - canvas.winfo_rooty()
+            height = canvas.winfo_height()
+            if top < 0 or top + event.widget.winfo_height() > height:
+                extent = max(1, body.winfo_height())
+                if event.widget.winfo_height() > height:
+                    target = canvas.canvasy(0) + top
+                elif top < 0:
+                    target = canvas.canvasy(0) + top - px(4)
+                else:
+                    target = canvas.canvasy(0) + top + event.widget.winfo_height() - height + px(4)
+                canvas.yview_moveto(max(0, target) / extent)
+
+        def wheel(event):
+            if not self._interaction_current(interaction) or event.widget is tree:
+                return None
+            if event.widget is canvas or str(event.widget).startswith(str(body) + '.'):
+                canvas.yview_scroll(-int(event.delta / 120), 'units')
+                return 'break'
+            return None
+
+        for widget, sequence, handler in (
+                (canvas, '<Configure>', request_reflow), (dialog, '<Configure>', request_reflow),
+                (body, '<Configure>', update_scrollregion), (dialog, '<FocusIn>', reveal_focus),
+                (dialog, '<MouseWheel>', wheel)):
+            token = widget.bind(sequence, handler, add='+')
+            interaction['bindings'].append((widget, sequence, token))
+        return request_reflow
+
     def selection_dialog(self, event):
         request = self._read_interaction(event, 'selection')
         if request is None:
@@ -1841,91 +1935,18 @@ class App:
                              style='SPT.Primary.TButton', state='disabled', command=confirm)
         submit.grid(row=0, column=2, sticky='e')
 
-        layout_size = None
-
-        def update_scrollregion(event=None):
-            if self._interaction_current(interaction):
-                # Wrapping finishes in idle geometry work after reflow returns.
-                # Match the measured body so its final lines remain reachable.
-                height = max(body.winfo_reqheight(), canvas.winfo_height())
-                if int(canvas.itemcget(body_window, 'height') or 0) != height:
-                    canvas.itemconfigure(body_window, height=height)
-                canvas.configure(scrollregion=canvas.bbox('all'))
-
-        def reflow():
-            nonlocal layout_size
-            interaction['layout_after'] = None
-            if not self._interaction_current(interaction):
-                return
-            width = canvas.winfo_width()
-            if width <= 1:
-                # Native Map/Configure supplies the first usable viewport.
-                # Do not spin idle callbacks while the modal is not mapped.
-                return
-            layout_size = (width, canvas.winfo_height())
-            canvas.itemconfigure(body_window, width=width)
-            text_width = max(px(80), width - px(8))
-            for label in (intro, scope, shortcut_help, search_label, id_label, summary_label, notice_label, keyboard_hint):
-                if int(label.cget('wraplength') or 0) != text_width:
-                    label.configure(wraplength=text_width)
-            shortcut_width = sum(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values())
-            columns = len(shortcut_controls) if shortcut_width <= text_width else 2
-            if max(control.winfo_reqwidth() + px(12) for control in shortcut_controls.values()) * 2 > text_width:
-                columns = 1
-            for position, control in enumerate(shortcut_controls.values()):
-                control.grid_configure(row=position // columns, column=position % columns)
-            # The body can scroll on short displays; the fixed actions remain outside it.
-            canvas.itemconfigure(body_window, height=max(body.winfo_reqheight(), canvas.winfo_height()))
-            update_scrollregion()
-
-        def request_reflow(event=None):
-            if (not self._interaction_current(interaction)
-                    or (event is not None and event.widget not in (dialog, canvas))):
-                return
-            if event is not None and (canvas.winfo_width(), canvas.winfo_height()) == layout_size:
-                # Windows can deliver obsolete/duplicate Configure messages
-                # after the viewport is already arranged at its actual size.
-                return
-            if event is None or layout_size is None:
-                # Initial and content layout must not wait for resize debounce.
-                # Reuse the modal's owned token so Stop retires either kind.
-                if interaction['layout_after'] is not None:
-                    dialog.after_cancel(interaction['layout_after'])
-                interaction['layout_after'] = dialog.after_idle(reflow)
-            elif interaction['layout_after'] is None:
-                interaction['layout_after'] = dialog.after(75, reflow)
-
-        def reveal_focus(event):
-            if not self._interaction_current(interaction) or not str(event.widget).startswith(str(body) + '.'):
-                return
-            top = event.widget.winfo_rooty() - canvas.winfo_rooty()
-            height = canvas.winfo_height()
-            if top < 0 or top + event.widget.winfo_height() > height:
-                extent = max(1, body.winfo_height())
-                if event.widget.winfo_height() > height:
-                    target = canvas.canvasy(0) + top
-                elif top < 0:
-                    target = canvas.canvasy(0) + top - px(4)
-                else:
-                    target = canvas.canvasy(0) + top + event.widget.winfo_height() - height + px(4)
-                canvas.yview_moveto(max(0, target) / extent)
-
-        def wheel(event):
-            if not self._interaction_current(interaction) or event.widget is tree:
-                return None
-            if event.widget is canvas or str(event.widget).startswith(str(body) + '.'):
-                canvas.yview_scroll(-int(event.delta / 120), 'units')
-                return 'break'
-            return None
+        request_reflow = self._install_dialog_scroll(
+            dialog=dialog, canvas=canvas, body=body, body_window=body_window, tree=tree,
+            interaction=interaction, px=px,
+            labels=(intro, scope, shortcut_help, search_label, id_label,
+                     summary_label, notice_label, keyboard_hint),
+            shortcut_controls=shortcut_controls)
 
         for widget, sequence, handler in (
                 (tree, '<Down>', begin_keyboard_navigation),
                 (tree, '<<TreeviewSelect>>', update_selection), (tree, '<KeyRelease>', sync_focused_id),
                 (tree, '<ButtonRelease-1>', sync_focused_id), (tree, '<FocusIn>', sync_focused_id),
-                (dialog, '<Alt-j>', sort_key), (submit, '<Return>', confirm_key), (submit, '<space>', confirm_key),
-                (canvas, '<Configure>', request_reflow), (dialog, '<Configure>', request_reflow),
-                (body, '<Configure>', update_scrollregion), (dialog, '<FocusIn>', reveal_focus),
-                (dialog, '<MouseWheel>', wheel)):
+                (dialog, '<Alt-j>', sort_key), (submit, '<Return>', confirm_key), (submit, '<space>', confirm_key)):
             token = widget.bind(sequence, handler, add='+')
             interaction['bindings'].append((widget, sequence, token))
         tree.heading('type', command=sort_type)
@@ -2045,84 +2066,16 @@ class App:
                 tree.xview_scroll(1, 'units')
             return 'break'
 
-        layout_size = None
-
-        def update_scrollregion(event=None):
-            if self._interaction_current(interaction):
-                # Wrapping finishes in idle geometry work after reflow returns.
-                # Match the measured body so its final lines remain reachable.
-                height = max(body.winfo_reqheight(), canvas.winfo_height())
-                if int(canvas.itemcget(body_window, 'height') or 0) != height:
-                    canvas.itemconfigure(body_window, height=height)
-                canvas.configure(scrollregion=canvas.bbox('all'))
-
-        def reflow():
-            nonlocal layout_size
-            interaction['layout_after'] = None
-            if not self._interaction_current(interaction):
-                return
-            width = canvas.winfo_width()
-            if width <= 1:
-                # Native Map/Configure supplies the first usable viewport.
-                # Do not spin idle callbacks while the modal is not mapped.
-                return
-            layout_size = (width, canvas.winfo_height())
-            canvas.itemconfigure(body_window, width=width)
-            text_width = max(px(80), width - px(8))
-            for label in (intro, folder_label, file_count, keep_hint):
-                if int(label.cget('wraplength') or 0) != text_width:
-                    label.configure(wraplength=text_width)
-            canvas.itemconfigure(body_window, height=max(body.winfo_reqheight(), canvas.winfo_height()))
-            update_scrollregion()
-
-        def request_reflow(event=None):
-            if (not self._interaction_current(interaction)
-                    or (event is not None and event.widget not in (dialog, canvas))):
-                return
-            if event is not None and (canvas.winfo_width(), canvas.winfo_height()) == layout_size:
-                # Windows can deliver obsolete/duplicate Configure messages
-                # after the viewport is already arranged at its actual size.
-                return
-            if event is None or layout_size is None:
-                # Initial and content layout must not wait for resize debounce.
-                # Reuse the modal's owned token so Stop retires either kind.
-                if interaction['layout_after'] is not None:
-                    dialog.after_cancel(interaction['layout_after'])
-                interaction['layout_after'] = dialog.after_idle(reflow)
-            elif interaction['layout_after'] is None:
-                interaction['layout_after'] = dialog.after(75, reflow)
-
-        def reveal_focus(event):
-            if not self._interaction_current(interaction) or not str(event.widget).startswith(str(body) + '.'):
-                return
-            top = event.widget.winfo_rooty() - canvas.winfo_rooty()
-            height = canvas.winfo_height()
-            if top < 0 or top + event.widget.winfo_height() > height:
-                extent = max(1, body.winfo_height())
-                if event.widget.winfo_height() > height:
-                    target = canvas.canvasy(0) + top
-                elif top < 0:
-                    target = canvas.canvasy(0) + top - px(4)
-                else:
-                    target = canvas.canvasy(0) + top + event.widget.winfo_height() - height + px(4)
-                canvas.yview_moveto(max(0, target) / extent)
-
-        def wheel(event):
-            if not self._interaction_current(interaction) or event.widget is tree:
-                return None
-            if event.widget is canvas or str(event.widget).startswith(str(body) + '.'):
-                canvas.yview_scroll(-int(event.delta / 120), 'units')
-                return 'break'
-            return None
+        request_reflow = self._install_dialog_scroll(
+            dialog=dialog, canvas=canvas, body=body, body_window=body_window, tree=tree,
+            interaction=interaction, px=px,
+            labels=(intro, folder_label, file_count, keep_hint))
 
         for widget, sequence, handler in (
                 (safe_button, '<Return>', decline_key), (safe_button, '<space>', decline_key),
                 (approve_button, '<Return>', confirm_key), (approve_button, '<space>', confirm_key),
                 (tree, '<Control-Left>', scroll_paths_key), (tree, '<Control-Right>', scroll_paths_key),
-                (tree, '<Control-Home>', scroll_paths_key), (tree, '<Control-End>', scroll_paths_key),
-                (canvas, '<Configure>', request_reflow), (dialog, '<Configure>', request_reflow),
-                (body, '<Configure>', update_scrollregion), (dialog, '<FocusIn>', reveal_focus),
-                (dialog, '<MouseWheel>', wheel)):
+                (tree, '<Control-Home>', scroll_paths_key), (tree, '<Control-End>', scroll_paths_key)):
             token = widget.bind(sequence, handler, add='+')
             interaction['bindings'].append((widget, sequence, token))
         dialog.protocol('WM_DELETE_WINDOW', decline)
