@@ -325,6 +325,65 @@ def test_interrupted_scoped_resume_matching_scope_skips_mpn(tmp_path, monkeypatc
     assert selected_kinds == ['PPN']
 
 
+def test_legacy_badan_unreadable_aggregate_refuses_flagless_resume(tmp_path, monkeypatch):
+    import coretax
+    inv = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'taxpayer_name': 'Synthetic company',
+        'records': [
+            {'record_id': 'fake-ppn', 'key': 'kp', 'meta': {'Jenis Pajak': 'PPN'}},
+            {'record_id': 'fake-2', 'key': 'k2', 'meta': {'Jenis Pajak': 'PPh Badan'}},
+        ],
+        'sources': [], 'audit': [], 'errors': [], 'inventory_complete': True,
+        'scope_description': 'Synthetic submitted SPT',
+    }
+    folder = tmp_path / 'legacy-badan'
+    folder.mkdir()
+    (folder / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
+    _select_cli_tax_scope(inv, folder, scope_key='spt-badan-only', detail_source='dom')
+    # Old-format selection.json predates the durable scope key.
+    manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    manifest.pop('cli_detail_scope', None)
+    (folder / 'selection.json').write_text(json.dumps(manifest), encoding='utf-8')
+    # Existing aggregate is present but unreadable/malformed (sharing violation / torn write).
+    (folder / 'run.json').write_text('{ broken aggregate : ,,,', encoding='utf-8')
+
+    def no_browser(*args, **kwargs):
+        pytest.fail('browser launched before fail-closed resume refusal')
+
+    def no_mpn(*args, **kwargs):
+        pytest.fail('MPN collected on an unreadable legacy aggregate')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', no_browser)
+    monkeypatch.setattr(coretax, 'require_mpn', no_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', no_mpn)
+
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--non-interactive'])
+
+
+@pytest.mark.parametrize('bad_scope', [None, 'spt-bogus-only'])
+def test_invalid_persisted_scope_refused_before_browser(tmp_path, monkeypatch, bad_scope):
+    import coretax
+    folder = _interrupted_ppn_scope_folder(tmp_path)
+    manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    manifest['cli_detail_scope'] = bad_scope  # None serializes to JSON null
+    (folder / 'selection.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+    def no_browser(*args, **kwargs):
+        pytest.fail('browser launched before invalid-scope refusal')
+
+    def no_mpn(*args, **kwargs):
+        pytest.fail('MPN collected for an invalid persisted scope')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', no_browser)
+    monkeypatch.setattr(coretax, 'require_mpn', no_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', no_mpn)
+
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--non-interactive'])
+
+
 @pytest.mark.parametrize('flag', ['--diag-l11a-catalog-timing', '--diag-l4-catalog-timing'])
 @pytest.mark.parametrize('extra', [
     ['--detail-source', 'dom'],

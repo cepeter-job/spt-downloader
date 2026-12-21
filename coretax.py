@@ -1025,16 +1025,35 @@ def _main(argv=None):
         # Never broaden, switch type, or narrow at resume.
         requested_scope = args.tax_scope
         selection_scope = run.get('cli_detail_scope')
+        # An explicitly present but unknown/unsupported manifest scope is invalid
+        # evidence, not an unscoped run. An absent key is the legacy/desktop shape.
+        if (isinstance(selection_scope, str) and selection_scope
+                and selection_scope not in CLI_TAX_SCOPES):
+            cli.error(f'Unknown persisted CLI scope {selection_scope!r}; resume refused')
         prior = folder / 'run.json'
         prior_run = {}
+        aggregate_unreadable = False
         if prior.exists():
             try:
                 prior_run = json.loads(prior.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 prior_run = {}
-        run_json_scope = prior_run.get('cli_detail_scope')
+                aggregate_unreadable = True
+            else:
+                if not isinstance(prior_run, dict):
+                    prior_run = {}
+                    aggregate_unreadable = True
+        run_json_scope = prior_run.get('cli_detail_scope') if isinstance(prior_run, dict) else None
+        selection_known = selection_scope in CLI_TAX_SCOPES
+        # Legacy selection.json has no scope key, so run.json is the only evidence
+        # distinguishing a scoped legacy checkpoint (e.g. old Badan) from an unscoped
+        # desktop selection. If that existing aggregate is unreadable/malformed and the
+        # hash-bound manifest does not itself prove the scope, fail closed before MPN.
+        if aggregate_unreadable and not selection_known:
+            cli.error('Cannot read the existing run.json resume aggregate; refusing to widen scope; '
+                      'ensure the file is accessible and valid, or start a new output folder')
         scope_sources = []
-        if selection_scope in CLI_TAX_SCOPES:
+        if selection_known:
             scope_sources.append(selection_scope)
         if run_json_scope in CLI_TAX_SCOPES:
             scope_sources.append(run_json_scope)

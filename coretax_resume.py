@@ -42,7 +42,13 @@ def _scope(run):
 
 def _selected(inventory, saved, digest):
     saved_keys = set(saved)
+    scope_present = 'cli_detail_scope' in saved
     scope_key = saved.get('cli_detail_scope')
+    # Absent key is the legacy/desktop manifest shape. A present null, non-string
+    # or empty scope is corrupt; an unknown nonempty string is left for the CLI
+    # scope-membership check because this module must not import the CLI map.
+    scope_invalid = scope_present and (
+        scope_key is None or not isinstance(scope_key, str) or not scope_key)
     if (not _SELECTION_KEYS <= saved_keys
             or not saved_keys <= _SELECTION_KEYS | _SELECTION_OPTIONAL_KEYS
             or type(saved.get('schema')) is not int or saved['schema'] != 1
@@ -50,8 +56,7 @@ def _selected(inventory, saved, digest):
             or type(saved.get('inventory_count')) is not int
             or not isinstance(inventory.get('records'), list)
             or saved['inventory_count'] != len(inventory['records'])
-            or (scope_key is not None
-                and (not isinstance(scope_key, str) or not scope_key))):
+            or scope_invalid):
         raise ValueError('Resume inventory changed or selection scope is invalid')
     try:
         validate_detail_source(saved['detail_source'])
