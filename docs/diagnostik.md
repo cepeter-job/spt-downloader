@@ -45,8 +45,15 @@ respons, dan statusnya bukan bukti bahwa seluruh SPT dipublikasikan via API.
 
 Event `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, dan
 `pph21.direct_acquisition` mencatat status (`COMPLETE`/`PARTIAL`), kategori gate
-tetap `masa_direct_gate`, `table_ordinal`, jumlah halaman (`pages`), `total` jika
-diketahui, dan `duration_ms` pada jalur opt-in `--masa-api-first`. Kegagalan
+tetap `masa_direct_gate`, `masa_direct_role` (`ppn`/`unifikasi`/`pph21`/`unresolved`),
+`table_ordinal`, jumlah halaman (`pages`), `total` jika diketahui, dan `duration_ms`
+pada jalur opt-in `--masa-api-first`. Endpoint yang tidak dikenali tidak lagi
+diatribusikan ke keluarga PPN: event netral `masa.direct_acquisition_refused`
+dipakai dengan `masa_direct_role=unresolved`. Gate `masa_direct_gate` membedakan
+`endpoint_role`, `family_opt_in`, `record_identity`, `binding`, `document`,
+`route_policy`, `locale`, `timezone`, `budget`, dan `stale_document`; gate observer
+`masa_observer_gate`/`pph21_observer_gate` meneruskan `budget`, `locale`, `timezone`,
+dan `stale_document` alih-alih melaporkannya sebagai `grid_structure`. Kegagalan
 pelepasan handle tabel dicatat sebagai `masa.direct_grid_cleanup_failed` tanpa
 mengubah hasil operasi. Event ini tidak memuat payload, identitas, atau teks error.
 

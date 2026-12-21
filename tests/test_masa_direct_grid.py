@@ -118,7 +118,8 @@ for(const property of ['value','checked'])Object.defineProperty(HTMLInputElement
 
 
 class DirectPpnFixture(MasaFixture):
-    def __init__(self, browser_instance, *, total=25, size=10, seed_first=0, defect=None):
+    def __init__(self, browser_instance, *, total=25, size=10, seed_first=0, defect=None,
+                 locale='id-ID', timezone='Asia/Jakarta'):
         self.native = ppn_native_case('PPN', populated=True)
         self.total, self.size, self.seed_first = total, size, seed_first
         self.direct_defect = defect
@@ -140,7 +141,8 @@ class DirectPpnFixture(MasaFixture):
                 else:
                     self.rows_by_url[url] = []
         super().__init__(_OwnedBrowser(browser_instance), 'PPN', defect=defect if defect in (
-            'filtered', 'unreviewed-query', 'foreign-request', 'missing-request') else None)
+            'filtered', 'unreviewed-query', 'foreign-request', 'missing-request') else None,
+            locale=locale, timezone=timezone)
         self.record = deepcopy(self.native['record'])
 
     def shape(self, suffix):
@@ -882,7 +884,9 @@ def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
     'overflow', 'marker-none', 'marker-unparsed', 'marker-mismatch', 'marker-deadline',
     'response-budget', 'pre-dispatch-owner', 'subms-deadline', 'http-error', 'auth-401',
     'direct-missing', 'bytes', 'final-owner', 'extra-request', 'cleanup', 'driver-error',
-    'driver-stop', 'driver-binding', 'between-pages',
+    'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
+    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'rows-drift',
+    'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -902,7 +906,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'SortOrder': 1,
         'LanguageId': 'id-ID',
     }
-    total = 0 if defect == 'empty-null' else (113 if defect == 'between-pages' else 63)
+    total = 0 if defect == 'empty-null' else (
+        113 if defect == 'between-pages' else (1234 if defect == 'grouped-marker' else 63))
     clock = [0.0]
 
     def fake_monotonic():
@@ -921,8 +926,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         payload = {'Data': data, 'TotalRecords': total, 'Index': 1 if defect == 'payload' else None}
         return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
 
-    def observation(q, sequence):
-        return {
+    def observation(q, sequence, **overrides):
+        item = {
             'url': endpoint,
             'method': 'GET' if defect == 'method' else 'POST',
             'frame_url': route + '/other' if defect == 'bad-frame' else route,
@@ -930,12 +935,14 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             'request_json': q,
             'status': 500 if defect == 'bad-status' else 200,
         }
+        item.update(overrides)
+        return item
 
     obs = [observation(seed, 1)]
     if defect == 'ambiguous':
         obs.append(observation(seed, 2))
     counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
-    reasons = []
+    reasons = ['prior'] if defect == 'prior-reason' else []
 
     def dispose():
         counters['dispose'] += 1
@@ -955,9 +962,15 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             if defect == 'marker-deadline':
                 clock[0] = 31.0
                 return 'Showing 0 to 0 of 0'
+            if defect == 'grouped-marker':
+                return f'Showing 1 to {min(50, total)} of 1.234'
             return f'Showing 1 to {min(50, total)} of {total}'
         if not js.startswith('async'):
             counters['guard'] += 1
+            if defect == 'stale-document':
+                raise PlaywrightError('synthetic stale document')
+            if defect in ('locale', 'timezone'):
+                return defect
             if defect == 'subms-deadline' and counters['guard'] == 3:
                 clock[0] = 29.9999
             return counters['guard'] != {'guard': 1, 'pre-dispatch-owner': 3, 'final-owner': 5}.get(defect)
@@ -969,7 +982,16 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         if defect == 'http-error':
             return {'status': 503}
         q = spec['body']
-        obs.append(observation(q, len(obs) + 1))
+        if defect == 'rows-drift':
+            obs.append(observation({**q, 'Rows': q['Rows'] + 10}, len(obs) + 1))
+        elif defect == 'inventory-method':
+            obs.append(observation(q, len(obs) + 1, method='GET'))
+        elif defect == 'inventory-frame':
+            obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
+        elif defect == 'inventory-status':
+            obs.append(observation(q, len(obs) + 1, status=500))
+        else:
+            obs.append(observation(q, len(obs) + 1))
         fake._seen += 1
         if defect == 'extra-request':
             obs.append(observation(q, len(obs) + 1))
@@ -994,10 +1016,10 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     page = SimpleNamespace(wait_for_timeout=lambda ms: None)
     fake = SimpleNamespace(
         masa_api_first=defect != 'disabled',
-        _result=None,
+        _result={} if defect == 'prior-result' else None,
         _reasons=reasons,
         _bound_url=route,
-        record_id=RECORD,
+        record_id='other' if defect == 'record-identity' else RECORD,
         _bound=page,
         context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
         _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
@@ -1010,7 +1032,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         _reason=reasons.append,
     )
     table = SimpleNamespace(
-        page=page,
+        page=page if defect != 'binding' else SimpleNamespace(),
         element_handle=lambda **kw: None if defect == 'no-owner' else SimpleNamespace(dispose=dispose),
     )
 
@@ -1030,23 +1052,171 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             with pytest.raises(JsonSafetyError):
                 acquire()
         else:
-            assert acquire() is (defect == 'cleanup')
+            assert acquire() is (defect in ('cleanup', 'grouped-marker'))
         assert log.flush()
 
     if defect == 'auth-401':
         assert 'authorization-rejected' in reasons
     assert counters['dispose'] == (0 if defect in (
         'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy', 'no-owner',
+        'record-identity', 'binding', 'prior-result', 'prior-reason',
     ) else 1)
-    assert counters['dispatch'] == (1 if defect in (
+    expected_dispatch = 24 if defect == 'grouped-marker' else (1 if defect in (
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
         'cleanup', 'driver-error', 'driver-stop', 'driver-binding', 'between-pages',
+        'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status',
     ) else 0)
-    emitted = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
+    assert counters['dispatch'] == expected_dispatch
+    neutral = defect in ('unknown-endpoint', 'cross-tax-endpoint')
+    event_name = 'masa.direct_acquisition_refused' if neutral else 'masa.ppn_direct_acquisition'
+    emitted = [row for row in diagnostic_records(diag_root) if row['event'] == event_name]
     assert len(emitted) == 1
     assert 'SYNTHETIC' not in str(emitted[0])
+    assert emitted[0]['masa_direct_role'] == ('unresolved' if neutral else 'ppn')
+    expected_gate = {
+        'unknown-endpoint': 'endpoint_role', 'cross-tax-endpoint': 'endpoint_role',
+        'disabled': 'family_opt_in', 'no-document': 'document', 'no-sw-policy': 'route_policy',
+        'no-owner': 'owner', 'deadline': 'budget', 'guard': 'guard', 'ambiguous': 'initial_request',
+        'identity': 'initial_request', 'non-str-identity': 'initial_request', 'method': 'initial_request',
+        'bad-frame': 'initial_request', 'bad-status': 'initial_request', 'seed-missing': 'initial_packet',
+        'payload': 'initial_payload', 'empty-null': 'initial_payload', 'non-dict-row': 'initial_payload',
+        'overflow': 'initial_payload', 'marker-none': 'marker_total', 'marker-unparsed': 'marker_total',
+        'marker-mismatch': 'marker_total', 'marker-deadline': 'marker_total',
+        'response-budget': 'page_plan', 'pre-dispatch-owner': 'page_guard',
+        'subms-deadline': 'budget', 'http-error': 'page_transport', 'auth-401': 'page_auth',
+        'direct-missing': 'page_packet', 'bytes': 'page_packet', 'final-owner': 'final_guard',
+        'extra-request': 'request_inventory', 'rows-drift': 'request_inventory',
+        'inventory-method': 'request_inventory', 'inventory-frame': 'request_inventory',
+        'inventory-status': 'request_inventory', 'cleanup': 'verified', 'driver-error': 'driver_error',
+        'driver-stop': 'driver_error', 'driver-binding': 'driver_error', 'between-pages': 'budget',
+        'record-identity': 'record_identity', 'binding': 'binding', 'prior-result': 'session',
+        'prior-reason': 'session', 'locale': 'locale', 'timezone': 'timezone',
+        'stale-document': 'stale_document', 'grouped-marker': 'verified',
+    }[defect]
+    assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':
         assert any(row['event'] == 'masa.direct_grid_cleanup_failed' for row in diagnostic_records(diag_root))
+
+
+@pytest.mark.parametrize('locale,timezone,gate', [
+    ('en-US', 'Asia/Jakarta', 'locale'),
+    ('id-ID', 'UTC', 'timezone'),
+])
+def test_ppn_direct_locale_timezone_guard_refusal(browser, tmp_path, monkeypatch, locale, timezone, gate):
+    pin_masa(monkeypatch)
+    fixture = DirectPpnFixture(browser, total=25, size=10, seed_first=0,
+                               locale=locale, timezone=timezone)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='ppn') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            diag_root = tmp_path / 'diag'
+            with diagnostics.session(diag_root, 'worker') as log:
+                assert masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50) is None
+                assert log.flush()
+            assert fixture.direct == []
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            events = [row for row in diagnostic_records(diag_root)
+                      if row['event'] == 'masa.ppn_direct_acquisition']
+            assert len(events) == 1
+            assert events[0]['masa_direct_gate'] == gate
+            gates = [row['masa_observer_gate'] for row in diagnostic_records(diag_root)
+                     if row['event'] == 'masa.observer_gate']
+            assert gates == [gate]
+    finally:
+        fixture.context.close()
+
+
+def test_unifikasi_direct_second_grid_budget_gate_and_deadline_reset(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = DirectUnifikasiFixture(browser)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            deadlines = []
+            real_acquire = capture.acquire_masa_grid
+
+            def wrapped(table, record, endpoint, max_pages, check_cancel, deadline):
+                deadlines.append(deadline)
+                if endpoint.endswith('/list-i-bpnr-grid'):
+                    capture._masa_last_gate = 'budget'
+                    return False
+                return real_acquire(table, record, endpoint, max_pages, check_cancel, deadline)
+
+            monkeypatch.setattr(capture, 'acquire_masa_grid', wrapped)
+            diag_root = tmp_path / 'diag'
+            with diagnostics.session(diag_root, 'worker') as log:
+                assert masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50) is None
+                assert log.flush()
+            assert len(deadlines) == 2
+            assert deadlines[1] > deadlines[0]
+            assert 0 < deadlines[1] - deadlines[0] < 5
+            gates = [row['masa_observer_gate'] for row in diagnostic_records(diag_root)
+                     if row['event'] == 'masa.observer_gate']
+            assert gates == ['budget']
+            events = [row for row in diagnostic_records(diag_root)
+                      if row['event'] == 'masa.unifikasi_direct_acquisition']
+            assert len(events) == 1 and events[0]['masa_direct_gate'] == 'verified'
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('Showing 1 to 50 of 1.234', 1234),
+    ('Menampilkan 1 sampai 50 dari 1.234', 1234),
+    ('Showing 1 to 50 of 1,234', 1234),
+    ('Showing 1 to 50 of 1234', 1234),
+    ('Showing 1 to 50 of 1.23', None),
+    ('Showing 1 to 50 of 1.234.', None),
+    ('unknown marker', None),
+    (None, None),
+])
+def test_paginator_total_parses_grouped_numbers(text, expected):
+    from coretax_json import _paginator_total
+    assert _paginator_total(text) == expected
+
+
+def test_bind_detail_page_reprobes_masa_document_on_rebind(tmp_path):
+    record = selected('PPN')
+    disposed = []
+    docs = [SimpleNamespace(dispose=lambda: disposed.append(1)),
+            SimpleNamespace(dispose=lambda: disposed.append(2))]
+
+    class FakeContext:
+        def on(self, event, callback):
+            pass
+
+        def remove_listener(self, event, callback):
+            pass
+
+    ctx = FakeContext()
+    page = SimpleNamespace(
+        context=ctx,
+        url=MASA_FRAME,
+        is_closed=lambda: False,
+        opener=lambda: None,
+        evaluate=lambda *a, **kw: None,
+        evaluate_handle=lambda *a, **kw: docs.pop(0),
+    )
+    with DetailJsonCapture(ctx, page, record, SCOPE, tmp_path, masa_api_first='ppn') as cap:
+        cap.bind_detail_page(page)
+        first = cap._masa_document
+        cap.bind_detail_page(page)
+        second = cap._masa_document
+        assert first is not second
+        assert disposed == [1]
+    assert disposed == [1, 2]
 
 
 def test_bind_detail_page_handles_masa_document_probe_failure_and_close_disposes(tmp_path):

@@ -373,14 +373,18 @@ yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang. Tabel tata letak
 Induk PPN, pohon `income-taxes` Induk Unifikasi, footer `lc-grid/footer`, prefill
 Induk PPh 21/26 (`onManualClick=false`), dan `Branch ID Summary` tidak berubah.
 
-Setiap tab berbagi anggaran 120 detik (maksimal 8 detik per request, batas body
-4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan batas `min(max_pages, 1000)`).
-Semua respons langsung wajib cocok byte-per-byte dengan paket asli observer dan
-tetap melewati `_pages()`, proyeksi native, serta replay checkpoint. Penolakan
-bukti biasa menggunakan fallback DOM seluruh SPT; pelanggaran identitas,
-otorisasi, perubahan total dalam satu query, perbedaan byte asli, atau Stop
-tetap fatal. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak berubah;
-live acceptance pada akun berwenang tetap diperlukan sebelum mengubah default.
+Prasyarat: browser milik aplikasi harus memakai locale `id-ID` dan zona waktu
+`Asia/Jakarta`; guard menolak grid lain sebelum request tambahan. Setiap grid
+mendapat anggaran 120 detik dengan batas atas 240 detik per tab (maksimal 8 detik
+per request, batas body 4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan
+batas `min(max_pages, 1000)`). Anggaran yang habis dilaporkan sebagai gate
+`budget` dan memakai fallback DOM seluruh SPT. Semua respons langsung wajib
+cocok byte-per-byte dengan paket asli observer dan tetap melewati `_pages()`,
+proyeksi native, serta replay checkpoint. Penolakan bukti biasa menggunakan
+fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
+dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Default CLI, mode
+pasif tanpa flag, dan GUI desktop tidak berubah; live acceptance pada akun
+berwenang tetap diperlukan sebelum mengubah default.
 
 ### Pilot API tabel L3-B
 

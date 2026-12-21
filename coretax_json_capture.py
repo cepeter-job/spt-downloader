@@ -783,6 +783,7 @@ class DetailJsonCapture:
         self._l3b_api_attempted = False
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_document = None
+        self._masa_last_gate = None
         self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None
@@ -1808,8 +1809,12 @@ class DetailJsonCapture:
             raise JsonSafetyError('Detail page changed inside a capture attempt')
         self._bound = detail
         self._bound_url = detail.url
-        if self.masa_api_first and self._masa_document is None:
+        if self.masa_api_first:
             from playwright.sync_api import Error as PlaywrightError
+            from coretax_portal_request import dispose_owned_document
+            if self._masa_document is not None:
+                dispose_owned_document(self._masa_document)
+                self._masa_document = None
             try:
                 self._masa_document = detail.evaluate_handle('() => document')
             except PlaywrightError:
@@ -2330,26 +2335,44 @@ class DetailJsonCapture:
         from playwright.sync_api import Error as PlaywrightError
 
         from coretax_corporate_projection import _active_grid_payload
-        from coretax_json import _UnsupportedMetadata, _corporate_integer
+        from coretax_json import _UnsupportedMetadata, _corporate_integer, _paginator_total
         from coretax_l3b_pilot import _payload
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         tax = (record.get('meta', {}).get('Jenis Pajak')
                if isinstance(record, dict) and isinstance(record.get('meta'), dict) else None)
         role = _masa_grid_roles().get((tax, endpoint))
-        event_name = (role[5] if role is not None else
-                      'pph21.direct_acquisition' if tax == 'PPh Pasal 21/26' else
-                      'masa.unifikasi_direct_acquisition' if tax == 'PPh Unifikasi' else
-                      'masa.ppn_direct_acquisition')
+        role_event = role[5] if role is not None else None
+        role_token = {'masa.ppn_direct_acquisition': 'ppn',
+                      'masa.unifikasi_direct_acquisition': 'unifikasi',
+                      'pph21.direct_acquisition': 'pph21'}.get(role_event, 'unresolved')
+        event_name = role_event if role_event is not None else 'masa.direct_acquisition_refused'
         owner, complete, pages, total, gate = None, False, 0, None, 'session'
+        stale_document = False
         started = time.monotonic()
         self._cancel(check_cancel)
         try:
             self._verify_binding()
-            if (role is None or not self.masa_api_first or self._result is not None or self._reasons
-                    or record['record_id'] != self.record_id or table.page is not self._bound
-                    or self._masa_document is None
-                    or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
+            if role is None:
+                gate = 'endpoint_role'
+                return False
+            if not self.masa_api_first:
+                gate = 'family_opt_in'
+                return False
+            if self._result is not None or self._reasons:
+                gate = 'session'
+                return False
+            if record['record_id'] != self.record_id:
+                gate = 'record_identity'
+                return False
+            if table.page is not self._bound:
+                gate = 'binding'
+                return False
+            if self._masa_document is None:
+                gate = 'document'
+                return False
+            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
+                gate = 'route_policy'
                 return False
             gate = 'owner'
             owner = table.element_handle(timeout=1000)
@@ -2370,28 +2393,49 @@ class DetailJsonCapture:
                      form.querySelectorAll(spec.grid).length===1 &&
                      [...form.querySelectorAll('table')].filter(visible).length===spec.tableCount &&
                      [...t.querySelectorAll('table')].filter(visible).length===1 &&
-                     t.closest(spec.form)===form && navigator.language==='id-ID' &&
-                     Intl.DateTimeFormat().resolvedOptions().timeZone==='Asia/Jakarta')) return false;
+                     t.closest(spec.form)===form)) return false;
                 if(spec.gridIndex!==null){
                     const grids=grid.querySelectorAll('ui-grid');
-                    return !!(visible(wrap) && form.querySelectorAll('ui-grid').length===spec.tableCount &&
+                    if(!(visible(wrap) && form.querySelectorAll('ui-grid').length===spec.tableCount &&
                         grids.length===spec.tableCount && grids[spec.gridIndex]===wrap &&
-                        wrap.querySelectorAll('p-table').length===1 && wrap.querySelector('p-table')===t);
-                }
-                return grid.querySelectorAll('p-table').length===1 && grid.querySelector('p-table')===t;
+                        wrap.querySelectorAll('p-table').length===1 && wrap.querySelector('p-table')===t)) return false;
+                } else if(!(grid.querySelectorAll('p-table').length===1 && grid.querySelector('p-table')===t)) return false;
+                if(navigator.language!=='id-ID') return 'locale';
+                if(Intl.DateTimeFormat().resolvedOptions().timeZone!=='Asia/Jakarta') return 'timezone';
+                return true;
             }"""
             spec = {'table': owner, 'form': form_selector, 'grid': grid_selector,
                     'tableCount': table_count, 'gridIndex': grid_index, 'route': self._bound_url}
 
+            def guarded_evaluate(script, arg):
+                nonlocal stale_document
+                try:
+                    return self._masa_document.evaluate(script, arg)
+                except PlaywrightError:
+                    stale_document = True
+                    raise
+
             def bound():
+                nonlocal gate
                 self._cancel(check_cancel)
                 self._verify_binding()
-                if self._reasons or time.monotonic() >= deadline:
+                if self._reasons:
                     return False
-                ok = self._masa_document.evaluate(guard, spec)
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                    return False
+                ok = guarded_evaluate(guard, spec)
                 self._cancel(check_cancel)
                 self._verify_binding()
-                return ok is True and not self._reasons and time.monotonic() < deadline
+                if ok is True:
+                    if not self._reasons and time.monotonic() < deadline:
+                        return True
+                    if time.monotonic() >= deadline:
+                        gate = 'budget'
+                    return False
+                if ok in ('locale', 'timezone'):
+                    gate = ok
+                return False
 
             gate = 'guard'
             if not bound():
@@ -2432,28 +2476,34 @@ class DetailJsonCapture:
 
             gate = 'initial_packet'
             raw = take(seed, initial['sequence'] - 1)
-            if raw is None or not bound():
+            if raw is None:
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                return False
+            if not bound():
                 return False
             gate = 'initial_payload'
             total = page_total(seed, raw)
             gate = 'marker_total'
             marker_js = ('(doc, spec) => {const same = ' + guard + ';'
-                         'if (!same(doc, spec)) return null;'
+                         'if (same(doc, spec) !== true) return null;'
                          'const markers = spec.table.querySelectorAll(".p-paginator-current");'
                          'return markers.length === 1 ? (markers[0].textContent || "") : null;}')
             marker_deadline = min(deadline, time.monotonic() + 1)
             while True:
                 self._cancel(check_cancel)
                 self._verify_binding()
-                if self._reasons or time.monotonic() >= deadline:
+                if self._reasons:
                     return False
-                marker_text = self._masa_document.evaluate(marker_js, spec)
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                    return False
+                marker_text = guarded_evaluate(marker_js, spec)
                 self._cancel(check_cancel)
                 self._verify_binding()
                 if not isinstance(marker_text, str) or self._reasons:
                     return False
-                match = re.search(r'(?:of|dari)\s+([0-9]+)(?![0-9.,])', marker_text, re.I)
-                if match is not None and int(match[1]) == total:
+                if _paginator_total(marker_text) == total:
                     break
                 if time.monotonic() >= marker_deadline:
                     return False
@@ -2466,9 +2516,9 @@ class DetailJsonCapture:
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
             js = ('async (doc, spec) => {const same = ' + guard + ';'
-                  'if (!same(doc, spec)) return null;'
+                  'if (same(doc, spec) !== true) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
-                  'return same(doc, spec) ? reply : null;}')
+                  'return same(doc, spec) === true ? reply : null;}')
             for q in queries:
                 if q == seed:
                     continue  # Retain original seed exactly once, even when it was not offset zero.
@@ -2478,6 +2528,7 @@ class DetailJsonCapture:
                 before = self._seen
                 remaining = int((deadline - time.monotonic()) * 1000)
                 if remaining <= 0:
+                    gate = 'budget'
                     return False
                 gate = 'page_transport'
                 reply = self._masa_document.evaluate(js, {**spec, 'origin': ORIGIN,
@@ -2495,6 +2546,8 @@ class DetailJsonCapture:
                 gate = 'page_packet'
                 packet = take(q, before)
                 if packet is None:
+                    if time.monotonic() >= deadline:
+                        gate = 'budget'
                     return False
                 if packet != reply['raw'].encode('utf-8'):
                     raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
@@ -2505,8 +2558,12 @@ class DetailJsonCapture:
             if not bound():
                 return False
             gate = 'request_inventory'
-            actual = [item['request_json'] for item in self.request_observations() if item['url'] == endpoint]
-            if sorted(json.dumps(q, sort_keys=True) for q in actual) != sorted(json.dumps(q, sort_keys=True) for q in queries):
+            def fingerprint(item):
+                return json.dumps([item['method'], item['frame_url'], item['status'],
+                                   item['request_json']], sort_keys=True)
+            actual = [fingerprint(item) for item in self.request_observations() if item['url'] == endpoint]
+            expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]
+            if sorted(actual) != sorted(expected):
                 return False
             gate = 'verified'
             complete = True
@@ -2515,11 +2572,12 @@ class DetailJsonCapture:
             self._cancel(check_cancel)
             return False
         except PlaywrightError:
-            gate = 'driver_error'
+            gate = 'stale_document' if stale_document else 'driver_error'
             self._cancel(check_cancel)
             self._verify_binding()
             return False
         finally:
+            self._masa_last_gate = gate
             if owner is not None:
                 try:
                     owner.dispose()
@@ -2530,6 +2588,7 @@ class DetailJsonCapture:
                 table_ordinal=role[4] if role is not None else None,
                 status='COMPLETE' if complete else 'PARTIAL',
                 masa_direct_gate=gate,
+                masa_direct_role=role_token,
                 pages=pages, total=total,
                 duration_ms=(time.monotonic() - started) * 1000)
 

@@ -64,14 +64,18 @@ single-page or non-zero initial offsets) and derive only `First` for missing off
 Never click or mutate a paginator, invent a query, retry an uncertain driver error,
 or combine partial sources.
 
-Bound each tab to 120 s shared across its online grids, 8 s/request, 4 MiB response,
+Bound each grid to 120 s under a shared 240 s tab ceiling, 8 s/request, 4 MiB response,
 existing capture response/byte limits and `min(max_pages, 1000)`. Every direct reply
 must match its unique captured Playwright response byte-for-byte, and final observed
-requests for the endpoint must equal the exact canonical offset set before passing
-through `_pages()` and the unchanged native projection and checkpoint replay contracts.
-Stop, authorization (`401`/`403`), foreign `ReturnSheetRecordId`, changed `TotalRecords`
-within one query, and original-byte contradictions are fatal, not DOM fallback. Ordinary
-evidence refusals use whole-return `json-first` DOM fallback. Diagnostics record only
-fixed gate enums, table ordinal, status, page/total counts and duration. Default CLI,
-passive `json-first` without the flag and Desktop GUI behavior are unchanged; authorized
-live acceptance per family is required before widening or changing defaults.
+requests for the endpoint must equal the exact canonical offset set (method, frame,
+status and body) before passing through `_pages()` and the unchanged native projection
+and checkpoint replay contracts. Stop, authorization (`401`/`403`), foreign
+`ReturnSheetRecordId`, changed `TotalRecords` within one query, and original-byte
+contradictions are fatal, not DOM fallback. Ordinary evidence refusals use whole-return
+`json-first` DOM fallback. Diagnostics record only fixed gate enums (including distinct
+endpoint-role, opt-in, identity, binding, document, route-policy, locale, timezone,
+budget and stale-document refusals), a fixed role token, table ordinal, status,
+page/total counts and duration; an unresolved endpoint emits the neutral
+`masa.direct_acquisition_refused` event. Default CLI, passive `json-first` without the
+flag and Desktop GUI behavior are unchanged; authorized live acceptance per family is
+required before widening or changing defaults.
