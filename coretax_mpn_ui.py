@@ -814,13 +814,10 @@ class AccountingUI:
             self._freeze_catalog()
             self.list_snapshot = self._direct_page(
                 'list', mpn_scoped_bootstrap_query(self.taxpayer), None, scoped_bootstrap=True)
-        else:
-            self._open_observed_list()
-        self._stop()
-        self.preparation_deadline = None
-        self.diagnostic_stage = 'ready'
-
-    def _open_observed_list(self):
+            self._stop()
+            self.preparation_deadline = None
+            self.diagnostic_stage = 'ready'
+            return
         self.diagnostic_stage = 'dropdowns'
         scope = self._inventory_scope()
         self._dropdown(ZERO_DROPDOWN, 'No' if scope == DEBIT_NONZERO_INVENTORY else 'Yes')
@@ -926,6 +923,11 @@ class AccountingUI:
                 break
         if self.list_snapshot is None:
             raise MpnUnsupported('MPN unfiltered non-cancelled inventory is unproved')
+        # Retain the already verified initial page size. Its optional picker is
+        # unnecessary for complete owned pagination and can still be animating.
+        self._stop()
+        self.preparation_deadline = None
+        self.diagnostic_stage = 'ready'
 
     def _freeze_catalog(self):
         if self.catalog_frozen:
