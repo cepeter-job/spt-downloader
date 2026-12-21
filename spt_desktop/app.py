@@ -1169,13 +1169,8 @@ class App:
             errors[key] = error
             ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
                       wraplength=px(460)).grid(row=index + 2, column=0, sticky='w')
-        scoped_only = tk.BooleanVar(dialog, value=False)
-        if not faktur:
-            ttk.Checkbutton(body, name='scoped_only', variable=scoped_only,
-                            text=copy_text('tools.mpn.scoped_only')).grid(
-                row=7, column=0, sticky='w', pady=(px(8), 0))
         buttons = ttk.Frame(body, style='SPT.Card.TFrame')
-        buttons.grid(row=8, column=0, sticky='e', pady=(px(12), 0))
+        buttons.grid(row=7, column=0, sticky='e', pady=(px(12), 0))
 
         def submit():
             if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
@@ -1189,10 +1184,8 @@ class App:
             if invalid:
                 entries['npwp' if 'npwp' in invalid else 'year'].focus_set()
                 return
-            mpn_scoped_only = scoped_only.get()
             self._close_tool_scope_dialog()
-            self._start_scope(*values, faktur=faktur, mpn_only=not faktur,
-                              mpn_scoped_only=mpn_scoped_only)
+            self._start_scope(*values, faktur=faktur, mpn_only=not faktur)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -1238,7 +1231,7 @@ class App:
             return
         self._start_scope(*values)
 
-    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False, mpn_scoped_only=False):
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
         self._close_interaction()
@@ -1248,9 +1241,7 @@ class App:
             if self.preferences['identifier']:
                 options['account']=self.preferences['identifier']
             if mpn_only:
-                options['mpn_only'] = True
-                if mpn_scoped_only:
-                    options['mpn_scoped_only'] = True
+                options.update(mpn_only=True, mpn_scoped_only=True)
             if faktur:
                 job_id = self.controller.start_faktur(
                     npwp, str(year), self.preferences['browser'], self.preferences['headless'])

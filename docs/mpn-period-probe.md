@@ -158,18 +158,15 @@ the scoped-only opt-in below. Live operator and detail-bootstrap acceptance
 remains pending for the updated implementation.
 
 
-## Native scoped-only opt-in
+## Native scoped-only
 
-The live coverage probe at 81a2640 matched all four predicates against the
-903-parent baseline. This enables an explicit candidate production mode,
-not a new default:
+The Windows **Tools → Unduh MPN** dialog uses scoped-only acquisition for
+the entered tax year. The CLI supports an explicit scoped-only run:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
 
-In Windows, open **Tools → Unduh MPN**, enter the NPWP and year, and check
-**Ambil hanya tahun pilihan (uji coba)**. The choice applies to that download.
-To explicitly retry with all-years acquisition, start another download with
-the option unchecked.
+To explicitly run all-years acquisition, use the CLI with `--mpn-all-years`
+and omit `--mpn-scoped-only`.
 
 Use page size 50. The initial owned all-years page is a bootstrap only;
 no full all-years inventory is captured. With the current reviewed Accounting
@@ -211,6 +208,8 @@ all-years baseline; Audit sheet intentionally records the smaller parent
 count and scoped acquisition. On the previous dataset the expected IN
 inventory is three requests, unknown/null two each, plus the positive
 control and one bootstrap page. Live control size and end-to-end speed
-must be measured. Positive live null/malformed records were not observed;
-therefore keep opt-in and use the same authorized taxpayer for acceptance.
-Explicit rollback: --mpn-year-scoped or --mpn-all-years.
+must be measured. The packaged 2024 acceptance exercised the direct bootstrap
+with the selected year absent from the first page. The live witness contained
+no null or malformed periods. Nonempty unknown/null partitions still refuse
+scoped publication. The CLI also supports the separate guarded mode
+`--mpn-year-scoped`.

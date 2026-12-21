@@ -32,10 +32,9 @@ The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and P
 They prepare visible selections only and still require explicit confirmation.
 The selection reply contains only the confirmed SPT IDs. Tools beside the
 result button starts **Unduh MPN** or **Unduh detail faktur** using the NPWP and
-tax year entered in that tool's own dialog. **Ambil hanya tahun pilihan (uji
-coba)** in Unduh MPN opts that job into the verified native year acquisition
-described in the [MPN contract](mpn.md). Leave it unchecked to use the existing
-all-years search. **Coretax KKP Generator** uses its own case and period fields.
+tax year entered in that tool's own dialog. **Unduh MPN** uses the scoped-only
+acquisition described in the [MPN contract](mpn.md) for that year.
+**Coretax KKP Generator** uses its own case and period fields.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole
