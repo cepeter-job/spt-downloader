@@ -721,9 +721,10 @@ def parser():
                      help='Skip verified submitted-list pages using a private matching pilot inventory')
     spt_scope = cli.add_mutually_exclusive_group()
     spt_scope.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
-                           help='Test-only: capture details for one SPT tax type only '
+                           help='Capture details for one SPT tax type only '
                                 '(badan=PPh Badan, pph21=PPh Pasal 21/26, unifikasi=PPh Unifikasi, ppn=PPN); '
-                                'skip MPN and persist exact selected IDs for resume. Scoped/PARTIAL output.')
+                                'skip MPN and persist exact selected IDs for resume. COMPLETE/PARTIAL applies '
+                                'only to the selected tax type; a fully captured saved subset is COMPLETE.')
     spt_scope.add_argument('--spt-badan-only', action='store_true',
                            help='Deprecated alias for --spt-only badan; select only PPh Badan details and skip MPN')
     cli.add_argument('--detail-limit', type=int, help='Test-only detail limit; output stays PARTIAL if any return remains unexported')
@@ -780,7 +781,7 @@ def _select_cli_tax_scope(inventory, folder, *, scope_key, detail_source):
     scoped['started_at'] = scoped.get('started_at') or datetime.now().astimezone().isoformat()
     scoped['cli_detail_scope'] = scope_key
     scoped['scope_description'] += f' CLI menangkap detail {tax_name} saja; MPN tidak diambil.'
-    persist_selection(scoped, folder, detail_source=detail_source)
+    persist_selection(scoped, folder, detail_source=detail_source, cli_detail_scope=scope_key)
     _atomic_checkpoint(Path(folder) / 'run.json', scoped)
     return scoped
 
@@ -1017,16 +1018,37 @@ def _main(argv=None):
             cli.error('Resume scope must match the checkpoint exactly')
         npwp, year = validate_scope(run['npwp'], run['year'])
         # A persisted single-type scope can only be continued with the same
-        # explicit scope. Never broaden, switch type, or narrow at resume.
+        # explicit scope. The hash-bound selection manifest carries the scope
+        # atomically with the selected IDs; run.json mirrors it once the aggregate
+        # write lands. Reading both closes the crash window between those writes,
+        # so a flag-less resume cannot widen a scoped subset into MPN collection.
+        # Never broaden, switch type, or narrow at resume.
         requested_scope = args.tax_scope
+        selection_scope = run.get('cli_detail_scope')
         prior = folder / 'run.json'
-        if prior.exists() and requested_scope is None:
-            prior_run = json.loads(prior.read_text(encoding='utf-8'))
-            prior_scope = prior_run.get('cli_detail_scope')
-            if prior_scope in CLI_TAX_SCOPES:
-                cli.error(f'This CLI run is {prior_scope}; resume with the matching --spt-only type '
+        prior_run = {}
+        if prior.exists():
+            try:
+                prior_run = json.loads(prior.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                prior_run = {}
+        run_json_scope = prior_run.get('cli_detail_scope')
+        scope_sources = []
+        if selection_scope in CLI_TAX_SCOPES:
+            scope_sources.append(selection_scope)
+        if run_json_scope in CLI_TAX_SCOPES:
+            scope_sources.append(run_json_scope)
+        if len(set(scope_sources)) > 1:
+            cli.error('Saved selection and run.json scope disagree; resume refused')
+        persisted_scope = scope_sources[0] if scope_sources else None
+        if requested_scope is None:
+            if persisted_scope is not None:
+                cli.error(f'This CLI run is {persisted_scope}; resume with the matching --spt-only type '
                           f'(or --spt-badan-only for badan)')
-        if requested_scope is not None:
+        else:
+            if persisted_scope is not None and requested_scope != persisted_scope:
+                cli.error(f'This CLI run is {persisted_scope}; cannot resume as {requested_scope}; '
+                          f'do not widen, switch or narrow the saved scope')
             tax_name = CLI_TAX_SCOPES[requested_scope]
             if (not run.get('selection') or not run['records']
                     or any(record.get('meta', {}).get('Jenis Pajak') != tax_name

@@ -465,6 +465,12 @@ yang dibuka** hanya pada baris daftar SPT dengan `Jenis Pajak` persis
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-badan-only --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
+Untuk jenis selain Badan, ganti `--spt-badan-only` dengan `--spt-only
+pph21`, `--spt-only unifikasi`, atau `--spt-only ppn` (`--spt-only badan`
+setara dengan alias lama). Setiap scope hanya mengambil detail jenis
+tersebut, melewati MPN, dan menyimpan ID terpilih yang dapat dilanjutkan
+dengan `--resume`.
+
 Untuk menguji **JSON secara ketat** tanpa fallback DOM, gunakan
 `--detail-source json-only` bersama `--spt-badan-only`. Mode ini **khusus
 CLI SPT Badan**; GUI tidak menampilkan opsi baru. Jika cakupan sumber JSON
@@ -501,14 +507,18 @@ tanpa mengambil detail SPT Masa atau MPN. Pilihan record yang tepat
 disimpan dalam `selection.json` dengan digest inventaris dan mode sumber yang dipilih
 sebelum tindakan View pertama. Jika tidak ada PPh Badan dalam inventaris,
 CLI menolak alih-alih mengambil jenis lain. Hasil COMPLETE hanya
-menandakan seluruh **cakupan Badan yang dipilih** berhasil, bukan
-kelengkapan jenis SPT lain maupun MPN; `resume.xlsx` tetap memuat audit
+menandakan seluruh **cakupan jenis SPT yang dipilih** (pada contoh ini
+PPh Badan) berhasil, bukan kelengkapan jenis SPT lain maupun MPN;
+`resume.xlsx` tetap memuat audit
 inventaris luas sebagai konteks.
 
 Untuk melanjutkan job ini, gunakan `--resume FOLDER_HASIL
---spt-badan-only` dan profil browser yang sama. Resume tanpa flag ditolak
-bila checkpoint `run.json` menyatakan scope Corporate-only. Jangan
-mengubah `inventory.json`, `selection.json`, atau `run.json`
+--spt-badan-only` (atau `--spt-only jenis-yang-sama`) dan profil browser
+yang sama. Scope tersimpan secara atomik di `selection.json` bersama ID
+terpilih dan juga dicatat di `run.json`; resume tanpa flag scope, atau
+dengan jenis yang berbeda, ditolak sebelum browser dibuka. Resume yang
+cocok hanya melanjutkan subset jenis tersebut dan tetap tidak mengambil
+MPN. Jangan mengubah `inventory.json`, `selection.json`, atau `run.json`
 secara manual. Gunakan folder hasil baru untuk live test pembanding.
 
 ### Penggunaan ulang browser CDP (khusus pengguna ahli)

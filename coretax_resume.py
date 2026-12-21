@@ -15,6 +15,11 @@ from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_repl
 _IDENTITY_FIELDS = ('key', 'record_id', 'meta', 'list_url', 'list_page',
                     'list_page_size', 'row_position', 'source_status')
 _MAX_BYTES = 128 * 1024 * 1024
+_SELECTION_KEYS = {'schema', 'inventory_sha256', 'scope', 'inventory_count',
+                   'selected_ids', 'detail_source'}
+# Additive optional key: absent in legacy/desktop manifests, present for CLI
+# single-type scopes so the resume scope survives the selection->run.json window.
+_SELECTION_OPTIONAL_KEYS = {'cli_detail_scope'}
 
 
 def _read(path):
@@ -36,13 +41,17 @@ def _scope(run):
 
 
 def _selected(inventory, saved, digest):
-    if (set(saved) != {'schema', 'inventory_sha256', 'scope', 'inventory_count',
-                       'selected_ids', 'detail_source'}
+    saved_keys = set(saved)
+    scope_key = saved.get('cli_detail_scope')
+    if (not _SELECTION_KEYS <= saved_keys
+            or not saved_keys <= _SELECTION_KEYS | _SELECTION_OPTIONAL_KEYS
             or type(saved.get('schema')) is not int or saved['schema'] != 1
             or saved.get('inventory_sha256') != digest or saved.get('scope') != _scope(inventory)
             or type(saved.get('inventory_count')) is not int
             or not isinstance(inventory.get('records'), list)
-            or saved['inventory_count'] != len(inventory['records'])):
+            or saved['inventory_count'] != len(inventory['records'])
+            or (scope_key is not None
+                and (not isinstance(scope_key, str) or not scope_key))):
         raise ValueError('Resume inventory changed or selection scope is invalid')
     try:
         validate_detail_source(saved['detail_source'])
@@ -54,9 +63,12 @@ def _selected(inventory, saved, digest):
     return selected
 
 
-def persist_selection(run, folder, *, detail_source='dom'):
+def persist_selection(run, folder, *, detail_source='dom', cli_detail_scope=None):
     """Write before detail 1; never replace an existing selection with a wider one."""
     validate_detail_source(detail_source)
+    if cli_detail_scope is not None and (
+            not isinstance(cli_detail_scope, str) or not cli_detail_scope):
+        raise ValueError('Invalid CLI detail scope')
     folder = Path(folder).absolute()
     with DirectoryGuard() as guard:
         guard.include(_directories(folder))
@@ -68,6 +80,10 @@ def persist_selection(run, folder, *, detail_source='dom'):
             raise ValueError('Desktop selection must belong to the saved inventory scope')
         saved = {'schema': 1, 'inventory_sha256': digest, 'scope': _scope(inventory),
                  **selection, 'detail_source': detail_source}
+        if cli_detail_scope is not None:
+            # Bound atomically with the hash-bound selected IDs: there is no
+            # durable selection window where IDs are saved but scope is not.
+            saved['cli_detail_scope'] = cli_detail_scope
         expected = _selected(inventory, saved, digest)
         records = run.get('records')
         if (not isinstance(records, list) or len(records) != len(expected['records'])
@@ -112,6 +128,11 @@ def load_resume_inventory(folder, *, detail_source=None):
             selected = _selected(inventory, saved, digest)
             if detail_source is not None and detail_source != saved['detail_source']:
                 raise ValueError('Resume capture source mode must match the saved selection')
+            selection_scope = saved.get('cli_detail_scope')
+            if selection_scope is not None:
+                # Surface the durable CLI scope to the resume guard; legacy and
+                # desktop selections have no key and keep their prior behavior.
+                selected['cli_detail_scope'] = selection_scope
             return selected, saved['detail_source']
         aggregate = folder / 'run.json'
         legacy = _read(aggregate)[0] if aggregate.exists() or aggregate.is_symlink() else {}
