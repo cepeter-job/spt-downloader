@@ -104,7 +104,9 @@ function load(g){const c=JSON.parse(g.dataset.config);
     if(cfg.defect==='missing-request')return;
     const sortField=cfg.defect==='unreviewed-query'?'Name':'';
     const filters=cfg.defect==='filtered'?[{Field:'X'}]:[];
-    return send(c.endpoint,{ReturnSheetRecordId:cfg.record,First:c.first,Rows:rows,Filters:filters,SortField:sortField,SortOrder:1,LanguageId:'id-ID'});}
+    const body={ReturnSheetRecordId:cfg.record,First:c.first,Rows:rows,Filters:filters,SortField:sortField,SortOrder:1,LanguageId:'id-ID'};
+    if(c.endpoint.indexOf('/loadndvat/')!==-1)body.IsNormalVAT=true;
+    return send(c.endpoint,body);}
 function turn(button,sign){window.turnClicks++;const g=button.closest('p-table'),c=JSON.parse(g.dataset.config);c.first+=sign*c.rows;g.dataset.config=JSON.stringify(c);load(g);}
 function footer(g){const c=JSON.parse(g.dataset.config);
     if(c.endpoint!=='/loadndvat/lc-grid')return;
@@ -791,6 +793,22 @@ def test_masa_reviewed_grid_query_validation():
     ):
         with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
             _masa_reviewed_grid_query(bad, RECORD)
+
+    # Live PPN loadndvat seeds carry the portal Normal-VAT kind flag. It is
+    # admitted only on PPN loadndvat as literal true; Unifikasi/PPh21 and
+    # false/non-boolean values stay refused.
+    ppn_seed = {**base, 'IsNormalVAT': True}
+    assert _masa_reviewed_grid_query(base, RECORD, ppn_normal_vat=True) == base
+    assert _masa_reviewed_grid_query(ppn_seed, RECORD, ppn_normal_vat=True) == ppn_seed
+    for refused in (
+        {**base, 'IsNormalVAT': False},
+        {**base, 'IsNormalVAT': 'true'},
+        {**base, 'IsNormalVAT': 1},
+    ):
+        with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
+            _masa_reviewed_grid_query(refused, RECORD, ppn_normal_vat=True)
+    with pytest.raises(_UnsupportedMetadata, match='unsupported_direct_masa_grid_query'):
+        _masa_reviewed_grid_query(ppn_seed, RECORD)
 
 
 @pytest.mark.parametrize('argv,expected_err', [

@@ -64,6 +64,13 @@ single-page or non-zero initial offsets) and derive only `First` for missing off
 Never click or mutate a paginator, invent a query, retry an uncertain driver error,
 or combine partial sources.
 
+PPN `loadndvat` grid seeds additionally carry the portal boolean `IsNormalVAT`.
+The direct query admission accepts that key only for PPN `loadndvat` endpoints,
+only as literal `true` (the reviewed Normal-VAT kind already required by the
+observer and `lc-grid/footer` projection), and replays the observed value
+verbatim with the seed; `false`, non-boolean values, and the key on Unifikasi or
+PPh 21/26 endpoints remain unsupported and use whole-return DOM fallback.
+
 Bound each grid to 120 s under a shared 240 s tab ceiling, 8 s/request, 4 MiB response,
 existing capture response/byte limits and `min(max_pages, 1000)`. Every direct reply
 must match its unique captured Playwright response byte-for-byte, and final observed

@@ -639,6 +639,9 @@ _ALL_MASA_FAMILIES = frozenset({'PPN', 'PPh Unifikasi', 'PPh Pasal 21/26'})
 _MASA_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
 _MASA_REQUIRED_QUERY_KEYS = frozenset({'ReturnSheetRecordId', 'First', 'Rows', 'Filters'})
 _MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', 'SortOrder', 'LanguageId'})
+# Live PPN loadndvat grid POSTs also carry the portal's Normal-VAT kind flag.
+# The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
+_MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
 
 
 def _masa_api_families(value):
@@ -690,15 +693,24 @@ def _masa_grid_roles():
     return roles
 
 
-def _masa_reviewed_grid_query(query, record_id):
-    """Admit only the exact observed unfiltered default-order Masa/PPh21 read."""
+def _masa_reviewed_grid_query(query, record_id, *, ppn_normal_vat=False):
+    """Admit only the exact observed unfiltered default-order Masa/PPh21 read.
+
+    ``ppn_normal_vat`` admits the PPN-only ``IsNormalVAT`` kind flag on
+    loadndvat grid seeds. It is optional but, when present, must be literal
+    ``true`` to match the reviewed Normal-VAT observer/projection contract;
+    Unifikasi/PPh21 never send the key and keep refusing it.
+    """
     from coretax_json import _UnsupportedMetadata
 
     if isinstance(query, dict) and 'ReturnSheetRecordId' in query:
         if type(query['ReturnSheetRecordId']) is not str or query['ReturnSheetRecordId'] != record_id:
             raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
+    allowed_keys = _MASA_ALLOWED_QUERY_KEYS
+    if ppn_normal_vat:
+        allowed_keys = allowed_keys | _MASA_PPN_LOADNDVAT_EXTRA_KEYS
     if (not isinstance(query, dict)
-            or not _MASA_REQUIRED_QUERY_KEYS <= set(query) <= _MASA_ALLOWED_QUERY_KEYS
+            or not _MASA_REQUIRED_QUERY_KEYS <= set(query) <= allowed_keys
             or query['Filters'] != []
             or type(query['First']) is not int or query['First'] < 0
             or type(query['Rows']) is not int or query['Rows'] not in _MASA_REVIEWED_GRID_SIZES
@@ -706,6 +718,8 @@ def _masa_reviewed_grid_query(query, record_id):
             or ('SortField' in query and query['SortField'] != '')
             or ('SortOrder' in query and (type(query['SortOrder']) is not int or query['SortOrder'] != 1))
             or ('LanguageId' in query and query['LanguageId'] != 'id-ID')):
+        raise _UnsupportedMetadata('unsupported_direct_masa_grid_query')
+    if ppn_normal_vat and 'IsNormalVAT' in query and query['IsNormalVAT'] is not True:
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_query')
     return dict(query)
 
@@ -2453,7 +2467,9 @@ class DetailJsonCapture:
                     or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
                 return False
             gate = 'initial_query'
-            seed = _masa_reviewed_grid_query(query, self.record_id)
+            ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
+            seed = _masa_reviewed_grid_query(
+                query, self.record_id, ppn_normal_vat=ppn_normal_vat)
 
             def take(q, after):
                 return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic() + 8),
