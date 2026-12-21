@@ -57,10 +57,22 @@ dan `stale_document` alih-alih melaporkannya sebagai `grid_structure`. Kegagalan
 pelepasan handle tabel dicatat sebagai `masa.direct_grid_cleanup_failed` tanpa
 mengubah hasil operasi. Event ini tidak memuat payload, identitas, atau teks error.
 
-Event `corporate.l4_catalog_acquisition` menandai jumlah GET yang dijadwalkan
-oleh jalur pengambilan ulang L4, termasuk GET downloader dan GET Coretax.
-Bukti keberhasilan tiap respons tetap berasal dari manifest privat dan
-verifikasi adapter.
+## Akuisisi ulang katalog L4 di CLI
+
+Event `corporate.l4_catalog_acquisition` mencatat jumlah GET katalog L4 yang
+belum teramati pada portal (`missing`) dan dijadwalkan untuk diambil ulang
+oleh downloader. Hitungan ini bukan jumlah gabungan GET portal dan GET
+downloader, bukan jumlah permintaan portal yang teramati, dan bukan bukti
+bahwa permintaan terkirim atau responsnya berhasil. Bukti keberhasilan tiap
+respons tetap berasal dari manifest privat dan verifikasi adapter.
+
+## Flag timing katalog CLI yang dihapus
+
+Flag `--diag-l11a-catalog-timing` dan `--diag-l4-catalog-timing` sudah
+dihapus. Invocation atau skrip yang masih memuat flag tersebut akan gagal
+pada parsing argumen CLI; hapus flag itu dari invocation yang tersimpan.
+Tidak ada hitungan timing pengganti. Untuk pengambilan ulang katalog L4,
+gunakan event `corporate.l4_catalog_acquisition` di atas.
 
 ## Kegagalan akses resource runtime
 
