@@ -28,6 +28,20 @@ Katalog pada pemilih kertas kerja Normal menampilkan 14 pilihan. Pilihannya meli
 
 ## Kelayakan API
 
-Pemeriksaan browser membaca halaman, struktur formulir dan daftar pilihan yang bisa dibuka tanpa mengubah nilai. Tambah Data, Edit, Hapus, Atur Ulang, Simpan, Create Word, Sign dan Lanjut tidak dijalankan. Tombol submit hanya membuktikan awal aksi Simpan. Metode HTTP, URL, format payload, versi rekaman, validasi, respons gagal/berhasil dan mekanisme baca ulang tidak dibuktikan.
+Pemeriksaan browser awal hanya membaca halaman, struktur formulir dan daftar pilihan tanpa mengubah nilai. Tambah Data, Edit, Hapus, Atur Ulang, Create Word, Sign dan Lanjut tidak dijalankan. Tombol submit hanya membuktikan awal aksi Simpan.
 
-Kode pada basis PR menyediakan API tulis yang ditinjau untuk KKP. [Kontrak KKP](../../contracts/kkp.md) dan [aturan akses](../../../AGENTS.md) membatasi pengecualian itu pada alur KKP. Program Pemeriksaan tidak memiliki pengecualian tersebut. Integrasi langsung memerlukan perubahan kontrak oleh pemilik proyek dan bukti dari kasus uji yang diotorisasi. Bukti yang diperlukan mencakup metode dan payload Simpan, pengikatan kasus/subproses/komponen, revisi, pilihan dan kode asli, pembuktian bahwa Simpan tidak memajukan alur, penanganan hasil tak pasti dan baca ulang rekaman yang sama. Tidak ada endpoint atau skema request yang ditetapkan dari pengamatan ini.
+Operator kemudian memberikan tangkapan Network dari kasus uji yang diotorisasi untuk satu aksi **Simpan**. Tangkapan tersebut menunjukkan:
+
+| Unsur | Nilai yang teramati |
+| --- | --- |
+| Request | `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save` |
+| Content-Type | `application/json` |
+| Envelope | `CaseAggregateIdentifier`, `CaseSubProcessIdentifier`, `FormId`, `Data`, `RequestingAction` (`Save`), `workflowComponentIdentifier`, `WorkflowStepIdentifier`, `IsReadOnlyForm`, `RequiresValidationEditableForm`, `RequiresValidationReadOnlyForm` |
+| `Data` | 57 field: 6 field teks (`DocumentVersioning`, `AuditPurpose`, `Taxpayer`, `Tin`, `StartTaxablePeriod`, `EndTaxablePeriod`) dan 51 koleksi |
+| Respons | HTTP 200, `IsSuccessful: true`, `ErrorCode: 0`, `Message: null`, `Payload: null`, `DocumentId: null` |
+
+Koleksi `Data` mencakup pilihan kertas kerja, tabel pos per kertas kerja, tabel uraian, catatan peminjaman dokumen dan lampiran. Nilai yang terlihat pada tangkapan antara lain versi `Normal`, tujuan `COMPLIANCE`, periode `01012025`–`12122025`, kode kertas kerja `WP_ICT_CI_GTS`, `WP_VAT_VAT`, `WP_ICT_WH`, serta pasangan kode `ReturnSheetType`/`TaxReturnsAccounts` per baris. Identitas kasus, wajib pajak, petugas dan nilai baris tidak dicatat di laporan ini.
+
+Tangkapan ini membuktikan endpoint, metode, bentuk envelope dan respons sukses yang dilaporkan Coretax. Tangkapan belum membuktikan request dan respons pemuatan formulir, persistensi lewat baca ulang, perilaku validasi/gagal, apakah `Data` parsial mempertahankan atau menghapus field lain, atau apakah Simpan tidak memajukan alur. Respons juga tidak memuat identifier rekaman atau revisi.
+
+Kode pada basis PR menyediakan API tulis yang ditinjau untuk KKP. [Kontrak KKP](../../contracts/kkp.md) dan [aturan akses](../../../AGENTS.md) membatasi pengecualian itu pada alur KKP. Program Pemeriksaan tidak memiliki pengecualian tersebut. Integrasi langsung memerlukan perubahan kontrak oleh pemilik proyek dan bukti dari kasus uji yang diotorisasi, termasuk jalur baca rekaman yang sama dan baca ulang yang membuktikan perubahan uji tersimpan. Generator desktop tetap menyimpan draf lokal.

@@ -6,7 +6,7 @@
 
 ## Pilihan implementasi
 
-Integrasi API Coretax akan memungkinkan pembacaan pilihan dinamis dan penyimpanan langsung setelah ditinjau. Kontrak saat ini membatasi perubahan Coretax pada KKP. Mekanisme dan hasil submit Program Pemeriksaan juga belum dibuktikan. Kendali UI otomatis untuk Simpan memiliki batas tulis yang sama.
+Integrasi API Coretax akan memungkinkan pembacaan pilihan dinamis dan penyimpanan langsung setelah ditinjau. Kontrak saat ini membatasi perubahan Coretax pada KKP. Tangkapan operator sudah menunjukkan endpoint dan respons sukses Simpan, tetapi jalur baca, persistensi, validasi dan perilaku `Data` parsial belum terbukti. Kendali UI otomatis untuk Simpan memiliki batas tulis yang sama.
 
 PR ini membuat editor draf lokal dengan pilihan yang diamati di Coretax dan tombol **Buka Kasus di Coretax** untuk operator. Operator mengisi, memeriksa dan menekan **Simpan** di formulir resmi ketika siap. **Simpan** pada jendela desktop hanya menyimpan berkas JSON lokal pilihan operator.
 
