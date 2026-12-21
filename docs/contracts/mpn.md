@@ -78,7 +78,10 @@ The standalone MPN tool in Windows uses direct API pagination. Fresh full or
 MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary all-years
 startup still requires the owned Accounting Search at offset zero.
 The Windows **Unduh MPN** dialog uses [scoped-only mode](../mpn-period-probe.md#native-scoped-only)
-for the entered year. CLI users can select this mode with `--mpn-scoped-only`.
+for the entered year. CLI users can select this mode with `--mpn-scoped-only`
+together with `--mpn-direct-api`. This applies to standalone `--mpn-only` and
+fresh combined SPT+MPN CLI runs; combined runs keep the ordinary all-years
+default unless both flags are explicit.
 This mode verifies coverage with independent guards before publishing; if a
 guard fails, the result stays PARTIAL with no automatic all-years retry.
 Fresh scoped-only startup can use one owned 50-row list POST at offset zero
