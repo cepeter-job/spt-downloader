@@ -1,13 +1,18 @@
 """Read-only Masa structure and request bindings; never reads DOM tax values."""
 import json
 import re
+import time
 
 from spt_desktop import diagnostics
-from coretax_json import ORIGIN, JsonSafetyError
+from coretax_json import ORIGIN, JsonSafetyError, _paginator_total
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_masa_json import check_masa_request_identities
 
 from coretax_masa_bindings import MAIN_SOURCE, TAX_SOURCES, TAX_ROLES, _masa_pins, FORMS
+
+# Each online grid gets its own 120 s budget under a shared 240 s tab ceiling.
+_MASA_GRID_BUDGET_SECONDS = 120
+_MASA_TAB_CEILING_SECONDS = 240
 
 # A fetch/preload entry alone does not establish the comparator's script owner.
 # Keep this check and the existing bounded reader in one browser evaluation.
@@ -365,23 +370,43 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                                    for index in range(visible_tables.count()))
             if visible_tables.count() - layout_count != len(roles) + len(binding['tables']):
                 return _gate('grid_structure')
+            direct = getattr(capture, 'masa_api_first', False)
+            tab_deadline = time.monotonic() + _MASA_TAB_CEILING_SECONDS if direct else None
             for grid_selector, suffix in roles:
+                deadline = (min(tab_deadline, time.monotonic() + _MASA_GRID_BUDGET_SECONDS)
+                            if direct else None)
                 table = form.locator(grid_selector + ' p-table')
-                if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                endpoint = ORIGIN + '/returnsheet/api/' + ('loadndvat/' if tax == 'PPN' else 'loadwtr/') + suffix + '-grid'
+                initial_metadata = None
+                if direct:
+                    if table.count() != 1:
+                        return _gate('grid_structure')
+                    verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+                    physical = table.locator('table:visible')
+                    marker = table.locator('.p-paginator-current')
+                    if physical.count() != 1 or marker.count() != 1:
+                        return _gate('grid_structure')
+                    initial_metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
+                    if not initial_metadata['headers'] or not all(initial_metadata['headers']):
+                        return _gate('table_shape')
+                    if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
+                        last_gate = getattr(capture, '_masa_last_gate', None)
+                        return _gate(last_gate if last_gate in (
+                            'budget', 'locale', 'timezone', 'stale_document') else 'grid_structure')
+                elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                     return _gate('grid_structure')
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
                 physical = table.locator('table:visible')
                 marker = table.locator('.p-paginator-current')
                 if physical.count() != 1 or marker.count() != 1:
                     return _gate('grid_structure')
-                match = re.search(r'(?:of|dari)\s+([0-9]+)(?![0-9.,])', marker.inner_text(), re.I)
-                if not match:
+                total = _paginator_total(marker.inner_text())
+                if total is None:
                     return _gate('total')
-                total = int(match[1])
-                endpoint = ORIGIN + '/returnsheet/api/' + ('loadndvat/' if tax == 'PPN' else 'loadwtr/') + suffix + '-grid'
                 pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
                 metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
-                if not metadata['headers'] or not all(metadata['headers']):
+                if (not metadata['headers'] or not all(metadata['headers'])
+                        or initial_metadata is not None and metadata != initial_metadata):
                     return _gate('table_shape')
                 table_binding = {'name': suffix, **metadata, 'endpoint': endpoint,
                                  'pages': pages, 'source_total': total}

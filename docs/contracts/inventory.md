@@ -14,18 +14,26 @@
 - Do not fabricate missing tax data, simulate live API output, or create files for tax types absent from the captured scope.
 - New live inventories collect only the inspected same-taxpayer SPT Dilaporkan list. Do not scan archived or other status lists, reinterpret old all-status checkpoints as submitted-only evidence, or certify a missing/ambiguous submitted link as an empty inventory.
 
-## Corporate-only CLI scope
+## Single-type CLI scope
 
-CLI opt-in `--spt-badan-only` is an exact literal PPh Badan detail
-selection, not a filter on submitted-list inventory acquisition. Keep the
+The consolidated `--spt-only {badan,pph21,unifikasi,ppn}` selector (with
+`--spt-badan-only` retained as the deprecated `badan` alias and its
+`spt-badan-only` resume key) is an exact literal detail selection for one
+tax type, not a filter on submitted-list inventory acquisition. Keep the
 original full inventory and persisted hash-bound `selection.json` intact;
-only the identified PPh Badan records may receive View/detail capture,
-and MPN must not run for this explicitly selected scope. No matching
-records must fail closed; a resumed Corporate-only run must explicitly
-retain its scope. Ordinary CLI behavior and other taxes remain unchanged.
-Source/Excel COMPLETE refers only to the explicitly selected Corporate
-scope, never to unrelated SPT or MPN. Preserve exact year, NPWP,
-original record identity, DOM-only opt-in, Stop, and PARTIAL contracts.
+only the identified records of the selected `Jenis Pajak` may receive
+View/detail capture, and MPN must not run for this explicitly selected
+scope. No matching records must fail closed. The scope is persisted
+atomically with the selected IDs in `selection.json` and mirrored to
+`run.json`; resume must explicitly retain the same scope before browser
+startup, and a flag-less or different-scope resume is refused. A matching
+resume continues only that subset and still skips MPN. Ordinary CLI
+behavior, desktop selections without a CLI scope, and other taxes remain
+unchanged; legacy manifests without the selection scope key keep their
+prior behavior. Source/Excel COMPLETE refers only to the explicitly
+selected type scope, never to unrelated SPT or MPN. Preserve exact year,
+NPWP, original record identity, DOM-only opt-in, Stop, and PARTIAL
+contracts.
 
 ## Submitted inventory metadata
 

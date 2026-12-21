@@ -627,10 +627,108 @@ def _valid_induk_rate_receipt(receipt, descriptors, successful, route):
             and (url, sequence) in successful)
 
 
+_MASA_FAMILY_ALIASES = {
+    'ppn': 'PPN',
+    'PPN': 'PPN',
+    'unifikasi': 'PPh Unifikasi',
+    'PPh Unifikasi': 'PPh Unifikasi',
+    'pph21': 'PPh Pasal 21/26',
+    'PPh Pasal 21/26': 'PPh Pasal 21/26',
+}
+_ALL_MASA_FAMILIES = frozenset({'PPN', 'PPh Unifikasi', 'PPh Pasal 21/26'})
+_MASA_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
+_MASA_REQUIRED_QUERY_KEYS = frozenset({'ReturnSheetRecordId', 'First', 'Rows', 'Filters'})
+_MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', 'SortOrder', 'LanguageId'})
+# Live PPN loadndvat grid POSTs also carry the portal's Normal-VAT kind flag.
+# The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
+_MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
+
+
+def _masa_api_families(value):
+    """Resolve explicit opt-in Masa/PPh21 direct-grid families."""
+    if value is False or value is None:
+        return frozenset()
+    if value is True or value == 'all':
+        return _ALL_MASA_FAMILIES
+    if isinstance(value, str):
+        mapped = _MASA_FAMILY_ALIASES.get(value)
+        if mapped is None:
+            raise ValueError('Unsupported Masa direct-grid family')
+        return frozenset({mapped})
+    if isinstance(value, (list, tuple, set, frozenset)):
+        resolved = set()
+        for item in value:
+            mapped = _MASA_FAMILY_ALIASES.get(item) if isinstance(item, str) else None
+            if mapped is None:
+                raise ValueError('Unsupported Masa direct-grid family')
+            resolved.add(mapped)
+        return frozenset(resolved)
+    raise ValueError('Unsupported Masa direct-grid family')
+
+
+def _masa_grid_roles():
+    """Exact reviewed online paginated Masa/PPh21 grid owners and ordinals."""
+    from coretax_masa_bindings import FORMS as MASA_FORMS
+    from coretax_pph21_observer import FORMS as PPH21_FORMS
+
+    roles = {}
+    for tax, prefix, event in (
+        ('PPN', '/returnsheet/api/loadndvat/', 'masa.ppn_direct_acquisition'),
+        ('PPh Unifikasi', '/returnsheet/api/loadwtr/', 'masa.unifikasi_direct_acquisition'),
+    ):
+        ordinal = 0
+        for form_selector, grid_roles in MASA_FORMS[tax].values():
+            for grid_selector, suffix in grid_roles:
+                ordinal += 1
+                roles[(tax, ORIGIN + prefix + suffix + '-grid')] = (
+                    form_selector, grid_selector, len(grid_roles), None, ordinal, event,
+                )
+    ordinal = 0
+    for form_selector, container, grid_roles in PPH21_FORMS.values():
+        for index, (suffix, _group) in enumerate(grid_roles):
+            ordinal += 1
+            roles[('PPh Pasal 21/26', ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid')] = (
+                form_selector, container, len(grid_roles), index, ordinal, 'pph21.direct_acquisition',
+            )
+    return roles
+
+
+def _masa_reviewed_grid_query(query, record_id, *, ppn_normal_vat=False):
+    """Admit only the exact observed unfiltered default-order Masa/PPh21 read.
+
+    ``ppn_normal_vat`` admits the PPN-only ``IsNormalVAT`` kind flag on
+    loadndvat grid seeds. It is optional but, when present, must be literal
+    ``true`` to match the reviewed Normal-VAT observer/projection contract;
+    Unifikasi/PPh21 never send the key and keep refusing it.
+    """
+    from coretax_json import _UnsupportedMetadata
+
+    if isinstance(query, dict) and 'ReturnSheetRecordId' in query:
+        if type(query['ReturnSheetRecordId']) is not str or query['ReturnSheetRecordId'] != record_id:
+            raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
+    allowed_keys = _MASA_ALLOWED_QUERY_KEYS
+    if ppn_normal_vat:
+        allowed_keys = allowed_keys | _MASA_PPN_LOADNDVAT_EXTRA_KEYS
+    if (not isinstance(query, dict)
+            or not _MASA_REQUIRED_QUERY_KEYS <= set(query) <= allowed_keys
+            or query['Filters'] != []
+            or type(query['First']) is not int or query['First'] < 0
+            or type(query['Rows']) is not int or query['Rows'] not in _MASA_REVIEWED_GRID_SIZES
+            or query['First'] % query['Rows'] != 0
+            or ('SortField' in query and query['SortField'] != '')
+            or ('SortOrder' in query and (type(query['SortOrder']) is not int or query['SortOrder'] != 1))
+            or ('LanguageId' in query and query['LanguageId'] != 'id-ID')):
+        raise _UnsupportedMetadata('unsupported_direct_masa_grid_query')
+    if ppn_normal_vat and 'IsNormalVAT' in query and query['IsNormalVAT'] is not True:
+        raise _UnsupportedMetadata('unsupported_direct_masa_grid_query')
+    return dict(query)
+
+
 class DetailJsonCapture:
     """Enter before inspected View; bind only its verified page, then drain."""
 
-    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None, l3b_api_first=False):
+    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
+                 l3b_api_first=False, masa_api_first=False):
         if (not isinstance(scope, (list, tuple)) or len(scope) != 3
                 or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
                 or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
@@ -697,6 +795,9 @@ class DetailJsonCapture:
         self._corporate = corporate
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
+        self.masa_api_first = tax in _masa_api_families(masa_api_first)
+        self._masa_document = None
+        self._masa_last_gate = None
         self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None
@@ -1722,6 +1823,17 @@ class DetailJsonCapture:
             raise JsonSafetyError('Detail page changed inside a capture attempt')
         self._bound = detail
         self._bound_url = detail.url
+        if self.masa_api_first:
+            from playwright.sync_api import Error as PlaywrightError
+            from coretax_portal_request import dispose_owned_document
+            if self._masa_document is not None:
+                dispose_owned_document(self._masa_document)
+                self._masa_document = None
+            try:
+                self._masa_document = detail.evaluate_handle('() => document')
+            except PlaywrightError:
+                self._cancel()
+                self._masa_document = None
         self._observations = [item for item in self._observations if item['target'] is detail]
         for request, entry in list(self._requests.items()):
             if entry['target'] is not detail:
@@ -2226,6 +2338,275 @@ class DetailJsonCapture:
                 table_ordinal=role[3] if role is not None else None,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
+
+    def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
+        """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
+
+        Never change a paginator, invent a query or mix partial sources. The
+        existing _pages() and native projection/replay contracts still consume
+        only the held original observed packets.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+
+        from coretax_corporate_projection import _active_grid_payload
+        from coretax_json import _UnsupportedMetadata, _corporate_integer, _paginator_total
+        from coretax_l3b_pilot import _payload
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+        tax = (record.get('meta', {}).get('Jenis Pajak')
+               if isinstance(record, dict) and isinstance(record.get('meta'), dict) else None)
+        role = _masa_grid_roles().get((tax, endpoint))
+        role_event = role[5] if role is not None else None
+        role_token = {'masa.ppn_direct_acquisition': 'ppn',
+                      'masa.unifikasi_direct_acquisition': 'unifikasi',
+                      'pph21.direct_acquisition': 'pph21'}.get(role_event, 'unresolved')
+        event_name = role_event if role_event is not None else 'masa.direct_acquisition_refused'
+        owner, complete, pages, total, gate = None, False, 0, None, 'session'
+        stale_document = False
+        started = time.monotonic()
+        self._cancel(check_cancel)
+        try:
+            self._verify_binding()
+            if role is None:
+                gate = 'endpoint_role'
+                return False
+            if not self.masa_api_first:
+                gate = 'family_opt_in'
+                return False
+            if self._result is not None or self._reasons:
+                gate = 'session'
+                return False
+            if record['record_id'] != self.record_id:
+                gate = 'record_identity'
+                return False
+            if table.page is not self._bound:
+                gate = 'binding'
+                return False
+            if self._masa_document is None:
+                gate = 'document'
+                return False
+            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
+                gate = 'route_policy'
+                return False
+            gate = 'owner'
+            owner = table.element_handle(timeout=1000)
+            if owner is None:
+                return False
+            form_selector, grid_selector, table_count, grid_index, _, _ = role
+            guard = """(doc, spec) => {
+                const t=spec.table;
+                const visible=e=>!!(e?.isConnected && e.getClientRects().length &&
+                    getComputedStyle(e).visibility==='visible');
+                const wrap=spec.gridIndex===null ? null : t?.closest('ui-grid');
+                const grid=(wrap || t)?.closest(spec.grid);
+                const form=grid?.closest(spec.form);
+                const panel=form?.closest('.p-tabview-panel');
+                if(!(doc===document && location.href===spec.route &&
+                     visible(t) && visible(grid) && visible(form) && visible(panel) &&
+                     document.querySelectorAll(spec.form).length===1 &&
+                     form.querySelectorAll(spec.grid).length===1 &&
+                     [...form.querySelectorAll('table')].filter(visible).length===spec.tableCount &&
+                     [...t.querySelectorAll('table')].filter(visible).length===1 &&
+                     t.closest(spec.form)===form)) return false;
+                if(spec.gridIndex!==null){
+                    const grids=grid.querySelectorAll('ui-grid');
+                    if(!(visible(wrap) && form.querySelectorAll('ui-grid').length===spec.tableCount &&
+                        grids.length===spec.tableCount && grids[spec.gridIndex]===wrap &&
+                        wrap.querySelectorAll('p-table').length===1 && wrap.querySelector('p-table')===t)) return false;
+                } else if(!(grid.querySelectorAll('p-table').length===1 && grid.querySelector('p-table')===t)) return false;
+                if(navigator.language!=='id-ID') return 'locale';
+                if(Intl.DateTimeFormat().resolvedOptions().timeZone!=='Asia/Jakarta') return 'timezone';
+                return true;
+            }"""
+            spec = {'table': owner, 'form': form_selector, 'grid': grid_selector,
+                    'tableCount': table_count, 'gridIndex': grid_index, 'route': self._bound_url}
+
+            def guarded_evaluate(script, arg):
+                nonlocal stale_document
+                try:
+                    return self._masa_document.evaluate(script, arg)
+                except PlaywrightError:
+                    stale_document = True
+                    raise
+
+            def bound():
+                nonlocal gate
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if self._reasons:
+                    return False
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                    return False
+                ok = guarded_evaluate(guard, spec)
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if ok is True:
+                    if not self._reasons and time.monotonic() < deadline:
+                        return True
+                    if time.monotonic() >= deadline:
+                        gate = 'budget'
+                    return False
+                if ok in ('locale', 'timezone'):
+                    gate = ok
+                return False
+
+            gate = 'guard'
+            if not bound():
+                return False
+            gate = 'initial_request'
+            observations = [item for item in self.request_observations() if item['url'] == endpoint]
+            if len(observations) != 1:
+                return False
+            initial = observations[0]
+            query = initial['request_json']
+            if isinstance(query, dict) and 'ReturnSheetRecordId' in query and (
+                    type(query['ReturnSheetRecordId']) is not str or query['ReturnSheetRecordId'] != self.record_id):
+                raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
+            if (not isinstance(query, dict) or initial['method'] != 'POST'
+                    or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
+                return False
+            gate = 'initial_query'
+            ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
+            seed = _masa_reviewed_grid_query(
+                query, self.record_id, ppn_normal_vat=ppn_normal_vat)
+
+            def take(q, after):
+                return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic() + 8),
+                                             check_cancel, after=after)
+
+            def page_total(q, raw, expected=None):
+                payload = _payload(raw)
+                if not _active_grid_payload(payload):
+                    raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
+                n = _corporate_integer(payload['TotalRecords'])
+                if expected is not None and n != expected:
+                    raise JsonSafetyError('Direct Masa grid source total changed within one query')
+                data = payload['Data']
+                if (not 0 <= n <= 100000 or not isinstance(data, list)
+                        or any(not isinstance(row, dict) for row in data)
+                        or q['First'] >= max(n, 1)
+                        or len(data) != min(q['Rows'], n - q['First'])):
+                    raise _UnsupportedMetadata('unsupported_direct_masa_grid_cardinality')
+                return n
+
+            gate = 'initial_packet'
+            raw = take(seed, initial['sequence'] - 1)
+            if raw is None:
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                return False
+            if not bound():
+                return False
+            gate = 'initial_payload'
+            total = page_total(seed, raw)
+            gate = 'marker_total'
+            marker_js = ('(doc, spec) => {const same = ' + guard + ';'
+                         'if (same(doc, spec) !== true) return null;'
+                         'const markers = spec.table.querySelectorAll(".p-paginator-current");'
+                         'return markers.length === 1 ? (markers[0].textContent || "") : null;}')
+            marker_deadline = min(deadline, time.monotonic() + 1)
+            while True:
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if self._reasons:
+                    return False
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                    return False
+                marker_text = guarded_evaluate(marker_js, spec)
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if not isinstance(marker_text, str) or self._reasons:
+                    return False
+                if _paginator_total(marker_text) == total:
+                    break
+                if time.monotonic() >= marker_deadline:
+                    return False
+                self._bound.wait_for_timeout(min(50, max(1, (marker_deadline - time.monotonic()) * 1000)))
+            gate = 'page_plan'
+            offsets = range(0, max(total, 1), seed['Rows'])
+            if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
+                    or self._seen + len(offsets) - 1 > self._limits['responses']):
+                return False
+            queries = [{**seed, 'First': first} for first in offsets]
+            pages = 1
+            js = ('async (doc, spec) => {const same = ' + guard + ';'
+                  'if (same(doc, spec) !== true) return null;'
+                  'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+                  'return same(doc, spec) === true ? reply : null;}')
+            for q in queries:
+                if q == seed:
+                    continue  # Retain original seed exactly once, even when it was not offset zero.
+                gate = 'page_guard'
+                if not bound():
+                    return False
+                before = self._seen
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    gate = 'budget'
+                    return False
+                gate = 'page_transport'
+                reply = guarded_evaluate(js, {**spec, 'origin': ORIGIN,
+                    'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
+                    'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+                self._cancel(check_cancel)
+                if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                    gate = 'page_auth'
+                    self._reason('authorization-rejected')
+                    return False
+                if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
+                        or not isinstance(reply.get('raw'), str)):
+                    return False
+                gate = 'page_packet'
+                packet = take(q, before)
+                if packet is None:
+                    if time.monotonic() >= deadline:
+                        gate = 'budget'
+                    return False
+                if packet != reply['raw'].encode('utf-8'):
+                    raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
+                gate = 'page_payload'
+                page_total(q, packet, total)
+                pages += 1
+            gate = 'final_guard'
+            if not bound():
+                return False
+            gate = 'request_inventory'
+            def fingerprint(item):
+                return json.dumps([item['method'], item['frame_url'], item['status'],
+                                   item['request_json']], sort_keys=True)
+            actual = [fingerprint(item) for item in self.request_observations() if item['url'] == endpoint]
+            expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]
+            if sorted(actual) != sorted(expected):
+                return False
+            gate = 'verified'
+            complete = True
+            return True
+        except _UnsupportedMetadata:
+            self._cancel(check_cancel)
+            return False
+        except PlaywrightError:
+            gate = 'stale_document' if stale_document else 'driver_error'
+            self._cancel(check_cancel)
+            self._verify_binding()
+            return False
+        finally:
+            self._masa_last_gate = gate
+            if owner is not None:
+                try:
+                    owner.dispose()
+                except Exception:
+                    diagnostics.record('masa.direct_grid_cleanup_failed', level='WARNING')
+            diagnostics.record(
+                event_name,
+                table_ordinal=role[4] if role is not None else None,
+                status='COMPLETE' if complete else 'PARTIAL',
+                masa_direct_gate=gate,
+                masa_direct_role=role_token,
+                pages=pages, total=total,
+                duration_ms=(time.monotonic() - started) * 1000)
 
     def _initialize_l3b_paginator(self, owner, initial, total, deadline, check_cancel, bound):
         """At most one size selection and one First click; observe fresh packets."""
@@ -2873,6 +3254,10 @@ class DetailJsonCapture:
             except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
                 pass
             self._component_document = None
+        if self._masa_document is not None:
+            from coretax_portal_request import dispose_owned_document
+            dispose_owned_document(self._masa_document)
+            self._masa_document = None
         for event, callback in reversed(self._listeners):
             try:
                 self.context.remove_listener(event, callback)

@@ -37,3 +37,63 @@ Masa checkpoint reuse and offline --from-json publication consume already projec
 ## Historical Article2126 runtime evidence
 
 2026-12-10 live follow-up: the current public runtime 6e1a50667bfe5243 maps Article2126 to 353.f9ca123939467939.js (SHA256 116fe7ad2252aa81722cd9ac9d615bddf01152fba434e1bbb690a4af14e44464), not 803. The verified asset contains the Induk and L-IA selectors, Article2126 prefill and grid bindings, and branchid-summary-grid. Treat 353 and 803 as the two reviewed L1 aliases; never guess additional numeric IDs. Ambiguous candidates do not grant refresh authority; require the same origin/directory, hashed filename and loaded-script digest proof as before. Reviewed default resources are unchanged so the previous bundle remains supported; the overlay can follow either reviewed alias.
+
+## Opt-in Masa and PPh21 direct grid page acquisition (experimental)
+
+Only a fresh owned CLI `--detail-source json-first --masa-api-first [ppn|unifikasi|pph21|all]`
+run (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`,
+`--from-json`, `--reuse-browser` or `--reset-build-pins`) may acquire missing
+pages for the eighteen reviewed online paginated grids: six PPN `loadndvat`
+grids (`la1`, `la2`, `lb1`, `lb2`, `lb3`, `lc`), five Unifikasi `loadwtr` grids
+(`list-i-bpu`, `list-i-bpnr`, `list-ii-sp`, `list-ii-cy`, `attachment-i`) and
+seven PPh 21/26 `loadarticle2126` attachment grids (`l1a`, `l1b-bpa1`, `l1b-bpa2`,
+`l2-bpa1`, `l2-bpa2`, `l3-bp21`, `l3-bp26`). PPN Induk layout tables, PPN `C`
+footer (`lc-grid/footer`), Unifikasi Induk `income-taxes` tree, PPh 21/26 Induk
+prefill (`onManualClick=false`) and unpaginated `Branch ID Summary` remain unchanged.
+
+Each opted-in grid requires the owned browser context (`service_workers_blocked`),
+retained detail document (`doc === document`, exact route, `id-ID` / `Asia/Jakarta`),
+exact owned form/grid/`p-table` (and `ui-grid` group ordinal for PPh 21/26) chain,
+stable rendered headers/group/footer spans before and after acquisition, exactly one
+natural unfiltered default-order seed POST (`Rows` in `10/25/50/100/250/500`, aligned
+in-range `First`, empty `Filters`, empty `SortField` and `SortOrder=1` when present,
+`LanguageId='id-ID'` when present), non-null list `Data` with canonical cardinality,
+and agreement between `.p-paginator-current` total and seed `TotalRecords` before
+dispatching any missing offset. Retain the observed seed once (including zero-record,
+single-page or non-zero initial offsets) and derive only `First` for missing offsets.
+Never click or mutate a paginator, invent a query, retry an uncertain driver error,
+or combine partial sources.
+
+PPN `loadndvat` grid seeds additionally carry the portal boolean `IsNormalVAT`.
+The direct query admission accepts that key only for PPN `loadndvat` endpoints,
+only as literal `true` (the reviewed Normal-VAT kind already required by the
+observer and `lc-grid/footer` projection), and replays the observed value
+verbatim with the seed; `false`, non-boolean values, and the key on Unifikasi or
+PPh 21/26 endpoints remain unsupported and use whole-return DOM fallback.
+
+Bound each grid to 120 s under a shared 240 s tab ceiling, 8 s/request, 4 MiB response,
+existing capture response/byte limits and `min(max_pages, 1000)`. Every direct reply
+must match its unique captured Playwright response byte-for-byte, and final observed
+requests for the endpoint must equal the exact canonical offset set (method, frame,
+status and body) before passing through `_pages()` and the unchanged native projection
+and checkpoint replay contracts. Stop, authorization (`401`/`403`), foreign
+`ReturnSheetRecordId`, changed `TotalRecords` within one query, and original-byte
+contradictions are fatal, not DOM fallback. Ordinary evidence refusals use whole-return
+`json-first` DOM fallback. Diagnostics record only fixed gate enums (including distinct
+endpoint-role, opt-in, identity, binding, document, route-policy, locale, timezone,
+budget and stale-document refusals), a fixed role token, table ordinal, status,
+page/total counts and duration; an unresolved endpoint emits the neutral
+`masa.direct_acquisition_refused` event. The shared paginator-total parser now
+accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths;
+only former refusals become accepted. Default CLI, passive `json-first` without
+the flag and Desktop GUI behavior are unchanged; authorized live acceptance per
+family is required before widening or changing defaults.
+
+PPN `No.` column contract: PPN component grids render the page-local `Data`
+index (`1..len(Data)`) exactly as the existing projection does; Unifikasi grids
+render the global ordinal (`First + index + 1`). Direct acquisition may use a
+larger API page size than the passive 10-row DOM grid, so the PPN `No.` column
+is page-local and can differ from passive DOM numbering while tax fields, row
+order and row counts match. Do not describe cross-page-size output as universal
+cell-for-cell parity, and do not rewrite historical checkpoints to normalize
+numbering.

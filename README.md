@@ -32,7 +32,7 @@ Penulisan checkpoint saat Stop menggunakan file sementara yang di-flush sebelum 
 
 Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di tengah layar. MPN dan Detail Faktur memakai input masing-masing, tanpa mengubah NPWP dan tahun pajak pada formulir SPT utama.
 
-- **Unduh MPN** meminta NPWP dan tahun pajak di dialog tersendiri, lalu mengambil pembayaran Accounting untuk lingkup tersebut. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
+- **Unduh MPN** meminta NPWP dan tahun pajak di dialog tersendiri, lalu mengambil pembayaran Accounting dengan cakupan tahun pajak pilihan. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
 - **Unduh detail faktur** meminta NPWP dan tahun pajak di dialog tersendiri, lalu menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
 
 Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
@@ -355,6 +355,44 @@ berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
+### Eksperimen pagination langsung grid Masa dan PPh 21/26
+
+Gunakan `--detail-source json-first --masa-api-first [ppn|unifikasi|pph21|all]`
+pada pengambilan CLI baru dengan browser milik aplikasi (tanpa `--spt-badan-only`
+atau `--mpn-only`). Tanpa argumen tambahan, `--masa-api-first` mengaktifkan
+ketiga keluarga grid yang ditinjau (`ppn`, `unifikasi`, `pph21`); nilai keluarga
+tunggal membatasi eksperimen hanya pada keluarga tersebut agar pengujian bertahap
+dapat dilakukan terpisah.
+
+Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
+`loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
+observer tetap membuka tab di browser, memverifikasi header, grup, dan identitas
+SPT, lalu mencocokkan total pada `.p-paginator-current` terhadap paket awal
+sebelum mengambil hanya offset yang belum tersedia melalui API baca pada dokumen
+yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang. Tabel tata letak
+Induk PPN, pohon `income-taxes` Induk Unifikasi, footer `lc-grid/footer`, prefill
+Induk PPh 21/26 (`onManualClick=false`), dan `Branch ID Summary` tidak berubah.
+
+Prasyarat: browser milik aplikasi harus memakai locale `id-ID` dan zona waktu
+`Asia/Jakarta`; guard menolak grid lain sebelum request tambahan. Setiap grid
+mendapat anggaran 120 detik dengan batas atas 240 detik per tab (maksimal 8 detik
+per request, batas body 4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan
+batas `min(max_pages, 1000)`). Anggaran yang habis dilaporkan sebagai gate
+`budget` dan memakai fallback DOM seluruh SPT. Semua respons langsung wajib
+cocok byte-per-byte dengan paket asli observer dan tetap melewati `_pages()`,
+proyeksi native, serta replay checkpoint. Penolakan bukti biasa menggunakan
+fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
+dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Parser total
+`.p-paginator-current` kini menerima pemisah ribuan lokal (`1.234`/`1,234`) di
+jalur pasif maupun langsung; hanya penolakan lama yang berubah menjadi
+diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
+(`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
+halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
+dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
+jumlah baris sama. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak
+berubah; live acceptance pada akun berwenang tetap diperlukan sebelum mengubah
+default.
+
 ### Pilot API tabel L3-B
 
 Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
@@ -432,6 +470,12 @@ yang dibuka** hanya pada baris daftar SPT dengan `Jenis Pajak` persis
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-badan-only --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
+Untuk jenis selain Badan, ganti `--spt-badan-only` dengan `--spt-only
+pph21`, `--spt-only unifikasi`, atau `--spt-only ppn` (`--spt-only badan`
+setara dengan alias lama). Setiap scope hanya mengambil detail jenis
+tersebut, melewati MPN, dan menyimpan ID terpilih yang dapat dilanjutkan
+dengan `--resume`.
+
 Untuk menguji **JSON secara ketat** tanpa fallback DOM, gunakan
 `--detail-source json-only` bersama `--spt-badan-only`. Mode ini **khusus
 CLI SPT Badan**; GUI tidak menampilkan opsi baru. Jika cakupan sumber JSON
@@ -468,14 +512,18 @@ tanpa mengambil detail SPT Masa atau MPN. Pilihan record yang tepat
 disimpan dalam `selection.json` dengan digest inventaris dan mode sumber yang dipilih
 sebelum tindakan View pertama. Jika tidak ada PPh Badan dalam inventaris,
 CLI menolak alih-alih mengambil jenis lain. Hasil COMPLETE hanya
-menandakan seluruh **cakupan Badan yang dipilih** berhasil, bukan
-kelengkapan jenis SPT lain maupun MPN; `resume.xlsx` tetap memuat audit
+menandakan seluruh **cakupan jenis SPT yang dipilih** (pada contoh ini
+PPh Badan) berhasil, bukan kelengkapan jenis SPT lain maupun MPN;
+`resume.xlsx` tetap memuat audit
 inventaris luas sebagai konteks.
 
 Untuk melanjutkan job ini, gunakan `--resume FOLDER_HASIL
---spt-badan-only` dan profil browser yang sama. Resume tanpa flag ditolak
-bila checkpoint `run.json` menyatakan scope Corporate-only. Jangan
-mengubah `inventory.json`, `selection.json`, atau `run.json`
+--spt-badan-only` (atau `--spt-only jenis-yang-sama`) dan profil browser
+yang sama. Scope tersimpan secara atomik di `selection.json` bersama ID
+terpilih dan juga dicatat di `run.json`; resume tanpa flag scope, atau
+dengan jenis yang berbeda, ditolak sebelum browser dibuka. Resume yang
+cocok hanya melanjutkan subset jenis tersebut dan tetap tidak mengambil
+MPN. Jangan mengubah `inventory.json`, `selection.json`, atau `run.json`
 secara manual. Gunakan folder hasil baru untuk live test pembanding.
 
 ### Penggunaan ulang browser CDP (khusus pengguna ahli)

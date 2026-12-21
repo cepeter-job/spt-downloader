@@ -1,13 +1,15 @@
 """PPh21 navigation and metadata only; source values remain in captured JSON."""
 import re
+import time
 
 from spt_desktop import diagnostics
-from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError
+from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError, _paginator_total
 from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
-                                   _reference_order_build)
+                                   _reference_order_build, _MASA_GRID_BUDGET_SECONDS,
+                                   _MASA_TAB_CEILING_SECONDS)
 
 MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ARTICLE_SOURCE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'
@@ -389,25 +391,47 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 grids = wrapper.locator('ui-grid')
                 if grids.count() != len(roles) or root.locator('table:visible').count() != len(roles):
                     return _gate('grid_structure')
+                direct = getattr(capture, 'masa_api_first', False)
+                tab_deadline = time.monotonic() + _MASA_TAB_CEILING_SECONDS if direct else None
                 for index, (suffix, group) in enumerate(roles):
+                    deadline = (min(tab_deadline, time.monotonic() + _MASA_GRID_BUDGET_SECONDS)
+                                if direct else None)
                     stage = 'grid_navigation'
                     table = grids.nth(index).locator('p-table')
-                    if table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
+                    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
+                    initial_metadata = None
+                    if direct:
+                        if table.count() != 1:
+                            return _gate('grid_structure')
+                        verify_detail_url(page.url, taxpayer, record['record_id'])
+                        stage = 'grid_metadata'
+                        physical, marker = table.locator('table:visible'), table.locator('.p-paginator-current')
+                        if physical.count() != 1 or marker.count() != 1:
+                            return _gate('grid_structure')
+                        initial_metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
+                        if (initial_metadata['group'] != group or not initial_metadata['headers']
+                                or not all(initial_metadata['headers'])):
+                            return _gate('table_shape')
+                        stage = 'grid_navigation'
+                        if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
+                            last_gate = getattr(capture, '_masa_last_gate', None)
+                            return _gate(last_gate if last_gate in (
+                                'budget', 'locale', 'timezone', 'stale_document') else 'grid_structure')
+                    elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                         return _gate('grid_structure')
                     verify_detail_url(page.url, taxpayer, record['record_id'])
                     stage = 'grid_metadata'
                     physical, marker = table.locator('table:visible'), table.locator('.p-paginator-current')
                     if physical.count() != 1 or marker.count() != 1:
                         return _gate('grid_structure')
-                    match = re.search(r'(?:of|dari)\s+([0-9]+)(?![0-9.,])', marker.inner_text(), re.I)
-                    if not match:
+                    total = _paginator_total(marker.inner_text())
+                    if total is None:
                         return _gate('total')
-                    total = int(match[1])
                     metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
-                    if metadata['group'] != group or not metadata['headers'] or not all(metadata['headers']):
+                    if (metadata['group'] != group or not metadata['headers'] or not all(metadata['headers'])
+                            or initial_metadata is not None and metadata != initial_metadata):
                         return _gate('table_shape')
                     stage = 'grid_requests'
-                    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
                     pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
                     binding['tables'].append({'name': suffix, **metadata, 'endpoint': endpoint,
                                                'pages': pages, 'source_total': total})

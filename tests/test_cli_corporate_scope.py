@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from coretax import _select_corporate_cli_scope
+from coretax import _select_cli_tax_scope
 from coretax_resume import load_resume_inventory
 
 
@@ -23,7 +23,7 @@ def test_corporate_scope_persists_only_matching_record_ids(tmp_path, mode):
         'scope_description': 'Synthetic inventory', 'complete': False,
     }
     (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-    chosen = _select_corporate_cli_scope(inventory, tmp_path, detail_source=mode)
+    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source=mode)
     assert [r['record_id'] for r in chosen['records']] == ['fake-2']
     assert chosen['selection']['inventory_count'] == 3
     assert chosen['cli_detail_scope'] == 'spt-badan-only'
@@ -39,8 +39,56 @@ def test_no_corporate_candidate_refuses_to_select(tmp_path):
     inventory = {
         'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPN'}}]}
     with pytest.raises(RuntimeError, match='No inventoried PPh Badan'):
-        _select_corporate_cli_scope(inventory, tmp_path, detail_source='dom')
+        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source='dom')
     assert not (tmp_path / 'selection.json').exists()
+
+
+@pytest.mark.parametrize('scope_key,tax_name,expected_id', [
+    ('spt-pph21-only', 'PPh Pasal 21/26', 'fake-21'),
+    ('spt-unifikasi-only', 'PPh Unifikasi', 'fake-uni'),
+    ('spt-ppn-only', 'PPN', 'fake-ppn'),
+])
+def test_masa_scope_persists_only_matching_record_ids(tmp_path, scope_key, tax_name, expected_id):
+    inventory = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'records': [
+            {'record_id': 'fake-badan', 'key': 'kb', 'meta': {'Jenis Pajak': 'PPh Badan'}},
+            {'record_id': 'fake-21', 'key': 'k21', 'meta': {'Jenis Pajak': 'PPh Pasal 21/26'}},
+            {'record_id': 'fake-uni', 'key': 'ku', 'meta': {'Jenis Pajak': 'PPh Unifikasi'}},
+            {'record_id': 'fake-ppn', 'key': 'kp', 'meta': {'Jenis Pajak': 'PPN'}},
+        ],
+        'scope_description': 'Synthetic inventory', 'complete': False,
+    }
+    (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
+    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key=scope_key, detail_source='dom')
+    assert [r['record_id'] for r in chosen['records']] == [expected_id]
+    assert chosen['selection']['inventory_count'] == 4
+    assert chosen['cli_detail_scope'] == scope_key
+    assert 'mpn' not in chosen
+    resumed, source = load_resume_inventory(tmp_path, detail_source='dom')
+    assert source == 'dom'
+    assert [r['record_id'] for r in resumed['records']] == [expected_id]
+
+
+def test_masa_scope_without_candidate_refuses(tmp_path):
+    inventory = {
+        'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPh Badan'}}]}
+    with pytest.raises(RuntimeError, match='No inventoried PPN'):
+        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-ppn-only', detail_source='dom')
+    assert not (tmp_path / 'selection.json').exists()
+
+
+@pytest.mark.parametrize('argv', [
+    ['--spt-only', 'ppn', '--spt-badan-only'],
+    ['--spt-only', 'bogus'],
+    ['--spt-only', 'ppn', '--mpn-only'],
+    ['--spt-only', 'ppn', '--detail-source', 'json-only'],
+    ['--spt-only', 'ppn', '--inventory-only'],
+])
+def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
+    import coretax
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main([*argv, '--non-interactive'])
 
 
 @pytest.mark.parametrize('mode,diag_timing', [
@@ -176,6 +224,164 @@ def test_corporate_only_resume_without_selection_fails_closed(tmp_path):
     with pytest.raises(SystemExit, match='2'):
         coretax._main(['--resume', str(tmp_path), '--spt-badan-only',
                        '--non-interactive'])
+
+
+def _interrupted_ppn_scope_folder(tmp_path):
+    """Durable PPN selection.json before the scoped run.json aggregate write."""
+    inv = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'taxpayer_name': 'Synthetic company',
+        'records': [
+            {'record_id': 'fake-ppn', 'key': 'kp', 'meta': {'Jenis Pajak': 'PPN'}},
+            {'record_id': 'fake-badan', 'key': 'kb', 'meta': {'Jenis Pajak': 'PPh Badan'}},
+        ],
+        'sources': [], 'audit': [], 'errors': [], 'inventory_complete': True,
+        'scope_description': 'Synthetic submitted SPT',
+    }
+    folder = tmp_path / 'result'
+    folder.mkdir()
+    (folder / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
+    chosen = _select_cli_tax_scope(inv, folder, scope_key='spt-ppn-only', detail_source='dom')
+    assert chosen['cli_detail_scope'] == 'spt-ppn-only'
+    # Crash window: selection.json moved atomically into place with the scope,
+    # but the scoped run.json overwrite has not happened. run.json is still the
+    # broad, un-scoped inventory checkpoint.
+    (folder / 'run.json').write_text(json.dumps(inv), encoding='utf-8')
+    saved_selection = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    assert saved_selection['cli_detail_scope'] == 'spt-ppn-only'
+    assert saved_selection['selected_ids'] == ['fake-ppn']
+    return folder
+
+
+def test_interrupted_scoped_resume_refuses_before_browser(tmp_path, monkeypatch):
+    import coretax
+    folder = _interrupted_ppn_scope_folder(tmp_path)
+
+    def no_browser(*args, **kwargs):
+        pytest.fail('browser launched before resume scope validation')
+
+    def no_mpn(*args, **kwargs):
+        pytest.fail('MPN collected outside the saved single-type scope')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', no_browser)
+    monkeypatch.setattr(coretax, 'require_mpn', no_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', no_mpn)
+
+    # Plain resume after the selection/run.json crash window must not widen.
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--non-interactive'])
+    # Resuming as a different tax type is also refused before browser startup.
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--spt-only', 'badan', '--non-interactive'])
+
+
+def test_interrupted_scoped_resume_matching_scope_skips_mpn(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import coretax
+    from support_browser_protocol import SignalSource
+
+    folder = _interrupted_ppn_scope_folder(tmp_path)
+    selected_kinds = []
+
+    def make_details(page, run, folder, **kwargs):
+        selected_kinds.extend(r['meta']['Jenis Pajak'] for r in run['records'])
+        for record in run['records']:
+            record['capture_complete'] = True
+        run['complete'] = True
+
+    def fail_mpn(*args, **kwargs):
+        pytest.fail('MPN was collected during a scoped resume')
+
+    page = SimpleNamespace(set_viewport_size=lambda _: None,
+                           is_closed=lambda: False, close=lambda: None)
+    context = SignalSource()
+    context.new_page = lambda: page
+    context.close = lambda: None
+
+    class Driver:
+        def __enter__(self):
+            return SimpleNamespace(chromium=SimpleNamespace(
+                launch_persistent_context=lambda *a, **kw: context))
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(coretax, 'sync_playwright', lambda: Driver())
+    monkeypatch.setattr(coretax, 'system_ca_manager', lambda manager: manager)
+    monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
+    monkeypatch.setattr(coretax, 'collect_details', make_details)
+    monkeypatch.setattr(coretax, 'require_mpn', fail_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', fail_mpn)
+
+    def saved(run, output_folder):
+        run['output_files'] = ['resume.xlsx']
+        return output_folder / 'resume.xlsx'
+
+    monkeypatch.setattr(coretax, 'save_output', saved)
+
+    code = coretax._main(['--resume', str(folder), '--spt-only', 'ppn',
+                          '--detail-source', 'dom', '--non-interactive'])
+    assert code == 0
+    assert selected_kinds == ['PPN']
+
+
+def test_legacy_badan_unreadable_aggregate_refuses_flagless_resume(tmp_path, monkeypatch):
+    import coretax
+    inv = {
+        'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+        'taxpayer_name': 'Synthetic company',
+        'records': [
+            {'record_id': 'fake-ppn', 'key': 'kp', 'meta': {'Jenis Pajak': 'PPN'}},
+            {'record_id': 'fake-2', 'key': 'k2', 'meta': {'Jenis Pajak': 'PPh Badan'}},
+        ],
+        'sources': [], 'audit': [], 'errors': [], 'inventory_complete': True,
+        'scope_description': 'Synthetic submitted SPT',
+    }
+    folder = tmp_path / 'legacy-badan'
+    folder.mkdir()
+    (folder / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
+    _select_cli_tax_scope(inv, folder, scope_key='spt-badan-only', detail_source='dom')
+    # Old-format selection.json predates the durable scope key.
+    manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    manifest.pop('cli_detail_scope', None)
+    (folder / 'selection.json').write_text(json.dumps(manifest), encoding='utf-8')
+    # Existing aggregate is present but unreadable/malformed (sharing violation / torn write).
+    (folder / 'run.json').write_text('{ broken aggregate : ,,,', encoding='utf-8')
+
+    def no_browser(*args, **kwargs):
+        pytest.fail('browser launched before fail-closed resume refusal')
+
+    def no_mpn(*args, **kwargs):
+        pytest.fail('MPN collected on an unreadable legacy aggregate')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', no_browser)
+    monkeypatch.setattr(coretax, 'require_mpn', no_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', no_mpn)
+
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--non-interactive'])
+
+
+@pytest.mark.parametrize('bad_scope', [None, 'spt-bogus-only'])
+def test_invalid_persisted_scope_refused_before_browser(tmp_path, monkeypatch, bad_scope):
+    import coretax
+    folder = _interrupted_ppn_scope_folder(tmp_path)
+    manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    manifest['cli_detail_scope'] = bad_scope  # None serializes to JSON null
+    (folder / 'selection.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+    def no_browser(*args, **kwargs):
+        pytest.fail('browser launched before invalid-scope refusal')
+
+    def no_mpn(*args, **kwargs):
+        pytest.fail('MPN collected for an invalid persisted scope')
+
+    monkeypatch.setattr(coretax, 'sync_playwright', no_browser)
+    monkeypatch.setattr(coretax, 'require_mpn', no_mpn)
+    monkeypatch.setattr(coretax, 'collect_mpn', no_mpn)
+
+    with pytest.raises(SystemExit, match='2'):
+        coretax._main(['--resume', str(folder), '--non-interactive'])
 
 
 @pytest.mark.parametrize('flag', ['--diag-l11a-catalog-timing', '--diag-l4-catalog-timing'])

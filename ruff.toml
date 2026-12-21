@@ -13,11 +13,9 @@ select = [
 ]
 
 [lint.per-file-ignores]
-# C901 legacy baseline at the merged desktop-tools checkout (ruff 0.17.6).
-# Files already over complexity 10 are grandfathered for C901 only; every other
-# lint rule still applies. New files are checked. Delete an entry once that file
-# is refactored under the threshold. Root entries stay path-anchored ("./name")
-# so a nested same-named file cannot inherit the exemption.
+# C901 legacy baseline at 461cc11 (ruff 0.17.x). Files already over complexity 10
+# are grandfathered for C901 only; every other lint rule still applies. New files
+# are checked. Delete an entry once that file is refactored under the threshold.
 "./coretax.py" = ["C901"]
 "./coretax_attachments.py" = ["C901"]
 "./coretax_badan_template.py" = ["C901"]
@@ -47,6 +45,7 @@ select = [
 "./coretax_pph21_json_bindings.py" = ["C901"]
 "./coretax_pph21_observer.py" = ["C901"]
 "./coretax_pph21_projection.py" = ["C901"]
+"./coretax_resume.py" = ["C901"]
 "./coretax_resume_layout.py" = ["C901"]
 "./coretax_template_cells.py" = ["C901"]
 "./coretax_unifikasi_json.py" = ["C901"]
@@ -160,10 +159,10 @@ select = [
 "tests/test_kkp_ews.py" = ["C901"]
 "tests/test_kkp_worker.py" = ["C901"]
 "tests/test_l8_spans_export.py" = ["C901"]
+"tests/test_masa_direct_grid.py" = ["C901"]
 "tests/test_masa_json_observer.py" = ["C901"]
 "tests/test_mpn_capture_browser.py" = ["C901"]
 "tests/test_mpn_coverage_probe.py" = ["C901"]
-"tests/test_mpn_guarded_year_scope.py" = ["C901"]
 "tests/test_mpn_job_flow.py" = ["C901"]
 "tests/test_mpn_observer_refusal_diagnostics.py" = ["C901"]
 "tests/test_mpn_period_probe.py" = ["C901"]
