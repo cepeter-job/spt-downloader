@@ -819,8 +819,6 @@ No partial DOM page is combined with another source. Raw pages stay private.
             capture_stage = 'parent_inventory'
             value['source_pins'] = deepcopy(ui.pins)
             allow_blank_classification = supports_blank_detail_classification(value)
-            if allow_blank_classification:
-                value['blank_detail_classification'] = True
             retain_catalog()
             scoped_context, prefetched = None, None
             if scoped_only:
@@ -996,6 +994,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
                                 row.update(source='dom', transaction_date=flat_dom[index][0],
                                            posting_date=flat_dom[index][1],
                                            accounting_type=flat_dom[index][3], accounting_detail=flat_dom[index][4])
+                            if not row['accounting_type'] and not row['accounting_detail']:
+                                value['blank_detail_classification'] = True
                             value['rows'].append(row)
                             entry = {'record_id': detail_id, 'occurrences': [occurrence]}
                             value['provenance'].append(entry)

@@ -29,7 +29,7 @@ must still be well-formed. Never substitute payment date for the header year.
 Same-year ranges need the exact captured PERIOD meaning;
 cross-year/malformed/missing meanings remain unresolved. Fresh direct-list-first
 captures with the reviewed current provider pair record a blank-classification
-policy for held replay. A qualifying negative detail may export blank accounting
+policy for held replay when a qualifying negative detail exports blank accounting
 classification cells when both original detail codes are explicit JSON null and
 both echoed header codes exactly match the nonempty literals on its independently
 held parent. The workbook preserves the payment and the original source retains
