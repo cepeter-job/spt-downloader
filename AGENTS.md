@@ -23,8 +23,8 @@ Keep source custody, projection, mapping, PDF completion and publication as sepa
 
 Faktur automatically resumes verified private CSV pairs from interrupted jobs for the same authenticated account and search scope. Preserve fresh capture when checkpoint proof is unavailable and keep all publication gates. See the [Faktur contract](docs/contracts/faktur.md#automatic-continuation).
 
-The [MPN scoped-only opt-in](docs/mpn-period-probe.md#native-scoped-only-opt-in)
-requires held bootstrap, guard and scoped inventory evidence before COMPLETE.
+The [desktop MPN default](docs/mpn-period-probe.md#native-scoped-only) is
+scoped-only and requires held bootstrap, guard and scoped inventory evidence before COMPLETE.
 The pinned first-page POST belongs only to scoped-only startup on a fresh
 owned document with no prior list traffic. Its v3 receipt binds the exact
 request and original response. A refused dispatch stays PARTIAL.

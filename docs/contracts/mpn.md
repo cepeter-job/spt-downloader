@@ -77,8 +77,8 @@ Offline workbook rebuilding retains the original evidence contract.
 The standalone MPN tool in Windows uses direct API pagination. Fresh full or
 MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary and guarded
 all-years startup still require the owned Accounting Search at offset zero.
-The Windows MPN dialog offers **Ambil hanya tahun pilihan (uji coba)** as a
-per-run opt-in to the same [scoped-only mode as the CLI](../mpn-period-probe.md#native-scoped-only-opt-in).
+The Windows **Unduh MPN** dialog uses [scoped-only mode](../mpn-period-probe.md#native-scoped-only)
+for the entered year. CLI users can select this mode with `--mpn-scoped-only`.
 This mode verifies coverage with independent guards before publishing; if a
 guard fails, the result stays PARTIAL with no automatic all-years retry.
 Fresh scoped-only startup can use one owned 50-row list POST at offset zero
