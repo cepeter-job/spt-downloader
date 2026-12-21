@@ -16,7 +16,8 @@ from coretax_mpn import (DEBIT_NONZERO_INVENTORY, MAX_BODY, MpnSafetyError, MpnU
                          period_code_year, rounded_terminal_total, source_integer,
                          validate_page_total, validate_terminal_probe,
                          LEGACY_SCOPED_ONLY_FORMAT, MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN,
-                         SCOPED_POST_ORIGIN, mpn_scoped_filters_match)
+                         SCOPED_POST_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
+                         mpn_scoped_bootstrap_matches, mpn_scoped_filters_match)
 from spt_desktop.output_windows import DirectoryGuard, locked_file
 
 _MIN_YEAR, _MAX_YEAR = 1900, 2100
@@ -846,6 +847,7 @@ def run_coverage_probe(page, run, folder, *, max_pages, check_cancel=None):
 # Native scoped-only is explicitly opt-in while positive live null/malformed
 # examples remain unavailable. It never falls back after a failed guard.
 SCOPED_ONLY_FORMAT = 'scoped-only-in-v2'
+SCOPED_ONLY_DIRECT_FORMAT = 'scoped-only-in-v3'
 SCOPED_GUARDS = ('not-in-known-control', 'not-in-known', 'is-null')
 
 
@@ -862,6 +864,9 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
             or request['SortField'] != 'PostingDate' or type(request['SortOrder']) is not int
             or request['SortOrder'] != -1 or request['LanguageId'] not in ('en-US','id-ID')):
         raise MpnSafetyError('MPN scoped-only bootstrap shape changed')
+    if proof_format == SCOPED_ONLY_DIRECT_FORMAT and not mpn_scoped_bootstrap_matches(
+            request, run['mpn']['taxpayer_id'], run['mpn']['source_pins']):
+        raise MpnSafetyError('MPN scoped-only direct bootstrap query or provider changed')
     body = decode_mpn(raw)
     if body.get('IsSuccessful') is not True or not isinstance(body.get('Payload'), dict):
         raise MpnUnsupported('MPN scoped-only bootstrap envelope is unsupported')
@@ -893,7 +898,7 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
     controls = [min(subset) for subset in (observed & selected,observed - selected) if subset]
     if not controls:
         raise MpnUnsupported('MPN scoped-only positive control unavailable')
-    if proof_format == SCOPED_ONLY_FORMAT:
+    if proof_format in (SCOPED_ONLY_FORMAT, SCOPED_ONLY_DIRECT_FORMAT):
         # The inverse query witnesses every selected-year row, even when
         # the ordinary first page contains only other years.
         controls = sorted(selected.union(controls))
@@ -912,7 +917,8 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
             'catalog_sha256':hashlib.sha256(catalog_raw).hexdigest(),
             'controls':controls,'control_rows':control_rows,'rules':rules,
             'year_rows':year_rows,
-            'allow_list_first_detail':proof_format == SCOPED_ONLY_FORMAT and not year_rows,
+            'allow_list_first_detail':(proof_format == SCOPED_ONLY_DIRECT_FORMAT
+                                       or proof_format == SCOPED_ONLY_FORMAT and not year_rows),
             'year_fingerprints':{row['RecordId']:_source_digest(row) for row in year_rows}}
 
 
@@ -939,21 +945,20 @@ def scoped_guard_query(context,name):
 
 
 def prepare_scoped_only(ui,private,max_pages,guard):
-    """Bootstrap one observed in-year detail, then establish exclusion guards.
-
-    Do not page the unfiltered grid. When the observed page contains only
-    other years, the pinned list-first detail transport uses the scoped page.
-    """
+    """Establish exclusion guards from the first unfiltered page only."""
     ui._stop()
     ui._freeze_catalog()
     if ui.reference_raw is None:
         ui._acquire_reference(ui.list_snapshot)
     ui._stop()
     bootstrap = ui.list_snapshot
+    origin = bootstrap.get('origin')
     if (bootstrap.get('diagnostic_only') or bootstrap.get('preparation_only')
-            or bootstrap.get('origin') is not None):
-        raise MpnSafetyError('MPN scoped-only requires an observed list bootstrap')
-    context = scoped_bootstrap_context(ui.run, bootstrap['request'], bootstrap['raw'], ui.reference_raw)
+            or origin not in (None, SCOPED_BOOTSTRAP_ORIGIN)):
+        raise MpnSafetyError('MPN scoped-only requires an owned list bootstrap')
+    proof_format = SCOPED_ONLY_DIRECT_FORMAT if origin == SCOPED_BOOTSTRAP_ORIGIN else SCOPED_ONLY_FORMAT
+    context = scoped_bootstrap_context(ui.run, bootstrap['request'], bootstrap['raw'], ui.reference_raw,
+                                       proof_format=proof_format)
     ui._stop()
     directory=private/'scoped-only'
     directory.mkdir(exist_ok=False)
@@ -963,15 +968,17 @@ def prepare_scoped_only(ui,private,max_pages,guard):
         stream.write(bootstrap['raw'])
         stream.flush()
         os.fsync(stream.fileno())
-    proof={'format':SCOPED_ONLY_FORMAT,'catalog_sha256':context['catalog_sha256'],
+    proof={'format':proof_format,'catalog_sha256':context['catalog_sha256'],
            'source_pins':deepcopy(ui.pins),
            'bootstrap':{'path':'bootstrap.json','sha256':hashlib.sha256(bootstrap['raw']).hexdigest(),
                         'bytes':len(bootstrap['raw']),'request':deepcopy(bootstrap['request'])},
            'guards':{}}
+    if origin == SCOPED_BOOTSTRAP_ORIGIN:
+        proof['bootstrap']['origin'] = origin
     # Preserve the real first detail source, including the verified DOM
     # projection if available. It is consumed exactly once on the IN page.
     prefetched=None
-    if context['year_rows']:
+    if context['year_rows'] and not context['allow_list_first_detail']:
         parent=context['year_rows'][0]
         prefetched=[]
         detail_bytes=0
@@ -1084,19 +1091,28 @@ def scoped_inventory_pages(ui,context,max_pages):
 
 def validate_scoped_only_proof(proof):
     if (not isinstance(proof,dict) or set(proof)!={'format','catalog_sha256','source_pins','bootstrap','guards'}
-            or proof['format'] not in (LEGACY_SCOPED_ONLY_FORMAT, SCOPED_ONLY_FORMAT)
+            or proof['format'] not in (LEGACY_SCOPED_ONLY_FORMAT, SCOPED_ONLY_FORMAT, SCOPED_ONLY_DIRECT_FORMAT)
             or type(proof['catalog_sha256']) is not str
             or not re.fullmatch(r'[0-9a-f]{64}',proof['catalog_sha256'])
             or not isinstance(proof['source_pins'],dict) or not proof['source_pins']
             or not isinstance(proof['guards'],dict) or set(proof['guards'])!=set(SCOPED_GUARDS)):
         raise MpnSafetyError('MPN scoped-only proof declaration invalid')
     item=proof['bootstrap']
-    if (not isinstance(item,dict) or set(item)!={'path','sha256','bytes','request'}
+    fields = {'path', 'sha256', 'bytes', 'request'}
+    if proof['format'] == SCOPED_ONLY_DIRECT_FORMAT:
+        fields.add('origin')
+    if (not isinstance(item,dict) or set(item) != fields
             or item['path']!='bootstrap.json' or type(item['sha256']) is not str
             or not re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
             or type(item['bytes']) is not int or not 0<item['bytes']<=MAX_BODY
             or not isinstance(item['request'],dict)):
         raise MpnSafetyError('MPN scoped-only bootstrap declaration invalid')
+    if proof['format'] == SCOPED_ONLY_DIRECT_FORMAT and (
+            item['origin'] != SCOPED_BOOTSTRAP_ORIGIN
+            or not _identity(item['request'].get('TaxpayerAggregateIdentifier'))
+            or not mpn_scoped_bootstrap_matches(item['request'], item['request']['TaxpayerAggregateIdentifier'],
+                                                proof['source_pins'])):
+        raise MpnSafetyError('MPN scoped-only direct bootstrap declaration invalid')
     total=0
     for pages in proof['guards'].values():
         if not isinstance(pages,list) or not 1<=len(pages)<=1000:

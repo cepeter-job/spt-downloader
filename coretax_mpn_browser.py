@@ -19,7 +19,7 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches, mpn_scoped_filters_match,
                          MPN_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN, SCOPED_ONLY_MODE,
-                         supports_blank_detail_classification)
+                         SCOPED_BOOTSTRAP_ORIGIN, supports_blank_detail_classification)
 from coretax_portal_request import dispose_owned_document
 
 LIST_PATH = '/accounting/api/taxpayeraccounting/list'
@@ -526,7 +526,9 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                                  'rows': rows, 'raw': raw, 'request': deepcopy(posted),
                                  'parent_id': self.parent_id if kind == 'detail' else None}
             if self.direct_action is not None and self.direct_action['request'] is request:
-                self.latest[kind]['origin'] = TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN
+                self.latest[kind]['origin'] = (
+                    SCOPED_BOOTSTRAP_ORIGIN if self.direct_action.get('scoped_bootstrap')
+                    else TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN)
             if scoped_inventory:
                 self.latest[kind]['origin'] = SCOPED_POST_ORIGIN
             if diagnostic_probe:
@@ -815,7 +817,10 @@ No partial DOM page is combined with another source. Raw pages stay private.
         api_options = {'direct_api': True} if direct_api else {}
         with AccountingUI(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
             capture_stage = 'open'
-            ui.open()
+            if scoped_only:
+                ui.open(scoped_only=True)
+            else:
+                ui.open()
             capture_stage = 'parent_inventory'
             value['source_pins'] = deepcopy(ui.pins)
             allow_blank_classification = supports_blank_detail_classification(value)

@@ -25,6 +25,9 @@ Faktur automatically resumes verified private CSV pairs from interrupted jobs fo
 
 The [MPN scoped-only opt-in](docs/mpn-period-probe.md#native-scoped-only-opt-in)
 requires held bootstrap, guard and scoped inventory evidence before COMPLETE.
+The pinned first-page POST belongs only to scoped-only startup on a fresh
+owned document with no prior list traffic. Its v3 receipt binds the exact
+request and original response. A refused dispatch stays PARTIAL.
 Preserve legacy receipt replay and workbook verification, and honor Stop before
 writing additional probe evidence. Fresh pinned direct captures can retain
 negative payments with explicitly null accounting classifications under the

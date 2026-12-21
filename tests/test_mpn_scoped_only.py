@@ -95,7 +95,7 @@ def test_stop_after_scoped_bootstrap_validation_prevents_evidence_write(tmp_path
         if stopped:
             raise KeyboardInterrupt
 
-    def validate(*args):
+    def validate(*args, **kwargs):
         nonlocal stopped
         stopped = True
         return {}
@@ -125,7 +125,8 @@ def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
 
 @pytest.mark.parametrize('case',['match','empty','false_empty','unknown','null','missing','missing_late',
                                 'duplicate','foreign','late_anchor','late_blank_classification',
-                                'late_unreviewed','missing_no_anchor', 'native_start_in_year', 'native_start_later'])
+                                'late_unreviewed','missing_no_anchor', 'native_start_in_year',
+                                'native_start_later', 'native_start_refused'])
 def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,case):
     from coretax_mpn import DIRECT_POST_ORIGIN, mpn_list_first_detail_query
     from coretax_mpn_browser import collect_mpn
@@ -134,11 +135,12 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
     from openpyxl import load_workbook
     rows=parents()
     blank_classification = case == 'late_blank_classification'
-    native_start = case in ('native_start_in_year', 'native_start_later')
+    native_start = case in ('native_start_in_year', 'native_start_later', 'native_start_refused')
     first_page_outside_year = case in (
         'empty', 'late_anchor', 'late_unreviewed', 'missing_no_anchor', 'native_start_later',
     ) or blank_classification
-    completes = case in ('match', 'empty', 'late_anchor') or blank_classification or native_start
+    completes = (case in ('match', 'empty', 'late_anchor', 'native_start_in_year', 'native_start_later')
+                 or blank_classification)
     if first_page_outside_year:
         rows[0]['PeriodCode']='01012024'
         if case=='empty':
@@ -147,6 +149,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
     root.mkdir()
     requests=[]
     bootstrap_queries = []
+    bootstrap_authorized = []
     references=json.loads(catalog())
     if first_page_outside_year:
         period=next(group for group in references['Payload'] if group['ReferenceDataType']=='PERIOD')
@@ -168,8 +171,12 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
             if rule is None:
                 if (first_page_outside_year or native_start) and q['Rows'] == 50 and q['First'] == 0:
                     if native_start:
-                        assert route.request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                         bootstrap_queries.append(q)
+                        bootstrap_authorized.append(
+                            route.request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN')
+                    if case == 'native_start_refused':
+                        route.fulfill(body='{"IsSuccessful":false}', content_type='application/json')
+                        return
                     route.fulfill(body=packet(rows[:50],0,51),content_type='application/json')
                 else:
                     route.fallback()
@@ -213,6 +220,18 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
         assert run['complete'] is completes, (value['audit'], metrics['detail'])
         assert all(q['First']==0 for q in metrics['list'] if not any(
             f['PropertyName']=='PeriodCode' for f in q['Filters']))
+        if native_start:
+            assert page.evaluate('searches') == 0
+            assert page.locator('#IsDebitIsCredit .p-dropdown-label').inner_text() == 'Please select'
+            assert bootstrap_authorized == [True]
+            query, = bootstrap_queries
+            assert query['LanguageId'] == 'id-ID'
+            assert query['Filters'] == [
+                {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals',
+                 'CaseSensitive': True, 'AsString': False},
+                {'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'},
+                {'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'},
+            ]
         if completes:
             expected = {'match': 2, 'empty': 0, 'native_start_in_year': 2}.get(case, 1)
             assert value['headers']==len(value['rows'])==len(metrics['detail'])==expected
@@ -221,11 +240,6 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 export_mpn_workbook(run,tmp_path/'scoped.xlsx')
             verify_mpn_workbook(run,tmp_path/'scoped.xlsx')
             if native_start:
-                assert page.evaluate('searches') == 0
-                assert page.locator('#IsDebitIsCredit .p-dropdown-label').inner_text() == 'Please select'
-                query, = bootstrap_queries
-                assert [rule['PropertyName'] for rule in query['Filters']] == [
-                    'IsCancelled', 'Amount', 'TransactionType']
                 receipt = value['year_scope_proof']
                 assert receipt['format'] == 'scoped-only-in-v3'
                 assert receipt['bootstrap']['origin'] == 'scoped-bootstrap-post-v1'
@@ -326,6 +340,10 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
         else:
             assert value['status']=='PARTIAL'
             assert not value['inventory_complete']
+            if case == 'native_start_refused':
+                assert not requests
+                assert not metrics['detail']
+                assert 'year_scope_proof' not in value
             if case in ('false_empty','unknown','null'):
                 assert not any(mode=='in' for mode,_ in requests)
             if case in ('late_unreviewed','missing_no_anchor'):

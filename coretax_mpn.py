@@ -33,6 +33,7 @@ CURRENT_SOURCE_PINS = {
 DIRECT_POST_ORIGIN = 'direct-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
 SCOPED_POST_ORIGIN = 'scoped-post-v1'
+SCOPED_BOOTSTRAP_ORIGIN = 'scoped-bootstrap-post-v1'
 PROBE_ORIGIN = 'period-probe-diagnostic-v1'
 MPN_PAGE_SIZES = (10, 25, 50)
 MPN_PROBE_PAGE_SIZE = 50
@@ -607,6 +608,25 @@ def mpn_filename(run):
         return None
     validate_mpn(run)
     return f"MPN_{run['year']}.xlsx"
+
+
+def mpn_scoped_bootstrap_query(taxpayer):
+    """The reviewed initial list request for fresh scoped-only acquisition."""
+    return {'TaxpayerAggregateIdentifier': taxpayer, 'First': 0, 'Rows': MPN_PROBE_PAGE_SIZE,
+            'SortField': 'PostingDate', 'SortOrder': -1, 'LanguageId': 'id-ID',
+            'Filters': [
+                {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals',
+                 'CaseSensitive': True, 'AsString': False},
+                {'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'},
+                {'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'},
+            ]}
+
+
+def mpn_scoped_bootstrap_matches(request, taxpayer, pins):
+    return (pins == CURRENT_SOURCE_PINS
+            and request == mpn_scoped_bootstrap_query(taxpayer)
+            and all(type(request[key]) is int for key in ('First', 'Rows', 'SortOrder'))
+            and mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY))
 
 
 def mpn_list_first_detail_query(parent_id, language):

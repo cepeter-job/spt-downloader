@@ -172,7 +172,13 @@ To explicitly retry with all-years acquisition, start another download with
 the option unchecked.
 
 Use page size 50. The initial owned all-years page is a bootstrap only;
-no full all-years inventory is captured. From the original PERIOD catalog,
+no full all-years inventory is captured. With the current reviewed Accounting
+provider pair and a fresh owned document with no list traffic, request that
+page with one read-only same-origin POST. The request uses id-ID, descending
+PostingDate, and the non-cancelled, nonzero Debit filters. This path requires
+no dropdown selection, date clear, or Search click. When eligibility is absent
+before dispatch, use the observed Search path. A refused POST stays PARTIAL
+without a second startup attempt. From the original PERIOD catalog,
 read notIn (all known codes except the selected year and an observed
 out-of-year control when available), notIn (all valid known codes), and
 isNull. Require matching original positive-control fingerprints and
@@ -180,7 +186,9 @@ complete empty unknown/null inventories. The native IN parent inventory
 must exactly match the selected-year parents and fingerprints from the
 inverse query. Both queries use independently verified pagination.
 
-When the observed first page contains an in-year parent, its completed
+After direct startup, every selected parent uses the reviewed fixed detail
+query from its verified scoped page. When the observed Search first page
+contains an in-year parent, its completed
 Detail Transaksi is reused and that parent must be first in the scoped
 list. If the initial page contains only other years, the current pinned
 Accounting provider uses the reviewed list-first detail query on each
@@ -195,12 +203,14 @@ guard receipts, held during export and replay with the selected list/detail
 originals. The original guard pages share a 32 MiB response budget across
 acquisition, proof validation, and replay. Stop is checked before retaining
 more originals or updating receipts. New captures and workbook acquisition
-markers use `scoped-only`. Existing workbook markers and both v1 and v2
-private receipt formats remain readable. MPN data rows and their source provenance should match the
+markers use `scoped-only`. Direct startup uses the v3 private receipt with
+its exact query, original bytes and reviewed provider pair. Existing workbook
+markers and the v1 and v2 Search receipt formats remain readable. MPN data
+rows and their source provenance should match the
 all-years baseline; Audit sheet intentionally records the smaller parent
 count and scoped acquisition. On the previous dataset the expected IN
 inventory is three requests, unknown/null two each, plus the positive
-control (and normal UI bootstrap). Live control size and end-to-end speed
+control and one bootstrap page. Live control size and end-to-end speed
 must be measured. Positive live null/malformed records were not observed;
 therefore keep opt-in and use the same authorized taxpayer for acceptance.
 Explicit rollback: --mpn-year-scoped or --mpn-all-years.
