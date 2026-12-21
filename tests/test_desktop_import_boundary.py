@@ -55,6 +55,10 @@ def _resolve_import(current_module, node):
     # Relative import inside the spt_desktop package. level=1 is the current
     # package (spt_desktop); `from . import x` has node.module is None.
     package_parts = current_module.split(".")[:-1]
+    if not package_parts and "." not in current_module:
+        # A top-level package initializer (e.g. spt_desktop/__init__.py) resolves
+        # relative imports against its own package, not an empty parent.
+        package_parts = [current_module]
     up = node.level - 1
     base_parts = package_parts[: len(package_parts) - up] if up > 0 else package_parts
     if node.module:
@@ -65,9 +69,9 @@ def _resolve_import(current_module, node):
     return targets
 
 
-def _module_level_edges(path, module_name):
-    """Import targets executed at module import time for one file."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def _edges_from_source(source, module_name):
+    """Import targets executed at module import time from Python source."""
+    tree = ast.parse(source)
     edges = set()
 
     def walk(statements):
@@ -76,6 +80,8 @@ def _module_level_edges(path, module_name):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             if _is_type_checking_if(stmt):
+                # At runtime Python skips the type-only body but executes else.
+                walk(stmt.orelse)
                 continue
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
                 edges.update(_resolve_import(module_name, stmt))
@@ -94,10 +100,18 @@ def _module_level_edges(path, module_name):
     return edges
 
 
+def _module_level_edges(path, module_name):
+    """Import targets executed at module import time for one file."""
+    return _edges_from_source(path.read_text(encoding="utf-8"), module_name)
+
+
 def _build_graph():
     modules = {}
     for path in DESKTOP.glob("*.py"):
-        modules[f"spt_desktop.{path.stem}"] = path
+        # spt_desktop/__init__.py is the package initializer, imported as
+        # `spt_desktop`, not `spt_desktop.__init__`.
+        module = "spt_desktop" if path.stem == "__init__" else f"spt_desktop.{path.stem}"
+        modules[module] = path
     for path in ROOT.glob("*.py"):
         modules[path.stem] = path
     return {name: _module_level_edges(path, name) for name, path in modules.items()}
@@ -110,6 +124,18 @@ def _is_forbidden(target):
                for module in FORBIDDEN_MODULES)
 
 
+def _package_initializers(module):
+    """Package __init__ nodes executed before `module` is imported.
+
+    Importing spt_desktop.app first runs spt_desktop/__init__.py, whose logical
+    graph node is the package name `spt_desktop`. The desktop package is flat,
+    so only that one initializer exists.
+    """
+    parts = module.split(".")
+    return [".".join(parts[:index]) for index in range(1, len(parts))
+            if ".".join(parts[:index]) == "spt_desktop"]
+
+
 def _forbidden_reach(graph, start):
     """Return (forbidden_module, import_chain) for the first reach, else (None, [])."""
     seen = set()
@@ -120,6 +146,11 @@ def _forbidden_reach(graph, start):
         if current in seen:
             continue
         seen.add(current)
+        # The package initializer runs before any submodule; check it too.
+        for init in _package_initializers(current):
+            if init not in parent:
+                parent[init] = current
+                stack.append(init)
         if current != start and _is_forbidden(current):
             chain = []
             node = current
@@ -143,6 +174,7 @@ def graph():
 
 def test_boundary_graph_covers_desktop_package(graph):
     for name in (
+        "spt_desktop",
         "spt_desktop.app",
         "spt_desktop.ui_views",
         "spt_desktop.kkp_window",
@@ -170,7 +202,7 @@ def test_only_worker_imports_output_at_module_level(graph):
     importers = sorted(
         name
         for name, edges in graph.items()
-        if name.startswith("spt_desktop.")
+        if (name == "spt_desktop" or name.startswith("spt_desktop."))
         and any(target == "spt_desktop.output" or target.startswith("spt_desktop.output.")
                 for target in edges)
     )
@@ -178,3 +210,33 @@ def test_only_worker_imports_output_at_module_level(graph):
         "Only spt_desktop/worker.py may import spt_desktop.output at module level; "
         f"found module-level output importers: {importers}"
     )
+
+
+def test_type_checking_else_branch_is_a_runtime_edge():
+    # The TYPE_CHECKING body is typing-only and skipped; else runs at runtime.
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from playwright.sync_api import Browser\n"
+        "else:\n"
+        "    import openpyxl\n"
+    )
+    edges = _edges_from_source(source, "spt_desktop.synthetic")
+    assert "openpyxl" in edges
+    assert "playwright.sync_api" not in edges
+
+
+def test_package_initializer_forbidden_import_reaches_gui_root():
+    # spt_desktop.app has no direct forbidden edge, but importing it first runs
+    # spt_desktop/__init__.py (graph node spt_desktop), which imports playwright.
+    graph = {
+        "spt_desktop": {"playwright.sync_api"},
+        "spt_desktop.app": {"spt_desktop.ui_views"},
+        "spt_desktop.ui_views": set(),
+        "playwright.sync_api": set(),
+    }
+    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    assert hit == "playwright.sync_api"
+    assert chain[0] == "spt_desktop.app"
+    assert "spt_desktop" in chain
+    assert chain[-1] == "playwright.sync_api"
