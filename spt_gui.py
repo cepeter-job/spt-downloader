@@ -48,6 +48,7 @@ def _finalize_tk_objects_on_gui_thread(function):
                     try:
                         frame.tb_frame.clear()
                     except RuntimeError:
+                        # Skip a frame that is still running and clear the rest.
                         pass
                 frame = frame.tb_next
             raise
