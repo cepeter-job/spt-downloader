@@ -491,6 +491,58 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         fixture.context.close()
 
 
+def test_ppn_direct_cross_page_size_workbook_parity_keeps_page_local_no_column(
+        browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = DirectPpnFixture(browser, total=25, size=50, seed_first=0)
+    passive = DirectPpnFixture(browser, total=25, size=10, seed_first=0)
+    try:
+        result, _, _ = _run_masa_capture(fixture, MASA_FRAME, direct_dir, masa_api_first='ppn')
+        passive_result, _, _ = _run_masa_capture(passive, MASA_FRAME, passive_dir, masa_api_first=False)
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert passive_result['detail_source']['used'] == 'json'
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        assert passive.page.evaluate('window.turnClicks') > 0
+        direct_a2 = next(s for s in result['sections'] if s['name'] == 'A-2')['tables'][0]
+        passive_a2 = next(s for s in passive_result['sections'] if s['name'] == 'A-2')['tables'][0]
+        assert direct_a2['body_row_count'] == passive_a2['body_row_count'] == 25
+        direct_body = direct_a2['rows'][:direct_a2['body_row_count']]
+        passive_body = passive_a2['rows'][:passive_a2['body_row_count']]
+        # PPN `No.` is the page-local Data index: one 50-row API page vs 10-row DOM pages.
+        assert [row[0] for row in direct_body] == [str(i) for i in range(1, 26)]
+        assert [row[0] for row in passive_body] == (
+            [str(i) for i in range(1, 11)] * 2 + [str(i) for i in range(1, 6)])
+        assert [row[1:] for row in direct_body] == [row[1:] for row in passive_body]
+        direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
+        passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
+        try:
+            direct_values = workbook_values(direct_book)
+            passive_values = workbook_values(passive_book)
+            assert set(direct_values) == set(passive_values)
+            diffs = []
+            for sheet in direct_values:
+                for row_index, (direct_row, passive_row) in enumerate(
+                        zip(direct_values[sheet], passive_values[sheet])):
+                    assert len(direct_row) == len(passive_row)
+                    for column, (direct_cell, passive_cell) in enumerate(zip(direct_row, passive_row)):
+                        if direct_cell != passive_cell:
+                            diffs.append((sheet, row_index, column, direct_cell, passive_cell))
+            assert diffs
+            assert all(sheet == 'A-2' and column == 0
+                       for sheet, _, column, _, _ in diffs)
+        finally:
+            direct_book.close()
+            passive_book.close()
+    finally:
+        fixture.context.close()
+        passive.context.close()
+
+
 @pytest.mark.parametrize('defect', [
     'http', 'auth', 'changed-total', 'short', 'page-cap',
     'unreviewed-query', 'filtered', 'marker-mismatch', 'foreign-identity', 'metadata-drift', 'cancel',

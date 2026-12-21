@@ -385,8 +385,13 @@ fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
 dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Parser total
 `.p-paginator-current` kini menerima pemisah ribuan lokal (`1.234`/`1,234`) di
 jalur pasif maupun langsung; hanya penolakan lama yang berubah menjadi
-diterima. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak berubah;
-live acceptance pada akun berwenang tetap diperlukan sebelum mengubah default.
+diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
+(`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
+halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
+dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
+jumlah baris sama. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak
+berubah; live acceptance pada akun berwenang tetap diperlukan sebelum mengubah
+default.
 
 ### Pilot API tabel L3-B
 
