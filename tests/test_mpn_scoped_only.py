@@ -85,6 +85,34 @@ def test_scoped_only_receipts_share_one_replay_budget(proof_format):
         probe.validate_scoped_only_proof(proof)
 
 
+def test_scoped_only_requires_explicit_direct_api(tmp_path):
+    import coretax_mpn_browser as mpn_browser
+    with pytest.raises(ValueError, match='scoped-only mode requires explicit direct API'):
+        mpn_browser.collect_mpn(object(), {}, tmp_path, scoped_only=True)
+
+
+def test_scoped_complete_without_proof_is_refused(monkeypatch, tmp_path):
+    import coretax_mpn_browser as mpn_browser
+    from coretax_mpn import (
+        DEBIT_NONZERO_INVENTORY, DIRECT_LIST_FIRST_TRANSPORT, validate_mpn,
+    )
+    from test_mpn_capture_protocol import SyntheticUI
+    monkeypatch.setattr(mpn_browser, 'AccountingUI', SyntheticUI, raising=False)
+    # A zero-row SyntheticUI capture is an ordinary all-years COMPLETE run.
+    run = scope_run()
+    mpn_browser.collect_mpn(object(), run, tmp_path)
+    value = run['mpn']
+    assert value['status'] == 'COMPLETE'
+    assert value['inventory_scope'] == DEBIT_NONZERO_INVENTORY
+    assert 'year_scope_proof' not in value
+    # Re-declare the complete capture as scoped-only direct API with no held
+    # proof; the metadata gate must refuse the COMPLETE declaration.
+    value['year_scope_mode'] = SCOPED_ONLY_MODE
+    value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
+    with pytest.raises(MpnSafetyError, match='lacks its original proof'):
+        validate_mpn(run)
+
+
 def test_stop_after_scoped_bootstrap_validation_prevents_evidence_write(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
