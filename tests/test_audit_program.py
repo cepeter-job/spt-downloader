@@ -1,0 +1,118 @@
+"""Synthetic coverage of audit program draft boundaries."""
+
+import json
+
+import pytest
+
+
+CASE_URL = (
+    'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+    '00000000-0000-4000-8000-000000000001'
+)
+
+
+def draft():
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    paper = WORKING_PAPERS[0]
+    return AuditDraft(
+        case_url=CASE_URL,
+        document_version='Normal',
+        purpose='Tujuan sintetis',
+        period_start='2025-01',
+        period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(paper, 'SPT sintetis', 'Pos sintetis', procedure='Baris 1\nBaris 2'),),
+        business_process='Catatan sintetis',
+    )
+
+
+def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    assert load_draft(path) == original
+    assert json.loads(path.read_text(encoding='utf-8'))['schema_version'] == 1
+
+    updated = replace(original, document_version='Perubahan Selanjutnya', purpose='Tujuan pengganti')
+    save_draft(path, updated)
+    assert load_draft(path) == updated
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize('suffix', ('?next=1', '#doc', '/'))
+def test_case_url_rejects_extra_components(suffix):
+    from spt_desktop.audit_program import AuditDraftError, validate_case_url
+
+    with pytest.raises(AuditDraftError, match='case'):
+        validate_case_url(CASE_URL + suffix)
+
+
+def test_case_url_rejects_other_origin_or_route():
+    from spt_desktop.audit_program import AuditDraftError, validate_case_url
+
+    assert validate_case_url(CASE_URL) == CASE_URL
+    for url in (CASE_URL.replace('coretax.intranet.pajak.go.id', 'example.com'),
+                CASE_URL.replace('case-routing', 'case-pinned-components')):
+        with pytest.raises(AuditDraftError, match='case'):
+            validate_case_url(url)
+
+
+@pytest.mark.parametrize(('changes', 'code'), (
+    ({'period_start': '2026-01'}, 'period'),
+    ({'period_start': '2025-13'}, 'period'),
+    ({'document_version': 'Tidak dikenal'}, 'version'),
+    ({'working_papers': ()}, 'papers'),
+    ({'positions': ()}, 'position'),
+))
+def test_invalid_draft_does_not_replace_saved_file(tmp_path, changes, code):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, save_draft
+
+    path = tmp_path / 'draft.json'
+    path.write_text('existing file', encoding='utf-8')
+    with pytest.raises(AuditDraftError, match=code):
+        save_draft(path, replace(draft(), **changes))
+    assert path.read_text(encoding='utf-8') == 'existing file'
+
+
+def test_position_requires_its_selected_working_paper(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, save_draft
+
+    original = draft()
+    position = replace(original.positions[0], working_paper=WORKING_PAPERS[1])
+    with pytest.raises(AuditDraftError, match='position'):
+        save_draft(tmp_path / 'draft.json', replace(original, positions=(position,)))
+
+
+@pytest.mark.parametrize('malformed', ('bad json', '{"schema_version":true}', '[]', '{"schema_version":1}'))
+def test_malformed_draft_is_refused(tmp_path, malformed):
+    from spt_desktop.audit_program import AuditDraftError, load_draft
+
+    path = tmp_path / 'draft.json'
+    path.write_text(malformed, encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='file'):
+        load_draft(path)
+
+
+def test_failed_install_keeps_existing_file_and_removes_temporary_file(tmp_path, monkeypatch):
+    from spt_desktop import audit_program
+
+    path = tmp_path / 'draft.json'
+    path.write_text('existing file', encoding='utf-8')
+
+    def fail_replace(*_args):
+        raise PermissionError('synthetic')
+
+    monkeypatch.setattr(audit_program.os, 'replace', fail_replace)
+    with pytest.raises(PermissionError):
+        audit_program.save_draft(path, draft())
+    assert path.read_text(encoding='utf-8') == 'existing file'
+    assert list(tmp_path.iterdir()) == [path]
