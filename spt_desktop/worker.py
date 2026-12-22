@@ -14,6 +14,7 @@ from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAc
                              bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
+from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
@@ -42,6 +43,21 @@ from .job_pruning import seal_completed_job
 def playwright_factory():
     from playwright.sync_api import sync_playwright
     return sync_playwright()
+
+
+def _record_run_json_too_large(job_id, error, status):
+    """Fixed safe refusal; the atomic writer kept the prior durable bytes."""
+    diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error,
+                       status=status, reason='run_json_too_large')
+
+
+def _finish_run_json_too_large(job_id, progress, error):
+    """Terminal refusal for a deterministic oversized checkpoint."""
+    _record_run_json_too_large(job_id, error, 'ERROR')
+    progress.finished(False, None, status='ERROR',
+                      message='Checkpoint run.json melebihi batas 128 MiB yang didukung. '
+                              'Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.',
+                      message_code='terminal.run_json_too_large')
 
 
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
@@ -197,6 +213,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                             else 'User stopped the job; capture is PARTIAL')})
             try:
                 _atomic_checkpoint(folder/'run.json',run)
+            except RunJsonTooLarge as checkpoint_error:
+                _record_run_json_too_large(job_id, checkpoint_error, status)
             except Exception as checkpoint_error:
                 # Preserve the last durable checkpoint and the Stop terminal
                 # even when storage is full or the aggregate is locked.
@@ -230,6 +248,9 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False,None,status='ERROR',message=error.public_message)
+        return 1
+    except RunJsonTooLarge as error:
+        _finish_run_json_too_large(job_id, progress, error)
         return 1
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')

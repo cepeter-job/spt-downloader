@@ -406,6 +406,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.overwrite_timeout">Konfirmasi penggantian berkas tidak diterima dalam 10 menit. Berkas sebelumnya tidak diganti; checkpoint lokal tetap tersedia.</string>
   <string id="worker.terminal.selection_timeout">Pemilihan SPT tidak diterima dalam 10 menit. Tidak ada SPT yang dipilih otomatis.</string>
   <string id="worker.terminal.export_error">Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.</string>
+  <string id="worker.terminal.run_json_too_large">Checkpoint run.json melebihi batas 128 MiB yang didukung. Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.</string>
   <string id="worker.terminal.faktur_identity">PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.</string>
   <string id="worker.terminal.faktur_excel">PARTIAL: CSV dan audit tersedia. Excel gabungan gagal dibuat.</string>
   <string id="worker.terminal.faktur_complete">Unduhan detail faktur selesai. Excel gabungan dan audit tersedia di folder hasil.</string>

@@ -70,6 +70,9 @@ intact. Seal refusals and internal seal errors are diagnosed as
 outcome. Issue #413 shares one fingerprinted run.json reader for sealing,
 eligibility and classification. The candidate production run-metadata cap is
 128 MiB; the independent 128 KiB seal and 2 KiB terminal-marker bounds remain.
+Issue #509 makes that 128 MiB bound shared with every `run.json` writer and
+reader, including publication recovery; oversized files fail closed with the
+same fixed error (see [output](output.md#bounded-runjson-checkpoints)).
 The stdlib streaming reader validates the entire UTF-8 JSON document through
 EOF, rejects duplicate decoded keys, non-JSON literals, invalid completion
 flags and bounded structural excesses, and retains only the four top-level
