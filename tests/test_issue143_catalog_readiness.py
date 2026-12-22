@@ -38,6 +38,32 @@ def test_freeze_reports_reference_provenance_without_requesting_new_catalog(
     assert ui.catalog_frozen is True
 
 
+def test_freeze_waits_for_in_flight_source_processing(tmp_path):
+    ui = AccountingUI.__new__(AccountingUI)
+    ui.catalog_frozen = False
+    ui.source_pending = {}
+    ui.source_active = 1
+    ui.reference_request_seen = True
+    ui.reference_raw = None
+    ui.page = SimpleNamespace(wait_for_timeout=lambda ms: None)
+
+    def owned():
+        if ui.source_active:
+            ui.source_active -= 1
+            ui.reference_raw = b'SYNTHETIC_CATALOG'
+
+    ui._owned = owned
+    with diagnostics.session(tmp_path / 'log', 'worker') as log:
+        ui._freeze_catalog()
+        assert log.flush()
+    events = [r for r in records(tmp_path / 'log')
+              if r['event'] == 'mpn.catalog_readiness']
+    assert len(events) == 1
+    assert events[0]['mpn_catalog_state'] == 'accepted'
+    assert ui.catalog_frozen is True
+    assert ui.reference_raw == b'SYNTHETIC_CATALOG'
+
+
 def test_without_original_reference_only_accounting_type_mismatch_is_unsupported(tmp_path):
     ui, header, row, controls = inspected_binding()
     header['AccountingTypeCode'] = 'SYNTHETIC_CODE'

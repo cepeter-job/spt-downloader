@@ -269,12 +269,14 @@ Transaksi dialog/title/grid within one five-second readiness deadline.
 
 The original admitted reference response may finish before the first parent
 binding, including after initial UI preparation. Wait at most five seconds for
-already owned pending sources before freezing that binding. Only the separately
+already owned pending or in-flight source processing before freezing that
+binding. Only the separately
 approved bounded adapter GET above may acquire a missing catalog before the
 strict parent comparison; never use browser cache. Retain its original bytes once in private
 evidence even if they were unavailable at open. Changed snapshots stay fatal;
 first catalogs arriving after binding stay unsupported. Preserve the earlier
-pending-reply latch at final sampling, including valid empty inventories.
+pending-reply and in-flight source latches at final sampling, including valid
+empty inventories.
 Sticky source/observer safety failures outrank transport failures and deadlines.
 Recoverable grid failures preserve Document custody for classification but admit
 no more evidence/actions. After the final Document RPC, recheck local Stop/source/
