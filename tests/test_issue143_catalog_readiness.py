@@ -45,23 +45,49 @@ def test_freeze_waits_for_in_flight_source_processing(tmp_path):
     ui.source_active = 1
     ui.reference_request_seen = True
     ui.reference_raw = None
-    ui.page = SimpleNamespace(wait_for_timeout=lambda ms: None)
+    owned_states = []
+    yields = []
 
     def owned():
-        if ui.source_active:
-            ui.source_active -= 1
-            ui.reference_raw = b'SYNTHETIC_CATALOG'
+        owned_states.append(ui.source_active)
+
+    def wait(ms):
+        yields.append(ms)
+        ui.source_active -= 1
+        ui.reference_raw = b'SYNTHETIC_CATALOG'
 
     ui._owned = owned
+    ui.page = SimpleNamespace(wait_for_timeout=wait)
     with diagnostics.session(tmp_path / 'log', 'worker') as log:
         ui._freeze_catalog()
         assert log.flush()
     events = [r for r in records(tmp_path / 'log')
               if r['event'] == 'mpn.catalog_readiness']
+    assert owned_states == [1, 0]
+    assert len(yields) == 1
     assert len(events) == 1
     assert events[0]['mpn_catalog_state'] == 'accepted'
     assert ui.catalog_frozen is True
     assert ui.reference_raw == b'SYNTHETIC_CATALOG'
+
+
+def test_freeze_deadline_refuses_never_settling_active_source(tmp_path, monkeypatch):
+    import coretax_mpn_ui as module
+    ui = AccountingUI.__new__(AccountingUI)
+    ui.catalog_frozen = False
+    ui.source_pending = {}
+    ui.source_active = 1
+    ui.reference_request_seen = True
+    ui.reference_raw = None
+    yields = []
+    ui._owned = lambda: None
+    ui.page = SimpleNamespace(wait_for_timeout=lambda ms: yields.append(ms))
+    clock = iter([0, 1, 2, 6])
+    monkeypatch.setattr(module.time, 'monotonic', lambda: next(clock, 6))
+    with pytest.raises(MpnUnsupported, match='reference readiness deadline exceeded'):
+        ui._freeze_catalog()
+    assert yields == [100]
+    assert ui.catalog_frozen is False
 
 
 def test_without_original_reference_only_accounting_type_mismatch_is_unsupported(tmp_path):
