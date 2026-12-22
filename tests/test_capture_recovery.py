@@ -172,20 +172,22 @@ def test_late_tab_click_does_not_start_overlay_wait(page, monkeypatch):
     clock = {'now': 0.0}
     monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: clock['now']))
     monkeypatch.setattr(driver, 'DETAIL_PANEL_TIMEOUT', 10)
-    locator_type = type(page.locator('body'))
-    original = locator_type.evaluate
+    sample = page.locator('body').element_handle()
+    handle_type = type(sample)
+    sample.dispose()
+    original = handle_type.evaluate
     late = []
 
-    def evaluate(locator, expression, *args, **kwargs):
+    def evaluate(handle, expression, *args, **kwargs):
         if ('e.click()' in expression and not late
-                and locator.get_attribute('aria-controls') == 'panel-0'):
+                and handle.get_attribute('aria-controls') == 'panel-0'):
             late.append(True)
-            outcome = original(locator, expression, *args, **kwargs)
+            outcome = original(handle, expression, *args, **kwargs)
             clock['now'] = 11.0
             return outcome
-        return original(locator, expression, *args, **kwargs)
+        return original(handle, expression, *args, **kwargs)
 
-    monkeypatch.setattr(locator_type, 'evaluate', evaluate)
+    monkeypatch.setattr(handle_type, 'evaluate', evaluate)
     overlay_calls = []
     real_overlay = driver._wait_tab_overlay
 
@@ -200,6 +202,76 @@ def test_late_tab_click_does_not_start_overlay_wait(page, monkeypatch):
     assert [s['name'] for s in result['sections']] == ['Middle']
     assert result['capture_complete'] is False
     assert result['errors'][0]['object'] == 'First'
+
+
+def test_delayed_tab_resolution_retries_before_single_click(page, monkeypatch):
+    install(page, ['First', 'Middle'])
+    page.evaluate('''() => {
+        const original = window.show;
+        window.tabClicks = [];
+        window.show = i => { window.tabClicks.push(i); original(i); };
+    }''')
+    locator_type = type(page.locator('body'))
+    original = locator_type.element_handle
+    failures = []
+
+    def element_handle(locator, *args, **kwargs):
+        if (not failures and locator.get_attribute('aria-controls') == 'panel-0'):
+            failures.append(True)
+            raise driver.PlaywrightTimeoutError('SYNTHETIC delayed tab resolution')
+        return original(locator, *args, **kwargs)
+
+    monkeypatch.setattr(locator_type, 'element_handle', element_handle)
+    result = driver.capture_detail(page)
+    assert failures == [True]
+    assert result['capture_complete'] is True, result['errors']
+    assert page.evaluate('window.tabClicks') == [0, 1]
+
+
+def test_tab_panel_readiness_keeps_remaining_shared_deadline(page, monkeypatch, tmp_path):
+    from test_diagnostics import records
+
+    install(page, ['First', 'Middle'])
+    page.locator('a[aria-controls="panel-0"]').evaluate(
+        '(e)=>e.setAttribute("aria-controls","missing")')
+    clock = {'now': 0.0}
+    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: clock['now']))
+    monkeypatch.setattr(driver, 'DETAIL_PANEL_TIMEOUT', 10)
+    real_overlay = driver._wait_tab_overlay
+
+    def overlay(page_arg, deadline, check_cancel):
+        clock['now'] = max(clock['now'], 9.5)
+        return real_overlay(page_arg, deadline, check_cancel)
+
+    monkeypatch.setattr(driver, '_wait_tab_overlay', overlay)
+    locator_type = type(page.locator('body'))
+    original_wait_for = locator_type.wait_for
+    panel_failures = []
+
+    def wait_for(locator, *args, **kwargs):
+        if (not panel_failures and kwargs.get('state') == 'visible'
+                and clock['now'] >= 9.5):
+            clock['now'] += 0.3
+            if clock['now'] >= 10.0:
+                panel_failures.append(clock['now'])
+            raise driver.PlaywrightTimeoutError('SYNTHETIC missing panel')
+        return original_wait_for(locator, *args, **kwargs)
+
+    monkeypatch.setattr(locator_type, 'wait_for', wait_for)
+    with driver.diagnostics.session(tmp_path, 'worker') as log:
+        result = driver.capture_detail(page)
+        assert log.flush()
+    assert panel_failures == [pytest.approx(10.1)]
+    assert clock['now'] <= 10.2
+    assert result['capture_complete'] is False
+    assert [s['name'] for s in result['sections']] == ['Middle']
+    rows = records(tmp_path)
+    events = [r['event'] for r in rows]
+    assert events.count('capture.panel_timeout') == 1, events
+    timeout, = [r for r in rows if r['event'] == 'capture.panel_timeout']
+    assert timeout['duration_ms'] < 1000
+    failed, = [r for r in rows if r['event'] == 'capture.partial']
+    assert failed['panel_failure_stage'] == 'panel_binding'
 
 
 def test_stop_between_tab_eligibility_reads_propagates(page, monkeypatch):

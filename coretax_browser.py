@@ -1959,18 +1959,49 @@ def _read_tab_control(read, check_cancel, deadline):
         return result
 
 
-def _click_tab_control(tab, check_cancel, deadline):
-    """Dispatch one tab click; never retry an uncertain dispatched click."""
+def _click_tab_control(tab, caption, check_cancel, deadline):
+    """Resolve a validated tab element, then dispatch exactly one click."""
     message = 'Timeout waiting for tab click: readiness deadline exhausted'
-    _check_cancel(check_cancel)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise PlaywrightTimeoutError(message)
-    timeout = min(1000, max(1, int(remaining * 1000)))
-    tab.evaluate('(e)=>e.click()', timeout=timeout)
-    _check_cancel(check_cancel)
-    if time.monotonic() >= deadline:
-        raise PlaywrightTimeoutError(message)
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            handle = tab.element_handle(timeout=timeout)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        if handle is None:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            continue
+        try:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            clicked = handle.evaluate('''(e, expected) => {
+                if (!e.isConnected || e.getAttribute('role') !== 'tab' ||
+                    e.getAttribute('aria-disabled') === 'true' ||
+                    e.closest('li')?.classList.contains('p-disabled') ||
+                    (e.innerText || '').trim() !== expected) return false;
+                e.click();
+                return true;
+            }''', caption)
+        finally:
+            try:
+                handle.dispose()
+            except Exception:  # nosec B110 - Owned cleanup must not replace Stop or the original failure.
+                pass
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        if clicked:
+            return
 
 
 def _wait_tab_overlay(page, deadline, check_cancel):
@@ -1995,10 +2026,11 @@ def _wait_tab_overlay(page, deadline, check_cancel):
         return
 
 
-def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None):
-    """Follow a changing control binding without extending the panel budget."""
+def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None, deadline=None):
+    """Follow a changing control binding without extending the tab budget."""
     started = time.monotonic()
-    deadline = started + DETAIL_PANEL_TIMEOUT
+    if deadline is None:
+        deadline = started + DETAIL_PANEL_TIMEOUT
     panel_id = initial_panel_id
     controlled = initial_panel_id is not None
 
@@ -2672,11 +2704,12 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
                     failure_stage = 'tab_click'
-                    _click_tab_control(tab, check_cancel, deadline)
+                    _click_tab_control(tab, caption, check_cancel, deadline)
                     failure_stage = 'idle_wait'
                     _wait_tab_overlay(page, deadline, check_cancel)
                     failure_stage = 'panel_binding'
-                    panel = _wait_tab_panel(view, tab, caption, check_cancel)
+                    panel = _wait_tab_panel(view, tab, caption, check_cancel,
+                                            deadline=deadline)
                 _check_cancel(check_cancel)
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
