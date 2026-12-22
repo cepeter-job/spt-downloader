@@ -234,7 +234,7 @@ def test_retired_dom_pilot_flag_rejected_with_migration_notice(capsys):
     assert 'different capture path, not an alias' in message
 
 
-@pytest.mark.parametrize('mode', ['seed_mismatch', 'http', 'duplicate', 'auth'])
+@pytest.mark.parametrize('mode', ['seed_mismatch', 'footer_mismatch', 'http', 'duplicate', 'auth'])
 def test_api_first_failure_uses_whole_return_dom_or_stops(
         browser, monkeypatch, tmp_path, mode):
     fixture = ApiFixture(browser, monkeypatch, mode)
@@ -409,5 +409,185 @@ def test_l3b_api_progress_reports_verified_pages_only(browser, monkeypatch, tmp_
         assert 'L3-B API: 1/2 pages (50.0%)' in output
         assert 'L3-B API: 2/2 pages (100.0%)' in output
         assert 'SYNTHETIC' not in output
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_stop_after_verified_page_keeps_partial_packets(
+        browser, monkeypatch, tmp_path):
+    from playwright.sync_api import ElementHandle
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    real_dispose = ElementHandle.dispose
+    disposed = []
+
+    def dispose(handle):
+        if handle.evaluate("(e) => e.tagName === 'TABLE' && !!e.closest('rshshr-citr-l3-grid2')"):
+            disposed.append(True)
+        return real_dispose(handle)
+
+    monkeypatch.setattr(ElementHandle, 'dispose', dispose)
+    verified, stopped = [], []
+    real_rows = pilot.native_l3b_rows
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        if len(verified) == 2:
+            stopped.append(True)
+        return result
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+
+    def stop():
+        if stopped:
+            raise driver.CaptureCancelled('SYNTHETIC STOP AFTER VERIFIED PAGE')
+
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with pytest.raises(driver.CaptureCancelled):
+                with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                       corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                    page = open_selected(fixture, capture)
+                    fixture.prepare(page)
+                    coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE,
+                        capture, approved_digest=fixture.pins[ASSET], check_cancel=stop)
+            assert log.flush()
+        assert verified == [0, 10]
+        assert fixture.direct == [10]
+        assert disposed == [True]
+        assert not list(tmp_path.rglob('manifest.json'))
+        assert capture._result is None and capture._component_document is None
+        descriptors = [item for item in capture._responses if item['url'] == GRID]
+        assert [item['request_json']['First'] for item in descriptors] == [0, 10]
+        for item in capture._responses:
+            path = tmp_path / item['relative_path']
+            assert path.is_file()
+        for item in descriptors:
+            raw = (tmp_path / item['relative_path']).read_bytes()
+            assert raw == fixture.grid_raw[item['request_json']['First']]
+        assert fixture.unexpected == []
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'PARTIAL'
+        assert acquisition['l3b_native_gate'] == 'page_guard'
+        assert acquisition['pages'] == 2
+        progress = [e for e in events if e['event'] == 'corporate.l3b_api_progress']
+        assert [(e['pages'], e['total']) for e in progress] == [(1, 3)]
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_deadline_between_pages_falls_back_whole_return(
+        browser, monkeypatch, tmp_path):
+    from time import monotonic
+    from types import SimpleNamespace
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    clock = [monotonic()]
+    monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=lambda: clock[0]))
+    verified = []
+    real_rows = pilot.native_l3b_rows
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        if len(verified) == 2:
+            clock[0] += 1000
+        return result
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+    calls = []
+    dom_sections = [{'name': 'DOM fixture', 'tables': []}]
+
+    def dom(page, **kwargs):
+        calls.append((page, kwargs))
+        return {'sections': dom_sections, 'capture_complete': True,
+                'attachments': [], 'errors': []}
+
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                   corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
+                                               tmp_path, capture, 100, None)
+                assert result['sections'] is dom_sections
+                assert result['detail_source']['used'] == 'dom'
+                assert result['capture_complete']
+            assert log.flush()
+        assert verified == [0, 10]
+        assert fixture.direct == [10]
+        assert len(calls) == 1 and calls[0][0] is page
+        assert calls[0][1]['record'] is fixture.record
+        assert fixture.unexpected == []
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'PARTIAL'
+        assert acquisition['l3b_native_gate'] == 'page_guard'
+        assert acquisition['pages'] == 2
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_stop_survives_owner_cleanup_failure(browser, monkeypatch, tmp_path):
+    from playwright.sync_api import ElementHandle
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok')
+    real_dispose = ElementHandle.dispose
+
+    def dispose(handle):
+        if handle.evaluate("(e) => e.tagName === 'TABLE' && !!e.closest('rshshr-citr-l3-grid2')"):
+            real_dispose(handle)
+            raise RuntimeError('SYNTHETIC PRIVATE CLEANUP FAILURE')
+        return real_dispose(handle)
+
+    monkeypatch.setattr(ElementHandle, 'dispose', dispose)
+    verified, stopped = [], []
+    real_rows = pilot.native_l3b_rows
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        if len(verified) == 2:
+            stopped.append(True)
+        return result
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+
+    def stop():
+        if stopped:
+            raise driver.CaptureCancelled('SYNTHETIC STOP AFTER LAST VERIFIED PAGE')
+
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with pytest.raises(driver.CaptureCancelled, match='SYNTHETIC STOP'):
+                with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                       corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                    page = open_selected(fixture, capture)
+                    fixture.prepare(page)
+                    coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE,
+                        capture, approved_digest=fixture.pins[ASSET], check_cancel=stop)
+            assert log.flush()
+        assert verified == [0, 10] and fixture.direct == [10]
+        assert not list(tmp_path.rglob('manifest.json'))
+        assert capture._result is None
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'PARTIAL'
+        assert acquisition['l3b_native_gate'] == 'final_snapshot'
+        assert acquisition['pages'] == 2
+        warning, = [e for e in events if e['event'] == 'corporate.l3b_native_cleanup_failed']
+        assert warning['level'] == 'WARNING'
+        assert 'SYNTHETIC PRIVATE CLEANUP FAILURE' not in json.dumps(events)
+        assert fixture.unexpected == []
     finally:
         fixture.close()
