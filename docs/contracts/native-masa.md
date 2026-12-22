@@ -42,9 +42,11 @@ Masa checkpoint reuse and offline --from-json publication consume already projec
 
 A fresh owned CLI `--detail-source json-first` run (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`,
 `--from-json`, `--reuse-browser` or `--reset-build-pins`) defaults to direct
-missing-page acquisition for all three families. `--masa-api-first [ppn|unifikasi|pph21|all]`
-may still narrow the families, and `--no-masa-api-first` restores passive
-`json-first`. Only these fresh runs may acquire missing
+missing-page acquisition for all three families. Fresh owned Desktop GUI
+`json-first` jobs use the same default; Desktop DOM jobs remain passive.
+`--masa-api-first [ppn|unifikasi|pph21|all]` may still narrow the CLI families,
+and `--no-masa-api-first` restores passive CLI `json-first`. Only these fresh
+runs may acquire missing
 pages for the eighteen reviewed online paginated grids: six PPN `loadndvat`
 grids (`la1`, `la2`, `lb1`, `lb2`, `lb3`, `lc`), five Unifikasi `loadwtr` grids
 (`list-i-bpu`, `list-i-bpnr`, `list-ii-sp`, `list-ii-cy`, `attachment-i`) and
@@ -87,8 +89,8 @@ budget and stale-document refusals), a fixed role token, table ordinal, status,
 page/total counts and duration; an unresolved endpoint emits the neutral
 `masa.direct_acquisition_refused` event. The shared paginator-total parser now
 accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths;
-only former refusals become accepted. Default DOM, passive `json-first` with
-`--no-masa-api-first`, and Desktop GUI behavior are unchanged.
+only former refusals become accepted. Default DOM, CLI passive `json-first` with
+`--no-masa-api-first`, and Desktop DOM behavior are unchanged.
 
 PPN `No.` column contract: PPN component grids render the page-local `Data`
 index (`1..len(Data)`) exactly as the existing projection does; Unifikasi grids
