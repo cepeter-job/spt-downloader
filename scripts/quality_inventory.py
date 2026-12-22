@@ -12,11 +12,18 @@ def inventory(root, revision='HEAD'):
     names = subprocess.check_output(
         ['git', 'ls-tree', '-r', '-z', '--name-only', commit], cwd=root).decode('utf-8')
     paths = [Path(p) for p in names.split('\0') if p.endswith('.py')]
-    result = {'revision': commit, 'source_kind': 'git-commit', 'functions': [], 'catches': [], 'skips': []}
+    result = {'revision': commit, 'source_kind': 'git-commit', 'functions': [], 'classes': [], 'catches': [], 'skips': []}
     class Scan(ast.NodeVisitor):
         def __init__(self, path):
             self.path, self.scope = path.as_posix(), []
         def visit_ClassDef(self, node):
+            class_name = '.'.join(self.scope + [node.name])
+            result['classes'].append({
+                'file': self.path,
+                'name': class_name,
+                'line': node.lineno,
+                'lines': node.end_lineno - node.lineno + 1,
+            })
             self.scope.append(node.name)
             self.generic_visit(node)
             self.scope.pop()

@@ -190,6 +190,31 @@ may be suppressed with their reason. New subprocess callers, driver cleanup
 or source changes need their own review; annotations grant no new permissions.
 Keep CodeQL, locked dependency audits, Ruff and full test/build gates independent.
 
+The unit-length ratchet (`tests/test_length_ratchet.py`,
+`tests/length_ratchet_baseline.json`) blocks new function/method/class AST units
+longer than 200 lines. It reads immutable committed bytes through
+`scripts.quality_inventory`, which invokes Git subprocesses (`git ls-tree`,
+`git show`) for the inventory while the ratchet comparison helper is pure. The
+inventory must return both the `functions` and `classes` fields; a missing field
+is a hard error, not a silent set of stale class keys. The module is in the
+reviewed portable subset (`scripts/ci_tests.py` `PORTABLE_FILES`); Windows runs
+it in the full suite. Baseline keys are exact `file::kind::qualified-name` with
+the legacy long-definition `count` and observed `lines`; a candidate fails when
+a key has more long definitions than its baseline count (a new long unit,
+including a duplicate qualified name such as conditional implementations).
+Growth of an existing grandfathered definition, fewer current definitions
+(shrunk/renamed/removed stale keys) and grandfathered long test fixtures remain
+allowed. Regenerate the baseline only from committed bytes with reviewed
+approval: measure long units via `scripts.quality_inventory` at the recorded
+`baseline_revision`, never hand-edit it or widen it to admit a new long unit.
+Intentional limitations: whole-unit grandfathering (no-growth and function-level
+ratchets plus stale-baseline cleanup are follow-up), module-level file length is
+not gated, and the synthetic Git-byte regression covers class, nested method,
+sync/async function, the exact 200/201 boundary and new-vs-grandfathered
+multiplicity. `tests/length_ratchet_baseline.json` is the one exact `.gitignore`
+negation under `tests/`; the global `*.json` data-safety ignore still blocks
+captured taxpayer/run JSON.
+
 Windows parent-process coverage uses the existing `.coveragerc` and separately
 declared line/branch/module/diff floors in `coverage-policy.json`. Before package
 build, validate the complete passing serial or explicit two-, four-, six- or eight-shard Windows inventory
