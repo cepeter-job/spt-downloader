@@ -43,6 +43,34 @@ def assert_literal(cell, payload):
     assert cell.hyperlink is None
 
 
+def external_links(path):
+    """All hyperlinks and external workbook-link relationships in the saved file."""
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(path, keep_links=True)
+    try:
+        links = set()
+        for sheet in workbook.worksheets:
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.hyperlink is not None:
+                        link = cell.hyperlink
+                        links.add((link.target, link.location))
+        return links, set(workbook._external_links)
+    finally:
+        workbook.close()
+
+
+def assert_no_payload_links(path, payload):
+    """Saved output never turns a payload into a hyperlink or external link."""
+    links, external = external_links(path)
+    assert not external
+    assert not any(payload in (target or '') or payload in (location or '')
+                   for target, location in links)
+    assert not any((target or '').startswith(('file:', 'javascript:', 'ms-excel:'))
+                   for target, _ in links)
+
+
 @pytest.mark.parametrize('payload', PAYLOADS)
 def test_template_cell_writer_keeps_payload_literal_after_save(tmp_path, payload):
     workbook = Workbook()
@@ -56,6 +84,7 @@ def test_template_cell_writer_keeps_payload_literal_after_save(tmp_path, payload
         assert_literal(reopened.active['A1'], payload)
     finally:
         reopened.close()
+    assert_no_payload_links(path, payload)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -74,24 +103,7 @@ def test_generic_administration_and_detail_export_keep_payload_literal(tmp_path,
         assert run == original
     finally:
         reopened.close()
-
-
-@pytest.mark.parametrize('payload', PAYLOADS)
-def test_generic_administration_and_detail_export_keep_payload_literal(tmp_path, payload):
-    run = fixture_run()
-    run['records'][0]['sections'][0]['fields'][0]['value'] = payload
-    run['records'][0]['meta']['Model SPT'] = payload
-    original = deepcopy(run)
-    path = tmp_path / 'report.xlsx'
-    exporter.export_workbook(run, path)
-
-    reopened = load_workbook(path, keep_links=False)
-    try:
-        assert_literal(reopened['Daftar SPT']['E5'], payload)
-        assert_literal(reopened.worksheets[3]['C7'], payload)
-        assert run == original
-    finally:
-        reopened.close()
+    assert_no_payload_links(path, payload)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -102,13 +114,15 @@ def test_resume_layout_keeps_payload_literal(tmp_path, payload):
     folder = tmp_path / 'split'
     exporter.export_split_workbooks(run, folder)
 
-    reopened = load_workbook(folder / 'resume.xlsx', keep_links=False)
+    path = folder / 'resume.xlsx'
+    reopened = load_workbook(path, keep_links=False)
     try:
         # resume_format.xlsx owns these slots: identity at B4, scope text at B11.
         assert_literal(reopened['Ringkasan']['B4'], payload)
         assert_literal(reopened['Ringkasan']['B11'], payload)
     finally:
         reopened.close()
+    assert_no_payload_links(path, payload)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -195,9 +209,7 @@ def test_pph21_template_keeps_payload_literal_after_save(tmp_path, payload):
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
-def test_corporate_control_row_keeps_payload_literal(payload):
-    from openpyxl import Workbook
-
+def test_corporate_control_row_keeps_payload_literal(tmp_path, payload):
     from coretax_badan_template import _literal_control, _write_control_row
 
     admitted, value = _literal_control(payload)
@@ -206,6 +218,17 @@ def test_corporate_control_row_keeps_payload_literal(payload):
     _write_control_row(workbook.active, 1, 'SYNTHETIC CAPTION', payload, width=4)
     assert_literal(workbook.active.cell(1, 1), 'SYNTHETIC CAPTION')
     assert_literal(workbook.active.cell(1, 4), payload)
+    path = tmp_path / 'corporate-control.xlsx'
+    workbook.save(path)
+    workbook.close()
+
+    reopened = load_workbook(path, keep_links=False)
+    try:
+        assert_literal(reopened.active.cell(1, 1), 'SYNTHETIC CAPTION')
+        assert_literal(reopened.active.cell(1, 4), payload)
+    finally:
+        reopened.close()
+    assert_no_payload_links(path, payload)
 
 
 def test_corporate_control_rejects_control_characters_and_non_text():
@@ -217,21 +240,34 @@ def test_corporate_control_rejects_control_characters_and_non_text():
 
 @pytest.mark.parametrize('field', ['status', 'operation'])
 def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_path, field):
+    import json
+
     secret = 'SYNTHETIC_SECRET_NESTED'
+    calls = []
+
     class Untrusted:
         def __str__(self):
+            calls.append('__str__')
             raise AssertionError('Must never stringify arbitrary diagnostic values')
 
+    values = [{'token': secret, 'nested': [{'cookie': secret}]}, [secret],
+              Untrusted(), ('status', secret)]
     with diagnostics.session(tmp_path, 'worker', level='DEBUG') as log:
-        diagnostics.record('operation.started', **{
-            field: {'token': secret, 'nested': [{'cookie': secret}]},
-        })
-        diagnostics.record('operation.started', **{field: [secret]})
-        diagnostics.record('operation.started', **{field: Untrusted()})
-        diagnostics.record('operation.started', **{field: ('status', secret)})
+        results = [diagnostics.record('operation.started', **{field: value}) for value in values]
+        sentinel = diagnostics.record('operation.finished')
         assert log.flush()
 
+    assert results == [True] * len(values)
+    assert sentinel is True
+    assert calls == []
+    rows = [json.loads(line) for path in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    started = [row for row in rows if row['event'] == 'operation.started']
+    assert len(started) == len(values)
+    assert all(field not in row for row in started)
+    assert all(row['role'] == 'worker' and isinstance(row['sequence'], int)
+               and row['schema'] == 1 for row in started)
+    assert [row['sequence'] for row in rows] == list(range(1, len(rows) + 1))
     data = '\n'.join(path.read_text(encoding='utf-8')
-                     for path in (tmp_path / 'logs').glob('*.jsonl'))
+                     for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
     assert secret not in data
-    assert 'SYNTHETIC_SECRET_NESTED' not in data
