@@ -2222,6 +2222,7 @@ def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, p
 
 def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=1000, check_cancel=None):
     from coretax_browser import _check_cancel, verify_detail_url, list_taxpayer_id, CaptureCancelled
+    import coretax_browser as _browser
     from coretax_json import _check_corporate_route, _corporate_selected
     from spt_desktop import diagnostics
     stage = 'build'
@@ -2370,7 +2371,13 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             _advance('tab')
             ordinal_safe = ordinal
             tab = tabs.nth(ordinal)
-            if tab.evaluate('(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"'):
+            disabled = _browser._read_tab_control(
+                lambda timeout: tab.evaluate(
+                    '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
+                    None, timeout),
+                check_cancel,
+                _browser.time.monotonic() + _browser.DETAIL_PANEL_TIMEOUT)
+            if disabled:
                 # A disabled FORMS panel still binds its JSON root path: the
                 # adapter admits it only when the source value is exactly
                 # null/absent (inert empty form), never for stored objects.

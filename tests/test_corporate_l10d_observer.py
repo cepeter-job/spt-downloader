@@ -70,7 +70,7 @@ def test_real_observer_dispatch_and_capture_held_replay_retain_originals_but_use
 
     class Tab:
         def __init__(self, name): self.name = name
-        def evaluate(self, script): return self.name not in ('Induk', 'L10-D')
+        def evaluate(self, script, *args, **kwargs): return self.name not in ('Induk', 'L10-D')
         def inner_text(self): return self.name
     class Tabs:
         def __init__(self): self.items = [Tab(name) for name in FORMS]

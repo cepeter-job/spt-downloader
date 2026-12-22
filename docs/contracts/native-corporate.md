@@ -120,7 +120,7 @@ exact-candidate live acceptance remain required; #385 mapping is separate.
 
 ## Observer boundaries and L3-B traversal
 
-Native observers read navigation and inspected structure, never business input values, checked state or table body/footer values. Follow the current owned tab binding through one bounded panel wait; keep paginator ownership, page limits and Stop checks. A safely unsupported native attempt falls back as a whole record. Privacy, authorization, known identity contradictions and changed snapshots remain fatal; Stop remains cancellation.
+Native observers read navigation and inspected structure, never business input values, checked state or table body/footer values. Follow the current owned tab binding through one bounded panel wait; keep paginator ownership, page limits and Stop checks. A tab eligibility read uses the bounded tab readiness deadline in 1-second Stop-checked slices and retries a transient locator timeout until that deadline; a persistent timeout still refuses native as a whole record. A safely unsupported native attempt falls back as a whole record. Privacy, authorization, known identity contradictions and changed snapshots remain fatal; Stop remains cancellation.
 
 Native Corporate L3-B may traverse backward once when the original owned
 paginator has a visible marker and unique visible Previous and Next controls,

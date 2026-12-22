@@ -338,7 +338,7 @@ def test_observer_emits_empty_only_capability_on_the_literal_selected_route(monk
         def __init__(self, name):
             self.name = name
 
-        def evaluate(self, script):
+        def evaluate(self, script, *args, **kwargs):
             return self.name not in ('Induk', 'L10-A')
 
         def inner_text(self):
