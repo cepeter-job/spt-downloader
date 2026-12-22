@@ -57,7 +57,7 @@ scope, pagination, Stop and all detail/export/publication gates.
 
 ## Tab and panel readiness
 
-Tab-panel readiness uses one shared 30-second deadline. Each locator read gets at most 1000 ms and the remaining budget, checks Stop first, and must not authorize capture after the final read exceeds the deadline. Keep caption/current control binding, controlled-binding history, unique owning view and actual visibility checks. One separate 1000 ms value-free timeout probe is diagnostic evidence only; it cannot authorize capture or a PDF request.
+Tab eligibility, caption, click and panel readiness use one shared 180-second deadline per tab. Each locator read gets at most 1000 ms and the remaining budget, checks Stop first, and must not authorize capture after the final read exceeds the deadline. Keep caption/current control binding, controlled-binding history, unique owning view and actual visibility checks. One separate 1000 ms value-free timeout probe is diagnostic evidence only; it cannot authorize capture or a PDF request.
 
 Corporate DOM capture may select an actually visible numeric page-size option
 up to 500 only for a selected `PPh Badan` record, exact `L3` tab and the existing

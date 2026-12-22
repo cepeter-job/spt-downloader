@@ -84,6 +84,7 @@ def test_tab_eligibility_timeout_is_not_panel_activation_failure(page, monkeypat
     from test_diagnostics import records
 
     install(page, ['First', 'Middle', 'Last'])
+    monkeypatch.setattr(driver, 'DETAIL_PANEL_TIMEOUT', 0.05)
     locator_type = type(page.locator('body'))
     original = locator_type.evaluate
     failures = []
@@ -98,7 +99,7 @@ def test_tab_eligibility_timeout_is_not_panel_activation_failure(page, monkeypat
     with driver.diagnostics.session(tmp_path, 'worker') as log:
         result = driver.capture_detail(page)
         assert log.flush()
-    assert failures == [True]
+    assert failures and set(failures) == {True}
     assert result['capture_complete'] is False
     assert [s['name'] for s in result['sections']] == ['First', 'Last']
     rows = records(tmp_path)
@@ -108,3 +109,23 @@ def test_tab_eligibility_timeout_is_not_panel_activation_failure(page, monkeypat
     assert failed['error']['type'] == 'TimeoutError'
     assert 'SYNTHETIC_PRIVATE_TAB_PROBE' not in json.dumps(rows)
     assert not any(r['event'] == 'capture.panel_timeout' for r in rows)
+
+
+def test_transient_tab_eligibility_timeout_recovers(page, monkeypatch):
+    install(page, ['First', 'Middle', 'Last'])
+    locator_type = type(page.locator('body'))
+    original = locator_type.evaluate
+    failures = []
+
+    def evaluate(locator, expression, *args, **kwargs):
+        if ('p-disabled' in expression and not failures
+                and locator.get_attribute('aria-controls') == 'panel-0'):
+            failures.append(True)
+            raise driver.PlaywrightTimeoutError('SYNTHETIC_PRIVATE_TAB_PROBE')
+        return original(locator, expression, *args, **kwargs)
+
+    monkeypatch.setattr(locator_type, 'evaluate', evaluate)
+    result = driver.capture_detail(page)
+    assert failures == [True]
+    assert result['capture_complete'] is True, result['errors']
+    assert [s['name'] for s in result['sections']] == ['First', 'Middle', 'Last']
