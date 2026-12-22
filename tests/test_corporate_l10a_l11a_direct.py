@@ -231,7 +231,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     from playwright.sync_api import Error as PlaywrightError
     from time import monotonic
     from types import SimpleNamespace
-    from coretax_l3b_pilot import _reviewed_url
+    from coretax_l3b_native import _reviewed_url
     from test_corporate_l10a_projection import selected, request as seed_request
     record=selected()
     route,_=_reviewed_url(record)
