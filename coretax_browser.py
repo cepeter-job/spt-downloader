@@ -1995,11 +1995,10 @@ def _wait_tab_overlay(page, deadline, check_cancel):
         return
 
 
-def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None, deadline=None):
+def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None):
     """Follow a changing control binding without extending the panel budget."""
     started = time.monotonic()
-    if deadline is None:
-        deadline = started + DETAIL_PANEL_TIMEOUT
+    deadline = started + DETAIL_PANEL_TIMEOUT
     panel_id = initial_panel_id
     controlled = initial_panel_id is not None
 
@@ -2677,7 +2676,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                     failure_stage = 'idle_wait'
                     _wait_tab_overlay(page, deadline, check_cancel)
                     failure_stage = 'panel_binding'
-                    panel = _wait_tab_panel(view, tab, caption, check_cancel, deadline=deadline)
+                    panel = _wait_tab_panel(view, tab, caption, check_cancel)
                 _check_cancel(check_cancel)
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
