@@ -13,18 +13,32 @@ It permits only the captured Audit Program **Simpan** call:
   operator-provided `case-management/id-ID/case-routing/{case}` page
 - with the reviewed complete envelope and `RequestingAction: "Save"`.
 
-The exception does not authorize any other Coretax write, form-load endpoint,
-document generation, signature, attachment upload, workflow advance or
-submitted-return change. The local draft save remains a separate local-file
-action.
+The same owned, authenticated form iframe may call two reviewed read routes:
+
+- `POST /casemanagement/api/generichandler/view` with the six captured request
+  keys (`CaseAggregateIdentifier`, `CaseSubProcessIdentifier`,
+  `MainSubProcessIdentifier`, `FormId`, `RequesterWorkflowStepIdentifier`,
+  `RequesterFormId`) to load the current form record.
+- `POST /casemanagement/api/caserouting/view` with
+  `{AggregateIdentifier, LanguageId: "id-ID"}` to resolve the matching
+  `WorkflowStepIdentifier` and the `FC I.02.1_FORM002` component `RecordId`.
+
+The exception does not authorize any other Coretax write, document generation,
+signature, attachment upload, workflow advance or submitted-return change. The
+local draft save remains a separate local-file action.
 
 ## Captured evidence
 
 The operator supplied one sanitized Network capture from an authorized test
-case. It proves the endpoint, method, envelope shape and reported success
-response. It does not prove the form-load request/response, persistence through
-read-back, validation failures, partial-`Data` behavior or whether Simpan
-advances the workflow. The response carries no record or revision identifier.
+case. It proves the save endpoint, method, envelope shape and reported success
+response. Live read-only inspection later captured the form-load and routing
+responses, the reference-data catalogs and the period-code catalog. A live
+save with an identical loaded payload returned HTTP 200 `IsSuccessful: true`,
+`ErrorCode: 0`; immediate form-load read-back returned the same collection
+counts. That live save added no duplicate rows, so a real mutation persisting
+through read-back is still not separately proven. Validation failures,
+partial-`Data` behavior and whether Simpan advances the workflow remain
+unproven. The save response carries no record or revision identifier.
 
 The captured envelope has exactly these keys:
 
@@ -38,6 +52,22 @@ The captured envelope has exactly these keys:
 The captured success response is HTTP 200 with `IsSuccessful: true`,
 `ErrorCode: 0`, `Message: null`, `Payload: null` and `DocumentId: null`.
 
+The live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
+`CaseSubProcessIdentifier`, `FormId`, `Data` and `Portal: false`. Its `Data`
+has the same 57 keys and does not carry workflow component or step identifiers;
+those come from the routing response. The routing response has a row per
+sub-process; exactly one row for the requested `SubProcessIdentifier` must
+provide one `WorkflowStepIdentifier` and one matching component with
+`Code: "FC I.02.1_FORM002"` and a UUID `RecordId`. All three identifiers are
+required before a save payload is valid.
+
+Captured reference catalogs include all 14 `WORKING_PAPER_TYPE` codes, 21
+`RETURN_SHEET_TYPE` codes, `AUDIT_METHODS_01/02`, 17 `AUDIT_TECHNIQUES_*`
+codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat the
+month twice before the year: `2025-01` is `01012025` and `2025-12` is
+`12122025`. The catalog contains the 12-by-12 month pairs for each year; for
+example `31122025` is absent.
+
 ## Payload boundary
 
 `spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
@@ -48,11 +78,25 @@ period codes, the reviewed working-paper codes and the typed row shapes. It
 refuses unknown working-paper codes, non-empty revision collections, unknown
 row keys and unsupported scalar types.
 
-The module never builds a partial `Data` object from a local draft. A partial
-payload could clear fields the generator does not edit. Direct save from the
-draft remains disabled until the form-load request/response, read-back proof and
-the missing working-paper, position, uraian and workflow-step mappings are
-reviewed. Do not guess those codes or identifiers.
+`spt_desktop/audit_program_payload.py` builds a complete payload only from one
+loaded form record. It preserves the loaded `Data` object and overlays only the
+reviewed draft fields: document version, purpose, periods, working-paper
+selection and the Normal plan/uraian rows. Loaded identity, attachments, other
+rows and revision collections stay as returned by Coretax; the validator still
+refuses a non-empty revision collection because this flow is Normal-only. The
+local draft never replaces the whole `Data` object, and the builder refuses
+unknown working-paper, return-type, position, method or technique mappings
+instead of guessing codes. The draft's exact case-routing link must also match
+the loaded `CaseAggregateIdentifier`.
+
+`spt_desktop/audit_program_browser.py` binds the exact operator-provided case
+page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It waits
+for the form's visible enabled `Simpan` control, checks the case route and the
+iframe binding before and after each call, and uses the read transport for
+`view`/`routing` and the write transport for `save`.
+
+The desktop editor still saves local JSON drafts. A direct-save action remains
+disabled until its confirmation flow is reviewed and wired.
 
 ## Transport and response
 
@@ -60,18 +104,21 @@ The call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum
 inside the bound iframe. The session token stays in the page and never reaches
 Python, logs, files or process arguments. The API checks Stop and the case/frame
 binding before dispatch, sends at most one request and never retries. A
-pre-dispatch binding refusal is distinct from an uncertain dispatched write.
+pre-dispatch binding refusal raises `AuditProgramWriteNotSent` and rolls back
+that attempt's `dispatch_attempted` marker; an uncertain dispatched write stays
+marked. Token, expired-token and origin refusals also roll back the marker
+because the transport returns before fetching.
 
 Only HTTP 200 with `IsSuccessful: true` and `ErrorCode: 0` is `ok`. An explicit
 `IsSuccessful: false` is `rejected`. Other responses, transport failures and
 post-dispatch binding changes remain `malformed`, `http_error` or `uncertain`.
 A reported success is not proof of persistence until the same record is read
-back through a reviewed form-load path.
+back through the reviewed form-load path.
 
 ## UI and tests
 
-The desktop editor continues to save local JSON drafts. A direct-save action
-may be enabled only after the reviewed complete-payload profile and its
-confirmation flow exist. Synthetic tests cover payload validation, refusal
-paths, the single transport call and response classification. They do not
-certify live acceptance or persistence.
+The desktop editor continues to save local JSON drafts. Synthetic tests cover
+form-load and routing validation, payload construction and mapping refusals,
+browser binding and transport, payload validation, pre-dispatch refusal paths
+and response classification. They do not certify live acceptance or
+persistence. Run them on GitHub runners and bind results to the exact head.

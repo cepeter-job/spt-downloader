@@ -1,9 +1,10 @@
-"""Send one reviewed Audit Program Simpan payload through Coretax's form API.
+"""Read and send one reviewed Audit Program Simpan payload through Coretax's form API.
 
 The owned browser binds the exact case-routing page and its form-render iframe.
-Only the captured ``POST /casemanagement/api/generichandler/save`` route is
-reachable. The caller must supply a complete reviewed envelope; this module
-never builds a partial ``Data`` object from a local draft.
+The reviewed read routes load the current form record and the routing binding.
+Only the captured ``POST /casemanagement/api/generichandler/save`` route is a
+write. The caller must supply a complete reviewed envelope; this module never
+builds a partial ``Data`` object from a local draft.
 """
 import re
 import time
@@ -15,6 +16,8 @@ from coretax_portal_request import (
 from . import diagnostics
 
 SAVE_PATH = '/casemanagement/api/generichandler/save'
+VIEW_PATH = '/casemanagement/api/generichandler/view'
+ROUTING_VIEW_PATH = '/casemanagement/api/caserouting/view'
 FORM_ID = 'FC I.02.1_FORM002'
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
@@ -26,6 +29,9 @@ ENVELOPE_KEYS = frozenset({
     'CaseAggregateIdentifier', 'CaseSubProcessIdentifier', 'FormId', 'Data',
     'RequestingAction', 'workflowComponentIdentifier', 'WorkflowStepIdentifier',
     'IsReadOnlyForm', 'RequiresValidationEditableForm', 'RequiresValidationReadOnlyForm',
+})
+VIEW_PAYLOAD_KEYS = frozenset({
+    'CaseAggregateIdentifier', 'CaseSubProcessIdentifier', 'FormId', 'Data', 'Portal',
 })
 
 DATA_KEYS = frozenset({
@@ -82,39 +88,77 @@ DATA_KEYS = frozenset({
     'NamaBukuCatatanDanDokumenYangDipinjams', 'Lampirans',
 })
 
-KNOWN_WORKING_PAPER_CODES = frozenset({'WP_ICT_CI_GTS', 'WP_VAT_VAT', 'WP_ICT_WH'})
+KNOWN_WORKING_PAPER_CODES = frozenset({
+    'WP_ICT_CI_GTS', 'WP_VAT_VAT', 'WP_ICT_WH',
+    'WP_ICT_CI_SB', 'WP_ICT_CI_PI', 'WP_ICT_PI', 'WP_LBT_LB', 'WP_ICT_CI_SF',
+    'WP_ICT_CI_CB', 'WP_VAT_STLG', 'WP_ICT_CI_PFI', 'WP_SDT_SD',
+    'WP_ICT_CI_MAN', 'WP_OGT_OG',
+})
 _REVISION_COLLECTIONS = frozenset(
     key for key in DATA_KEYS if 'Perubahan' in key
 ) | frozenset({'WorkingPaperTypeSelectionReviseds'})
 
+# Reviewed Normal row shapes from the live form component. Revision and
+# other collections keep the generic scalar guard below.
+_PLAN_ROW_SUFFIXES = {
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
+    'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
+    'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
+    'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
+    'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
+    'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
+    'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
+    'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
+}
+_URAIAN_ROW_SUFFIXES = {
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
+    'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
+    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
+    'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
+    'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
+    'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
+    'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
+    'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
+    'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
+    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
+}
 _PLAN_ROW_KEYS = {
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas':
-        frozenset({'ReturnSheetType2Normal', 'TaxReturnsAccounts2Normal'}),
-    'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas':
-        frozenset({'ReturnSheetType9Normal', 'TaxReturnsAccounts9Normal'}),
-    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas':
-        frozenset({'ReturnSheetType14Normal', 'TaxReturnsAccounts14Normal'}),
+    key: frozenset({f'ReturnSheetType{suffix}Normal', f'TaxReturnsAccounts{suffix}Normal'})
+    for key, suffix in _PLAN_ROW_SUFFIXES.items()
 }
 _URAIAN_ROW_KEYS = {
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas':
+    key: frozenset({
+        f'ReturnSheetType{suffix}A', f'TaxReturnsAccounts{suffix}A',
+        f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A', f'AuditMethods{suffix}A',
+        f'AuditTechnique{suffix}As', f'AuditProcedures{suffix}A', f'PersonInCharge{suffix}A',
+    })
+    for key, suffix in _URAIAN_ROW_SUFFIXES.items()
+}
+_OTHER_PLAN_ROW_KEYS = {
+    'IdentifikasiMasalahDanPosYangDiperiksas':
+        frozenset({'AccountTypeNormalOther', 'AccountRemarksNormalOther'}),
+}
+_OTHER_URAIAN_ROW_KEYS = {
+    'UraianIdentifikasiMasalahDanPosYangDiperiksas':
         frozenset({
-            'ReturnSheetType2A', 'TaxReturnsAccounts2A',
-            'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A', 'AuditMethods2A',
-            'AuditTechnique2As', 'AuditProcedures2A', 'PersonInCharge2A',
-        }),
-    'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas':
-        frozenset({
-            'ReturnSheetType9A', 'TaxReturnsAccounts9A',
-            'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount9A', 'AuditMethods9A',
-            'AuditTechnique9As', 'AuditProcedures9A', 'PersonInCharge9A',
-        }),
-    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas':
-        frozenset({
-            'ReturnSheetType14A', 'TaxReturnsAccounts14A',
-            'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount14A', 'AuditMethods14A',
-            'AuditTechnique14As', 'AuditProcedures14A', 'PersonInCharge14A',
+            'AccountTypeOther', 'AccountRemarksOther',
+            'PurposeToAuditAccountOther', 'AuditMethodsOther',
+            'AuditTechniqueOthers', 'AuditProceduresOther', 'PersonInChargeOther',
         }),
 }
+_DETAIL_ROW_KEYS = frozenset({'ActivityPurpose', 'AuditTechniques1s', 'AuditProcedures1'})
+_BORROW_ROW_KEYS = frozenset({'DocumentRequiredBasedOnAuditProgram', 'Remark'})
+_ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
 
 
 class AuditProgramRefused(ValueError):
@@ -148,7 +192,14 @@ def _validate_scalar(value):
 def _validate_row(collection, row):
     if type(row) is not dict:
         raise AuditProgramRefused('row')
-    expected = _PLAN_ROW_KEYS.get(collection) or _URAIAN_ROW_KEYS.get(collection)
+    expected = (_PLAN_ROW_KEYS.get(collection) or _URAIAN_ROW_KEYS.get(collection)
+                or _OTHER_PLAN_ROW_KEYS.get(collection) or _OTHER_URAIAN_ROW_KEYS.get(collection))
+    if collection == 'DetailTujuanTeknikDanProsedurPemeriksaans':
+        expected = _DETAIL_ROW_KEYS
+    elif collection == 'NamaBukuCatatanDanDokumenYangDipinjams':
+        expected = _BORROW_ROW_KEYS
+    elif collection == 'Lampirans':
+        expected = _ATTACHMENT_ROW_KEYS
     if expected is not None:
         if frozenset(row) != expected:
             raise AuditProgramRefused('row')
@@ -215,6 +266,16 @@ def validate_save_payload(payload):
         _validate_collection(key, data[key])
 
 
+def _post(portal, check_cancel, path, body, *, write=False):
+    request = {
+        'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
+        'method': 'POST', 'path': path, 'body': body,
+        'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'profile': True,
+    }
+    call = portal.evaluate_write if write else portal.evaluate_read
+    return call(_CALL, request)
+
+
 def _response_outcome(result):
     if not isinstance(result, dict):
         return 'malformed', None, None
@@ -234,7 +295,7 @@ def _response_outcome(result):
 
 
 class AuditProgramApi:
-    """One reviewed Simpan call inside the bound, authenticated form iframe."""
+    """Reviewed reads and one Simpan call inside the bound, authenticated form iframe."""
 
     def __init__(self, portal, check_cancel, case_id):
         if not isinstance(case_id, str) or _GUID.fullmatch(case_id) is None:
@@ -243,6 +304,111 @@ class AuditProgramApi:
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
+
+    def view(self, main_sub_process_id, workflow_step_id):
+        """Load the current form record through the reviewed read endpoint."""
+        for value in (main_sub_process_id, workflow_step_id):
+            if not isinstance(value, str) or _GUID.fullmatch(value) is None:
+                raise AuditProgramRefused('identifier')
+        self.check_cancel()
+        try:
+            self.portal.guard()
+        except Exception as error:
+            raise AuditProgramRefused('binding') from error
+        body = {
+            'CaseAggregateIdentifier': self.case_id,
+            'CaseSubProcessIdentifier': main_sub_process_id,
+            'MainSubProcessIdentifier': main_sub_process_id,
+            'FormId': FORM_ID,
+            'RequesterWorkflowStepIdentifier': workflow_step_id,
+            'RequesterFormId': FORM_ID,
+        }
+        started = time.perf_counter()
+        try:
+            result = _post(self.portal, self.check_cancel, VIEW_PATH, body)
+        except Exception as error:
+            diagnostics.record('audit_program.api_call', operation='audit_program',
+                               audit_program_api_outcome='uncertain',
+                               duration_ms=(time.perf_counter() - started) * 1000)
+            self.check_cancel()
+            raise AuditProgramRefused('view') from error
+        outcome, status, document = _response_outcome(result)
+        diagnostics.record('audit_program.view_call', operation='audit_program',
+                           audit_program_api_outcome=outcome,
+                           audit_program_api_status=status if type(status) is int else None,
+                           duration_ms=(time.perf_counter() - started) * 1000)
+        self.check_cancel()
+        try:
+            self.portal.guard()
+        except Exception as error:
+            raise AuditProgramRefused('binding') from error
+        if outcome != 'ok' or not isinstance(document, dict):
+            raise AuditProgramRefused('view')
+        payload = document.get('Payload')
+        if (not isinstance(payload, dict)
+                or frozenset(payload) != VIEW_PAYLOAD_KEYS
+                or payload.get('CaseAggregateIdentifier') != self.case_id
+                or payload.get('CaseSubProcessIdentifier') != main_sub_process_id
+                or payload.get('FormId') != FORM_ID
+                or payload.get('Portal') is not False
+                or type(payload.get('Data')) is not dict
+                or frozenset(payload['Data']) != DATA_KEYS):
+            raise AuditProgramRefused('view_shape')
+        return payload
+
+    def routing_binding(self, sub_process_id):
+        """Return the component/step binding for one sub-process from routing."""
+        if not isinstance(sub_process_id, str) or _GUID.fullmatch(sub_process_id) is None:
+            raise AuditProgramRefused('identifier')
+        self.check_cancel()
+        try:
+            self.portal.guard()
+        except Exception as error:
+            raise AuditProgramRefused('binding') from error
+        body = {'AggregateIdentifier': self.case_id, 'LanguageId': 'id-ID'}
+        started = time.perf_counter()
+        try:
+            result = _post(self.portal, self.check_cancel, ROUTING_VIEW_PATH, body)
+        except Exception as error:
+            diagnostics.record('audit_program.api_call', operation='audit_program',
+                               audit_program_api_outcome='uncertain',
+                               duration_ms=(time.perf_counter() - started) * 1000)
+            self.check_cancel()
+            raise AuditProgramRefused('routing') from error
+        outcome, status, document = _response_outcome(result)
+        diagnostics.record('audit_program.routing_call', operation='audit_program',
+                           audit_program_api_outcome=outcome,
+                           audit_program_api_status=status if type(status) is int else None,
+                           duration_ms=(time.perf_counter() - started) * 1000)
+        self.check_cancel()
+        try:
+            self.portal.guard()
+        except Exception as error:
+            raise AuditProgramRefused('binding') from error
+        if outcome != 'ok' or not isinstance(document, dict):
+            raise AuditProgramRefused('routing')
+        rows = document.get('Payload')
+        if type(rows) is not list:
+            raise AuditProgramRefused('routing_shape')
+        matches = [row for row in rows if isinstance(row, dict)
+                   and row.get('SubProcessIdentifier') == sub_process_id]
+        if len(matches) != 1:
+            raise AuditProgramRefused('routing_shape')
+        row = matches[0]
+        workflow_step_id = row.get('WorkflowStepIdentifier')
+        components = row.get('Components')
+        if (not isinstance(workflow_step_id, str) or _GUID.fullmatch(workflow_step_id) is None
+                or type(components) is not list):
+            raise AuditProgramRefused('routing_shape')
+        bound = [component for component in components if isinstance(component, dict)
+                 and component.get('Code') == FORM_ID
+                 and component.get('WorkflowStepIdentifier') == workflow_step_id]
+        if len(bound) != 1:
+            raise AuditProgramRefused('routing_shape')
+        component_id = bound[0].get('RecordId')
+        if not isinstance(component_id, str) or _GUID.fullmatch(component_id) is None:
+            raise AuditProgramRefused('routing_shape')
+        return workflow_step_id, component_id
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""
@@ -254,15 +420,15 @@ class AuditProgramApi:
             self.portal.guard()
         except Exception as error:
             raise AuditProgramRefused('binding') from error
-        request = {
-            'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
-            'method': 'POST', 'path': SAVE_PATH, 'body': payload,
-            'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'profile': True,
-        }
+        previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
         started = time.perf_counter()
         try:
-            result = self.portal.evaluate_write(_CALL, request)
+            result = _post(self.portal, self.check_cancel, SAVE_PATH, payload, write=True)
+        except AuditProgramWriteNotSent:
+            # Only a proven pre-dispatch binding refusal clears this attempt's marker.
+            self.dispatch_attempted = previously_dispatched
+            raise
         except Exception:
             diagnostics.record('audit_program.api_call', operation='audit_program',
                                audit_program_api_outcome='uncertain',
@@ -270,6 +436,9 @@ class AuditProgramApi:
             self.check_cancel()
             return 'uncertain'
         outcome, status, _ = _response_outcome(result)
+        if outcome in ('token', 'token_expired', 'origin'):
+            # The transport refused before sending this request.
+            self.dispatch_attempted = previously_dispatched
         diagnostics.record('audit_program.api_call', operation='audit_program',
                            audit_program_api_outcome=outcome,
                            audit_program_api_status=status if type(status) is int else None,

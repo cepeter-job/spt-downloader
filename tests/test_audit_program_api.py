@@ -49,17 +49,22 @@ def payload():
 
 
 class Portal:
-    def __init__(self, result=None, *, guard_error=None, write_error=None, guard_after_error=None):
+    def __init__(self, result=None, *, guard_error=None, write_error=None, guard_after_error=None,
+                 read_result=None, read_error=None, write_not_sent=None):
         self.result = result if result is not None else {
             'status': 200,
             'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Message': None,
                      'Payload': None, 'DocumentId': None},
         }
+        self.read_result = read_result
+        self.read_error = read_error
+        self.write_not_sent = write_not_sent
         self.guard_error = guard_error
         self.write_error = write_error
         self.guard_after_error = guard_after_error
         self.guards = 0
         self.calls = []
+        self.reads = []
 
     def guard(self):
         self.guards += 1
@@ -69,8 +74,16 @@ class Portal:
             raise self.guard_after_error
         return {}
 
+    def evaluate_read(self, script, request):
+        self.reads.append((script, request))
+        if self.read_error is not None:
+            raise self.read_error
+        return self.read_result
+
     def evaluate_write(self, script, request):
         self.calls.append((script, request))
+        if self.write_not_sent is not None:
+            raise self.write_not_sent
         if self.write_error is not None:
             raise self.write_error
         return self.result
@@ -248,3 +261,187 @@ def test_save_honors_stop_before_dispatch():
         api.save(payload())
     assert portal.calls == []
     assert api.dispatch_attempted is False
+
+
+def test_expanded_reviewed_row_shapes_pass():
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    record = payload()
+    data = record['Data']
+    data['IdentifikasiMasalahDanPosYangDiperiksas'] = [
+        {'AccountTypeNormalOther': 'OTHER', 'AccountRemarksNormalOther': 'Synthetic remark'},
+    ]
+    data['UraianIdentifikasiMasalahDanPosYangDiperiksas'] = [
+        {'AccountTypeOther': 'OTHER', 'AccountRemarksOther': 'Synthetic remark',
+         'PurposeToAuditAccountOther': None, 'AuditMethodsOther': None,
+         'AuditTechniqueOthers': [], 'AuditProceduresOther': None, 'PersonInChargeOther': None},
+    ]
+    data['DetailTujuanTeknikDanProsedurPemeriksaans'] = [
+        {'ActivityPurpose': 'Synthetic purpose', 'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+         'AuditProcedures1': 'Synthetic procedure'},
+    ]
+    data['NamaBukuCatatanDanDokumenYangDipinjams'] = [
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic document', 'Remark': None},
+    ]
+    data['Lampirans'] = [
+        {'DocumentNumber': 'SYNTHETIC-1', 'SupportingDocumentName': 'Synthetic attachment'},
+    ]
+    validate_save_payload(record)
+
+    extra = payload()
+    extra['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = [
+        {'ActivityPurpose': 'x', 'AuditTechniques1s': [], 'AuditProcedures1': None,
+         'Unexpected': None},
+    ]
+    with pytest.raises(AuditProgramRefused, match='row'):
+        validate_save_payload(extra)
+
+
+def view_payload():
+    return {
+        'CaseAggregateIdentifier': CASE_ID,
+        'CaseSubProcessIdentifier': SUB_PROCESS_ID,
+        'FormId': 'FC I.02.1_FORM002',
+        'Data': payload()['Data'],
+        'Portal': False,
+    }
+
+
+def test_view_uses_read_transport_and_exact_captured_body():
+    from spt_desktop.audit_program_api import AuditProgramApi, VIEW_PATH
+
+    portal = Portal(read_result={
+        'status': 200,
+        'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': view_payload()},
+    })
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    assert api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID) == view_payload()
+    assert portal.calls == []
+    script, request = portal.reads[0]
+    assert script
+    assert request['method'] == 'POST'
+    assert request['path'] == VIEW_PATH
+    assert request['body'] == {
+        'CaseAggregateIdentifier': CASE_ID,
+        'CaseSubProcessIdentifier': SUB_PROCESS_ID,
+        'MainSubProcessIdentifier': SUB_PROCESS_ID,
+        'FormId': 'FC I.02.1_FORM002',
+        'RequesterWorkflowStepIdentifier': WORKFLOW_STEP_ID,
+        'RequesterFormId': 'FC I.02.1_FORM002',
+    }
+
+
+@pytest.mark.parametrize(('change', 'reason'), [
+    ('case', 'view_shape'),
+    ('sub_process', 'view_shape'),
+    ('form', 'view_shape'),
+    ('portal', 'view_shape'),
+    ('data_keys', 'view_shape'),
+    ('extra_key', 'view_shape'),
+    ('rejected', 'view'),
+])
+def test_view_refuses_mismatched_or_rejected_response(change, reason):
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    response = view_payload()
+    result = {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': response}}
+    if change == 'case':
+        response['CaseAggregateIdentifier'] = '00000000-0000-4000-8000-000000000099'
+    elif change == 'sub_process':
+        response['CaseSubProcessIdentifier'] = '00000000-0000-4000-8000-000000000099'
+    elif change == 'form':
+        response['FormId'] = 'OTHER'
+    elif change == 'portal':
+        response['Portal'] = True
+    elif change == 'data_keys':
+        response['Data'].pop('Lampirans')
+    elif change == 'extra_key':
+        response['Unexpected'] = True
+    else:
+        result = {'status': 200, 'json': {'IsSuccessful': False, 'ErrorCode': 1}}
+    portal = Portal(read_result=result)
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match=reason):
+        api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
+    assert portal.calls == []
+
+
+def routing_response():
+    return {
+        'IsSuccessful': True,
+        'ErrorCode': 0,
+        'Payload': [{
+            'SubProcessIdentifier': SUB_PROCESS_ID,
+            'WorkflowStepIdentifier': WORKFLOW_STEP_ID,
+            'Components': [
+                {'Code': 'FC I.02.1_FORM002', 'WorkflowStepIdentifier': WORKFLOW_STEP_ID,
+                 'RecordId': COMPONENT_ID},
+                {'Code': 'OTHER_FORM', 'WorkflowStepIdentifier': WORKFLOW_STEP_ID,
+                 'RecordId': '00000000-0000-4000-8000-000000000099'},
+            ],
+        }],
+    }
+
+
+def test_routing_binding_returns_exact_component_and_step():
+    from spt_desktop.audit_program_api import AuditProgramApi, ROUTING_VIEW_PATH
+
+    portal = Portal(read_result={'status': 200, 'json': routing_response()})
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    assert api.routing_binding(SUB_PROCESS_ID) == (WORKFLOW_STEP_ID, COMPONENT_ID)
+    assert portal.calls == []
+    _, request = portal.reads[0]
+    assert request['path'] == ROUTING_VIEW_PATH
+    assert request['body'] == {'AggregateIdentifier': CASE_ID, 'LanguageId': 'id-ID'}
+
+
+@pytest.mark.parametrize('change', ['missing_row', 'duplicate_row', 'wrong_step', 'missing_component',
+                                    'duplicate_component', 'bad_record'])
+def test_routing_binding_refuses_ambiguous_binding(change):
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    response = routing_response()
+    rows = response['Payload']
+    row = rows[0]
+    if change == 'missing_row':
+        rows.clear()
+    elif change == 'duplicate_row':
+        rows.append(row)
+    elif change == 'wrong_step':
+        row['Components'][0]['WorkflowStepIdentifier'] = '00000000-0000-4000-8000-000000000099'
+    elif change == 'missing_component':
+        row['Components'] = row['Components'][1:]
+    elif change == 'duplicate_component':
+        row['Components'].append(row['Components'][0])
+    else:
+        row['Components'][0]['RecordId'] = 'not-a-guid'
+    portal = Portal(read_result={'status': 200, 'json': response})
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='routing_shape'):
+        api.routing_binding(SUB_PROCESS_ID)
+
+
+def test_save_pre_dispatch_refusal_keeps_previous_marker():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramWriteNotSent
+
+    portal = Portal(write_not_sent=AuditProgramWriteNotSent('frame_changed'))
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
+        api.save(payload())
+    assert api.dispatch_attempted is False
+    assert len(portal.calls) == 1
+
+    api.dispatch_attempted = True
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
+        api.save(payload())
+    assert api.dispatch_attempted is True
+
+
+def test_save_token_refusal_rolls_back_attempt_marker():
+    from spt_desktop.audit_program_api import AuditProgramApi
+
+    portal = Portal(result={'error': 'token'})
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    assert api.save(payload()) == 'token'
+    assert api.dispatch_attempted is False
+    assert len(portal.calls) == 1
