@@ -16,6 +16,7 @@ import time
 PORTABLE_FILES = frozenset({
     'tests/test_branch_cleanup.py',
     'tests/test_browser_safety.py',
+    'tests/test_c901_ratchet.py',
     'tests/test_ci_artifacts.py',
     'tests/test_ci_python_cache.py',
     'tests/test_ci_routing.py',
@@ -24,6 +25,7 @@ PORTABLE_FILES = frozenset({
     'tests/test_coverage_ratchet.py',
     'tests/test_length_ratchet.py',
     'tests/test_quality_inventory.py',
+    'tests/test_ruff_per_file_ignores.py',
     'tests/test_workflow_contracts.py',
     'tests/test_dependency_locks.py',
     'tests/test_desktop_build.py',

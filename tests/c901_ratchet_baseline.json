@@ -1,0 +1,1719 @@
+{
+  "baseline_revision": "9fcd97079409712d5542bb12a14b690de048965b",
+  "metric": "Ruff C901 McCabe complexity > 10 measured with `ruff check --isolated --select C901` over immutable committed git bytes.",
+  "policy": "Existing C901 violations are grandfathered by exact key and baseline count. A candidate fails when a key has more C901 violations than its baseline count, including a new complex function or an extra duplicate definition. Growth of an existing grandfathered definition keeps the same key and count and is allowed. Fewer current violations than baseline are stale, not failures. Regenerate only from committed bytes with reviewed approval; never hand-edit to admit new violations.",
+  "schema": 1,
+  "scope": "All committed .py files at baseline_revision; keyed by exact file::function::qualified-name with multiplicity and maximum observed complexity.",
+  "threshold_complexity": 10,
+  "violation_count": 427,
+  "violations": {
+    "coretax.py::function::_check_output_scope": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax.py::function::_cli_transport_failure": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax.py::function::_main": {
+      "complexity": 65,
+      "count": 1
+    },
+    "coretax.py::function::_publish_output": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax.py::function::_verify_workbook_outputs": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_attachments.py::function::download_financial_attachments": {
+      "complexity": 23,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_accounting_format": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_dom_attachment_question": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_footer_plan": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_induk": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_l11a_recap_extension": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::_l11b_der": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_badan_template.py::function::render_template_form": {
+      "complexity": 59,
+      "count": 1
+    },
+    "coretax_browser.py::function::ListObserver.on_navigation": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_browser.py::function::ListObserver.on_response": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_browser.py::function::ListObserver.wait": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_browser.py::function::_bind_submitted_taxpayer": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_browser.py::function::_capture_dom_detail": {
+      "complexity": 33,
+      "count": 1
+    },
+    "coretax_browser.py::function::_capture_dom_detail.capture_panel": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_browser.py::function::_capture_table": {
+      "complexity": 68,
+      "count": 1
+    },
+    "coretax_browser.py::function::_check_corporate_request_identities": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_browser.py::function::_click_tab_control": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_browser.py::function::_collect_inventory": {
+      "complexity": 67,
+      "count": 1
+    },
+    "coretax_browser.py::function::_corporate_registry_complete": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_browser.py::function::_hybrid_detail": {
+      "complexity": 29,
+      "count": 1
+    },
+    "coretax_browser.py::function::_inventory_reference_rows": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_browser.py::function::_prepare_table_capture": {
+      "complexity": 33,
+      "count": 1
+    },
+    "coretax_browser.py::function::_restore_inventory_page": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_browser.py::function::_restore_list_response": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_browser.py::function::_reviewed_corporate_field_contracts_complete": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_browser.py::function::_timed_existing_rpc": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_browser.py::function::_verified_direct_tail": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_browser.py::function::_wait_tab_panel": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_browser.py::function::collect_details": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_browser.py::function::open_return_readonly": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_browser.py::function::read_detail_checkpoint": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_auto_refresh_build_pins": {
+      "complexity": 25,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_l4_populated_projection": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_induk_submitted": {
+      "complexity": 22,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l10a_populated": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l10c_projection": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l11a": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l11b_hydrated": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l1_financial": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l2": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l3": {
+      "complexity": 36,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l7_negative": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_observe_l9": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate.py::function::_turn_grid": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_corporate.py::function::observe_forms": {
+      "complexity": 121,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_induk": {
+      "complexity": 25,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l10a_populated": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l11a": {
+      "complexity": 36,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l1d": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l2_owner": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l3": {
+      "complexity": 30,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l4": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l8": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_apply_l9_details": {
+      "complexity": 38,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_closed_form_complete": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_induk_dependent_operands": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_induk_fiscal_operands": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_induk_rate_catalog": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_induk_source_contract": {
+      "complexity": 30,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_induk_submitted": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l10a_source_page": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l11a_source_contract": {
+      "complexity": 27,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l1d_source_contract": {
+      "complexity": 22,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l2_owner_source_contract": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l3_source_contract": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l4_source_contract": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_l9_source_contract": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::_project_l4_populated": {
+      "complexity": 28,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::apply_projections": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::induk_projection_complete": {
+      "complexity": 53,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l10a_projection_complete": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l10b_nondisplay_covered": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l11a_projection_complete": {
+      "complexity": 35,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l3_projection_complete": {
+      "complexity": 38,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l4_projection_complete": {
+      "complexity": 35,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l6_projection_complete": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::l9_projection_complete": {
+      "complexity": 37,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l10a_populated": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l11a": {
+      "complexity": 48,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l1a": {
+      "complexity": 36,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l1d": {
+      "complexity": 36,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l1d.walk": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l2_owner": {
+      "complexity": 22,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l3": {
+      "complexity": 35,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l3_domestic_row": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l6": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l7": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l8": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l9": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_corporate_projection.py::function::project_l9_grid": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_corporate_projection_l10c.py::function::_apply_l10c": {
+      "complexity": 27,
+      "count": 1
+    },
+    "coretax_corporate_projection_l10c.py::function::_l10c_source_contract": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_corporate_projection_l10c.py::function::project_l10c": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11b.py::function::_apply_l11b": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11b.py::function::_l11b_source_contract": {
+      "complexity": 32,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11b.py::function::project_l11b": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11b.py::function::project_l11b_hydrated": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11c.py::function::_apply_l11c": {
+      "complexity": 21,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11c.py::function::_l11c_source_contract": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11c.py::function::_project_corporate_catalog": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11c.py::function::bind_corporate_reference_catalogs": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_corporate_projection_l11c.py::function::project_l11c": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_exporter.py::function::_export_form_workbook": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_exporter.py::function::export_workbook": {
+      "complexity": 46,
+      "count": 1
+    },
+    "coretax_exporter.py::function::render_form": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_exporter.py::function::validate_excel_value": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_exporter.py::function::validate_export_run": {
+      "complexity": 28,
+      "count": 1
+    },
+    "coretax_exporter.py::function::workbook_groups": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_financial_post.py::function::FinancialPost._capture": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_inventory.py::function::plan_year_filters": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_bindings": {
+      "complexity": 36,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_grid_page": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_packet": {
+      "complexity": 39,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_primary": {
+      "complexity": 70,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_privacy": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_rows": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_json.py::function::_corporate_selected": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_json.py::function::_reference_consumer_order": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_json.py::function::_select_reference_version": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_json.py::function::adapt_corporate_detail": {
+      "complexity": 84,
+      "count": 1
+    },
+    "coretax_json.py::function::read_inventory_page": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_json.py::function::validate_inventory_binding": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture._acquire_corporate_catalogs": {
+      "complexity": 23,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture._final_lifetimes": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture._initialize_l3b_paginator": {
+      "complexity": 23,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture._process": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_l3b_pages": {
+      "complexity": 39,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_l9_group": {
+      "complexity": 28,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_masa_grid": {
+      "complexity": 53,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.acquire_reviewed_grid": {
+      "complexity": 32,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.begin_readonly_view": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.bind_l10c_structure": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.bind_l7_structure": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.close": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.drain": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.iter_bodies": {
+      "complexity": 22,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::DetailJsonCapture.observe_corporate_reference_providers": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::_json_output_entries": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_json_capture.py::function::checkpoint_bodies": {
+      "complexity": 38,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::_ppn_facility_clears": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::_project_masa_grid": {
+      "complexity": 30,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::_project_ppn_collection": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::project_ppn_amount": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::project_ppn_asked_to": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::project_unifikasi_tree": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::project_unifikasi_tree.walk": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_masa_bindings.py::function::render_grid_value": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_masa_json.py::function::_bind_masa_listing_identity": {
+      "complexity": 24,
+      "count": 1
+    },
+    "coretax_masa_json.py::function::_check_pph21_primary": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_masa_json.py::function::_check_primary": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_masa_json.py::function::adapt_masa_detail": {
+      "complexity": 25,
+      "count": 1
+    },
+    "coretax_masa_observer.py::function::observe_masa_forms": {
+      "complexity": 35,
+      "count": 1
+    },
+    "coretax_masa_projection.py::function::_source": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_masa_projection.py::function::_unifikasi_catalog_receipt": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_masa_projection.py::function::project_masa_forms": {
+      "complexity": 46,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_ppn_appendix": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_ppn_dom_statement": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_ppn_fields": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_ppn_identity_fields": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_unifikasi_appendix": {
+      "complexity": 28,
+      "count": 1
+    },
+    "coretax_masa_templates.py::function::_unifikasi_induk": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_mpn.py::function::_reconcile_held": {
+      "complexity": 80,
+      "count": 1
+    },
+    "coretax_mpn.py::function::captured_catalogs": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_mpn.py::function::decode_mpn": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_mpn.py::function::mpn_custody": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_mpn.py::function::validate_mpn": {
+      "complexity": 33,
+      "count": 1
+    },
+    "coretax_mpn_browser.py::function::AccountingObserver.on_navigation": {
+      "complexity": 17,
+      "count": 1
+    },
+    "coretax_mpn_browser.py::function::AccountingObserver.on_request": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_mpn_browser.py::function::AccountingObserver.on_response": {
+      "complexity": 40,
+      "count": 1
+    },
+    "coretax_mpn_browser.py::function::_collect_mpn_owned": {
+      "complexity": 75,
+      "count": 1
+    },
+    "coretax_mpn_export.py::function::export_mpn_workbook": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_mpn_export.py::function::read_mpn_proof": {
+      "complexity": 20,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::coverage_partition": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::hold_scoped_only_proof": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::prepare_scoped_only": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::replay_coverage_pages": {
+      "complexity": 21,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::run_coverage_probe": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::run_period_probe": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::scan": {
+      "complexity": 34,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::scoped_bootstrap_context": {
+      "complexity": 14,
+      "count": 1
+    },
+    "coretax_mpn_period_probe.py::function::scoped_inventory_pages": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._acquire_reference": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._bind_header": {
+      "complexity": 23,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._click_ready": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._direct_page": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._pages": {
+      "complexity": 23,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._reference_guard": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI._source_finished": {
+      "complexity": 26,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI.detail_pages": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::AccountingUI.open": {
+      "complexity": 27,
+      "count": 1
+    },
+    "coretax_mpn_ui.py::function::prepare_accounting_session": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_pph21.py::function::_appendix": {
+      "complexity": 18,
+      "count": 1
+    },
+    "coretax_pph21.py::function::_induk": {
+      "complexity": 19,
+      "count": 1
+    },
+    "coretax_pph21.py::function::render_branch_summary": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_pph21_json_bindings.py::function::project_branch_summary": {
+      "complexity": 15,
+      "count": 1
+    },
+    "coretax_pph21_json_bindings.py::function::project_pph21_header": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_pph21_json_bindings.py::function::project_pph21_references": {
+      "complexity": 16,
+      "count": 1
+    },
+    "coretax_pph21_observer.py::function::observe_pph21_forms": {
+      "complexity": 37,
+      "count": 1
+    },
+    "coretax_pph21_projection.py::function::project_pph21_forms": {
+      "complexity": 32,
+      "count": 1
+    },
+    "coretax_resume.py::function::persist_selection": {
+      "complexity": 11,
+      "count": 1
+    },
+    "coretax_resume_layout.py::function::apply_resume_layout": {
+      "complexity": 22,
+      "count": 1
+    },
+    "coretax_template_cells.py::function::_compact_rows": {
+      "complexity": 12,
+      "count": 1
+    },
+    "coretax_template_cells.py::function::_raw_evidence": {
+      "complexity": 13,
+      "count": 1
+    },
+    "coretax_unifikasi_json.py::function::project_references": {
+      "complexity": 20,
+      "count": 1
+    },
+    "scripts/benchmark_run_metadata.py::function::_child": {
+      "complexity": 12,
+      "count": 1
+    },
+    "scripts/ci_attempts.py::function::select": {
+      "complexity": 18,
+      "count": 1
+    },
+    "scripts/ci_route.py::function::validate_needs": {
+      "complexity": 12,
+      "count": 1
+    },
+    "scripts/ci_runtime.py::function::check_owned_cancellation": {
+      "complexity": 13,
+      "count": 1
+    },
+    "scripts/ci_runtime.py::function::packaged_self_test": {
+      "complexity": 12,
+      "count": 1
+    },
+    "scripts/ci_sbom.py::function::make_sbom": {
+      "complexity": 14,
+      "count": 1
+    },
+    "scripts/ci_sbom.py::function::validate_sbom": {
+      "complexity": 12,
+      "count": 1
+    },
+    "scripts/ci_tests.py::function::_checked_inventory": {
+      "complexity": 11,
+      "count": 1
+    },
+    "scripts/cleanup_branches.py::function::cleanup": {
+      "complexity": 15,
+      "count": 1
+    },
+    "scripts/migrate_historical_output.py::function::apply": {
+      "complexity": 16,
+      "count": 1
+    },
+    "scripts/quality_inventory.py::function::inventory": {
+      "complexity": 12,
+      "count": 1
+    },
+    "scripts/sanitize_resume_template.py::function::sanitize": {
+      "complexity": 27,
+      "count": 1
+    },
+    "scripts/ui_delivery_accessibility.py::function::main": {
+      "complexity": 13,
+      "count": 1
+    },
+    "scripts/ui_delivery_performance.py::function::trace_opening": {
+      "complexity": 15,
+      "count": 1
+    },
+    "scripts/update_locks.py::function::update_locks": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._close_interaction": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._dispose": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._install_dialog_scroll": {
+      "complexity": 27,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._prune_old_jobs": {
+      "complexity": 24,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._prune_old_jobs.receive": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._receive_update": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._remove_incomplete_jobs": {
+      "complexity": 36,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._remove_incomplete_jobs.choose": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App._remove_incomplete_jobs.receive": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.download_kkp_ews": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.on_event": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.overwrite_dialog": {
+      "complexity": 19,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.selection_dialog": {
+      "complexity": 51,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.settings": {
+      "complexity": 48,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.settings.close": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/app.py::function::App.settings.save": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/auth.py::function::_login_fields": {
+      "complexity": 17,
+      "count": 1
+    },
+    "spt_desktop/auth.py::function::_wait_login_ready": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/auth.py::function::authenticate_owned": {
+      "complexity": 26,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::JobController._drain": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::JobController._finish": {
+      "complexity": 23,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::JobController._start_worker": {
+      "complexity": 21,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::JobController._start_worker.prepare": {
+      "complexity": 18,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::JobController.respond": {
+      "complexity": 18,
+      "count": 1
+    },
+    "spt_desktop/controller.py::function::parse_event": {
+      "complexity": 27,
+      "count": 1
+    },
+    "spt_desktop/diagnostic_store.py::function::SegmentStore._prune": {
+      "complexity": 15,
+      "count": 1
+    },
+    "spt_desktop/diagnostics.py::function::DiagnosticLog._consume": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/diagnostics.py::function::DiagnosticLog.record": {
+      "complexity": 16,
+      "count": 1
+    },
+    "spt_desktop/diagnostics.py::function::_safe_fields": {
+      "complexity": 32,
+      "count": 1
+    },
+    "spt_desktop/faktur.py::function::_download": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/faktur.py::function::_login_saved": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/faktur.py::function::_result": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/faktur.py::function::_search": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/faktur.py::function::capture_faktur": {
+      "complexity": 17,
+      "count": 1
+    },
+    "spt_desktop/interaction.py::function::Requests.request": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/job_maintenance.py::function::delete_incomplete_jobs": {
+      "complexity": 21,
+      "count": 1
+    },
+    "spt_desktop/job_maintenance.py::function::inspect_job_storage": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/job_pruning.py::function::_eligible": {
+      "complexity": 39,
+      "count": 1
+    },
+    "spt_desktop/job_pruning.py::function::_seal_completed_job": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/job_pruning.py::function::prune_published_jobs": {
+      "complexity": 20,
+      "count": 1
+    },
+    "spt_desktop/job_pruning.py::function::refresh_replaced_output_claims": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/kkp_api.py::function::KkpApi._call": {
+      "complexity": 23,
+      "count": 1
+    },
+    "spt_desktop/kkp_api.py::function::build_catalog": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/kkp_api.py::function::execute_api_batch": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/kkp_api.py::function::parse_case": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/kkp_api.py::function::parse_reference": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::_catalog_routes": {
+      "complexity": 27,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::_publish_ews_additions": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::_resume_ews_output": {
+      "complexity": 16,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::collect_ews": {
+      "complexity": 33,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::open_ews_case": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/kkp_ews.py::function::run_kkp_ews": {
+      "complexity": 22,
+      "count": 1
+    },
+    "spt_desktop/kkp_plan.py::function::parse_input": {
+      "complexity": 12,
+      "count": 1
+    },
+    "spt_desktop/kkp_runtime_probe.py::function::_run": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/kkp_window.py::function::KkpWindow._reply": {
+      "complexity": 15,
+      "count": 1
+    },
+    "spt_desktop/kkp_window.py::function::KkpWindow._start": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/kkp_window.py::function::KkpWindow.present": {
+      "complexity": 13,
+      "count": 1
+    },
+    "spt_desktop/kkp_window.py::function::KkpWindow.update_job": {
+      "complexity": 19,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::_approved_existing_pdfs": {
+      "complexity": 17,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::_inspect": {
+      "complexity": 25,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::_publish_workbooks": {
+      "complexity": 26,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::_replace_selected": {
+      "complexity": 22,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::_workbook_scope": {
+      "complexity": 23,
+      "count": 1
+    },
+    "spt_desktop/output.py::function::publish_faktur": {
+      "complexity": 22,
+      "count": 1
+    },
+    "spt_desktop/output_windows.py::function::DirectoryGuard.include": {
+      "complexity": 15,
+      "count": 1
+    },
+    "spt_desktop/output_windows.py::function::delete_verified": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/owned_process_cpu.py::function::snapshot": {
+      "complexity": 19,
+      "count": 1
+    },
+    "spt_desktop/paths.py::function::valid_kkp_ews_output": {
+      "complexity": 19,
+      "count": 1
+    },
+    "spt_desktop/profile_lifecycle.py::function::_remove_tree": {
+      "complexity": 20,
+      "count": 1
+    },
+    "spt_desktop/publication_recovery.py::function::_recover_one": {
+      "complexity": 50,
+      "count": 1
+    },
+    "spt_desktop/run_metadata.py::function::_Parser._string": {
+      "complexity": 16,
+      "count": 1
+    },
+    "spt_desktop/runtime_ownership.py::function::_Security.open_cache": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/ui_state.py::function::reduce_export": {
+      "complexity": 17,
+      "count": 1
+    },
+    "spt_desktop/ui_text_xml.py::function::load_strings": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/ui_views.py::function::MainView._reflow": {
+      "complexity": 14,
+      "count": 1
+    },
+    "spt_desktop/ui_views.py::function::MainView.render": {
+      "complexity": 19,
+      "count": 1
+    },
+    "spt_desktop/worker.py::function::_authorized": {
+      "complexity": 21,
+      "count": 1
+    },
+    "spt_desktop/worker.py::function::_authorized.listen": {
+      "complexity": 11,
+      "count": 1
+    },
+    "spt_desktop/worker.py::function::run_faktur": {
+      "complexity": 16,
+      "count": 1
+    },
+    "spt_desktop/worker.py::function::run_job": {
+      "complexity": 33,
+      "count": 1
+    },
+    "spt_desktop/worker.py::function::run_kkp": {
+      "complexity": 38,
+      "count": 1
+    },
+    "spt_gui.py::function::self_test": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/l11a_observer_fixture.py::function::Fixture.detail": {
+      "complexity": 17,
+      "count": 1
+    },
+    "tests/l1d_observer_fixture.py::function::Fixture.detail": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/l3_observer_fixture.py::function::l3_form_html": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/masa_observer_fixture.py::function::Fixture.document": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/pph21_observer_fixture.py::function::Fixture.document": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/pph21_observer_fixture.py::function::Fixture.route": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/pph21_projection_fixture.py::function::case": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/support_workflows.py::function::validate_production": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_capture_clock_custody.py::function::test_clock_contradictions_are_fatal_before_metadata_fallback": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_ci_artifacts.py::function::publishing_release": {
+      "complexity": 21,
+      "count": 1
+    },
+    "tests/test_ci_artifacts.py::function::test_release_source_cannot_promote_untrusted_or_incomplete_evidence": {
+      "complexity": 17,
+      "count": 1
+    },
+    "tests/test_ci_attempts.py::function::test_invalid_producer_or_artifact_fails_closed": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_cli_failure_recovery.py::function::cli": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_corporate_component_lifetime.py::function::test_checkpoint_lifetime_schema_or_scope_contradictions_are_fatal": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_dom_attachment_controls.py::function::test_dom_question_refuses_unproved_binding": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_dom_attachment_headers.py::function::test_dom_header_refusal_leaves_both_controls_and_layout_unchanged": {
+      "complexity": 17,
+      "count": 1
+    },
+    "tests/test_corporate_final_lifetimes.py::function::test_final_snapshot_preserves_all_requested_facts_and_local_fences": {
+      "complexity": 25,
+      "count": 1
+    },
+    "tests/test_corporate_final_lifetimes.py::function::test_final_snapshot_preserves_all_requested_facts_and_local_fences.final": {
+      "complexity": 19,
+      "count": 1
+    },
+    "tests/test_corporate_induk_completeness.py::function::test_induk_reviewed_profiles_require_original_fields_and_custody": {
+      "complexity": 18,
+      "count": 1
+    },
+    "tests/test_corporate_induk_rate.py::function::inputs": {
+      "complexity": 23,
+      "count": 1
+    },
+    "tests/test_corporate_induk_submitted.py::function::test_unproved_profile_or_capability_refuses": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_l11a_direct.py::function::test_reviewed_grid_protocol_refusals_and_original_byte_gate": {
+      "complexity": 25,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_native.py::function::test_l10a_final_contract_preserves_whole_return_dispatch": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_native.py::function::test_l10a_final_contract_rejects_incomplete_populated_dto": {
+      "complexity": 31,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_native.py::function::test_owned_l10a_catalog_acquisition_and_replay": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_native.py::function::test_populated_missing_source_proof_retains_whole_record_fallback": {
+      "complexity": 19,
+      "count": 1
+    },
+    "tests/test_corporate_l10a_projection.py::function::test_observer_emits_empty_only_capability_on_the_literal_selected_route": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_corporate_l10b_final_snapshot.py::function::test_final_dual_profile_snapshot_never_seals_a_stale_sibling": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10b_history.py::function::test_real_history_detects_transient_ownership_changes_without_business_reads": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10b_nondisplay.py::function::test_non_display_report_never_launders_other_or_changed_dump_sections": {
+      "complexity": 17,
+      "count": 1
+    },
+    "tests/test_corporate_l10b_nondisplay.py::function::test_unreviewed_profiles_and_missing_lifetime_refuse_closed": {
+      "complexity": 23,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_c_consumer_refuses_unproved_capabilities_without_label_or_control_loss": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_l10c_closed_contract": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_l10c_history_routes_real_bind_reason_to_jsonl": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_l10c_history_subreason_matrix": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_l10c_history_success_emits_no_gate": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_consumer.py::function::test_observer_descriptor_consumer_contract_without_claiming_loaded_portal_custody": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_corporate_l10c_projection.py::function::test_candidate_closed_shape_never_drops_unknown_original_content": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10d_lifetime.py::function::test_supplied_d_history_is_fatal_before_optional_form_fallback": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l10d_native.py::function::test_incomplete_source_or_pin_proof_never_receives_a_custody_candidate": {
+      "complexity": 18,
+      "count": 1
+    },
+    "tests/test_corporate_l10d_observer.py::function::test_real_observer_dispatch_and_capture_held_replay_retain_originals_but_use_whole_dom": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/test_corporate_l11a_native.py::function::test_l11a_observed_50_rows_initial_250_and_reverse_rewind": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_corporate_l11a_native.py::function::test_l11a_rejects_incomplete_dto": {
+      "complexity": 32,
+      "count": 1
+    },
+    "tests/test_corporate_l11a_native.py::function::test_unproved_l11a_lifecycle_structure_or_dependency_keeps_whole_record_fallback": {
+      "complexity": 39,
+      "count": 1
+    },
+    "tests/test_corporate_l11a_projection.py::function::test_unproved_l11a_predecessor_source_arithmetic_pages_or_metadata_remains_unsupported": {
+      "complexity": 31,
+      "count": 1
+    },
+    "tests/test_corporate_l11b_hydrated.py::function::test_l11b_hydrated_closed_contract": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l11b_observer.py::function::test_observer_emits_only_exact_two_pin_proof": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l1d_native.py::function::test_unproved_l1d_semantic_branch_keeps_whole_record_fallback_without_mutating_source": {
+      "complexity": 26,
+      "count": 1
+    },
+    "tests/test_corporate_l1d_omission.py::function::test_native_omission_retains_existing_lifecycle_and_source_proof_gates": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_l1d_omission.py::function::test_omission_does_not_relax_tree_shape_masks_or_numeric_guards": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l2_owner_native.py::function::test_strong_proof_does_not_bypass_any_owner_or_reference_guard": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_l3_native.py::function::test_l3_final_contract_rejects_incomplete_dto": {
+      "complexity": 43,
+      "count": 1
+    },
+    "tests/test_corporate_l3_native.py::function::test_unproved_l3_packet_or_owner_dependency_keeps_whole_record_fallback": {
+      "complexity": 39,
+      "count": 1
+    },
+    "tests/test_corporate_l3_projection.py::function::test_unproved_l3_source_arithmetic_pages_or_metadata_remains_unsupported": {
+      "complexity": 26,
+      "count": 1
+    },
+    "tests/test_corporate_l3b_native.py::function::test_reviewed_url_requires_bound_submitted_identity": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_l4_completeness.py::function::test_l4_rejects_incomplete_populated_dto": {
+      "complexity": 43,
+      "count": 1
+    },
+    "tests/test_corporate_l4_passive_transport.py::function::test_l4_transport_variants_are_never_observed_or_read": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/test_corporate_l4_populated_native.py::function::test_populated_amendment_binds_current_form_and_six_original_pages": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_corporate_l4_populated_native.py::function::test_unproved_populated_catalog_render_or_lifecycle_refuses_without_replacing_sections": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_corporate_l6_projection.py::function::test_l6_field_contract_refusal_preserves_whole_record_source_dispatch": {
+      "complexity": 22,
+      "count": 1
+    },
+    "tests/test_corporate_l6_projection.py::function::test_l6_field_contract_refuses_incomplete_projection_even_with_section_ledger": {
+      "complexity": 19,
+      "count": 1
+    },
+    "tests/test_corporate_l7_native.py::function::test_l7_unreviewed_lifecycle_or_structure_refuses_entire_semantic_record": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/test_corporate_l7_negative_native.py::function::test_negative_profile_is_closed_without_weakening_legacy": {
+      "complexity": 19,
+      "count": 1
+    },
+    "tests/test_corporate_l7_projection.py::function::test_l7_unproved_source_or_structure_keeps_semantic_projection_unsupported": {
+      "complexity": 16,
+      "count": 1
+    },
+    "tests/test_corporate_l8_native.py::function::test_l8_unproved_branch_or_structure_is_explicit_whole_record_fallback": {
+      "complexity": 24,
+      "count": 1
+    },
+    "tests/test_corporate_l8_projection.py::function::test_l8_other_source_shapes_and_unproved_branches_remain_unsupported": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_corporate_l9_details_consumer.py::function::test_details_proof_and_original_custody_refuse_closed_defects": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_corporate_l9_details_consumer.py::function::test_l9_rejects_incomplete_dto": {
+      "complexity": 28,
+      "count": 1
+    },
+    "tests/test_corporate_l9_details_observer.py::function::test_l9_recovery_preserves_partial_evidence_and_stop": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_l9_safety.py::function::test_only_owned_current_nonmigrated_normal_lifecycle_is_supported": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_corporate_passive_catalogs.py::function::test_unproved_reference_variants_are_not_observed_or_read": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_corporate_reference_binding.py::function::test_unproved_catalog_binding_never_supplies_a_label": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_registry.py::function::test_exact_observed_registry": {
+      "complexity": 19,
+      "count": 1
+    },
+    "tests/test_corporate_shared_dependency_catalogs.py::function::test_no_alias_or_cross_owner_transport_permission": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_corporate_template_layout.py::function::test_binding_stage_preserves_reference_geometry_and_approved_styles": {
+      "complexity": 21,
+      "count": 1
+    },
+    "tests/test_coverage_ratchet.py::function::test_partial_or_malformed_reports_cannot_satisfy_the_ratchet": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_desktop_login_redirect.py::function::run_download_login": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_desktop_recovery_lifecycle.py::function::_cancelled_capture": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_desktop_ui_full_catalog.py::function::test_tk_widgets_dialog_titles_and_prompts_have_no_static_literal_text": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_faktur_worker.py::function::test_faktur_resume_reuses_only_complete_verified_pairs": {
+      "complexity": 20,
+      "count": 1
+    },
+    "tests/test_faktur_worker.py::function::test_repeat_complete_invoice_requires_snapshot_consent_and_rolls_back": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_issue143_l3_search_followup.py::function::test_l3_early_rejection_has_fixed_reason_and_no_observed_values": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_job_pruning.py::function::test_seal_refusal_records_fixed_reason": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_json_adapter.py::function::test_unsafe_captured_descriptor_is_not_a_dom_fallback_reason": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_json_hybrid_native.py::function::NativeFixture.route": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_json_inventory.py::function::synthetic_listing_browser": {
+      "complexity": 62,
+      "count": 1
+    },
+    "tests/test_json_inventory.py::function::synthetic_listing_browser.listing": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_json_inventory.py::function::synthetic_listing_browser.opened": {
+      "complexity": 39,
+      "count": 1
+    },
+    "tests/test_json_inventory.py::function::synthetic_listing_browser.opened.handle": {
+      "complexity": 37,
+      "count": 1
+    },
+    "tests/test_kkp_api.py::function::test_pre_create_list_retries_only_transient_read_failure": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_kkp_api.py::function::test_single_draft_deletion_confirms_and_reconciles_owned_inventory": {
+      "complexity": 32,
+      "count": 1
+    },
+    "tests/test_kkp_api.py::function::test_single_draft_deletion_confirms_and_reconciles_owned_inventory.evaluate": {
+      "complexity": 18,
+      "count": 1
+    },
+    "tests/test_kkp_ews.py::function::test_collect_ews_retries_transient_windows_move_locks_and_respects_stop": {
+      "complexity": 25,
+      "count": 1
+    },
+    "tests/test_kkp_worker.py::function::test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal": {
+      "complexity": 30,
+      "count": 1
+    },
+    "tests/test_l8_spans_export.py::function::test_l8_invalid_span_proof_stays_unresolved_without_padding": {
+      "complexity": 17,
+      "count": 1
+    },
+    "tests/test_masa_direct_grid.py::function::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate": {
+      "complexity": 45,
+      "count": 1
+    },
+    "tests/test_masa_direct_grid.py::function::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate.evaluate": {
+      "complexity": 21,
+      "count": 1
+    },
+    "tests/test_masa_json_observer.py::function::test_masa_observer_gate_covers_remaining_real_browser_refusals": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_mpn_capture_browser.py::function::portal": {
+      "complexity": 97,
+      "count": 1
+    },
+    "tests/test_mpn_capture_browser.py::function::portal.route": {
+      "complexity": 22,
+      "count": 1
+    },
+    "tests/test_mpn_coverage_probe.py::function::test_coverage_replay_is_independent_of_summary": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_mpn_job_flow.py::function::test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_mpn_observer_refusal_diagnostics.py::function::test_first_owned_grid_failure_has_one_safe_reason": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_mpn_period_probe.py::function::test_experimental_scan_compares_complete_original_rows": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_mpn_period_probe.py::function::test_probe_summary_keeps_experimental_results_separate": {
+      "complexity": 18,
+      "count": 1
+    },
+    "tests/test_mpn_reference_acquisition.py::function::test_acquisition_refuses_unproved_owner_before_transport": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_mpn_reference_acquisition.py::function::test_callback_terminal_state_wins_on_successful_rpc_exit": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_mpn_response_count_diagnostics.py::function::test_count_refusals_emit_exact_first_safe_predicate": {
+      "complexity": 14,
+      "count": 1
+    },
+    "tests/test_mpn_scoped_only.py::function::test_scoped_only_browser_and_held_publication": {
+      "complexity": 29,
+      "count": 1
+    },
+    "tests/test_mpn_scoped_only.py::function::test_scoped_only_browser_and_held_publication.route": {
+      "complexity": 13,
+      "count": 1
+    },
+    "tests/test_mpn_source_custody.py::function::test_multiple_ownership_conflicts_keep_original_short_circuit_and_first_event": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_packaged_runtime.py::function::test_packaged_report_rejects_wrong_bytes_or_incomplete_execution": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_period_cache_diagnostics.py::function::test_planner_logs_exact_gate_without_values": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_pph21_branch_summary.py::function::test_branch_summary_rejects_unproved_or_contradictory_evidence": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_pph21_json_collection.py::function::test_collect_attaches_original_listing_identity_and_replays_native_checkpoint": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_pph21_json_projection.py::function::test_incomplete_or_unreviewed_projection_stays_ineligible": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_simple_sheet_names.py::function::test_amendments_keep_all_forms_in_separate_file_namespaces": {
+      "complexity": 11,
+      "count": 1
+    },
+    "tests/test_taxpayer_search_diagnostics.py::function::search_page": {
+      "complexity": 15,
+      "count": 1
+    },
+    "tests/test_workflow_contracts.py::function::test_dispatch_pilot_contract_rejects_incomplete_or_unbound_pipeline": {
+      "complexity": 24,
+      "count": 1
+    },
+    "tests/test_workflow_contracts.py::function::test_portable_quality_cannot_bypass_lint_or_change_test_execution": {
+      "complexity": 12,
+      "count": 1
+    },
+    "tests/test_workflow_contracts.py::function::test_production_contract_rejects_broken_pipeline": {
+      "complexity": 18,
+      "count": 1
+    }
+  }
+}

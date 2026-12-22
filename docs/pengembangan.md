@@ -28,7 +28,8 @@ Clone repositori dan buat branch perubahan dari `main` yang sudah diperbarui. Na
 ## Pemilik konfigurasi tooling
 
 Konfigurasi pytest/mypy berada di `pyproject.toml`; pilihan lint
-berada di `ruff.toml`. Coverage hanya memakai `.coveragerc`, dengan pilihan
+berada di `ruff.toml`, sedangkan baseline delta C901 dimiliki
+`tests/c901_ratchet_baseline.json`. Coverage hanya memakai `.coveragerc`, dengan pilihan
 eksplisit `--rcfile=.coveragerc` pada seluruh perintah CI run/XML/JSON.
 `RUNNER_TEMP` wajib tersedia agar berkas data tetap di scratch runner;
 konfigurasi mempertahankan branch coverage, omit yang ada dan `fail_under=0`.

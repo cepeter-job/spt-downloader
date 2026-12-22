@@ -193,8 +193,10 @@ Job `portable` menjalankan Ruff yang dipin dalam `requirements-test.txt` dan loc
 test/build setelah pemeriksaan kesegaran lock. Aturan dalam `ruff.toml` menolak
 nama, ekspor, atau variabel lokal yang tidak terdefinisi (`F821`, `F822`, `F823`),
 serta keluarga `E9`/`W6` yang telah ditinjau. Pelanggaran membuat job dan gate
-gabungan gagal. Gate ini tidak memformat ulang kode atau memaksakan batas
-kompleksitas. Mypy2.4.1 dan Bandit1.9.4 memakai environment terpisah dari
+gabungan gagal. Gate ini tidak memformat ulang kode; batas kompleksitas C901
+dijaga oleh ratchet delta `tests/test_c901_ratchet.py` terhadap baseline
+`tests/c901_ratchet_baseline.json` yang dijalankan dalam subset portable yang
+sama. Mypy2.4.1 dan Bandit1.9.4 memakai environment terpisah dari
 `locks/quality.txt`: typing strict hanya pada dua boundary stdlib yang diadopsi,
 sedangkan Bandit memeriksa semua sumber produksi coretax/desktop. Lihat
 [cakupan, triase dan pengecualian spesifik](audits/2026-10-29-quality-gates.md).

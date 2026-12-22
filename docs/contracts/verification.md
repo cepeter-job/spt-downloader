@@ -211,9 +211,22 @@ Intentional limitations: whole-unit grandfathering (no-growth and function-level
 ratchets plus stale-baseline cleanup are follow-up), module-level file length is
 not gated, and the synthetic Git-byte regression covers class, nested method,
 sync/async function, the exact 200/201 boundary and new-vs-grandfathered
-multiplicity. `tests/length_ratchet_baseline.json` is the one exact `.gitignore`
-negation under `tests/`; the global `*.json` data-safety ignore still blocks
-captured taxpayer/run JSON.
+multiplicity. The exact `.gitignore` negations under `tests/` are
+`tests/length_ratchet_baseline.json` and `tests/c901_ratchet_baseline.json`;
+the global `*.json` data-safety ignore still blocks captured taxpayer/run JSON.
+
+The C901 complexity ratchet (`tests/test_c901_ratchet.py`,
+`tests/c901_ratchet_baseline.json`) replaces per-file C901 ignores. The gate
+runs pinned Ruff with `--isolated --select C901` over immutable committed Git
+bytes and compares exact `file::function::qualified-name` violation multiplicity against
+the baseline. A candidate fails when a key has more C901 violations than its
+baseline count, including a new complex function or an extra duplicate
+definition. Growth of an existing grandfathered definition keeps the same key
+and count and is allowed; fewer current violations are stale, not failures.
+Regenerate the baseline only from committed bytes with reviewed approval:
+`python -m scripts.c901_ratchet --revision <commit>`. `ruff.toml` no longer
+selects C901 or carries C901 per-file ignores; both ratchet tests are in the
+portable CI subset so the gate remains executable in hosted CI.
 
 Windows parent-process coverage uses the existing `.coveragerc` and separately
 declared line/branch/module/diff floors in `coverage-policy.json`. Before package
