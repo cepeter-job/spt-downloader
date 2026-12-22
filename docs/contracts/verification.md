@@ -211,9 +211,23 @@ Intentional limitations: whole-unit grandfathering (no-growth and function-level
 ratchets plus stale-baseline cleanup are follow-up), module-level file length is
 not gated, and the synthetic Git-byte regression covers class, nested method,
 sync/async function, the exact 200/201 boundary and new-vs-grandfathered
-multiplicity. `tests/length_ratchet_baseline.json` is the one exact `.gitignore`
-negation under `tests/`; the global `*.json` data-safety ignore still blocks
-captured taxpayer/run JSON.
+multiplicity. `tests/length_ratchet_baseline.json` and
+`tests/complexity_ratchet_baseline.json` are the exact `.gitignore` negations
+under `tests/`; the global `*.json` data-safety ignore still blocks captured
+taxpayer/run JSON.
+
+The complexity ratchet (`tests/test_complexity_ratchet.py`,
+`tests/complexity_ratchet_baseline.json`) replaces the 162 per-file C901 ignores
+in `ruff.toml`. C901 is not selected in `ruff.toml`; the ratchet runs Ruff with
+`--isolated --select C901` and compares `file::function` occurrence counts and
+maximum complexity against the baseline. A candidate fails on a new
+over-threshold function, a second definition sharing a grandfathered qualified
+name, or a higher complexity than the baseline maximum. Growth of an existing
+grandfathered definition keeps its key/count and is allowed; stale keys are not
+failures. The module is in the reviewed portable subset (`scripts/ci_tests.py`
+`PORTABLE_FILES`); Windows runs it in the full suite. Regenerate the baseline
+only from committed bytes with reviewed approval using Ruff 0.17.8, never
+hand-edit it or widen it to admit a new violation.
 
 Windows parent-process coverage uses the existing `.coveragerc` and separately
 declared line/branch/module/diff floors in `coverage-policy.json`. Before package
