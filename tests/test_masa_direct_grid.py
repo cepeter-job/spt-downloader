@@ -887,12 +887,45 @@ def test_cli_masa_api_first_rejects_from_json_and_resume(tmp_path, capsys):
         assert '--masa-api-first requires fresh' in capsys.readouterr().err
 
 
+def test_cli_masa_api_first_and_no_flag_conflict(capsys):
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--detail-source', 'json-first', '--masa-api-first', '--no-masa-api-first'])
+    assert exc.value.code == 2
+    assert '--masa-api-first and --no-masa-api-first cannot be combined' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('overrides,expected', [
+    ({}, 'all'),
+    ({'no_masa_api_first': True}, None),
+    ({'masa_api_first': 'ppn'}, 'ppn'),
+    ({'detail_source': 'dom'}, None),
+    ({'spt_badan_only': True}, None),
+    ({'mpn_only': True}, None),
+    ({'inventory_only': True}, None),
+    ({'from_json': Path('run.json')}, None),
+    ({'resume': Path('out')}, None),
+    ({'reuse_browser': 'http://127.0.0.1:9235'}, None),
+    ({'reset_build_pins': True}, None),
+])
+def test_cli_masa_api_first_default_resolution(overrides, expected):
+    args = SimpleNamespace(
+        masa_api_first=None, no_masa_api_first=False, detail_source='json-first',
+        spt_badan_only=False, mpn_only=False, inventory_only=False,
+        from_json=None, resume=None, reuse_browser=None, reset_build_pins=False,
+    )
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    assert coretax._resolve_masa_api_first(args) == expected
+
+
 @pytest.mark.parametrize('cli_args,expected_option', [
+    ([], 'all'),
     (['--masa-api-first'], 'all'),
     (['--masa-api-first', 'ppn'], 'ppn'),
     (['--masa-api-first', 'unifikasi'], 'unifikasi'),
     (['--masa-api-first', 'pph21'], 'pph21'),
     (['--masa-api-first', 'all'], 'all'),
+    (['--no-masa-api-first'], None),
 ])
 def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
         tmp_path, monkeypatch, cli_args, expected_option):
