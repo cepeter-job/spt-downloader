@@ -209,3 +209,72 @@ def test_write_pre_dispatch_refusal_does_not_fetch(context):
     with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
         portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
     assert writes == []
+
+
+def test_write_pre_dispatch_frame_binding_is_not_sent(context):
+    _serve(context)
+    writes = []
+    context.route('**/synthetic-write', lambda request: (
+        writes.append(request.request.url),
+        request.fulfill(content_type='application/json', body='{"IsSuccessful":true}'),
+    ))
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+    portal.frame_ids = lambda: (SUB_PROCESS_ID, '00000000-0000-4000-8000-000000000099')
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_binding'):
+        portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
+    assert writes == []
+    with pytest.raises(AuditProgramRefused, match='frame_binding'):
+        portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-read'))
+
+
+def test_write_before_receipt_then_frame_binding_guard_is_not_sent(context, monkeypatch):
+    _serve(context)
+    writes = []
+    context.route('**/synthetic-write', lambda request: (
+        writes.append(request.request.url),
+        request.fulfill(content_type='application/json', body='{"IsSuccessful":true}'),
+    ))
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+    local_guard = portal._read_local_guard
+    guard_calls = 0
+
+    def guard():
+        nonlocal guard_calls
+        guard_calls += 1
+        if guard_calls == 2:
+            raise AuditProgramRefused('frame_binding')
+        local_guard()
+
+    monkeypatch.setattr(portal, '_read_local_guard', guard)
+
+    class Receipt:
+        def evaluate(self, script, args):
+            assert args['write'] is True
+            return {'reason': 'frame_changed', 'stage': 'before'}
+
+    portal.frame_element = Receipt()
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_binding'):
+        portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
+    assert guard_calls == 2
+    assert writes == []
+
+
+def test_write_after_receipt_refusal_is_not_write_not_sent(context):
+    _serve(context)
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+
+    class Receipt:
+        def evaluate(self, script, args):
+            assert args['write'] is True
+            return {'reason': 'frame_changed', 'stage': 'after'}
+
+    portal.frame_element = Receipt()
+    with pytest.raises(AuditProgramRefused, match='frame_changed') as error:
+        portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
+    assert type(error.value) is AuditProgramRefused

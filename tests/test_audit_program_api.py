@@ -364,6 +364,19 @@ def test_save_returns_uncertain_when_post_guard_fails():
     assert len(portal.calls) == 1
 
 
+def test_save_post_dispatch_refusal_remains_fenced_without_retry():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal(write_error=AuditProgramRefused('frame_changed'))
+    api = ready_api(portal)
+    assert api.save(payload()) == 'uncertain'
+    assert api.dispatch_attempted is True
+    assert len(portal.calls) == 1
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.save(payload())
+    assert len(portal.calls) == 1
+
+
 def test_save_honors_stop_before_dispatch():
     portal = Portal()
     api = ready_api(portal)
@@ -569,12 +582,13 @@ def test_routing_binding_refuses_ambiguous_binding(change):
         api.routing_binding(SUB_PROCESS_ID)
 
 
-def test_save_pre_dispatch_refusal_allows_retry_and_success_is_one_shot():
+@pytest.mark.parametrize('reason', ['frame_changed', 'frame_binding'])
+def test_save_pre_dispatch_refusal_allows_retry_and_success_is_one_shot(reason):
     from spt_desktop.audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent
 
-    portal = Portal(write_not_sent=AuditProgramWriteNotSent('frame_changed'))
+    portal = Portal(write_not_sent=AuditProgramWriteNotSent(reason))
     api = ready_api(portal)
-    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
+    with pytest.raises(AuditProgramWriteNotSent, match=reason):
         api.save(payload())
     assert api.dispatch_attempted is False
     assert len(portal.calls) == 1
