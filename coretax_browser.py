@@ -2341,7 +2341,7 @@ def _track_l9_original_totals(packets, record, scope, detail_url, totals):
     """
     from coretax_corporate_projection import L9_GRIDS
     from coretax_l9_pagination import valid_query, page_shape
-    from coretax_l3b_pilot import _payload
+    from coretax_l3b_native import _payload
     from coretax_json import _UnsupportedMetadata
     roles = {(url, name.rsplit('/', 1)[1]): name for name, url in L9_GRIDS}
     for packet in packets:
@@ -2457,18 +2457,13 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
 
 
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None, financial_statement=None):
-    pilot = nullcontext(l3b_comparison)
-    if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-        from coretax_l3b_pilot import L3BDirectPilot
-        pilot = L3BDirectPilot(page, record, check_cancel)
-    with pilot as comparison:
-        return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
-                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals,
-                                   financial_statement=financial_statement)
+                  l9_expected_totals=None, financial_statement=None):
+    return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
+                               l9_expected_totals=l9_expected_totals,
+                               financial_statement=financial_statement)
 
 
-def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison,
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         l9_expected_totals=None, financial_statement=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
@@ -2543,15 +2538,6 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                         if expected is not None:
                             captured = _retry_l9_dom_table(page, table, structure, captured, expected,
                                                            i + 1, max_pages, check_cancel, max_page_size)
-                if is_l3b and l3b_comparison is not None:
-                    try:
-                        captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
-                    except Exception:
-                        # Optional comparison failure cannot discard reconciled DOM data.
-                        # Stop and confirmed portal access refusals still propagate.
-                        _check_cancel(check_cancel)
-                        captured['direct_api_pilot'] = {
-                            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
@@ -4069,7 +4055,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
-                         json_capture=None, verify_source=None, on_view=None):
+                         json_capture=None, verify_source=None):
     """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
@@ -4090,8 +4076,6 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
             begin_view()
         if verify_source is not None:
             verify_source()
-        if on_view is not None:
-            on_view()
         inspected_view.click()
         deadline = time.monotonic() + 20
         while not opened and page.url == previous_url:
@@ -4710,7 +4694,7 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
-                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False,
+                    check_cancel=None, *, detail_source='dom',
                     l3b_api_first=False, masa_api_first=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
@@ -4842,31 +4826,17 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                         api_options['masa_api_first'] = masa_api_first
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                             ordinal=ordinal, check_cancel=check_cancel, **api_options)
-                            pilot_session = nullcontext(None)
-                            if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-                                from coretax_l3b_pilot import L3BDirectPilot
-                                pilot_session = L3BDirectPilot(page, record, check_cancel, before_view=True)
-                            with session as json_capture, pilot_session as l3b_comparison:
-                                def before_view():
-                                    if on_view is not None:
-                                        on_view()
-                                    if l3b_comparison is not None:
-                                        l3b_comparison.begin_readonly_view()
-
+                            with session as json_capture:
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
-                                                                            verify_source=observer._check_state,
-                                                                            on_view=before_view if l3b_comparison is not None else on_view)
-                                    if l3b_comparison is not None:
-                                        l3b_comparison.bind_detail_page(detail)
+                                                                            verify_source=observer._check_state)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'
                                     diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
-                                    options = {'l3b_comparison': l3b_comparison} if l3b_comparison is not None else {}
                                     capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                             record=record, folder=folder, **options)
+                                                             record=record, folder=folder)
                                 else:
                                     capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
                                                              check_cancel, detail_source=detail_source)

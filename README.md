@@ -288,7 +288,7 @@ corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
 Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
 maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
 akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
-body 4 MiB. Pilot DOM 500 baris tidak memperluas kontrak native ini.
+body 4 MiB. Baseline DOM 500 baris tidak memperluas kontrak native ini.
 Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
 dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
 seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
@@ -297,6 +297,15 @@ privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
 Periksa detail_source.used dan corporate.l3b_native_acquisition pada
 checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
 tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+
+Catatan pensiun: flag `--pilot-l3b-direct-api` untuk pilot perbandingan
+DOM-only L3-B sudah dihentikan. Parser masih mengenalinya, tetapi menolaknya
+dengan pesan migrasi sebelum browser dimulai. Pilot tersebut mengambil tabel
+L3-B segar melalui DOM lalu membandingkannya dengan request baca langsung;
+`--l3b-api-first` adalah jalur akuisisi native API-first untuk `json-first`,
+bukan alias diam-diam. Gunakan
+`--spt-badan-only --detail-source json-first --l3b-api-first` untuk akuisisi
+native.
 Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
 diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
 atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
@@ -391,54 +400,6 @@ dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
 jumlah baris sama. Default DOM, `--no-masa-api-first`, dan GUI desktop tidak
 berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan waktu operasi
 sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
-
-### Pilot API tabel L3-B
-
-Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
-untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
-pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
-privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
-jumlah dari respons footer dengan label DOM TOTAL atau JUMLAH yang terverifikasi. Data dan status kelengkapan tetap berasal
-dari hasil DOM yang sudah ditangkap. Pilot dibatasi 20 halaman,
-60 detik per permintaan, dan 60 detik ? (jumlah halaman + satu footer)
-ditambah 5 detik untuk seluruh perbandingan. Katalog bertanggal memakai
-interval waktu browser yang terikat pada dokumen yang sama.
-Log diagnostik mencatat durasi dan hasil transport tiap halaman API melalui
-corporate.l3b_api_page_timing dan footer melalui corporate.l3b_api_footer_timing,
-tanpa merekam identitas, nilai pajak, payload, atau token.
-
-Arti `reason` pada checkpoint privat:
-
-| Kode | Arti |
-| --- | --- |
-| `exact_match` | Baris dan jumlah cocok |
-| `dom_unverified` | Bentuk atau kelengkapan DOM belum terverifikasi |
-| `request_unverified` | Permintaan asli atau ukuran halaman belum terbukti |
-| `page_budget_or_shape` | Jumlah halaman melampaui batas atau tidak cocok |
-| `catalog_unverified` | Katalog atau versi label belum terbukti |
-| `owner_unverified` | Dokumen, pemilik tabel, atau lingkungan tidak cocok |
-| `request_failed` | Permintaan gagal atau melewati batas waktu |
-| `unverified_response` | Bentuk atau nilai respons tidak didukung |
-| `count_mismatch` | Jumlah baris berbeda |
-| `rows_mismatch` | Urutan atau nilai baris berbeda |
-| `totals_mismatch` | Nominal TOTAL/JUMLAH berbeda |
-| `pilot_error` | Kesalahan pilot; hasil DOM tetap dipertahankan |
-
-Observer dipasang sebelum View untuk menangkap permintaan awal pada halaman detail
-yang terikat. Event `corporate.l3b_observation` mencatat jumlah grid, footer,
-katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
-`page_size_invalid`, `footer_unobserved`, dan `offset_coverage` dengan jumlah
-halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
-bukti tidak lengkap.
-Jika katalog TAX_TYPE_BY_OTHER_PARTIES tidak teramati, gunakan GET referensi
-cache-reload yang juga dipakai observer L3 native, hanya setelah bukti grid dan
-footer lengkap. Satu GET pada dokumen detail yang terikat, maksimal 8 detik
-untuk transport dan 4 MiB respons, tanpa redirect. Katalog harus cocok dengan
-jenis, locale, dan versi pada interval jam browser, lalu semua baris tetap
-dibandingkan dengan DOM. Diagnostic corporate.l3b_catalog_acquisition mencatat
-sumber passive/reacquired dan hasil verified/unverified. Indikator resource
-sebelum View hanya petunjuk, bukan bukti cache atau otorisasi replay.
-
 
 ### Diagnosis kegagalan startup CLI
 

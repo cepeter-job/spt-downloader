@@ -184,7 +184,7 @@ def test_l3b_tax_type_binds_both_code_and_source_bound_bare_label_representation
 
 
 def test_l3b_pasal22_projection_and_native_seed_parity():
-    from coretax_l3b_pilot import native_l3b_first_page_matches
+    from coretax_l3b_native import native_l3b_first_page_matches
 
     form, pages, footer = inputs()
     rows = pages[0]['data'][:3]

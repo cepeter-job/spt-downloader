@@ -1121,30 +1121,3 @@ def test_host_cpu_sampler_missing_process_data_does_not_invent_cpu(
     assert events[0]['table_host_cpu_state'] == 'unavailable'
     assert 'table_rpc_direct_child_cpu_ms' not in events[0]
     assert 'table_rpc_nested_child_cpu_ms' not in events[0]
-
-
-@pytest.mark.parametrize('cancelled', [False, True])
-def test_l3b_pilot_failure_preserves_dom_or_propagates_stop(page, monkeypatch, cancelled):
-    from coretax_l3b_pilot import L3BDirectPilot
-
-    fixture(page, total=3, selected=100)
-    baseline = capture(page)
-    fixture(page, total=3, selected=100)
-
-    def fail(*args):
-        if cancelled:
-            raise driver.CaptureCancelled('synthetic stop')
-        raise RuntimeError('private synthetic exception must not be retained')
-
-    monkeypatch.setattr(L3BDirectPilot, 'compare', fail)
-    if cancelled:
-        with pytest.raises(driver.CaptureCancelled):
-            capture(page, l3b_direct_pilot=True)
-    else:
-        result = capture(page, l3b_direct_pilot=True)
-        table = captured_table(result)
-        pilot_result = table.pop('direct_api_pilot')
-        assert pilot_result == {
-            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
-        assert table == captured_table(baseline)
-        assert result['errors'] == baseline['errors']

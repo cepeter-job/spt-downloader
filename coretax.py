@@ -745,7 +745,7 @@ def parser():
     cli.add_argument('--mpn-direct-api', action='store_true',
                      help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
     cli.add_argument('--pilot-l3b-direct-api', action='store_true',
-                     help='Compare direct L3-B API rows and totals with DOM in a fresh Corporate CLI run')
+                     help='Retired DOM-only L3-B comparison pilot; rejected with migration guidance')
     cli.add_argument('--l3b-api-first', action='store_true',
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--masa-api-first', nargs='?', const='all',
@@ -876,6 +876,10 @@ def _resolve_masa_api_first(args):
 def _main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
+    if args.pilot_l3b_direct_api:
+        cli.error('--pilot-l3b-direct-api is retired; the DOM-only L3-B comparison pilot was removed. '
+                  'Use --spt-badan-only --detail-source json-first --l3b-api-first for native API-first '
+                  'acquisition (a different capture path, not an alias).')
     if args.masa_api_first is not None and args.no_masa_api_first:
         cli.error('--masa-api-first and --no-masa-api-first cannot be combined')
     # Normalize the legacy boolean alias into the single tax-scope selector.
@@ -901,7 +905,7 @@ def _main(argv=None):
             or args.detail_limit is not None or args.detail_source == 'json-only'
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins
             or args.pilot_direct_pagination or args.direct_pagination_baseline
-            or args.pilot_l3b_direct_api or args.masa_api_first):
+            or args.masa_api_first):
         cli.error('--mpn-only requires a fresh owned-browser MPN run by tax period, without SPT options')
     if args.tax_scope is not None and (args.from_json or args.inventory_only):
         cli.error('--spt-only/--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
@@ -917,10 +921,6 @@ def _main(argv=None):
             args.inventory_only or args.tax_scope is not None or args.from_json
             or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--mpn-direct-api requires a fresh live run including MPN with an owned browser')
-    if args.pilot_l3b_direct_api and (
-            args.detail_source != 'dom' or not args.spt_badan_only or args.inventory_only
-            or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
-        cli.error('--pilot-l3b-direct-api requires fresh --spt-badan-only --detail-source dom with an owned browser')
     if args.l3b_api_first and (
             args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -1111,7 +1111,7 @@ def _main(argv=None):
                         if ordinal % 5 == 0:
                             current_run['complete'] = False
                             save_output(current_run, folder)
-                    detail_options = {'l3b_direct_pilot': True} if args.pilot_l3b_direct_api else {}
+                    detail_options = {}
                     if args.l3b_api_first:
                         detail_options['l3b_api_first'] = True
                     if args.masa_api_first:
