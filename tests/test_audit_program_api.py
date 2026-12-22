@@ -364,6 +364,19 @@ def test_save_returns_uncertain_when_post_guard_fails():
     assert len(portal.calls) == 1
 
 
+def test_save_post_dispatch_refusal_remains_fenced_without_retry():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal(write_error=AuditProgramRefused('frame_changed'))
+    api = ready_api(portal)
+    assert api.save(payload()) == 'uncertain'
+    assert api.dispatch_attempted is True
+    assert len(portal.calls) == 1
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.save(payload())
+    assert len(portal.calls) == 1
+
+
 def test_save_honors_stop_before_dispatch():
     portal = Portal()
     api = ready_api(portal)
