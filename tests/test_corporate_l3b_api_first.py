@@ -488,8 +488,10 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
     from test_diagnostics import records
 
     fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
-    clock = [monotonic()]
-    monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=lambda: clock[0]))
+    offset = [0.0]
+    monkeypatch.setattr(
+        'coretax_json_capture.time',
+        SimpleNamespace(monotonic=lambda: monotonic() + offset[0]))
     verified = []
     real_rows = pilot.native_l3b_rows
 
@@ -497,7 +499,7 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
         result = real_rows(*args)
         verified.append(args[1]['First'])
         if len(verified) == 2:
-            clock[0] += 1000
+            offset[0] += 1000
         return result
 
     monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
