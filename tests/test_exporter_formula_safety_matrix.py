@@ -137,6 +137,7 @@ def test_masa_ppn_template_keeps_payload_literal_after_save(tmp_path, payload):
         assert [field['value'] for field in source['records'][0]['sections'][0]['fields']] == [payload] * 2
     finally:
         workbook.close()
+    assert_no_payload_links(tmp_path / 'SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx', payload)
 
 
 @pytest.mark.parametrize('payload', [p for p in PAYLOADS if '\r' not in p])
@@ -166,6 +167,7 @@ def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, p
         assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
     finally:
         reopened.close()
+    assert_no_payload_links(destination, payload)
 
 
 def test_faktur_workbook_refuses_a_payload_it_cannot_read_back_unchanged(tmp_path):
@@ -198,7 +200,8 @@ def test_pph21_template_keeps_payload_literal_after_save(tmp_path, payload):
     with reference_geometry():
         exporter.export_split_workbooks(run, folder)
     coretax.verify_outputs(run, folder)
-    reopened = load_workbook(folder / 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx', keep_links=False)
+    path = folder / 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx'
+    reopened = load_workbook(path, keep_links=False)
     try:
         seen = [cell for cells in reopened['L-IB'].iter_rows() for cell in cells
                 if isinstance(cell.value, str) and cell.value.strip('\r\n') == payload.lstrip('\r\n')]
@@ -206,6 +209,7 @@ def test_pph21_template_keeps_payload_literal_after_save(tmp_path, payload):
         assert_literal(seen[0], payload)
     finally:
         reopened.close()
+    assert_no_payload_links(path, payload)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -254,7 +258,8 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
               Untrusted(), ('status', secret)]
     with diagnostics.session(tmp_path, 'worker', level='DEBUG') as log:
         results = [diagnostics.record('operation.started', **{field: value}) for value in values]
-        sentinel = diagnostics.record('operation.finished')
+        # Positive control: a valid allowlisted field must survive verbatim.
+        sentinel = diagnostics.record('operation.finished', status='COMPLETE', exit_code=0)
         assert log.flush()
 
     assert results == [True] * len(values)
@@ -267,6 +272,9 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
     assert all(field not in row for row in started)
     assert all(row['role'] == 'worker' and isinstance(row['sequence'], int)
                and row['schema'] == 1 for row in started)
+    control = [row for row in rows if row['event'] == 'operation.finished']
+    assert len(control) == 1
+    assert (control[0]['status'], control[0]['exit_code']) == ('COMPLETE', 0)
     assert [row['sequence'] for row in rows] == list(range(1, len(rows) + 1))
     data = '\n'.join(path.read_text(encoding='utf-8')
                      for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
