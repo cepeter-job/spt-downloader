@@ -45,6 +45,21 @@ def playwright_factory():
     return sync_playwright()
 
 
+def _record_run_json_too_large(job_id, error, status):
+    """Fixed safe refusal; the atomic writer kept the prior durable bytes."""
+    diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error,
+                       status=status, reason='run_json_too_large')
+
+
+def _finish_run_json_too_large(job_id, progress, error):
+    """Terminal refusal for a deterministic oversized checkpoint."""
+    _record_run_json_too_large(job_id, error, 'ERROR')
+    progress.finished(False, None, status='ERROR',
+                      message='Checkpoint run.json melebihi batas 128 MiB yang didukung. '
+                              'Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.',
+                      message_code='terminal.run_json_too_large')
+
+
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
             detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
@@ -199,11 +214,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
             try:
                 _atomic_checkpoint(folder/'run.json',run)
             except RunJsonTooLarge as checkpoint_error:
-                # Stop keeps precedence, but the size refusal is diagnosed as
-                # deterministic instead of looking like a transient failure.
-                diagnostics.record('operation.failed', job_id=job_id, level='ERROR',
-                                   error=checkpoint_error, status=status,
-                                   reason='run_json_too_large')
+                _record_run_json_too_large(job_id, checkpoint_error, status)
             except Exception as checkpoint_error:
                 # Preserve the last durable checkpoint and the Stop terminal
                 # even when storage is full or the aggregate is locked.
@@ -239,13 +250,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         progress.finished(False,None,status='ERROR',message=error.public_message)
         return 1
     except RunJsonTooLarge as error:
-        diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error,
-                           status='ERROR', reason='run_json_too_large')
-        # Deterministic size refusal: retrying the same capture cannot help.
-        progress.finished(False,None,status='ERROR',
-                          message='Checkpoint run.json melebihi batas 128 MiB yang didukung. '
-                                  'Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.',
-                          message_code='terminal.run_json_too_large')
+        _finish_run_json_too_large(job_id, progress, error)
         return 1
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
