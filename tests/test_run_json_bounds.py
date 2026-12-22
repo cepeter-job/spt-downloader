@@ -1,5 +1,6 @@
 """Issue #509: one bounded policy for run.json writers and readers."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,8 +8,11 @@ import coretax
 import coretax_resume
 import coretax_run_json
 from coretax_browser import _atomic_checkpoint
+from spt_desktop import diagnostics
 from spt_desktop import job_pruning as pruning
+from spt_desktop import publication_recovery
 from support_runs import fixture_run
+from support_selected_capture import synthetic_browser
 
 
 def test_run_json_writer_compacts_and_fails_closed_above_bound(tmp_path, monkeypatch):
@@ -60,7 +64,7 @@ def test_legacy_resume_run_json_reader_rejects_oversized_checkpoint(tmp_path, mo
     inventory = {'npwp': '0000000000000001', 'year': 2025,
                  'year_basis': 'period', 'records': []}
     (folder / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-    (folder / 'run.json').write_text(json.dumps(inventory) + ' ' * 400, encoding='utf-8')
+    (folder / 'run.json').write_text(json.dumps(inventory) + ' ' * 2000, encoding='utf-8')
     monkeypatch.setattr(coretax_resume, '_MAX_BYTES', 512)
     with pytest.raises(coretax_run_json.RunJsonTooLarge, match='run.json exceeds'):
         coretax_resume.load_resume_inventory(folder)
@@ -68,8 +72,253 @@ def test_legacy_resume_run_json_reader_rejects_oversized_checkpoint(tmp_path, mo
 
 def test_desktop_pruning_keeps_the_shared_run_json_bound(tmp_path, monkeypatch):
     assert pruning._MAX_RUN_BYTES == coretax_run_json.RUN_JSON_MAX_BYTES
+    # The seal/marker limit stays independent from the run aggregate.
+    assert pruning._MAX_SEAL_BYTES == 128 * 1024
     path = tmp_path / 'run.json'
     path.write_bytes(b'{"complete":true}' + b' ' * 200)
     monkeypatch.setattr(pruning, '_MAX_RUN_BYTES', 32)
-    with pytest.raises(pruning._MetadataTooLarge):
+    with pytest.raises(pruning._MetadataTooLarge, match='run.json exceeds'):
         pruning._read_run_metadata(path, deadline=float('inf'), context='synthetic')
+
+
+@pytest.mark.parametrize('raw', [
+    json.dumps({'npwp': '0000000000000001', 'year': 2025,
+                'year_basis': 'period'}).encode('utf-16'),
+    json.dumps({'npwp': '0000000000000001', 'year': 2025,
+                'year_basis': 'period'}).encode('utf-32'),
+    b'{"npwp":"0000000000000001","year":2025,"year_basis":"period","bad":"\xff"}',
+])
+def test_run_json_reader_requires_strict_utf8(tmp_path, monkeypatch, raw):
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw) + 1)
+    path = tmp_path / 'run.json'
+    path.write_bytes(raw)
+    with pytest.raises((UnicodeDecodeError, json.JSONDecodeError)):
+        coretax_run_json.load_run_json(path)
+
+
+def _non_utf8_json(value, kind):
+    if kind == 'malformed':
+        return json.dumps(value).encode('utf-8').replace(b'0000000000000001',
+                                                        b'000000000000000\xff')
+    return json.dumps(value).encode(kind)
+
+
+@pytest.mark.parametrize('kind', ['utf-16', 'utf-32', 'malformed'])
+def test_cli_scope_reader_rejects_non_utf8_run_json(tmp_path, kind):
+    run = fixture_run()
+    scope = {key: run[key] for key in ('npwp', 'year', 'year_basis')}
+    (tmp_path / 'run.json').write_bytes(_non_utf8_json(scope, kind))
+    with pytest.raises((UnicodeDecodeError, json.JSONDecodeError)):
+        coretax._check_output_scope(run, tmp_path)
+
+
+@pytest.mark.parametrize('kind', ['utf-16', 'utf-32', 'malformed'])
+def test_cli_from_json_rejects_non_utf8_run_json(tmp_path, kind):
+    source = tmp_path / 'source.json'
+    source.write_bytes(_non_utf8_json(fixture_run(), kind))
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'out')])
+    assert exc.value.code == 2
+    assert not (tmp_path / 'out').exists()
+
+
+def _fake_cli_browser(monkeypatch, inventory):
+    page = SimpleNamespace(set_viewport_size=lambda _: None,
+                           is_closed=lambda: False, close=lambda: None)
+    context = SimpleNamespace(new_page=lambda: page, close=lambda: None)
+
+    class Driver:
+        def __enter__(self):
+            return SimpleNamespace(chromium=SimpleNamespace(
+                launch_persistent_context=lambda *args, **kwargs: context))
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(coretax, 'sync_playwright', lambda: Driver())
+    monkeypatch.setattr(coretax, 'system_ca_manager', lambda manager: manager)
+    monkeypatch.setattr(coretax, 'authenticate', lambda *args, **kwargs: None)
+    monkeypatch.setattr(coretax, 'collect_inventory', inventory)
+
+
+def test_live_cli_oversized_publication_reports_size_refusal_and_keeps_prior_run(
+        tmp_path, monkeypatch, capsys):
+    run = fixture_run()
+    folder = tmp_path / 'result'
+    folder.mkdir()
+    prior = json.dumps({key: run[key] for key in ('npwp', 'year', 'year_basis')},
+                       separators=(',', ':')).encode('utf-8')
+    (folder / 'run.json').write_bytes(prior)
+
+    def inventory(page, npwp, year, basis, destination, **kwargs):
+        assert destination == folder
+        return fixture_run()
+
+    real_save_output = coretax.save_output
+
+    def refused_publication(current, destination, **kwargs):
+        # Exercise the real staging writer, then force the shared bound so the
+        # refusal crosses the same live terminal boundary as an oversized run.
+        monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 256)
+        return real_save_output(current, destination, **kwargs)
+
+    _fake_cli_browser(monkeypatch, inventory)
+    monkeypatch.setattr(coretax, 'save_output', refused_publication)
+    code = coretax._main(['--npwp', run['npwp'], '--year', '2025',
+                          '--output', str(folder), '--inventory-only',
+                          '--non-interactive'])
+    assert code == 1
+    stderr = capsys.readouterr().err
+    assert coretax_run_json.RUN_JSON_TOO_LARGE in stderr
+    assert 'BLOCKED: capture/export failed' not in stderr
+    assert (folder / 'run.json').read_bytes() == prior
+    assert not (folder / 'resume.xlsx').exists()
+    assert not list(folder.glob('.spt-export-*'))
+
+
+def test_failed_cli_run_checkpoint_size_refusal_keeps_prior_durable_bytes(
+        tmp_path, monkeypatch, capsys):
+    run = fixture_run()
+    prior = json.dumps({key: run[key] for key in ('npwp', 'year', 'year_basis')},
+                       separators=(',', ':')).encode('utf-8')
+    (tmp_path / 'run.json').write_bytes(prior)
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(prior) + 100)
+    assert coretax._failed_cli_run(run, tmp_path) == 1
+    assert coretax_run_json.RUN_JSON_TOO_LARGE in capsys.readouterr().err
+    assert (tmp_path / 'run.json').read_bytes() == prior
+    assert not list(tmp_path.glob('run.json.*.tmp'))
+
+
+def test_desktop_worker_reports_oversized_checkpoint_without_publication(
+        tmp_path, monkeypatch):
+    from spt_desktop import worker
+
+    state = {}
+    synthetic_browser(worker, monkeypatch, state)
+    run = fixture_run()
+    run['inventory_complete'] = True
+    folder = tmp_path / 'workspace' / 'jobs' / 'synthetic-run-json'
+    prior = json.dumps({key: run[key] for key in ('npwp', 'year', 'year_basis')},
+                       separators=(',', ':')).encode('utf-8')
+    events = []
+
+    def inventory(page, npwp, year, basis, destination, **kwargs):
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / 'run.json').write_bytes(prior)
+        (destination / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+        return run
+
+    def details(page, data, destination, on_progress, check_cancel):
+        for ordinal in range(1, len(data['records']) + 1):
+            check_cancel()
+            on_progress(data, ordinal)
+        return data
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 256)
+    requests = SimpleNamespace(request=lambda kind, payload, percent: {
+        'selected_ids': [record['record_id'] for record in payload['records']]})
+
+    code = worker.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+                          'synthetic-run-json', 'msedge', True, events.append,
+                          lambda: False, requests=requests)
+
+    assert code == 1
+    terminal = [event for event in events if event['type'] == 'terminal']
+    assert len(terminal) == 1 and terminal[0]['status'] == 'ERROR'
+    assert terminal[0]['message_code'] == 'terminal.run_json_too_large'
+    assert '128 MiB' in terminal[0]['message'] and terminal[0]['percent'] < 100
+    assert (folder / 'run.json').read_bytes() == prior
+    assert not (tmp_path / 'Downloads').exists()
+    assert state['browser_closed'] and state['driver_closed']
+
+
+def test_desktop_stop_size_refusal_keeps_cancellation_precedence(tmp_path, monkeypatch):
+    from spt_desktop import worker
+
+    state = {}
+    synthetic_browser(worker, monkeypatch, state)
+    run = fixture_run()
+    run['inventory_complete'] = True
+    folder = tmp_path / 'workspace' / 'jobs' / 'synthetic-stop-json'
+    prior = b'{"complete":false}' + b' ' * 1000
+    events = []
+
+    def inventory(page, npwp, year, basis, destination, **kwargs):
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+        return run
+
+    def details(page, data, destination, on_progress, check_cancel, **kwargs):
+        (destination / 'run.json').write_bytes(prior)
+        raise worker.CaptureCancelled('Synthetic Stop after durable bytes')
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 64)
+    requests = SimpleNamespace(request=lambda kind, payload, percent: {
+        'selected_ids': [record['record_id'] for record in payload['records']]})
+
+    code = worker.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+                          'synthetic-stop-json', 'msedge', True, events.append,
+                          lambda: False, requests=requests)
+
+    assert code == 4
+    terminal = [event for event in events if event['type'] == 'terminal']
+    assert len(terminal) == 1 and terminal[0]['status'] == 'CANCELLED'
+    assert terminal[0]['percent'] < 100 and terminal[0]['output'] is None
+    assert (folder / 'run.json').read_bytes() == prior
+    assert not (tmp_path / 'Downloads').exists()
+    assert state['browser_closed'] and state['driver_closed']
+
+
+def test_run_json_refusal_diagnostic_keeps_fixed_type_and_reason(tmp_path):
+    error = coretax_run_json.RunJsonTooLarge(coretax_run_json.RUN_JSON_TOO_LARGE)
+    with diagnostics.session(tmp_path, 'cli') as log:
+        diagnostics.record('operation.failed', error=error, status='ERROR',
+                           reason='run_json_too_large')
+        assert log.flush()
+    rows = [json.loads(line) for path in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    row = next(item for item in rows if item['event'] == 'operation.failed')
+    assert row['error']['type'] == 'RunJsonTooLarge'
+    assert row['reason'] == 'run_json_too_large'
+
+
+def test_publication_recovery_keeps_run_and_manifest_bounds_independent(tmp_path, monkeypatch):
+    assert publication_recovery._MAX_RUN_BYTES == coretax_run_json.RUN_JSON_MAX_BYTES
+    assert publication_recovery._MAX_MANIFEST == 64 * 1024 * 1024
+    monkeypatch.setattr(publication_recovery, '_MAX_RUN_BYTES', 128)
+    monkeypatch.setattr(publication_recovery, '_MAX_MANIFEST', 64)
+
+    run_path = tmp_path / 'run.json'
+    # Above the old 64-byte manifest cap, below the new 128-byte run cap.
+    run_path.write_bytes(b'{"schema":1}' + b' ' * 100)
+    assert publication_recovery._read(run_path, max_bytes=publication_recovery._MAX_RUN_BYTES) == {'schema': 1}
+    run_path.write_bytes(b'{"schema":1}' + b' ' * 200)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge, match='run.json exceeds'):
+        publication_recovery._read(run_path, max_bytes=publication_recovery._MAX_RUN_BYTES)
+
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_bytes(b'{"schema":1}' + b' ' * 100)
+    with pytest.raises(ValueError, match='Publication recovery manifest is too large'):
+        publication_recovery._read(manifest_path, max_bytes=publication_recovery._MAX_MANIFEST)
+
+
+def test_run_json_bound_counts_exact_utf8_bytes(tmp_path, monkeypatch):
+    value = {'text': 'é', 'items': ['漢字']}
+    raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    assert len(raw) > len(json.dumps(value, ensure_ascii=False, separators=(',', ':')))
+    path = tmp_path / 'run.json'
+    path.write_bytes(raw)
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw))
+    assert coretax_run_json.encode_run_json(value) == raw
+    assert coretax_run_json.load_run_json(path) == value
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw) - 1)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        coretax_run_json.encode_run_json(value)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        coretax_run_json.load_run_json(path)

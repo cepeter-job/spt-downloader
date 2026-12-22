@@ -165,6 +165,9 @@ MESSAGES = {
     "terminal.export_error": MessageSpec(
         "worker.terminal.export_error", "terminal", "finished", "ERROR", "export", "none",
         "Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.", (), False),
+    "terminal.run_json_too_large": MessageSpec(
+        "worker.terminal.run_json_too_large", "terminal", "finished", "ERROR", "export", "none",
+        "Checkpoint run.json melebihi batas 128 MiB yang didukung. Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.", (), False),
     "terminal.faktur_identity": MessageSpec(
         "worker.terminal.faktur_identity", "terminal", "finished", "PARTIAL", "faktur", "present",
         "PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.", (), False),

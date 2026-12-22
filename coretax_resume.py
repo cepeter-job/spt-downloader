@@ -8,7 +8,8 @@ from coretax_browser import _atomic_checkpoint
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
 from coretax_pdf import _directories
-from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge
+from coretax_run_json import (RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge,
+                              decode_run_json)
 from spt_desktop.interaction import select_records
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 
@@ -30,7 +31,9 @@ def _read(path):
         if Path(path).name == 'run.json':
             raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
         raise ValueError('Resume inventory or selection exceeds the supported size')
-    value = json.loads(raw)
+    # run.json keeps the strict UTF-8 contract; other resume manifests retain
+    # their historical parser behavior.
+    value = decode_run_json(raw) if Path(path).name == 'run.json' else json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError('Invalid resume inventory or selection')
     return value, hashlib.sha256(raw).hexdigest()

@@ -14,6 +14,7 @@ from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAc
                              bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
+from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .auth import AuthBlocked,authenticate_owned
@@ -197,6 +198,12 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                             else 'User stopped the job; capture is PARTIAL')})
             try:
                 _atomic_checkpoint(folder/'run.json',run)
+            except RunJsonTooLarge as checkpoint_error:
+                # Stop keeps precedence, but the size refusal is diagnosed as
+                # deterministic instead of looking like a transient failure.
+                diagnostics.record('operation.failed', job_id=job_id, level='ERROR',
+                                   error=checkpoint_error, status=status,
+                                   reason='run_json_too_large')
             except Exception as checkpoint_error:
                 # Preserve the last durable checkpoint and the Stop terminal
                 # even when storage is full or the aggregate is locked.
@@ -230,6 +237,15 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
     except TaxpayerSearchTimeout as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
         progress.finished(False,None,status='ERROR',message=error.public_message)
+        return 1
+    except RunJsonTooLarge as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error,
+                           status='ERROR', reason='run_json_too_large')
+        # Deterministic size refusal: retrying the same capture cannot help.
+        progress.finished(False,None,status='ERROR',
+                          message='Checkpoint run.json melebihi batas 128 MiB yang didukung. '
+                                  'Checkpoint lokal tidak diperbarui; tidak ada hasil COMPLETE.',
+                          message_code='terminal.run_json_too_large')
         return 1
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')

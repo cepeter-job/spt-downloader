@@ -171,12 +171,19 @@ later owned cleanup. Never close a reused browser context.
 All CLI and desktop `run.json` writers serialize compact UTF-8 JSON
 (`ensure_ascii=False`, separators `(',', ':')`) and fail closed with
 `run.json exceeds the supported 128 MiB checkpoint bound` when encoded bytes
-exceed 128 MiB. Every in-repo `run.json` reader uses the same bound and fixed
-error: CLI scope, `--from-json`, resume aggregate and legacy resume reads,
-publication recovery, and desktop maintenance/pruning. Compaction changes only
-JSON whitespace; keys, values and evidence are unchanged, and historical
-pretty-printed files below the bound remain readable. Publication digest and
-rollback checks still bind the exact written bytes. See `coretax_run_json.py`.
+exceed 128 MiB. Every in-repo `run.json` reader uses the same bound, strict
+UTF-8 decoding (no UTF-16/32 auto-detection) and fixed error: CLI scope,
+`--from-json`, resume aggregate and legacy resume reads, publication recovery,
+and desktop maintenance/pruning. The CLI and desktop report the refusal as a
+typed terminal failure with the fixed `run_json_too_large` diagnostic reason;
+it is deterministic, so the operator should not retry the same capture.
+Compaction changes only JSON whitespace; keys, values and evidence are
+unchanged, and historical pretty-printed files below the bound remain readable.
+Publication digest and rollback checks still bind the exact written bytes.
+Explicit historical exceptions stay documented: `scripts/migrate_legacy_checkpoint.py`
+may read a legacy aggregate up to 512 MiB to migrate it, and benchmark tooling
+may override the cap for measurement. Both still write through the shared
+bounded writer. See `coretax_run_json.py`.
 
 ## CLI failure and Stop recovery
 

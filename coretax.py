@@ -825,6 +825,7 @@ def _close_cli_page(page):
 
 def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, language_mismatch=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
+    size_refused = False
     if run is not None:
         try:
             run['complete'] = False
@@ -841,6 +842,14 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
         except KeyboardInterrupt as error:
             interrupted = True
             diagnostics.record('operation.cancelled', error=error, phase='cli', status='CANCELLED')
+        except coretax_run_json.RunJsonTooLarge as error:
+            # A deterministic size refusal is not a transient capture failure.
+            # The atomic writer already preserved the last durable checkpoint.
+            # Keep Stop/blocked precedence for the terminal result below.
+            size_refused = True
+            diagnostics.record('operation.failed', error=error, level='ERROR', phase='cli',
+                               status='ERROR', reason='run_json_too_large')
+            print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
         except Exception as error:
             # Best effort only. Invalid scope or failed storage preserves the
             # last durable bytes and the original terminal result.
@@ -855,6 +864,8 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
     if language_mismatch:
         print(CoretaxLanguageMismatch.public_message, file=sys.stderr)
         return 3
+    if size_refused:
+        return 1
     print('BLOCKED: capture/export failed; inspect diagnostics and original checkpoints.', file=sys.stderr)
     return 1
 
@@ -1142,6 +1153,13 @@ def _main(argv=None):
     except KeyboardInterrupt as error:
         diagnostics.record('operation.cancelled', error=error, status='CANCELLED')
         return _failed_cli_run(run, folder, interrupted=True)
+    except coretax_run_json.RunJsonTooLarge as error:
+        # Do not retry the aggregate write: its size is deterministic. Prior
+        # durable checkpoints and any staged publication are already intact.
+        diagnostics.record('operation.failed', error=error, level='ERROR',
+                           status='ERROR', reason='run_json_too_large')
+        print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
+        return 1
     except Exception as error:
         diagnostics.record('operation.failed', error=error, level='ERROR', status='ERROR')
         return _failed_cli_run(run, folder)

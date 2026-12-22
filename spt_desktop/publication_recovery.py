@@ -15,7 +15,8 @@ import uuid
 
 from .output_windows import DirectoryGuard, delete_verified, locked_file
 from .paths import SPT_EXPORT_FOLDER, unified_year_folder
-from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge
+from coretax_run_json import (RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge,
+                              decode_run_json)
 
 
 _MAX_MANIFEST = 64 * 1024 * 1024
@@ -37,7 +38,8 @@ def _read(path, *, max_bytes=_MAX_MANIFEST):
         if Path(path).name == 'run.json':
             raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
         raise ValueError('Publication recovery manifest is too large')
-    value = json.loads(raw)
+    # run.json keeps the strict UTF-8 contract; journals retain their parser.
+    value = decode_run_json(raw) if Path(path).name == 'run.json' else json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError('Invalid publication recovery manifest')
     return value

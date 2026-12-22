@@ -527,7 +527,7 @@ ENUMS = {
         'run_not_object', 'run_mismatch', 'recovery_present',
         'downloads_mismatch', 'no_published_files', 'target_escape',
         'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed',
-        'run_metadata_budget'}),
+        'run_metadata_budget', 'run_json_too_large'}),
 }
 COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
@@ -553,7 +553,7 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
-    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused'})
+    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused', 'RunJsonTooLarge'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_mpn_period_probe', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (

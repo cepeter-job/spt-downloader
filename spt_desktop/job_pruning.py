@@ -18,7 +18,7 @@ from . import diagnostics
 from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _identity, _ordinary
 from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
-from coretax_run_json import RUN_JSON_MAX_BYTES
+from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE
 
 DEFAULT_KEEP_JOBS = 10
 MAX_KEEP_JOBS = 100
@@ -163,7 +163,7 @@ def _stream_run_metadata(path, *, deadline):
     _check_deadline(deadline)
     initial = _plain(path)
     if initial.st_size > _MAX_RUN_BYTES:
-        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
     state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
     digest = hashlib.sha256()
     received = 0
@@ -182,7 +182,7 @@ def _stream_run_metadata(path, *, deadline):
             check()
             received += len(part)
             if received > _MAX_RUN_BYTES:
-                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+                raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
             digest.update(part)
             return part
 

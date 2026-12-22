@@ -33,6 +33,16 @@ def read_run_json_bytes(path):
     return raw
 
 
+def decode_run_json(raw):
+    """Decode bounded checkpoint bytes as strict UTF-8 before parsing.
+
+    ``json.loads`` accepts bytes and auto-detects UTF-16/32, which would widen
+    the historical CLI ``read_text(encoding='utf-8')`` contract. The desktop
+    streaming reader also requires UTF-8, so both boundaries share this rule.
+    """
+    return json.loads(raw.decode('utf-8'))
+
+
 def load_run_json(path):
     """Parse one bounded run.json checkpoint."""
-    return json.loads(read_run_json_bytes(path))
+    return decode_run_json(read_run_json_bytes(path))
