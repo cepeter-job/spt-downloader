@@ -166,6 +166,26 @@ can acquire its driver transport before an error or Stop. Contain early teardown
 failures, retain original exit 1/130 and durable checkpoints, and attempt every
 later owned cleanup. Never close a reused browser context.
 
+## Bounded `run.json` checkpoints
+
+All CLI and desktop `run.json` writers serialize compact UTF-8 JSON
+(`ensure_ascii=False`, separators `(',', ':')`) and fail closed with
+`run.json exceeds the supported 128 MiB checkpoint bound` when encoded bytes
+exceed 128 MiB. Every in-repo `run.json` reader uses the same bound, strict
+UTF-8 decoding (no UTF-16/32 auto-detection) and fixed error: CLI scope,
+`--from-json`, resume aggregate and legacy resume reads, publication recovery,
+and desktop maintenance/pruning. The CLI and desktop report the refusal as a
+typed terminal failure with the fixed `run_json_too_large` diagnostic reason;
+it is deterministic, so the operator should not retry the same capture.
+Compaction changes only JSON whitespace; keys, values and evidence are
+unchanged, and historical pretty-printed files below the bound remain readable.
+Publication digest and rollback checks still bind the exact written bytes.
+Explicit historical exceptions stay documented: `scripts/migrate_legacy_checkpoint.py`
+may read a legacy aggregate up to 512 MiB, and decode its historical encoding,
+to migrate it; the migrated candidate must still fit the shared 128 MiB bound
+before replacement. Benchmark tooling overrides the cap only in its measuring
+child process. See `coretax_run_json.py`.
+
 ## CLI failure and Stop recovery
 
 CLI live failure/Stop recovery writes only a normally validated PARTIAL run.json
