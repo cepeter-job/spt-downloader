@@ -409,15 +409,37 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
  return owned.length===1 ? '' : owned.length ? 'table_ambiguous' : 'table_missing';
 }'''
 
-# Readiness wait for the table loading overlay. Live L3 table 3 held its
-# overlay past the old hardcoded 45 s and aborted the panel as capture_timeout;
-# a slow server-bound grid is not a stall, so allow the same order of headroom
-# as the page budget.
-TABLE_OVERLAY_TIMEOUT_MS = 120000
-# Default budget. Only table readiness opts into the longer one; every other
-# caller (taxpayer search, detail panels, list observer) keeps the original
-# 45 s so the unresponsive window is not widened without a measured need.
-TABLE_OVERLAY_LEGACY_TIMEOUT_MS = 45000
+import coretax_capture_budget as _capture_budget
+from coretax_capture_budget import (
+    TABLE_OVERLAY_LEGACY_TIMEOUT_MS, TABLE_OVERLAY_TIMEOUT_MS, _DeadlineExpired,
+    _check_cancel, _renderer_ceiling_ms)
+
+
+def _require_deadline(deadline, check_cancel):
+    return _capture_budget._require_deadline(deadline, check_cancel, clock=time)
+
+
+def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
+    return _capture_budget._bounded_rpc(
+        dispatch_deadline, accept_deadline, check_cancel, operation, clock=time)
+
+
+def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
+    return _capture_budget._overlay_wait(
+        page, deadline, check_cancel, on_timeout, wait_idle=wait_idle, clock=time)
+
+
+def _overlay_wait_budget(deadline):
+    return _capture_budget._overlay_wait_budget(deadline, clock=time)
+
+
+def _preparation_overran(pre_read_deadline, check_cancel):
+    return _capture_budget._preparation_overran(pre_read_deadline, check_cancel, clock=time)
+
+
+def _record_preparation_overrun(preparation_started):
+    return _capture_budget._record_preparation_overrun(
+        preparation_started, diagnostic_clock=_diagnostic_clock)
 
 TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  const started=performance.now();
@@ -571,11 +593,6 @@ class PortalAccessBlocked(CaptureCancelled):
                       'Pengambilan dihentikan; checkpoint lokal yang tersedia tetap disimpan.')
 
 
-def _check_cancel(check_cancel):
-    if check_cancel:
-        check_cancel()
-
-
 _PORTAL_BLOCK_TEXT = re.compile(r'\bpola\s+akses\s+menyerupai\s+bot\b', re.IGNORECASE)
 # Only visible warning/heading or top-level message paragraphs, not grid or
 # taxpayer fields. Do not read or retain arbitrary page/response text.
@@ -606,91 +623,6 @@ def _refuse_confirmed_portal_block(page, check_cancel, *, stage, point, pages=No
                            portal_block_reason='automation_blocked',
                            portal_block_point=point, pages=pages, status='BLOCKED')
         raise PortalAccessBlocked(PortalAccessBlocked.public_message)
-
-
-class _DeadlineExpired(Exception):
-    """Internal: a capture deadline expired before the next browser operation.
-
-    Never escapes _capture_table. It exists so each phase can stop at its own
-    action boundary instead of finishing and being judged afterwards. The
-    caller decides the outcome: preparation yields an empty PARTIAL, pagination
-    and finalization keep whatever was already verified.
-    """
-
-
-def _require_deadline(deadline, check_cancel):
-    """Stop and deadline authority before any further capture work.
-
-    An already-dispatched synchronous browser RPC may finish late, but its
-    completion must never authorize another capture, navigation or
-    finalization operation. Resource disposal is exempt.
-    """
-    _check_cancel(check_cancel)
-    if time.monotonic() >= deadline:
-        raise _DeadlineExpired()
-
-
-def _remaining_ms(deadline):
-    """Time left before a deadline, floored at zero, in milliseconds."""
-    return max(0.0, (deadline - time.monotonic()) * 1000)
-
-
-def _bounded_rpc(dispatch_deadline, accept_deadline, check_cancel, operation):
-    """Run one browser operation under the deadline contract.
-
-    ``dispatch_deadline`` bounds whether the operation may start at all;
-    ``accept_deadline`` bounds whether its result may still be used. They
-    differ for polling: a short polling deadline stops repeated unsuccessful
-    checks, while a slow but successful result is still valid within the
-    capture allowance. No late result may authorize another capture
-    operation, append page data, renew an expired deadline or certify
-    COMPLETE.
-    """
-    _require_deadline(dispatch_deadline, check_cancel)
-    outcome = operation()
-    _require_deadline(accept_deadline, check_cancel)
-    return outcome
-
-
-def _overlay_wait(page, deadline, check_cancel, on_timeout=None):
-    """Wait for readiness under the deadline contract.
-
-    Returns normally when the overlay clears. Raises _DeadlineExpired when the
-    allowance, not the overlay, bounded the wait. Re-raises the original
-    PlaywrightTimeoutError when the overlay itself did not clear while the
-    allowance remained. Stop outranks both.
-
-    The two expiry conditions are complementary: a wait dispatched with a
-    clamped timeout is budget-limited even if it returns just before the
-    absolute deadline, and an ordinary wait can still return after it.
-    """
-    timeout_ms, budget_limited = _overlay_wait_budget(deadline)
-    try:
-        wait_idle(page, timeout_ms=timeout_ms)
-    except PlaywrightTimeoutError as exc:
-        if on_timeout is not None:
-            on_timeout(exc)
-        _check_cancel(check_cancel)
-        if budget_limited or time.monotonic() >= deadline:
-            raise _DeadlineExpired() from None
-        raise
-
-
-def _overlay_wait_budget(deadline):
-    """Overlay wait budget, and whether the allowance rather than the overlay bounds it.
-
-    Playwright treats timeout=0 as "no timeout", so the remainder is rounded
-    *up*: a 0.5 ms allowance becomes 1 ms rather than a disabled bound, and an
-    exhausted allowance raises instead of waiting unbounded. The second value
-    records whether the wait was budget-limited when dispatched, because
-    rounding means the wait can time out just before the absolute deadline and
-    the classification must not rely on the clock after the exception.
-    """
-    remaining = _remaining_ms(deadline)
-    if remaining <= 0:
-        raise _DeadlineExpired()
-    timeout_ms = int(min(TABLE_OVERLAY_TIMEOUT_MS, -(-remaining // 1)))
-    return timeout_ms, remaining < TABLE_OVERLAY_TIMEOUT_MS
 
 
 TABLE_PAGE_PACING_SECONDS = 0.35
@@ -746,34 +678,6 @@ def _pace_between_pages(page, deadline, check_cancel):
         return
     page.wait_for_timeout(delay * 1000)
     _check_cancel(check_cancel)
-
-
-def _renderer_ceiling_ms(capture_ceiling, cursor_started):
-    """Remaining time to the absolute table ceiling, never a fresh constant.
-
-    Passing TABLE_CAPTURE_MAX_SECONDS directly gave every cursor dispatch a
-    fresh 1,800 s window, so a command queued behind a slow page could outlive
-    the host's own ceiling.
-    """
-    return max(0.0, (capture_ceiling - cursor_started) * 1000)
-
-
-def _preparation_overran(pre_read_deadline, check_cancel):
-    """Stop first, then report whether the preparation allowance is gone.
-
-    Used where no enclosing block can catch _DeadlineExpired, so the caller
-    returns an empty PARTIAL instead of raising.
-    """
-    _check_cancel(check_cancel)
-    return time.monotonic() >= pre_read_deadline
-
-
-def _record_preparation_overrun(preparation_started):
-    """One fixed-category record for an exhausted preparation allowance."""
-    diagnostics.record('table.elapsed_budget', level='WARNING',
-                       table_elapsed_stage='before_initial_snapshot',
-                       pages=0,
-                       duration_ms=(_diagnostic_clock() - preparation_started) * 1000)
 
 
 def _empty_partial_table(ordinal):
@@ -1972,7 +1876,9 @@ def _list_paginator(container, selector):
 
 
 DETAIL_READY_TIMEOUT = 30
-DETAIL_PANEL_TIMEOUT = 30
+# Live corporate Induk tab control reads stalled ~123 s; keep one bounded
+# per-tab deadline for eligibility, caption, click and panel readiness.
+DETAIL_PANEL_TIMEOUT = 180
 _PPN_FORMS = {'INDUK', 'A1', 'A2', 'B1', 'B2', 'B3', 'C'}
 
 
@@ -2026,10 +1932,105 @@ def _record_panel_timeout(view, panel_id, duration_ms):
                        duration_ms=duration_ms, **fields)
 
 
-def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None):
-    """Follow a changing control binding without extending the panel budget."""
+def _read_tab_control(read, check_cancel, deadline):
+    """Bound one tab-control read to a slice of the shared tab deadline.
+
+    Playwright's locator-evaluation timeout bounds locator resolution, not JS
+    execution. A successful result that arrives after the deadline is therefore
+    rejected before the caller may use it.
+    """
+    message = 'Timeout waiting for tab control: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            result = read(timeout)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return result
+
+
+def _click_tab_control(tab, caption, check_cancel, deadline):
+    """Resolve a validated tab element, then dispatch exactly one click."""
+    message = 'Timeout waiting for tab click: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            handle = tab.element_handle(timeout=timeout)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        if handle is None:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            continue
+        try:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            clicked = handle.evaluate('''(e, expected) => {
+                if (!e.isConnected || e.getAttribute('role') !== 'tab' ||
+                    e.getAttribute('aria-disabled') === 'true' ||
+                    e.closest('li')?.classList.contains('p-disabled') ||
+                    (e.innerText || '').trim() !== expected) return false;
+                e.click();
+                return true;
+            }''', caption)
+        finally:
+            try:
+                handle.dispose()
+            except Exception:  # nosec B110 - Owned cleanup must not replace Stop or the original failure.
+                pass
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        if clicked:
+            return
+
+
+def _wait_tab_overlay(page, deadline, check_cancel):
+    """Keep the overlay authoritative while honoring the shared tab deadline."""
+    message = 'Timeout waiting for tab overlay: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            wait_idle(page, timeout_ms=timeout, settle=False)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return
+
+
+def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None, deadline=None):
+    """Follow a changing control binding without extending the tab budget."""
     started = time.monotonic()
-    deadline = started + DETAIL_PANEL_TIMEOUT
+    if deadline is None:
+        deadline = started + DETAIL_PANEL_TIMEOUT
     panel_id = initial_panel_id
     controlled = initial_panel_id is not None
 
@@ -2437,7 +2438,7 @@ def _track_l9_original_totals(packets, record, scope, detail_url, totals):
     """
     from coretax_corporate_projection import L9_GRIDS
     from coretax_l9_pagination import valid_query, page_shape
-    from coretax_l3b_pilot import _payload
+    from coretax_l3b_native import _payload
     from coretax_json import _UnsupportedMetadata
     roles = {(url, name.rsplit('/', 1)[1]): name for name, url in L9_GRIDS}
     for packet in packets:
@@ -2553,18 +2554,13 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
 
 
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                   l3b_direct_pilot=False, l3b_comparison=None, l9_expected_totals=None, financial_statement=None):
-    pilot = nullcontext(l3b_comparison)
-    if l3b_comparison is None and l3b_direct_pilot and record and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-        from coretax_l3b_pilot import L3BDirectPilot
-        pilot = L3BDirectPilot(page, record, check_cancel)
-    with pilot as comparison:
-        return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
-                                   l3b_comparison=comparison, l9_expected_totals=l9_expected_totals,
-                                   financial_statement=financial_statement)
+                  l9_expected_totals=None, financial_statement=None):
+    return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
+                               l9_expected_totals=l9_expected_totals,
+                               financial_statement=financial_statement)
 
 
-def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_comparison,
+def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         l9_expected_totals=None, financial_statement=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
@@ -2639,15 +2635,6 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                         if expected is not None:
                             captured = _retry_l9_dom_table(page, table, structure, captured, expected,
                                                            i + 1, max_pages, check_cancel, max_page_size)
-                if is_l3b and l3b_comparison is not None:
-                    try:
-                        captured['direct_api_pilot'] = l3b_comparison.compare(table, captured)
-                    except Exception:
-                        # Optional comparison failure cannot discard reconciled DOM data.
-                        # Stop and confirmed portal access refusals still propagate.
-                        _check_cancel(check_cancel)
-                        captured['direct_api_pilot'] = {
-                            'result': 'dom_fallback', 'reason': 'pilot_error', 'pages_compared': 0}
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
@@ -2686,21 +2673,29 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
         for i in range(count):
             _check_cancel(check_cancel)
             name = prefix + 'Tab ' + str(i + 1)
+            deadline = time.monotonic() + DETAIL_PANEL_TIMEOUT
             failure_stage = 'tab_eligibility'
             try:
                 tab = tabs.nth(i)
-                if tab.evaluate('(e)=>e.closest(\"li\").classList.contains(\"p-disabled\")||e.getAttribute(\"aria-disabled\")===\"true\"'):
+                if _read_tab_control(
+                        lambda timeout: tab.evaluate(
+                            '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
+                            timeout=timeout),
+                        check_cancel, deadline):
                     continue
                 failure_stage = 'tab_caption'
-                caption = tab.inner_text().strip()
+                caption = _read_tab_control(
+                    lambda timeout: tab.inner_text(timeout=timeout),
+                    check_cancel, deadline).strip()
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
                     failure_stage = 'tab_click'
-                    tab.evaluate('(e)=>e.click()')
+                    _click_tab_control(tab, caption, check_cancel, deadline)
                     failure_stage = 'idle_wait'
-                    wait_idle(page, settle=False)
+                    _wait_tab_overlay(page, deadline, check_cancel)
                     failure_stage = 'panel_binding'
-                    panel = _wait_tab_panel(view, tab, caption, check_cancel)
+                    panel = _wait_tab_panel(view, tab, caption, check_cancel,
+                                            deadline=deadline)
                 _check_cancel(check_cancel)
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
@@ -4165,7 +4160,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
-                         json_capture=None, verify_source=None, on_view=None):
+                         json_capture=None, verify_source=None):
     """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
@@ -4186,8 +4181,6 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
             begin_view()
         if verify_source is not None:
             verify_source()
-        if on_view is not None:
-            on_view()
         inspected_view.click()
         deadline = time.monotonic() + 20
         while not opened and page.url == previous_url:
@@ -4806,7 +4799,8 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
-                    check_cancel=None, *, detail_source='dom', on_view=None, l3b_direct_pilot=False, l3b_api_first=False):
+                    check_cancel=None, *, detail_source='dom',
+                    l3b_api_first=False, masa_api_first=False):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -4929,34 +4923,25 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             session = nullcontext(None)
                             if detail_source in ('json-first', 'json-only'):
                                 from coretax_json_capture import DetailJsonCapture
-                                api_options = {'l3b_api_first': True} if l3b_api_first and detail_source == 'json-first' else {}
+                                api_options = {}
+                                if detail_source == 'json-first':
+                                    if l3b_api_first:
+                                        api_options['l3b_api_first'] = True
+                                    if masa_api_first:
+                                        api_options['masa_api_first'] = masa_api_first
                                 session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                             ordinal=ordinal, check_cancel=check_cancel, **api_options)
-                            pilot_session = nullcontext(None)
-                            if l3b_direct_pilot and detail_source == 'dom' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-                                from coretax_l3b_pilot import L3BDirectPilot
-                                pilot_session = L3BDirectPilot(page, record, check_cancel, before_view=True)
-                            with session as json_capture, pilot_session as l3b_comparison:
-                                def before_view():
-                                    if on_view is not None:
-                                        on_view()
-                                    if l3b_comparison is not None:
-                                        l3b_comparison.begin_readonly_view()
-
+                            with session as json_capture:
                                 with diagnostics.measure('open_detail'):
                                     detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
                                                                             json_capture=json_capture,
-                                                                            verify_source=observer._check_state,
-                                                                            on_view=before_view if l3b_comparison is not None else on_view)
-                                    if l3b_comparison is not None:
-                                        l3b_comparison.bind_detail_page(detail)
+                                                                            verify_source=observer._check_state)
                                     detail.set_viewport_size({'width': 1600, 'height': 1000})
                                 if json_capture is None:
                                     timing['source_used'] = 'dom'
                                     diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
-                                    options = {'l3b_comparison': l3b_comparison} if l3b_comparison is not None else {}
                                     capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                             record=record, folder=folder, **options)
+                                                             record=record, folder=folder)
                                 else:
                                     capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
                                                              check_cancel, detail_source=detail_source)

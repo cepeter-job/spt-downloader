@@ -288,7 +288,7 @@ corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
 Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
 maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
 akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
-body 4 MiB. Pilot DOM 500 baris tidak memperluas kontrak native ini.
+body 4 MiB. Baseline DOM 500 baris tidak memperluas kontrak native ini.
 Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
 dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
 seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
@@ -297,6 +297,15 @@ privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
 Periksa detail_source.used dan corporate.l3b_native_acquisition pada
 checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
 tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+
+Catatan pensiun: flag `--pilot-l3b-direct-api` untuk pilot perbandingan
+DOM-only L3-B sudah dihentikan. Parser masih mengenalinya, tetapi menolaknya
+dengan pesan migrasi sebelum browser dimulai. Pilot tersebut mengambil tabel
+L3-B segar melalui DOM lalu membandingkannya dengan request baca langsung;
+`--l3b-api-first` adalah jalur akuisisi native API-first untuk `json-first`,
+bukan alias diam-diam. Gunakan
+`--spt-badan-only --detail-source json-first --l3b-api-first` untuk akuisisi
+native.
 Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
 diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
 atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
@@ -355,53 +364,45 @@ berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
-### Pilot API tabel L3-B
+### Pagination langsung grid Masa dan PPh 21/26
 
-Gunakan `--spt-badan-only --detail-source dom --pilot-l3b-direct-api`
-untuk membandingkan tabel pemotongan/pemungutan PPh dalam negeri L3-B pada
-pengambilan CLI baru. Periksa `direct_api_pilot` pada tabel di checkpoint
-privat. Pilot membandingkan urutan dan nilai baris, jumlah baris, serta dua
-jumlah dari respons footer dengan label DOM TOTAL atau JUMLAH yang terverifikasi. Data dan status kelengkapan tetap berasal
-dari hasil DOM yang sudah ditangkap. Pilot dibatasi 20 halaman,
-60 detik per permintaan, dan 60 detik ? (jumlah halaman + satu footer)
-ditambah 5 detik untuk seluruh perbandingan. Katalog bertanggal memakai
-interval waktu browser yang terikat pada dokumen yang sama.
-Log diagnostik mencatat durasi dan hasil transport tiap halaman API melalui
-corporate.l3b_api_page_timing dan footer melalui corporate.l3b_api_footer_timing,
-tanpa merekam identitas, nilai pajak, payload, atau token.
+Pengambilan CLI baru dengan `--detail-source json-first` dan browser milik
+aplikasi (tanpa `--spt-badan-only`, `--mpn-only`, `--inventory-only`,
+`--resume`, `--from-json`, `--reuse-browser`, atau `--reset-build-pins`) kini
+mengaktifkan pagination langsung ketiga keluarga grid secara default. Job
+Desktop GUI `json-first` baru memakai default yang sama; mode DOM desktop tetap
+pasif. Gunakan `--masa-api-first [ppn|unifikasi|pph21|all]` untuk memilih
+keluarga tertentu, atau `--no-masa-api-first` untuk kembali ke jalur pasif
+`json-first` di CLI.
 
-Arti `reason` pada checkpoint privat:
+Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
+`loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
+observer tetap membuka tab di browser, memverifikasi header, grup, dan identitas
+SPT, lalu mencocokkan total pada `.p-paginator-current` terhadap paket awal
+sebelum mengambil hanya offset yang belum tersedia melalui API baca pada dokumen
+yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang. Tabel tata letak
+Induk PPN, pohon `income-taxes` Induk Unifikasi, footer `lc-grid/footer`, prefill
+Induk PPh 21/26 (`onManualClick=false`), dan `Branch ID Summary` tidak berubah.
 
-| Kode | Arti |
-| --- | --- |
-| `exact_match` | Baris dan jumlah cocok |
-| `dom_unverified` | Bentuk atau kelengkapan DOM belum terverifikasi |
-| `request_unverified` | Permintaan asli atau ukuran halaman belum terbukti |
-| `page_budget_or_shape` | Jumlah halaman melampaui batas atau tidak cocok |
-| `catalog_unverified` | Katalog atau versi label belum terbukti |
-| `owner_unverified` | Dokumen, pemilik tabel, atau lingkungan tidak cocok |
-| `request_failed` | Permintaan gagal atau melewati batas waktu |
-| `unverified_response` | Bentuk atau nilai respons tidak didukung |
-| `count_mismatch` | Jumlah baris berbeda |
-| `rows_mismatch` | Urutan atau nilai baris berbeda |
-| `totals_mismatch` | Nominal TOTAL/JUMLAH berbeda |
-| `pilot_error` | Kesalahan pilot; hasil DOM tetap dipertahankan |
-
-Observer dipasang sebelum View untuk menangkap permintaan awal pada halaman detail
-yang terikat. Event `corporate.l3b_observation` mencatat jumlah grid, footer,
-katalog, dan request tertunda. Event `corporate.l3b_request_gate` membedakan
-`page_size_invalid`, `footer_unobserved`, dan `offset_coverage` dengan jumlah
-halaman yang diharapkan, teramati, kurang, dan berlebih. Tidak ada replay jika
-bukti tidak lengkap.
-Jika katalog TAX_TYPE_BY_OTHER_PARTIES tidak teramati, gunakan GET referensi
-cache-reload yang juga dipakai observer L3 native, hanya setelah bukti grid dan
-footer lengkap. Satu GET pada dokumen detail yang terikat, maksimal 8 detik
-untuk transport dan 4 MiB respons, tanpa redirect. Katalog harus cocok dengan
-jenis, locale, dan versi pada interval jam browser, lalu semua baris tetap
-dibandingkan dengan DOM. Diagnostic corporate.l3b_catalog_acquisition mencatat
-sumber passive/reacquired dan hasil verified/unverified. Indikator resource
-sebelum View hanya petunjuk, bukan bukti cache atau otorisasi replay.
-
+Prasyarat: browser milik aplikasi harus memakai locale `id-ID` dan zona waktu
+`Asia/Jakarta`; guard menolak grid lain sebelum request tambahan. Setiap grid
+mendapat anggaran 120 detik dengan batas atas 240 detik per tab (maksimal 8 detik
+per request, batas body 4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan
+batas `min(max_pages, 1000)`). Anggaran yang habis dilaporkan sebagai gate
+`budget` dan memakai fallback DOM seluruh SPT. Semua respons langsung wajib
+cocok byte-per-byte dengan paket asli observer dan tetap melewati `_pages()`,
+proyeksi native, serta replay checkpoint. Penolakan bukti biasa menggunakan
+fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
+dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Parser total
+`.p-paginator-current` kini menerima pemisah ribuan lokal (`1.234`/`1,234`) di
+jalur pasif maupun langsung; hanya penolakan lama yang berubah menjadi
+diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
+(`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
+halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
+dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
+jumlah baris sama. Default DOM, `--no-masa-api-first` di CLI, dan mode DOM
+Desktop GUI tidak berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan
+waktu operasi sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
 
 ### Diagnosis kegagalan startup CLI
 
@@ -432,6 +433,12 @@ yang dibuka** hanya pada baris daftar SPT dengan `Jenis Pajak` persis
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-badan-only --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
+Untuk jenis selain Badan, ganti `--spt-badan-only` dengan `--spt-only
+pph21`, `--spt-only unifikasi`, atau `--spt-only ppn` (`--spt-only badan`
+setara dengan alias lama). Setiap scope hanya mengambil detail jenis
+tersebut, melewati MPN, dan menyimpan ID terpilih yang dapat dilanjutkan
+dengan `--resume`.
+
 Untuk menguji **JSON secara ketat** tanpa fallback DOM, gunakan
 `--detail-source json-only` bersama `--spt-badan-only`. Mode ini **khusus
 CLI SPT Badan**; GUI tidak menampilkan opsi baru. Jika cakupan sumber JSON
@@ -458,24 +465,24 @@ Lanjutkan hasil tersebut memakai `--resume $output --spt-badan-only`; mode
 `json-only` diambil dari `selection.json`. Selalu gunakan folder output baru
 untuk membandingkan JSON-only, JSON-first, dan DOM.
 
-Tambahkan `--diag-l11a-catalog-timing` pada run JSON-only Badan baru untuk
-menghitung GET katalog L11-A sebelum dan sesudah View pertama. Lihat
-[cara membaca hitungannya](docs/diagnostik.md#hitung-get-katalog-l11-a-di-cli).
-
 CLI tetap harus membaca **metadata seluruh daftar SPT Dilaporkan** untuk
 menentukan jenis dokumen yang benar. Hanya record PPh Badan yang dibuka,
 tanpa mengambil detail SPT Masa atau MPN. Pilihan record yang tepat
 disimpan dalam `selection.json` dengan digest inventaris dan mode sumber yang dipilih
 sebelum tindakan View pertama. Jika tidak ada PPh Badan dalam inventaris,
 CLI menolak alih-alih mengambil jenis lain. Hasil COMPLETE hanya
-menandakan seluruh **cakupan Badan yang dipilih** berhasil, bukan
-kelengkapan jenis SPT lain maupun MPN; `resume.xlsx` tetap memuat audit
+menandakan seluruh **cakupan jenis SPT yang dipilih** (pada contoh ini
+PPh Badan) berhasil, bukan kelengkapan jenis SPT lain maupun MPN;
+`resume.xlsx` tetap memuat audit
 inventaris luas sebagai konteks.
 
 Untuk melanjutkan job ini, gunakan `--resume FOLDER_HASIL
---spt-badan-only` dan profil browser yang sama. Resume tanpa flag ditolak
-bila checkpoint `run.json` menyatakan scope Corporate-only. Jangan
-mengubah `inventory.json`, `selection.json`, atau `run.json`
+--spt-badan-only` (atau `--spt-only jenis-yang-sama`) dan profil browser
+yang sama. Scope tersimpan secara atomik di `selection.json` bersama ID
+terpilih dan juga dicatat di `run.json`; resume tanpa flag scope, atau
+dengan jenis yang berbeda, ditolak sebelum browser dibuka. Resume yang
+cocok hanya melanjutkan subset jenis tersebut dan tetap tidak mengambil
+MPN. Jangan mengubah `inventory.json`, `selection.json`, atau `run.json`
 secara manual. Gunakan folder hasil baru untuk live test pembanding.
 
 ### Penggunaan ulang browser CDP (khusus pengguna ahli)

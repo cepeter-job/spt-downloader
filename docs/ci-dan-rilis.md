@@ -275,6 +275,8 @@ Cache menyimpan unduhan/paket `uv` serta interpreter managed. Kunci memisahkan O
 
 [uv 0.13.0 mengubah format sebagian entri cache](https://github.com/astral-sh/uv/releases/tag/0.13.0). Setelah pembaruan, unduhan pertama dapat mengisi ulang entri yang tidak dapat dipakai kembali; versi uv berbeda tetap dapat berbagi direktori cache. Cache awal yang dingin bukan kegagalan verifikasi dan tidak memerlukan pelonggaran hash atau penghapusan cache pengguna.
 
+[uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0) memakai cache content-addressed secara default: identitas wheel deduplikasi lintas index, dan file identik dapat di-hardlink antar-wheel pada filesystem yang mendukung, alih-alih salinan terpisah per index. Peningkatan tidak memerlukan penghapusan cache; entri lama dipakai apa adanya dan hanya wheel yang baru di-cache yang deduplikasi, sehingga direktori cache lama tetap dapat dipakai bersama versi uv lebih lama. CI tetap memaksa `UV_CACHE_DIR` milik runner dan `uv pip sync --require-hashes`, jadi hit cache tidak pernah menggantikan verifikasi hash. Pada Windows/macOS, uv 0.14.0 juga beralih ke penyimpanan sertifikat sistem (Linux tetap bundled roots); rollback bootstrap-only aplikasi kemasan yang terdokumentasi adalah `UV_SYSTEM_CERTS=false`, karena hanya variabel itu yang diteruskan `bootstrap_environment()` — `UV_TLS_CA_STORE=bundled` upstream hanya berlaku untuk uv CLI langsung dan terfilter oleh launcher. `UV_NATIVE_TLS` lama tetap diizinkan allowlist tetapi diabaikan uv 0.14.0. Lihat [kebijakan environment worker](worker-environment.md#supported-settings). Jangan memperluas allowlist bootstrap atau melemahkan verifikasi TLS/hash untuk mengakali kegagalan trust.
+
 PR dapat memulihkan cache, tetapi penulisan cache dibatasi pada push tepercaya ke `main`. `.venv`, profil/cookie browser, data pajak, checkpoint, output tes, Downloads, dan executable browser tidak disimpan dalam cache. Jangan menambahkan seluruh workspace ke cache demi mempercepat setup.
 
 Pada Windows, [scripts/ci_python_cache.py](../scripts/ci_python_cache.py) memeriksa alias minor Python setelah restore cache dan sebelum `uv python install`. Penanganan ini berasal dari kegagalan yang diamati pada uv 0.12.22: alias seperti `cpython-3.14-windows-x86_64-none` dipulihkan sebagai file atau symlink, sementara uv mengharapkan direktori/junction dan gagal dengan `os error 267`. Helper tetap menjadi bagian jalur bootstrap pada [pin uv produksi](python-314.md#versi-yang-didukung); nomor versi lama pada catatan insiden bukan pin aktif. Helper stdlib dijalankan terisolasi sebelum `.venv` tersedia. Root harus tepat `RUNNER_TEMP/uv-python-dir` tanpa pengalihan; hanya alias minor untuk versi yang dipin boleh dilepas sebagai entry file/symlink. Direktori interpreter patch, direktori nyata, target link, dan cache paket tidak dihapus. uv tetap memasang/memilih interpreter exact dan instalasi paket tetap memverifikasi hash.
@@ -299,14 +301,14 @@ Instalasi runtime/test/build memakai `uv pip sync --require-hashes --only-binary
 
 Actions dipin dengan commit SHA penuh. Checkout tidak menyimpan kredensial Git. Job tes/build memakai token baca. Job `attest` pada push `main` mendapat `id-token: write` dan `attestations: write`; job `cleanup` sesudah gate mendapat `contents: write` serta akses baca PR. Secret penandatanganan penerbit tidak tersedia pada run PR.
 
-Bootstrap `setup-uv` juga memeriksa SHA-256 arsip upstream **uv 0.13.16** yang
+Bootstrap `setup-uv` juga memeriksa SHA-256 arsip upstream **uv 0.14.0** yang
 ditinjau, selain pin action dan versi. Nilai berasal dari
-[release upstream](https://github.com/astral-sh/uv/releases/tag/0.13.16):
+[release upstream](https://github.com/astral-sh/uv/releases/tag/0.14.0):
 
 | Runner | Arsip | SHA-256 |
 | --- | --- | --- |
-| Ubuntu x64 | `uv-x86_64-unknown-linux-gnu.tar.gz` | `26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806` |
-| Windows x64 | `uv-x86_64-pc-windows-msvc.zip` | `340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351` |
+| Ubuntu x64 | `uv-x86_64-unknown-linux-gnu.tar.gz` | `5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9` |
+| Windows x64 | `uv-x86_64-pc-windows-msvc.zip` | `4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f` |
 
 Pembaruan uv harus meninjau versi dan kedua digest bersama. Binary uv yang dibundel
 tetap berasal dari paket build yang terkunci dengan hash dan diperiksa versinya.

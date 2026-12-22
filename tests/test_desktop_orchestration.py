@@ -50,6 +50,47 @@ def test_complete_event_is_after_browser_cleanup_and_verified_downloads(tmp_path
     assert not list(downloads.rglob('*.json'))
 
 
+@pytest.mark.parametrize('detail_source,expected', [('dom', None), ('json-first', 'all')])
+def test_worker_forwards_masa_direct_grid_default_for_json_first(
+        tmp_path, monkeypatch, detail_source, expected):
+    module = worker()
+    state = {}
+    synthetic_browser(module, monkeypatch, state)
+    run = fixture_run()
+    run['inventory_complete'] = True
+
+    def inventory(page, npwp, year, basis, folder, **kwargs):
+        (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+        return run
+
+    monkeypatch.setattr(module, 'collect_inventory', inventory)
+    seen = {}
+
+    def details(page, data, folder, **kwargs):
+        seen['detail_source'] = kwargs.get('detail_source')
+        seen['masa_api_first'] = kwargs.get('masa_api_first')
+        data['complete'] = True
+        kwargs['on_progress'](data, len(data['records']))
+        return data
+
+    monkeypatch.setattr(module, 'collect_details', details)
+    monkeypatch.setattr(module, 'downloads_folder', lambda: tmp_path / 'Downloads')
+
+    def choose(kind, payload, percent):
+        assert kind == 'selection'
+        return {'selected_ids': [record['record_id'] for record in payload['records']]}
+
+    result = module.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+                            'synthetic-masa-default', 'msedge', True, lambda event: None,
+                            lambda: False, requests=SimpleNamespace(request=choose),
+                            detail_source=detail_source)
+    assert result == 0
+    assert seen == {
+        'detail_source': detail_source if detail_source == 'json-first' else None,
+        'masa_api_first': expected,
+    }
+
+
 @pytest.mark.parametrize('scoped_only', [False, True])
 def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkeypatch, scoped_only):
     module = worker()

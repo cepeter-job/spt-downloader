@@ -3,6 +3,7 @@
   "totals": {"line": 87, "branch": 80},
   "modules": {
     "coretax_browser.py": {"line": 90, "branch": 84},
+    "coretax_capture_budget.py": {"line": 90, "branch": 84},
     "coretax_json_capture.py": {"line": 87, "branch": 82},
     "coretax_exporter.py": {"line": 93, "branch": 90},
     "spt_desktop/diagnostics.py": {"line": 86, "branch": 78},

@@ -10,8 +10,7 @@ import pytest
 from coretax_mpn import MpnSafetyError, MpnUnsupported, decode_mpn
 import coretax_mpn_period_probe as probe
 from test_mpn import scope_run, TAXPAYER
-from test_mpn_capture_protocol import snapshot
-from test_mpn_guarded_year_scope import packet
+from test_mpn_capture_protocol import packet, snapshot
 from test_mpn_pagination import source_rows
 from test_mpn_period_probe import catalog
 from support_isolated_browser import browser as browser
@@ -157,7 +156,6 @@ def test_coverage_replay_is_independent_of_summary(tmp_path,case):
 
 
 @pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],
-    ['--mpn-only','--mpn-direct-api','--mpn-year-scoped'],
     ['--mpn-only','--mpn-direct-api','--mpn-period-probe']])
 def test_coverage_cli_requires_explicit_all_years(monkeypatch,flags):
     import coretax

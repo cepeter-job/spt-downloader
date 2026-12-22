@@ -89,38 +89,33 @@ for consistency; results do not establish other taxpayers or all catalog
 codes. CLI exit code remains the production capture status.
 
 
-## Guarded native year-scope production acceptance
+## Native year-scope acceptance (guarded bridge removed)
 
-Live testing on one taxpayer: IN returned 73/73 parent identities in three
-requests (50 + 23 + empty terminal proof). Single equality matched all 73;
-OR variants returned only the first code and endsWith was refused.
-Production page size 50 matched the previous 10-row workbook.
+The transitional `--mpn-year-scoped` / `guarded-in-v1` production bridge is
+removed. Its live operator findings on one authorized taxpayer/year are
+retained because they derived the scoped-only guards: IN returned 73/73
+parent identities in three requests (50 + 23 + empty terminal proof); single
+equality matched all 73; OR variants returned only the first code and
+endsWith was refused; production page size 50 matched the prior 10-row
+workbook. The reduced scoped-only path then passed live COMPLETE acceptance
+on 21 December 2026 (`scoped-only-in-v3`, 114 parents, empty unknown/null
+partitions plus a positive complement control).
 
-    python coretax.py --mpn-only --mpn-direct-api --mpn-year-scoped
-
-This mode requires both the ordinary all-years original custody and an
-independent native IN inventory. Until unknown/null/unlisted code coverage
-can be proved without all-years, a catalog-only filter cannot replace that
-witness. The guard is a required production completion gate, not the
-experimental summary and not yet a request-count reduction. The ordinary
-detail/bootstrap/row provenance remains unchanged. Failed guard means
-PARTIAL, not all-years COMPLETE. Explicit rollback:
+The ordinary all-years capture remains the explicit rollback and baseline:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-all-years
 
-Both modes use the same default page size 50; use the same authorized
-taxpayer, year and browser profile for the consistency benchmark. Compare
-the MPN workbook cell values, qualified record identities and evidence
-custody against the preceding all-years run. Keep original files private.
-A guarded COMPLETE includes year_scope_proof in run.json. Native query
-receipts/bytes live under the current private attempt's year-scope directory;
-replay must retain that directory and the existing all-years originals.
-Do not copy raw records to public result folders or PR comments.
+Use the same authorized taxpayer, year and browser profile for consistency
+checks; compare MPN workbook cells, qualified identities and evidence custody
+against the all-years run. Keep original files private; do not copy raw
+records to public result folders or PR comments. The read-only period and
+coverage probes below remain available for investigation and do not change
+production scope.
 
 
 ## Scoped-only coverage prerequisite
 
-After the guarded acceptance, investigate candidate complement operators:
+After those native year-scope operator findings, investigate candidate complement operators:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-all-years --mpn-coverage-probe
 
@@ -152,10 +147,13 @@ hash/custody status and remaining contracts. Production capture and workbook
 are unchanged; CLI exit code describes the all-years capture. Even MATCH
 does not authorize scoped-only. If a filter is unsupported, the probe reports
 it rather than broadening the request or accepting a silent fallback.
-Stop on identity or other safety failures. Existing guarded/all-years
-production modes remain available. The coverage probe is independent of
-the scoped-only opt-in below. Live operator and detail-bootstrap acceptance
-remains pending for the updated implementation.
+Stop on identity or other safety failures. The ordinary all-years production
+mode remains available as the explicit rollback; the transitional guarded
+year-scoped mode has been removed. The coverage probe is independent of the
+scoped-only acquisition below. The scoped-only desktop default passed live
+operator and detail-bootstrap acceptance on 21 December 2026 (one authorized
+taxpayer/year, COMPLETE, v3 proof); this is operator evidence, not CI and not
+cross-taxpayer generality.
 
 
 ## Native scoped-only
@@ -164,6 +162,10 @@ The Windows **Tools → Unduh MPN** dialog uses scoped-only acquisition for
 the entered tax year. The CLI supports an explicit scoped-only run:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
+
+The same explicit flags work for a fresh combined SPT+MPN CLI run without
+`--mpn-only`; `--mpn-direct-api` is required and combined runs keep the
+ordinary all-years default unless `--mpn-scoped-only` is passed.
 
 To explicitly run all-years acquisition, use the CLI with `--mpn-all-years`
 and omit `--mpn-scoped-only`.
@@ -211,5 +213,4 @@ control and one bootstrap page. Live control size and end-to-end speed
 must be measured. The packaged 2024 acceptance exercised the direct bootstrap
 with the selected year absent from the first page. The live witness contained
 no null or malformed periods. Nonempty unknown/null partitions still refuse
-scoped publication. The CLI also supports the separate guarded mode
-`--mpn-year-scoped`.
+scoped publication.

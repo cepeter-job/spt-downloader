@@ -1217,6 +1217,16 @@ def _corporate_integer(value):
     raise JsonSafetyError('Native corporate count or year is not a nonnegative JSON integer')
 
 
+def _paginator_total(text):
+    """Parse a localized paginator total such as 'of 1.234' or 'dari 1,234'."""
+    if not isinstance(text, str):
+        return None
+    match = re.search(r'(?:of|dari)\s+([0-9]+(?:[.,][0-9]{3})*)(?![0-9.,])', text, re.I)
+    if match is None:
+        return None
+    return int(re.sub(r'[^0-9]', '', match[1]))
+
+
 def _empty_absent_l4_payload(payload):
     """True for the empty grid/footer an absent (data-conditional) L4 fetches."""
     if not isinstance(payload, dict):

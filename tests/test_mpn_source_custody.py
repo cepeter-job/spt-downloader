@@ -200,6 +200,51 @@ def test_nonqualifying_script_observations_neither_read_nor_establish_proof(tmp_
     assert reads == [] and ui.pins == {} and ui.source_sequence == 0
 
 
+@pytest.mark.parametrize('failure', [False, True])
+def test_source_processing_counter_tracks_in_flight_callback(tmp_path, monkeypatch, failure):
+    ui, path, raw = source_ui(tmp_path, monkeypatch)
+    observed, _ = request(ui, path, raw)
+    ui._source_request(observed)
+    response = observed.response()
+    seen = []
+
+    def body():
+        seen.append(ui.source_active)
+        if failure:
+            raise RuntimeError('synthetic source transport failure')
+        return raw
+
+    response.body = body
+    observed.response = lambda: response
+    ui._source_finished(observed)
+    assert seen == [1]
+    assert ui.source_active == 0
+    if failure:
+        assert ui.source_failed and ui.pins == {}
+    else:
+        assert not ui.source_failed
+        assert ui.pins == {path: hashlib.sha256(raw).hexdigest()}
+    ui.observer.close()
+
+
+def test_final_sampling_refuses_active_source_even_if_it_settles_during_state_rpc(tmp_path, monkeypatch):
+    ui, _, _ = source_ui(tmp_path, monkeypatch)
+    ui.source_active = 1
+    states = []
+
+    def state(**kwargs):
+        states.append(True)
+        ui.source_active = 0
+        ui.reference_raw = b'SYNTHETIC_CATALOG'
+
+    monkeypatch.setattr(ui, '_state', state)
+    with pytest.raises(MpnUnsupported, match='pending owned replies at final sampling'):
+        ui.finish()
+    assert states == [True]
+    assert ui.source_active == 0
+    ui.observer.close()
+
+
 @pytest.mark.parametrize('method,kind', [('POST', 'xhr'), ('HEAD', 'fetch'), ('GET', 'script')])
 def test_nonqualifying_reference_observations_are_ignored(tmp_path, monkeypatch, method, kind):
     ui, _, _ = source_ui(tmp_path, monkeypatch)

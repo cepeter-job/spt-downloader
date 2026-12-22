@@ -6,12 +6,11 @@ import pytest
 
 from coretax_mpn import (
     LEGACY_SCOPED_ONLY_FORMAT, MpnSafetyError, MpnUnsupported, SCOPED_ONLY_MODE,
-    SCOPED_POST_ORIGIN, mpn_custody,
+    SCOPED_POST_ORIGIN, mpn_custody, validate_mpn,
 )
 import coretax_mpn_period_probe as probe
 from test_mpn import scope_run, payment_source
-from test_mpn_capture_protocol import snapshot
-from test_mpn_guarded_year_scope import packet
+from test_mpn_capture_protocol import packet, snapshot
 from test_mpn_period_probe import catalog
 from support_isolated_browser import browser as browser
 
@@ -84,6 +83,56 @@ def test_scoped_only_receipts_share_one_replay_budget(proof_format):
     proof['guards'][probe.SCOPED_GUARDS[2]][0]['bytes'] += 1
     with pytest.raises(MpnSafetyError, match='guard budget'):
         probe.validate_scoped_only_proof(proof)
+
+
+def test_scoped_only_requires_explicit_direct_api(tmp_path):
+    from coretax_mpn_browser import collect_mpn
+    with pytest.raises(ValueError, match='scoped-only mode requires explicit direct API'):
+        collect_mpn(object(), {}, tmp_path, scoped_only=True)
+
+
+@pytest.fixture
+def complete_direct_run(monkeypatch, tmp_path):
+    from coretax_mpn_browser import collect_mpn
+    from coretax_mpn import (
+        DEBIT_NONZERO_INVENTORY, DIRECT_LIST_FIRST_TRANSPORT,
+    )
+    from test_mpn_capture_protocol import SyntheticUI
+    monkeypatch.setattr('coretax_mpn_browser.AccountingUI', SyntheticUI)
+    # A zero-row SyntheticUI capture is an ordinary all-years COMPLETE run.
+    run = scope_run()
+    collect_mpn(object(), run, tmp_path)
+    value = run['mpn']
+    assert value['status'] == 'COMPLETE'
+    assert value['inventory_scope'] == DEBIT_NONZERO_INVENTORY
+    assert 'year_scope_proof' not in value
+    value['capture_transport'] = DIRECT_LIST_FIRST_TRANSPORT
+    return run
+
+
+def test_scoped_complete_without_proof_is_refused(complete_direct_run):
+    complete_direct_run['mpn']['year_scope_mode'] = SCOPED_ONLY_MODE
+    with pytest.raises(MpnSafetyError, match='lacks its original proof'):
+        validate_mpn(complete_direct_run)
+
+
+@pytest.mark.parametrize('with_proof', [False, True])
+def test_retired_guarded_scope_is_unsupported(complete_direct_run, with_proof):
+    value = complete_direct_run['mpn']
+    value['year_scope_mode'] = 'guarded-in-v1'
+    if with_proof:
+        # Reject the declaration before attempting to interpret the old proof.
+        value['year_scope_proof'] = {'format': 'guarded-in-v1'}
+    with pytest.raises(MpnSafetyError, match='year scope declaration is unsupported'):
+        validate_mpn(complete_direct_run)
+
+
+def test_cli_rejects_retired_year_scoped_flag(capsys):
+    import coretax
+    with pytest.raises(SystemExit) as exc:
+        coretax.parser().parse_args(['--mpn-only', '--mpn-direct-api', '--mpn-year-scoped'])
+    assert exc.value.code == 2
+    assert 'unrecognized arguments: --mpn-year-scoped' in capsys.readouterr().err
 
 
 def test_stop_after_scoped_bootstrap_validation_prevents_evidence_write(tmp_path, monkeypatch):
@@ -350,11 +399,14 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 assert not metrics['detail']
 
 
-@pytest.mark.parametrize('flags',[[],['--mpn-only'],['--mpn-direct-api'],
-    ['--mpn-only','--mpn-direct-api','--mpn-year-scoped'],
+@pytest.mark.parametrize('flags',[[],['--mpn-only'],
     ['--mpn-only','--mpn-direct-api','--mpn-all-years'],
     ['--mpn-only','--mpn-direct-api','--mpn-period-probe'],
-    ['--mpn-only','--mpn-direct-api','--mpn-coverage-probe']])
+    ['--mpn-only','--mpn-direct-api','--mpn-coverage-probe'],
+    ['--mpn-direct-api','--mpn-all-years'],
+    ['--mpn-direct-api','--spt-badan-only'],
+    ['--mpn-direct-api','--inventory-only'],
+    ['--mpn-direct-api','--from-json','unused']])
 def test_cli_rejects_incompatible_scoped_only(monkeypatch,flags):
     import coretax
     def never(*args,**kwargs):

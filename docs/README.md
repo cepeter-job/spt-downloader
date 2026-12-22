@@ -62,6 +62,26 @@ adalah catatan saat dibuat, bukan daftar pekerjaan aktif atau jaminan build terb
 Gunakan panduan utama untuk tindakan saat ini, lalu baca catatan ini untuk asal-usul
 kontrak. URL/path lama dipertahankan; tidak ada penghapusan bukti.
 
+### Aturan retensi
+
+- Kontrak aktif tinggal di `docs/contracts/` dan panduan pemilik topik. Keputusan
+  arsitektur yang masih mengikat tinggal di `docs/adr/`.
+- Rencana (`superpowers/plans/`) dan laporan (`superpowers/reports/`) yang sudah
+  selesai atau sudah digantikan tetap disimpan sebagai bukti revisi, tetapi tidak
+  menjadi daftar pekerjaan aktif. Setelah dua milestone atau saat digantikan,
+  ringkas keputusan yang masih berlaku ke panduan/ADR pemiliknya, lalu pindahkan
+  berkas lama ke arsip atau tandai sebagai historis.
+- Spesifikasi (`superpowers/specs/`) yang sudah diimplementasikan tetap historis
+  kecuali isinya masih menjadi kontrak aktif; kontrak aktif dipindahkan ke
+  `docs/contracts/` atau panduan pemiliknya.
+- Audit (`docs/audits/`) adalah potret revisi. Temuan yang masih berlaku ditautkan
+  dari panduan pemilik atau issue; temuan yang sudah selesai tetap sebagai bukti
+  historis dan tidak ditulis ulang.
+- Jangan menghapus bukti atau mengubah URL/path lama. Saat memindahkan berkas,
+  pertahankan tautan atau tambahkan catatan arsip di indeks ini.
+- Jangan menyalin prosedur setup, tabel versi, benchmark atau riwayat PR ke beberapa
+  tempat; perbarui pemilik topik dan tautkan dari tempat lain.
+
 | Topik | Catatan yang dipertahankan |
 | --- | --- |
 | Review audit desain/hygiene | [Koreksi dan urutan tindak lanjut issue134](audits/2026-10-28-issue134-review-follow-up.md); baseline dan status implementasi tiap tahap tetap di issue/PR. |
