@@ -268,6 +268,47 @@ def test_collector_finalization_size_refusal_preserves_active_exception(
     assert (tmp_path / 'run.json').read_bytes() == prior
 
 
+@pytest.mark.parametrize('active,expected', [
+    ('CaptureCancelled', coretax_browser.CaptureCancelled),
+    ('KeyboardInterrupt', KeyboardInterrupt),
+])
+@pytest.mark.parametrize('bound', [400, 10_000_000])
+def test_collector_recovery_probe_cancellation_keeps_precedence(
+        tmp_path, monkeypatch, active, expected, bound):
+    prior = b'{"complete":false,"scope":"prior"}' + b' ' * 200
+    (tmp_path / 'run.json').write_bytes(prior)
+    progress_calls = []
+    armed = []
+
+    def fail_ordinary(*args, **kwargs):
+        # Arm cancellation only once the ordinary failure is being handled,
+        # so the next check_cancel call is the real recovery probe's.
+        armed.append(True)
+        raise RuntimeError('Synthetic restoration failure')
+
+    def cancel(check_cancel):
+        if armed:
+            error = {'CaptureCancelled': coretax_browser.CaptureCancelled('Synthetic Stop'),
+                     'KeyboardInterrupt': KeyboardInterrupt()}[active]
+            armed.clear()
+            raise error
+        check_cancel()
+
+    monkeypatch.setattr(coretax_browser, 'capture_detail', fail_ordinary)
+    monkeypatch.setattr(coretax_browser, 'wait_idle', lambda *args, **kwargs: None)
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', bound)
+    with pytest.raises(expected):
+        coretax_browser.collect_details(
+            SourcePage(), browser_run_fixture(), tmp_path,
+            on_progress=lambda *args: progress_calls.append(args),
+            check_cancel=lambda: cancel(lambda: None))
+
+    assert progress_calls == [], 'Unwinding must not schedule a workbook export'
+    if bound < 1000:
+        # Above the aggregate cap: the refusal never replaces the prior bytes.
+        assert (tmp_path / 'run.json').read_bytes() == prior
+
+
 def test_collector_finalization_size_refusal_is_fatal_without_active_exception(
         tmp_path, monkeypatch):
     prior = b'{"complete":false}' + b' ' * 200
