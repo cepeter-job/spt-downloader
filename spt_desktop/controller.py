@@ -35,6 +35,25 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
+def _valid_attachment_event(event):
+    if 'attachment' not in event:
+        return True
+    label = event['attachment']
+    if not isinstance(label, str) or not label or len(label) > 64:
+        return False
+    if 'attachment_done' not in event:
+        return False
+    if 'attachment_mode' in event and event['attachment_mode'] not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+        return False
+    if any(type(event[k]) is not int or event[k] < 0 for k in ('attachment_done', 'attachment_total', 'attachment_verified') if k in event):
+        return False
+    if 'attachment_total' in event and event.get('attachment_done', 0) > event['attachment_total']:
+        return False
+    if 'attachment_verified' in event and event['attachment_verified'] > event.get('attachment_done', 0):
+        return False
+    return True
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -58,12 +77,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if 'attachment' in event and (not isinstance(event['attachment'], str) or not event['attachment'] or len(event['attachment']) > 64):return None
-    if 'attachment' in event and 'attachment_done' not in event:return None
-    if 'attachment_mode' in event and (not isinstance(event['attachment_mode'], str) or event['attachment_mode'] not in ('direct_api', 'observed_json', 'dom', 'fallback')):return None
-    if any(type(event[k]) is not int or event[k] < 0 for k in ('attachment_done', 'attachment_total', 'attachment_verified') if k in event):return None
-    if 'attachment_total' in event and (event.get('attachment_done', 0) > event['attachment_total']):return None
-    if 'attachment_verified' in event and (event.get('attachment_verified', 0) > event.get('attachment_done', 0)):return None
+    if not _valid_attachment_event(event):return None
     if operation not in ('export', 'faktur', 'kkp', 'kkp_ews'):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']

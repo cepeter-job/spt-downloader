@@ -4943,8 +4943,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                             api_options['l3b_api_first'] = True
                                         if masa_api_first:
                                             api_options['masa_api_first'] = masa_api_first
-                                        if on_attachment_progress is not None:
-                                            api_options['on_attachment_progress'] = on_attachment_progress
+                                        api_options['on_attachment_progress'] = on_attachment_progress
                                     session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                                 ordinal=ordinal, check_cancel=check_cancel, **api_options)
                                 with session as json_capture:

@@ -94,27 +94,38 @@ def _counters(event: Mapping[str, object]) -> Counters | None:
     return Counters(**counts)
 
 
-def _attachment_progress(event: Mapping[str, object]) -> AttachmentProgress | None:
+def _attachment_progress(event: Mapping[str, object]) -> AttachmentProgress | bool | None:
+    if 'attachment' not in event:
+        return None
     label = event.get('attachment')
     if not isinstance(label, str) or not label or len(label) > 64:
-        return None
+        return False
     done = event.get('attachment_done')
     if type(done) is not int or done < 0:
-        return None
+        return False
     total = event.get('attachment_total')
     if total is not None and (type(total) is not int or total < done):
-        return None
+        return False
     verified = event.get('attachment_verified')
     if verified is not None and (type(verified) is not int or verified < 0
                                  or (total is not None and verified > total)
                                  or verified > done):
-        return None
+        return False
     mode = event.get('attachment_mode')
     if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
-        return None
+        return False
     if 'attachment' in event and 'attachment_done' not in event:
-        return None
+        return False
     return AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
+
+
+def _progress_changes(event: Mapping[str, object], stage: str, percent: int) -> _ProgressChanges:
+    changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
+    if stage == 'inventory':
+        changes['inventory'] = _counters(event)
+    elif stage == 'details':
+        changes['details'] = _counters(event)
+    return changes
 
 
 def reduce_export(state: ExportState, event: Mapping[str, object], *,
@@ -160,18 +171,12 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
     stage = event.get('stage')
     if kind != 'progress' or not isinstance(stage, str) or stage not in _STAGE_STATES:
         return state
-    if 'attachment' in event:
-        attachment = _attachment_progress(event)
-        if attachment is None:
-            return state
-        changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent,
-                                     'attachment': attachment}
-    else:
-        changes = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
-    if stage == 'inventory':
-        changes['inventory'] = _counters(event)
-    elif stage == 'details':
-        changes['details'] = _counters(event)
+    attachment = _attachment_progress(event)
+    if attachment is False:
+        return state
+    changes = _progress_changes(event, stage, percent)
+    if attachment is not None:
+        changes['attachment'] = attachment
     return replace(state, **changes)
 
 

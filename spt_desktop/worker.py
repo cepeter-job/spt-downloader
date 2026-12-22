@@ -60,10 +60,16 @@ def _finish_run_json_too_large(job_id, progress, error):
                       message_code='terminal.run_json_too_large')
 
 
+def _attachment_progress(progress, label, done, total, verified_count=None, *, mode=None):
+    try:
+        progress.attachment(label, done, total, verified_count, mode=mode)
+    except (RuntimeError, ValueError):  # nosec B110 - Progress cannot alter capture or terminal state.
+        pass
+
+
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
             detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
-
     Validate literal scope/job identity, obtain operator selection/overwrite
     consent, capture SPT or standalone MPN, verify outputs and publish under byte
     custody. Return 0 for COMPLETE, 2 PARTIAL, 4 cancellation, 3 blocked auth or
@@ -151,11 +157,6 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                         # Baca hanya detail terbaru agar total biaya progress tetap linear.
                         verified+=bool(data['records'][ordinal-1].get('capture_complete'))
                         progress.details(ordinal,len(data['records']),verified)
-                    def attachment_progress(label, done, total, verified_count=None, *, mode=None):
-                        try:
-                            progress.attachment(label, done, total, verified_count, mode=mode)
-                        except (RuntimeError, ValueError):
-                            pass
                     if run['records']:
                         progress.details(0,len(run['records']),0)
                     # Default DOM keeps its existing call contract; hybrid mode
@@ -163,7 +164,9 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                     source_options = ({'detail_source': detail_source, 'masa_api_first': 'all'}
                                       if detail_source == 'json-first' else {})
                     if detail_source == 'json-first':
-                        source_options['on_attachment_progress'] = attachment_progress
+                        source_options['on_attachment_progress'] = (
+                            lambda label, done, total, verified_count=None, *, mode=None:
+                            _attachment_progress(progress, label, done, total, verified_count, mode=mode))
                     run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
                                         **source_options)
                     if not run['records']:progress.details(0,0,0)
