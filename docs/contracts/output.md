@@ -181,9 +181,10 @@ Compaction changes only JSON whitespace; keys, values and evidence are
 unchanged, and historical pretty-printed files below the bound remain readable.
 Publication digest and rollback checks still bind the exact written bytes.
 Explicit historical exceptions stay documented: `scripts/migrate_legacy_checkpoint.py`
-may read a legacy aggregate up to 512 MiB to migrate it, and benchmark tooling
-may override the cap for measurement. Both still write through the shared
-bounded writer. See `coretax_run_json.py`.
+may read a legacy aggregate up to 512 MiB, and decode its historical encoding,
+to migrate it; the migrated candidate must still fit the shared 128 MiB bound
+before replacement. Benchmark tooling overrides the cap only in its measuring
+child process. See `coretax_run_json.py`.
 
 ## CLI failure and Stop recovery
 
