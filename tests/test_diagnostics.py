@@ -117,6 +117,42 @@ def test_kkp_object_and_load_diagnostics_keep_reviewed_values_only(tmp_path):
     assert private not in json.dumps(rows)
 
 
+def test_audit_program_diagnostics_keep_reviewed_values_only(tmp_path):
+    d = diagnostics()
+    private = 'SYNTHETIC_PRIVATE_AUDIT_TEXT'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('audit_program.load_timing', operation='audit_program',
+                 audit_program_load_step='frame', duration_ms=12.5)
+        d.record('audit_program.load_timing', operation='audit_program',
+                 audit_program_load_step=private, duration_ms=1)
+        d.record('audit_program.api_call', operation='audit_program',
+                 audit_program_api_outcome='ok', audit_program_api_status=200,
+                 duration_ms=3)
+        d.record('audit_program.view_call', operation='audit_program',
+                 audit_program_api_outcome='rejected', audit_program_api_status=403)
+        d.record('audit_program.routing_call', operation='audit_program',
+                 audit_program_api_outcome='malformed', audit_program_api_status=500)
+        assert log.flush()
+    rows = records(tmp_path)
+    reviewed, unreviewed = [row for row in rows if row['event'] == 'audit_program.load_timing']
+    assert reviewed['operation'] == 'audit_program'
+    assert reviewed['audit_program_load_step'] == 'frame'
+    assert reviewed['duration_ms'] == 12.5
+    assert 'audit_program_load_step' not in unreviewed
+    api_call = next(row for row in rows if row['event'] == 'audit_program.api_call')
+    assert api_call['operation'] == 'audit_program'
+    assert api_call['audit_program_api_outcome'] == 'ok'
+    assert api_call['audit_program_api_status'] == 200
+    assert api_call['duration_ms'] == 3
+    view_call = next(row for row in rows if row['event'] == 'audit_program.view_call')
+    assert view_call['audit_program_api_outcome'] == 'rejected'
+    assert view_call['audit_program_api_status'] == 403
+    routing_call = next(row for row in rows if row['event'] == 'audit_program.routing_call')
+    assert routing_call['audit_program_api_outcome'] == 'malformed'
+    assert routing_call['audit_program_api_status'] == 500
+    assert private not in json.dumps(rows)
+
+
 def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):
     d = diagnostics()
     private = 'SYNTHETIC_PRIVATE_ROW_ID'

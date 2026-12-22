@@ -24,7 +24,8 @@ def _literal_keys(node: ast.AST) -> set[str]:
 def referenced_ui_keys(root: Path = CATALOG_FILE.parent.parent.parent) -> set[str]:
     """Read checked-in sources without importing or running GUI modules."""
     keys: set[str] = set()
-    for relative in ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_desktop/kkp_window.py', 'spt_gui.py'):
+    for relative in ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_desktop/kkp_window.py',
+                     'spt_desktop/audit_program_window.py', 'spt_gui.py'):
         path = root / relative
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
         for node in ast.walk(tree):
@@ -41,6 +42,18 @@ _DYNAMIC_UI_KEYS = frozenset({
     'selection.shortcuts.pph21', 'selection.shortcuts.unifikasi', 'selection.shortcuts.ppn',
     'selection.table.type', 'selection.table.period',
     'selection.table.model', 'selection.table.id',
+    'audit_program.tab.case', 'audit_program.tab.positions', 'audit_program.tab.notes',
+    'audit_program.open_case', 'audit_program.save', 'audit_program.remove_position',
+    'audit_program.apply_position',
+    'audit_program.field.case_url', 'audit_program.field.document_version', 'audit_program.field.purpose',
+    'audit_program.field.period_start', 'audit_program.field.period_end', 'audit_program.field.working_paper',
+    'audit_program.field.return_type', 'audit_program.field.position', 'audit_program.field.objective',
+    'audit_program.field.method', 'audit_program.field.technique', 'audit_program.field.procedure',
+    'audit_program.field.assignee', 'audit_program.field.business_process',
+    'audit_program.field.documents_to_borrow', 'audit_program.field.attachments',
+    'audit_program.error.case', 'audit_program.error.version', 'audit_program.error.period',
+    'audit_program.error.papers', 'audit_program.error.position', 'audit_program.error.size',
+    'audit_program.error.text',
 })
 
 

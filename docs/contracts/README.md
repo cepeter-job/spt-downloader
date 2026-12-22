@@ -14,6 +14,7 @@ Start with [AGENTS.md](../../AGENTS.md) and the [code map](../peta-kode.md). Ope
 | Financial PDFs, CLI/desktop publication, rollback or held checkpoint migration | [Output, PDFs and recovery](output.md), [publication recovery](../pemulihan-publikasi.md) |
 | Tk copy, selection, subprocess/worker isolation, consent or update notice | [Desktop runtime and UI](desktop.md), [change and merge discipline](verification.md#change-and-merge-discipline) |
 | KKP catalog, inventory, creation or selected-draft deletion | [KKP](kkp.md); for telemetry only, [runtime diagnostics](diagnostics.md#kkp-runtime-pressure) |
+| Audit Program draft, captured Simpan envelope or direct-save boundary | [Audit Program](audit-program.md) |
 | Download KKP EWS case binding, read-only downloads, workbook naming or publication | [Download KKP EWS](kkp-ews.md) |
 | Appportal login, Faktur CSV capture, workbook or publication | [Faktur](faktur.md) |
 | Private job retention, seals, storage dashboard or deletion | [Private maintenance](maintenance.md) |

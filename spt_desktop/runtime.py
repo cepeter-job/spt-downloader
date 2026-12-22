@@ -57,6 +57,8 @@ WORKER_FILES = (
     'spt_desktop/owned_process_cpu.py',
     'coretax_transport.py',
     'spt_desktop/event_messages.py',
+    'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
+    'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
 )
 
 

@@ -1,0 +1,277 @@
+"""Synthetic coverage of complete Audit Program Simpan payload construction."""
+
+import copy
+
+import pytest
+
+
+CASE_ID = '00000000-0000-4000-8000-000000000001'
+SUB_PROCESS_ID = '00000000-0000-4000-8000-000000000002'
+COMPONENT_ID = '00000000-0000-4000-8000-000000000003'
+WORKFLOW_STEP_ID = '00000000-0000-4000-8000-000000000004'
+CASE_URL = (
+    'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/' + CASE_ID
+)
+
+
+def view_payload():
+    from spt_desktop.audit_program_api import DATA_KEYS
+
+    data = {key: [] for key in DATA_KEYS}
+    data.update({
+        'DocumentVersioning': 'Normal',
+        'AuditPurpose': 'COMPLIANCE',
+        'Taxpayer': 'Synthetic taxpayer',
+        'Tin': '0000000000000000',
+        'StartTaxablePeriod': '01012025',
+        'EndTaxablePeriod': '12122025',
+        'WorkingPaperTypeSelectionNormals': ['WP_ICT_CI_GTS'],
+        'WorkingPaperTypeSelection001s': ['WP_ICT_CI_GTS'],
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': [
+            {'ReturnSheetType2Normal': 'ICT_RCITR',
+             'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC01'},
+        ],
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': [
+            {'ReturnSheetType2A': 'ICT_RCITR',
+             'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
+             'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': None,
+             'AuditMethods2A': None, 'AuditTechnique2As': [],
+             'AuditProcedures2A': None, 'PersonInCharge2A': None},
+        ],
+        'DetailTujuanTeknikDanProsedurPemeriksaans': [
+            {'ActivityPurpose': 'Loaded purpose', 'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+             'AuditProcedures1': 'Loaded procedure'},
+        ],
+        'IdentifikasiMasalahDanPosYangDiperiksas': [
+            {'AccountTypeNormalOther': 'OTHER', 'AccountRemarksNormalOther': 'Loaded other'},
+        ],
+        'NamaBukuCatatanDanDokumenYangDipinjams': [
+            {'DocumentRequiredBasedOnAuditProgram': 'Loaded document', 'Remark': None},
+        ],
+        'Lampirans': [
+            {'DocumentNumber': 'SYNTHETIC-1', 'SupportingDocumentName': 'Loaded attachment'},
+        ],
+    })
+    return {
+        'CaseAggregateIdentifier': CASE_ID,
+        'CaseSubProcessIdentifier': SUB_PROCESS_ID,
+        'FormId': 'FC I.02.1_FORM002',
+        'Data': data,
+        'Portal': False,
+    }
+
+
+def draft(**changes):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition
+
+    paper = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    values = {
+        'case_url': CASE_URL,
+        'document_version': 'Normal',
+        'purpose': 'Menguji Kepatuhan',
+        'period_start': '2025-01',
+        'period_end': '2025-12',
+        'working_papers': (paper,),
+        'positions': (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                    'EWS_ICT_CI_GTS_TOT01_ACC01'),),
+    }
+    values.update(changes)
+    return AuditDraft(**values)
+
+
+def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
+    from spt_desktop.audit_program_payload import build_save_payload
+    from spt_desktop.audit_program_api import validate_save_payload
+
+    loaded = view_payload()
+    original = copy.deepcopy(loaded)
+    position = draft().positions[0]
+    from dataclasses import replace
+
+    updated = draft(positions=(replace(
+        position, objective='Synthetic objective', method='Langsung',
+        technique='Wawancara; AUDIT_TECHNIQUES_14\nInspeksi',
+        procedure='Synthetic procedure', assignee='Synthetic assignee',
+    ),))
+    envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, updated)
+    validate_save_payload(envelope)
+    assert loaded == original
+    assert envelope['CaseAggregateIdentifier'] == CASE_ID
+    assert envelope['CaseSubProcessIdentifier'] == SUB_PROCESS_ID
+    assert envelope['workflowComponentIdentifier'] == COMPONENT_ID
+    assert envelope['WorkflowStepIdentifier'] == WORKFLOW_STEP_ID
+    data = envelope['Data']
+    assert data['Taxpayer'] == 'Synthetic taxpayer'
+    assert data['Tin'] == '0000000000000000'
+    assert data['StartTaxablePeriod'] == '01012025'
+    assert data['EndTaxablePeriod'] == '12122025'
+    assert data['WorkingPaperTypeSelectionNormals'] == ['WP_ICT_CI_GTS']
+    assert data['WorkingPaperTypeSelection001s'] == ['WP_ICT_CI_GTS']
+    assert data['IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] == [
+        {'ReturnSheetType2Normal': 'ICT_RCITR',
+         'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC01'},
+    ]
+    assert data['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] == [{
+        'ReturnSheetType2A': 'ICT_RCITR',
+        'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
+        'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': 'Synthetic objective',
+        'AuditMethods2A': 'AUDIT_METHODS_01',
+        'AuditTechnique2As': ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_11'],
+        'AuditProcedures2A': 'Synthetic procedure',
+        'PersonInCharge2A': 'Synthetic assignee',
+    }]
+    assert data['DetailTujuanTeknikDanProsedurPemeriksaans'] == [
+        {'ActivityPurpose': 'Loaded purpose', 'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+         'AuditProcedures1': 'Loaded procedure'},
+    ]
+    assert data['IdentifikasiMasalahDanPosYangDiperiksas'] == [
+        {'AccountTypeNormalOther': 'OTHER', 'AccountRemarksNormalOther': 'Loaded other'},
+    ]
+    assert data['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': 'Loaded document', 'Remark': None},
+    ]
+    assert data['Lampirans'] == [
+        {'DocumentNumber': 'SYNTHETIC-1', 'SupportingDocumentName': 'Loaded attachment'},
+    ]
+
+
+def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows():
+    from spt_desktop.audit_program import AuditPosition
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import (
+        _PLAN_COLLECTIONS, _URAIAN_COLLECTIONS, _WORKING_PAPER_ACCOUNT_PREFIX,
+        _WORKING_PAPER_CODES, _WORKING_PAPER_SUFFIX, build_save_payload,
+    )
+
+    assert set(_WORKING_PAPER_CODES.values()) == set(_PLAN_COLLECTIONS) == set(_URAIAN_COLLECTIONS)
+    for label, code in _WORKING_PAPER_CODES.items():
+        loaded = view_payload()
+        position = AuditPosition(
+            label, 'ICT_RCITR', f'EWS_{_WORKING_PAPER_ACCOUNT_PREFIX[code]}_TOT01_ACC01',
+        )
+        envelope = build_save_payload(
+            loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(working_papers=(label,), positions=(position,)),
+        )
+        validate_save_payload(envelope)
+        suffix = _WORKING_PAPER_SUFFIX[code]
+        assert envelope['Data']['WorkingPaperTypeSelectionNormals'] == [code]
+        assert envelope['Data'][_PLAN_COLLECTIONS[code]] == [{
+            f'ReturnSheetType{suffix}Normal': 'ICT_RCITR',
+            f'TaxReturnsAccounts{suffix}Normal': position.position,
+        }]
+        assert envelope['Data'][_URAIAN_COLLECTIONS[code]][0][f'ReturnSheetType{suffix}A'] == 'ICT_RCITR'
+        if code != 'WP_ICT_CI_GTS':
+            assert envelope['Data'][_PLAN_COLLECTIONS['WP_ICT_CI_GTS']] == []
+
+
+def test_builder_maps_empty_optional_fields_to_none_and_empty_list():
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    envelope = build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+    validate_save_payload(envelope)
+    row = envelope['Data'][
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ][0]
+    assert row['PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A'] is None
+    assert row['AuditMethods2A'] is None
+    assert row['AuditTechnique2As'] == []
+    assert row['AuditProcedures2A'] is None
+    assert row['PersonInCharge2A'] is None
+
+
+@pytest.mark.parametrize(('changes', 'reason'), [
+    ({'case_url': CASE_URL.replace(CASE_ID, '00000000-0000-4000-8000-000000000099')}, 'case_binding'),
+    ({'case_url': 'https://example.com/case-management/id-ID/case-routing/' + CASE_ID}, 'case'),
+    ({'document_version': 'Perubahan'}, 'profile'),
+    ({'purpose': 'Other'}, 'profile'),
+    ({'working_papers': ()}, 'papers'),
+    ({'working_papers': ('Unknown paper',)}, 'mapping'),
+    ({'period_start': '2025-12', 'period_end': '2025-01'}, 'period'),
+    ({'period_start': '2025-00'}, 'period'),
+    ({'positions': ()}, 'position'),
+])
+def test_builder_refuses_unsupported_profile_or_header(changes, reason):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    with pytest.raises(AuditProgramRefused, match=reason):
+        build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, draft(**changes))
+
+
+@pytest.mark.parametrize(('changes', 'reason'), [
+    ({'return_type': 'Unknown return type'}, 'mapping'),
+    ({'position': 'EWS_ICT_PI_TOT01_ACC01'}, 'position'),
+    ({'position': 'EWS_ICT_CI_GTS_TOT01_ACC01 '}, 'position'),
+    ({'method': 'Unknown method'}, 'mapping'),
+    ({'technique': 'Unknown technique'}, 'mapping'),
+])
+def test_builder_refuses_unknown_position_mappings(changes, reason):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    base = draft()
+    changed = draft(positions=(replace(base.positions[0], **changes),))
+    with pytest.raises(AuditProgramRefused, match=reason):
+        build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, changed)
+
+
+def test_builder_refuses_position_for_unselected_paper():
+    from spt_desktop.audit_program import AuditPosition
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    position = AuditPosition(
+        'Kertas Kerja Pajak Pertambahan Nilai', 'VAT_VATR', 'EWS_VAT_VAT_TOT01_ACC01',
+    )
+    with pytest.raises(AuditProgramRefused, match='position'):
+        build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID,
+                           draft(positions=(position,)))
+
+
+@pytest.mark.parametrize('change', ['case', 'sub_process', 'form', 'portal', 'data_keys', 'extra_key'])
+def test_builder_refuses_incomplete_or_mismatched_view_payload(change):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    if change == 'case':
+        loaded['CaseAggregateIdentifier'] = 'not-a-guid'
+    elif change == 'sub_process':
+        loaded['CaseSubProcessIdentifier'] = 'not-a-guid'
+    elif change == 'form':
+        loaded['FormId'] = 'OTHER'
+    elif change == 'portal':
+        loaded['Portal'] = True
+    elif change == 'data_keys':
+        loaded['Data'].pop('Lampirans')
+    else:
+        loaded['Unexpected'] = True
+    with pytest.raises(AuditProgramRefused, match='view_shape'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+
+
+def test_builder_refuses_non_empty_revision_collection_from_loaded_record():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+
+
+@pytest.mark.parametrize(('field', 'value'), [
+    ('DocumentVersioning', 'Perubahan'),
+    ('AuditPurpose', 'OTHER'),
+])
+def test_builder_refuses_unsupported_loaded_profile(field, value):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    loaded['Data'][field] = value
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())

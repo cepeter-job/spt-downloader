@@ -64,6 +64,8 @@ EVENTS = frozenset({
     'kkp.delete_candidates', 'kkp.profile', 'kkp.catalog_read_failed',
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
     'kkp_ews.file_failed', 'kkp_ews.download_retry', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
+    'audit_program.load_timing', 'audit_program.api_call', 'audit_program.view_call',
+    'audit_program.routing_call',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -141,6 +143,8 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/owned_process_cpu.py',
     'coretax_transport.py',
     'spt_desktop/event_messages.py',
+    'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
+    'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
@@ -439,6 +443,16 @@ ENUMS = {
         'case_process', 'case_taxpayer', 'retry_unverified', 'delete_scope', 'delete_empty', 'delete_rejected',
         'delete_case_closed', 'delete_ews_approved', 'delete_context_missing', 'delete_unacknowledged',
         'delete_grid_unavailable'}),
+    'audit_program_refusal_reason': frozenset({
+        'envelope', 'identifier', 'form', 'action', 'flags', 'data', 'profile',
+        'collection', 'row', 'case', 'case_binding', 'binding', 'view', 'view_shape',
+        'routing', 'routing_shape', 'route_changed', 'frame', 'frame_changed',
+        'input', 'period', 'papers', 'position', 'purpose', 'mapping', 'text',
+        'main_sub_process', 'workflow_step', 'readback'}),
+    'audit_program_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed',
+                                             'token', 'token_expired', 'origin', 'timeout',
+                                             'transport', 'too_large', 'uncertain'}),
+    'audit_program_load_step': frozenset({'navigation', 'frame', 'view', 'routing', 'save', 'readback'}),
     'kkp_api_route': frozenset({'case', 'context', 'list', 'create', 'delete', 'reference', 'period'}),
     'kkp_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed', 'token', 'token_expired',
                                   'origin', 'timeout', 'transport', 'too_large'}),
@@ -498,7 +512,8 @@ ENUMS = {
                        'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
     'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'kkp_ews', 'export',
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
-    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp', 'kkp_ews'}),
+    'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp',
+                            'kkp_ews', 'audit_program'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'start', 'stop', 'kkp'}),
@@ -535,6 +550,7 @@ COUNTERS = frozenset({
     'l3b_native_offset', 'l9_pagination_offset',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
+    'audit_program_api_status',
     'faktur_header_rows', 'faktur_header_count', 'faktur_header_index', 'faktur_header_colspan',
     'faktur_header_rowspan', 'faktur_header_descendants', 'faktur_header_attributes',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
@@ -553,13 +569,15 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
-    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused', 'RunJsonTooLarge'})
+    'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused', 'RunJsonTooLarge',
+    'AuditProgramRefused', 'AuditProgramWriteNotSent'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_mpn_period_probe', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
         'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
-        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews'))})
+        'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews',
+        'audit_program_api', 'audit_program_browser', 'audit_program_payload', 'audit_program'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
@@ -585,6 +603,7 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'pdf_custody', '_verify_stream', 'locked_file', 'move_no_replace', 'remove_zone_identifier',
     'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
     'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
+    'view', 'routing_binding', 'build_save_payload', 'validate_loaded_profile', 'evaluate_read', 'evaluate_write',
     'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})
