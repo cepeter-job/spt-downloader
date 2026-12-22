@@ -282,6 +282,42 @@ def test_collector_finalization_size_refusal_is_fatal_without_active_exception(
     assert (tmp_path / 'run.json').read_bytes() == prior
 
 
+def test_collector_ignores_unrelated_caller_exception_within_bound(tmp_path, monkeypatch):
+    prior = b'{"complete":false}' + b' ' * 200
+    (tmp_path / 'run.json').write_bytes(prior)
+    progress = []
+    monkeypatch.setattr(coretax_browser, 'capture_detail', lambda *args, **kwargs: {
+        'sections': [], 'capture_complete': True, 'errors': []})
+    monkeypatch.setattr(coretax_browser, 'wait_idle', lambda *args, **kwargs: None)
+    try:
+        raise LookupError('Unrelated caller failure')
+    except LookupError:
+        run = coretax_browser.collect_details(
+            SourcePage(), browser_run_fixture(), tmp_path,
+            on_progress=lambda *args: progress.append(args))
+    # A caller-handled exception is not this record unwinding: progress runs.
+    assert len(progress) == len(run['records'])
+
+
+def test_collector_ignores_unrelated_caller_exception_above_bound(tmp_path, monkeypatch):
+    prior = b'{"complete":false}' + b' ' * 200
+    (tmp_path / 'run.json').write_bytes(prior)
+    progress = []
+    monkeypatch.setattr(coretax_browser, 'capture_detail', lambda *args, **kwargs: {
+        'sections': [], 'capture_complete': True, 'errors': []})
+    monkeypatch.setattr(coretax_browser, 'wait_idle', lambda *args, **kwargs: None)
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 400)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        try:
+            raise LookupError('Unrelated caller failure')
+        except LookupError:
+            coretax_browser.collect_details(
+                SourcePage(), browser_run_fixture(), tmp_path,
+                on_progress=lambda *args: progress.append(args))
+    assert progress == []
+    assert (tmp_path / 'run.json').read_bytes() == prior
+
+
 def test_desktop_stop_size_refusal_keeps_cancellation_precedence(tmp_path, monkeypatch):
     from spt_desktop import worker
 

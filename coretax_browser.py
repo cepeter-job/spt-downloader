@@ -4860,6 +4860,10 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                         print(f"Detail {ordinal}/{len(run['records'])}: {record['meta'].get('Jenis Pajak', '')} | {record['meta'].get('Masa Pajak', '')}", flush=True)
                         detail, is_popup, json_capture = None, False, None
                         portal_blocked = False
+                        # Explicit sentinel: only this record's own unwinding
+                        # counts. sys.exception() alone would also see an
+                        # unrelated exception the caller is handling.
+                        unwinding = None
                         try:
                             taxpayer_id = list_taxpayer_id(record['list_url'])
                             condition = record.get('list_filter')
@@ -4958,6 +4962,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 run['errors'].append({'object': record['record_id'] + '/' + error['object'], 'phase': 'details', 'message': error['message']})
                         except CaptureCancelled as exc:
                             portal_blocked = isinstance(exc, PortalAccessBlocked)
+                            unwinding = exc
                             record.update(capture_complete=False, sections=[], attachments=[])
                             record.pop('detail_source', None)
                             raise
@@ -4966,6 +4971,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             active_group = None
                             record['capture_complete'] = False
                             if isinstance(exc, JsonSafetyError) and json_capture is not None:
+                                unwinding = exc
                                 record.update(sections=[], attachments=[])
                                 record.pop('detail_source', None)
                                 raise
@@ -4973,8 +4979,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 _refuse_confirmed_portal_block(
                                     detail if detail is not None else page, check_cancel,
                                     stage='details', point='detail_failure')
-                            except PortalAccessBlocked:
+                            except PortalAccessBlocked as blocked:
                                 portal_blocked = True
+                                unwinding = blocked
                                 record.update(sections=[], attachments=[])
                                 record.pop('detail_source', None)
                                 raise
@@ -4983,10 +4990,16 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             message = _capture_failure_message(exc)
                             run['errors'].append({'object': record['record_id'], 'phase': 'details', 'message': message})
                             print(f'Detail partial: {message}', flush=True)
+                        except BaseException as exc:
+                            # Ctrl+C, SystemExit or any other unwinding failure
+                            # of this record body.
+                            unwinding = exc
+                            raise
                         finally:
-                            # sys.exception() is the body failure, if any; it
-                            # excludes an exception handled inside the body.
-                            active_error = sys.exception()
+                            # Only this record's own unwinding counts. The
+                            # sentinel excludes an unrelated exception that
+                            # the caller happens to be handling.
+                            active_error = unwinding
                             if detail is not None and is_popup:
                                 detail.close()
                             elif detail is not None:
