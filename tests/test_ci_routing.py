@@ -3,6 +3,7 @@ import importlib.util
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -389,11 +390,21 @@ def _runtime_uv_pin():
 
 
 def test_build_uv_pin_matches_runtime_and_hashed_lock():
-    expected = 'uv==' + _runtime_uv_pin()
+    pin = _runtime_uv_pin()
+    expected = 'uv==' + pin
     for relative in ('requirements-build.txt', 'locks/build.txt'):
         lines = (ROOT / relative).read_text(encoding='utf-8').splitlines()
         pins = [line.split()[0] for line in lines if line.startswith('uv==')]
         assert pins == [expected], f'{relative} must match the application uv pin'
+    # setup.cmd gates CLI setup on the exact pin in three literals (missing-binary
+    # message, PowerShell version check, guidance message). It drifted to 0.13.7
+    # while runtime stayed 0.13.16 until #510, so assert every uv literal matches.
+    # Match only uv-context literals so the CPython pin in the same file is ignored.
+    setup_text = (ROOT / 'setup.cmd').read_text(encoding='utf-8')
+    literals = (re.findall(r'uv (\d+\.\d+\.\d+)', setup_text)
+                + re.findall(r"-ne '(\d+\.\d+\.\d+)'", setup_text))
+    assert literals == [pin, pin, pin], (
+        f'setup.cmd uv literals {literals} must all match the application uv pin {pin!r}')
 
 
 def test_every_uv_bootstrap_checks_the_reviewed_platform_archive_bytes():
