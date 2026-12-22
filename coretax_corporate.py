@@ -2221,8 +2221,11 @@ def _observe_l10d_originals(page, form, tab, capture, digest, check_cancel, *, p
 
 
 def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=1000, check_cancel=None):
-    from coretax_browser import _check_cancel, verify_detail_url, list_taxpayer_id, CaptureCancelled
     import coretax_browser as _browser
+    _check_cancel = _browser._check_cancel
+    verify_detail_url = _browser.verify_detail_url
+    list_taxpayer_id = _browser.list_taxpayer_id
+    CaptureCancelled = _browser.CaptureCancelled
     from coretax_json import _check_corporate_route, _corporate_selected
     from spt_desktop import diagnostics
     stage = 'build'
