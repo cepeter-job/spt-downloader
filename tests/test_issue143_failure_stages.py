@@ -345,7 +345,7 @@ def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatc
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a, **k):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -427,8 +427,8 @@ def test_corporate_tab_read_retries_transient_timeout(monkeypatch):
     calls, inspected = [], []
 
     class Tab:
-        def evaluate(self, script, **kwargs):
-            calls.append(kwargs)
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
             if len(calls) == 1:
                 raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
             return False
@@ -440,8 +440,7 @@ def test_corporate_tab_read_retries_transient_timeout(monkeypatch):
     assert forms is not None and forms[0]['name'] == 'Induk'
     assert inspected == ['Induk']
     assert len(calls) == 2
-    assert all(set(kwargs) == {'timeout'} and 0 < kwargs['timeout'] <= 1000
-               for kwargs in calls)
+    assert all(timeout is not None and 0 < timeout <= 1000 for timeout in calls)
 
 
 def test_corporate_tab_read_persistent_timeout_falls_back_whole_record(
@@ -457,8 +456,8 @@ def test_corporate_tab_read_persistent_timeout_falls_back_whole_record(
     calls, inspected = [], []
 
     class Tab:
-        def evaluate(self, script, **kwargs):
-            calls.append(kwargs)
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
             clock[0] += 1.0
             raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
 
@@ -482,8 +481,8 @@ def test_corporate_tab_read_retry_honors_stop(monkeypatch):
     calls = []
 
     class Tab:
-        def evaluate(self, script, **kwargs):
-            calls.append(kwargs)
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
             raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
 
         def inner_text(self):
@@ -512,7 +511,7 @@ def _observe_with_tabs(monkeypatch, tabs, captions):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a, **k):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -661,7 +660,7 @@ def test_corporate_observe_timing_records_stage_bounds_only(monkeypatch, tmp_pat
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a, **k):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -776,7 +775,7 @@ def _observe_with_capture(monkeypatch, tmp_path, *, missing_tab=None):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a, **k):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
