@@ -5,12 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 import coretax
+import coretax_browser
 import coretax_resume
 import coretax_run_json
 from coretax_browser import _atomic_checkpoint
 from spt_desktop import diagnostics
 from spt_desktop import job_pruning as pruning
 from spt_desktop import publication_recovery
+from support_browser_protocol import SourcePage, run_fixture as browser_run_fixture
 from support_runs import fixture_run
 from support_selected_capture import synthetic_browser
 
@@ -233,6 +235,51 @@ def test_desktop_worker_reports_oversized_checkpoint_without_publication(
     assert (folder / 'run.json').read_bytes() == prior
     assert not (tmp_path / 'Downloads').exists()
     assert state['browser_closed'] and state['driver_closed']
+
+
+@pytest.mark.parametrize('active,expected', [
+    ('CaptureCancelled', coretax_browser.CaptureCancelled),
+    ('PortalAccessBlocked', coretax_browser.PortalAccessBlocked),
+    ('KeyboardInterrupt', KeyboardInterrupt),
+])
+def test_collector_finalization_size_refusal_preserves_active_exception(
+        tmp_path, monkeypatch, active, expected):
+    prior = b'{"complete":false,"scope":"prior"}' + b' ' * 200
+    (tmp_path / 'run.json').write_bytes(prior)
+    progress_calls = []
+
+    def refuse(*args, **kwargs):
+        error = {'CaptureCancelled': coretax_browser.CaptureCancelled('Synthetic Stop'),
+                 'PortalAccessBlocked': coretax_browser.PortalAccessBlocked('Synthetic block'),
+                 'KeyboardInterrupt': KeyboardInterrupt()}[active]
+        raise error
+
+    # The real collector reaches its per-record finalization, where the record
+    # checkpoint fits but the aggregate checkpoint exceeds the bound.
+    monkeypatch.setattr(coretax_browser, 'capture_detail', refuse)
+    monkeypatch.setattr(coretax_browser, 'wait_idle', lambda *args, **kwargs: None)
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 400)
+    with pytest.raises(expected):
+        coretax_browser.collect_details(
+            SourcePage(), browser_run_fixture(), tmp_path,
+            on_progress=lambda *args: progress_calls.append(args))
+
+    assert progress_calls == [], 'Unwinding must not schedule a workbook export'
+    assert (tmp_path / 'run.json').read_bytes() == prior
+
+
+def test_collector_finalization_size_refusal_is_fatal_without_active_exception(
+        tmp_path, monkeypatch):
+    prior = b'{"complete":false}' + b' ' * 200
+    (tmp_path / 'run.json').write_bytes(prior)
+    monkeypatch.setattr(coretax_browser, 'capture_detail', lambda *args, **kwargs: {
+        'sections': [], 'capture_complete': True, 'errors': []})
+    monkeypatch.setattr(coretax_browser, 'wait_idle', lambda *args, **kwargs: None)
+    # Above the durable record checkpoint, below the aggregate checkpoint.
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 400)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        coretax_browser.collect_details(SourcePage(), browser_run_fixture(), tmp_path)
+    assert (tmp_path / 'run.json').read_bytes() == prior
 
 
 def test_desktop_stop_size_refusal_keeps_cancellation_precedence(tmp_path, monkeypatch):

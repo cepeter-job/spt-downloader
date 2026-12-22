@@ -4984,6 +4984,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             run['errors'].append({'object': record['record_id'], 'phase': 'details', 'message': message})
                             print(f'Detail partial: {message}', flush=True)
                         finally:
+                            # sys.exception() is the body failure, if any; it
+                            # excludes an exception handled inside the body.
+                            active_error = sys.exception()
                             if detail is not None and is_popup:
                                 detail.close()
                             elif detail is not None:
@@ -4992,10 +4995,21 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                     history['detail_url'] = record.get('detail_url')
                                     history['group'] = group
                             _atomic_checkpoint(checkpoint, record)
-                            _atomic_checkpoint(folder / 'run.json', run)
+                            try:
+                                _atomic_checkpoint(folder / 'run.json', run)
+                            except coretax_run_json.RunJsonTooLarge as error:
+                                # A deterministic size refusal never replaces an
+                                # active Stop, portal block, interrupt or fatal
+                                # refusal. Prior aggregate bytes stay durable.
+                                diagnostics.record('operation.failed', level='ERROR', error=error,
+                                                   phase='details', status='ERROR',
+                                                   reason='run_json_too_large')
+                                if active_error is None:
+                                    raise
                             # CLI progress may export every fifth return. A
-                            # confirmed refusal must not trigger that export.
-                            if on_progress and not portal_blocked:
+                            # confirmed refusal or any unwinding failure must
+                            # not trigger that export.
+                            if on_progress and not portal_blocked and active_error is None:
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))
