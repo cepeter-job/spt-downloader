@@ -1,8 +1,10 @@
 {
-  "schema": 1,
-  "metric": "Ruff C901 McCabe complexity violations (threshold 10) over the whole tree, measured with ruff 0.17.8 --isolated --select C901. Baseline keys are file::function with occurrence count and maximum observed complexity.",
-  "baseline_revision": "a99e94bb1194f62f0c98849232ab9a9bd1178605",
+  "schema": 2,
+  "metric": "Ruff C901 McCabe complexity violations (threshold 10) over the whole tree, measured with ruff 0.17.8 --isolated --select C901 --ignore-noqa and explicit lint.mccabe.max-complexity=10. Baseline keys are file::qualified-name with occurrence count and maximum observed complexity.",
+  "policy": "Qualified file::qualified-name keys (lexical AST scope) with baseline multiplicity count (number of over-threshold definitions sharing that qualified name) and maximum observed complexity. A candidate fails tests/test_complexity_ratchet.py when a key has more over-threshold definitions than count or a higher maximum complexity than max_complexity; same-named definitions in different classes or enclosing functions have separate ceilings. Source length growth inside an existing definition is allowed only while its complexity stays at or below max_complexity. Fewer current definitions than count are stale (shrunk under threshold, renamed/removed, or fewer duplicates remain); stale keys are not failures. Regenerate this baseline only from committed bytes with reviewed approval using the pinned Ruff version; never hand-edit it to admit a new violation. This baseline reconciles the qualified-key split and the reviewed main growth in coretax.py::_main (65), coretax_browser.py::collect_details (34) and spt_desktop/worker.py::run_job (33) from merged run.json bound changes.",
+  "baseline_revision": "6149d95037296424647b58b19ef30cef2b8e36b9",
   "threshold_complexity": 10,
+  "ruff_version": "0.17.8",
   "violation_count": 427,
   "functions": {
     "coretax.py::_check_output_scope": {
@@ -15,7 +17,7 @@
     },
     "coretax.py::_main": {
       "count": 1,
-      "max_complexity": 62
+      "max_complexity": 65
     },
     "coretax.py::_publish_output": {
       "count": 1,
@@ -57,6 +59,18 @@
       "count": 1,
       "max_complexity": 59
     },
+    "coretax_browser.py::ListObserver.on_navigation": {
+      "count": 1,
+      "max_complexity": 15
+    },
+    "coretax_browser.py::ListObserver.on_response": {
+      "count": 1,
+      "max_complexity": 18
+    },
+    "coretax_browser.py::ListObserver.wait": {
+      "count": 1,
+      "max_complexity": 11
+    },
     "coretax_browser.py::_bind_submitted_taxpayer": {
       "count": 1,
       "max_complexity": 12
@@ -64,6 +78,10 @@
     "coretax_browser.py::_capture_dom_detail": {
       "count": 1,
       "max_complexity": 33
+    },
+    "coretax_browser.py::_capture_dom_detail.capture_panel": {
+      "count": 1,
+      "max_complexity": 18
     },
     "coretax_browser.py::_capture_table": {
       "count": 1,
@@ -121,21 +139,9 @@
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_browser.py::capture_panel": {
-      "count": 1,
-      "max_complexity": 18
-    },
     "coretax_browser.py::collect_details": {
       "count": 1,
-      "max_complexity": 31
-    },
-    "coretax_browser.py::on_navigation": {
-      "count": 1,
-      "max_complexity": 15
-    },
-    "coretax_browser.py::on_response": {
-      "count": 1,
-      "max_complexity": 18
+      "max_complexity": 34
     },
     "coretax_browser.py::open_return_readonly": {
       "count": 1,
@@ -144,10 +150,6 @@
     "coretax_browser.py::read_detail_checkpoint": {
       "count": 1,
       "max_complexity": 18
-    },
-    "coretax_browser.py::wait": {
-      "count": 1,
-      "max_complexity": 11
     },
     "coretax_corporate.py::_auto_refresh_build_pins": {
       "count": 1,
@@ -349,6 +351,10 @@
       "count": 1,
       "max_complexity": 36
     },
+    "coretax_corporate_projection.py::project_l1d.walk": {
+      "count": 1,
+      "max_complexity": 12
+    },
     "coretax_corporate_projection.py::project_l2_owner": {
       "count": 1,
       "max_complexity": 22
@@ -380,10 +386,6 @@
     "coretax_corporate_projection.py::project_l9_grid": {
       "count": 1,
       "max_complexity": 26
-    },
-    "coretax_corporate_projection.py::walk": {
-      "count": 1,
-      "max_complexity": 12
     },
     "coretax_corporate_projection_l10c.py::_apply_l10c": {
       "count": 1,
@@ -457,7 +459,7 @@
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_financial_post.py::_capture": {
+    "coretax_financial_post.py::FinancialPost._capture": {
       "count": 1,
       "max_complexity": 12
     },
@@ -513,73 +515,73 @@
       "count": 1,
       "max_complexity": 15
     },
-    "coretax_json_capture.py::_acquire_corporate_catalogs": {
+    "coretax_json_capture.py::DetailJsonCapture._acquire_corporate_catalogs": {
       "count": 1,
       "max_complexity": 23
     },
-    "coretax_json_capture.py::_final_lifetimes": {
+    "coretax_json_capture.py::DetailJsonCapture._final_lifetimes": {
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_json_capture.py::_initialize_l3b_paginator": {
+    "coretax_json_capture.py::DetailJsonCapture._initialize_l3b_paginator": {
       "count": 1,
       "max_complexity": 23
+    },
+    "coretax_json_capture.py::DetailJsonCapture._process": {
+      "count": 1,
+      "max_complexity": 17
+    },
+    "coretax_json_capture.py::DetailJsonCapture.acquire_l3b_pages": {
+      "count": 1,
+      "max_complexity": 39
+    },
+    "coretax_json_capture.py::DetailJsonCapture.acquire_l9_group": {
+      "count": 1,
+      "max_complexity": 28
+    },
+    "coretax_json_capture.py::DetailJsonCapture.acquire_masa_grid": {
+      "count": 1,
+      "max_complexity": 53
+    },
+    "coretax_json_capture.py::DetailJsonCapture.acquire_reviewed_grid": {
+      "count": 1,
+      "max_complexity": 32
+    },
+    "coretax_json_capture.py::DetailJsonCapture.begin_readonly_view": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "coretax_json_capture.py::DetailJsonCapture.bind_l10c_structure": {
+      "count": 1,
+      "max_complexity": 13
+    },
+    "coretax_json_capture.py::DetailJsonCapture.bind_l7_structure": {
+      "count": 1,
+      "max_complexity": 17
+    },
+    "coretax_json_capture.py::DetailJsonCapture.close": {
+      "count": 1,
+      "max_complexity": 20
+    },
+    "coretax_json_capture.py::DetailJsonCapture.drain": {
+      "count": 1,
+      "max_complexity": 24
+    },
+    "coretax_json_capture.py::DetailJsonCapture.iter_bodies": {
+      "count": 1,
+      "max_complexity": 22
+    },
+    "coretax_json_capture.py::DetailJsonCapture.observe_corporate_reference_providers": {
+      "count": 1,
+      "max_complexity": 13
     },
     "coretax_json_capture.py::_json_output_entries": {
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_json_capture.py::_process": {
-      "count": 1,
-      "max_complexity": 17
-    },
-    "coretax_json_capture.py::acquire_l3b_pages": {
-      "count": 1,
-      "max_complexity": 39
-    },
-    "coretax_json_capture.py::acquire_l9_group": {
-      "count": 1,
-      "max_complexity": 28
-    },
-    "coretax_json_capture.py::acquire_masa_grid": {
-      "count": 1,
-      "max_complexity": 53
-    },
-    "coretax_json_capture.py::acquire_reviewed_grid": {
-      "count": 1,
-      "max_complexity": 32
-    },
-    "coretax_json_capture.py::begin_readonly_view": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "coretax_json_capture.py::bind_l10c_structure": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "coretax_json_capture.py::bind_l7_structure": {
-      "count": 1,
-      "max_complexity": 17
-    },
     "coretax_json_capture.py::checkpoint_bodies": {
       "count": 1,
       "max_complexity": 38
-    },
-    "coretax_json_capture.py::close": {
-      "count": 1,
-      "max_complexity": 20
-    },
-    "coretax_json_capture.py::drain": {
-      "count": 1,
-      "max_complexity": 24
-    },
-    "coretax_json_capture.py::iter_bodies": {
-      "count": 1,
-      "max_complexity": 22
-    },
-    "coretax_json_capture.py::observe_corporate_reference_providers": {
-      "count": 1,
-      "max_complexity": 13
     },
     "coretax_masa_bindings.py::_ppn_facility_clears": {
       "count": 1,
@@ -605,13 +607,13 @@
       "count": 1,
       "max_complexity": 17
     },
+    "coretax_masa_bindings.py::project_unifikasi_tree.walk": {
+      "count": 1,
+      "max_complexity": 12
+    },
     "coretax_masa_bindings.py::render_grid_value": {
       "count": 1,
       "max_complexity": 17
-    },
-    "coretax_masa_bindings.py::walk": {
-      "count": 1,
-      "max_complexity": 12
     },
     "coretax_masa_json.py::_bind_masa_listing_identity": {
       "count": 1,
@@ -689,21 +691,21 @@
       "count": 1,
       "max_complexity": 33
     },
-    "coretax_mpn_browser.py::_collect_mpn_owned": {
-      "count": 1,
-      "max_complexity": 75
-    },
-    "coretax_mpn_browser.py::on_navigation": {
+    "coretax_mpn_browser.py::AccountingObserver.on_navigation": {
       "count": 1,
       "max_complexity": 17
     },
-    "coretax_mpn_browser.py::on_request": {
+    "coretax_mpn_browser.py::AccountingObserver.on_request": {
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_mpn_browser.py::on_response": {
+    "coretax_mpn_browser.py::AccountingObserver.on_response": {
       "count": 1,
       "max_complexity": 40
+    },
+    "coretax_mpn_browser.py::_collect_mpn_owned": {
+      "count": 1,
+      "max_complexity": 75
     },
     "coretax_mpn_export.py::export_mpn_workbook": {
       "count": 1,
@@ -749,39 +751,39 @@
       "count": 1,
       "max_complexity": 16
     },
-    "coretax_mpn_ui.py::_acquire_reference": {
+    "coretax_mpn_ui.py::AccountingUI._acquire_reference": {
       "count": 1,
       "max_complexity": 15
     },
-    "coretax_mpn_ui.py::_bind_header": {
+    "coretax_mpn_ui.py::AccountingUI._bind_header": {
       "count": 1,
       "max_complexity": 23
     },
-    "coretax_mpn_ui.py::_click_ready": {
+    "coretax_mpn_ui.py::AccountingUI._click_ready": {
       "count": 1,
       "max_complexity": 13
     },
-    "coretax_mpn_ui.py::_direct_page": {
+    "coretax_mpn_ui.py::AccountingUI._direct_page": {
       "count": 1,
       "max_complexity": 11
     },
-    "coretax_mpn_ui.py::_pages": {
+    "coretax_mpn_ui.py::AccountingUI._pages": {
       "count": 1,
       "max_complexity": 23
     },
-    "coretax_mpn_ui.py::_reference_guard": {
+    "coretax_mpn_ui.py::AccountingUI._reference_guard": {
       "count": 1,
       "max_complexity": 12
     },
-    "coretax_mpn_ui.py::_source_finished": {
+    "coretax_mpn_ui.py::AccountingUI._source_finished": {
       "count": 1,
       "max_complexity": 26
     },
-    "coretax_mpn_ui.py::detail_pages": {
+    "coretax_mpn_ui.py::AccountingUI.detail_pages": {
       "count": 1,
       "max_complexity": 16
     },
-    "coretax_mpn_ui.py::open": {
+    "coretax_mpn_ui.py::AccountingUI.open": {
       "count": 1,
       "max_complexity": 27
     },
@@ -901,65 +903,69 @@
       "count": 1,
       "max_complexity": 11
     },
-    "spt_desktop/app.py::_close_interaction": {
+    "spt_desktop/app.py::App._close_interaction": {
       "count": 1,
       "max_complexity": 12
     },
-    "spt_desktop/app.py::_dispose": {
+    "spt_desktop/app.py::App._dispose": {
       "count": 1,
       "max_complexity": 13
     },
-    "spt_desktop/app.py::_install_dialog_scroll": {
+    "spt_desktop/app.py::App._install_dialog_scroll": {
       "count": 1,
       "max_complexity": 27
     },
-    "spt_desktop/app.py::_prune_old_jobs": {
+    "spt_desktop/app.py::App._prune_old_jobs": {
       "count": 1,
       "max_complexity": 24
     },
-    "spt_desktop/app.py::_receive_update": {
+    "spt_desktop/app.py::App._prune_old_jobs.receive": {
+      "count": 1,
+      "max_complexity": 14
+    },
+    "spt_desktop/app.py::App._receive_update": {
       "count": 1,
       "max_complexity": 11
     },
-    "spt_desktop/app.py::_remove_incomplete_jobs": {
+    "spt_desktop/app.py::App._remove_incomplete_jobs": {
       "count": 1,
       "max_complexity": 36
     },
-    "spt_desktop/app.py::choose": {
+    "spt_desktop/app.py::App._remove_incomplete_jobs.choose": {
       "count": 1,
       "max_complexity": 14
     },
-    "spt_desktop/app.py::close": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::download_kkp_ews": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::on_event": {
+    "spt_desktop/app.py::App._remove_incomplete_jobs.receive": {
       "count": 1,
       "max_complexity": 12
     },
-    "spt_desktop/app.py::overwrite_dialog": {
-      "count": 1,
-      "max_complexity": 19
-    },
-    "spt_desktop/app.py::receive": {
-      "count": 2,
-      "max_complexity": 14
-    },
-    "spt_desktop/app.py::save": {
+    "spt_desktop/app.py::App.download_kkp_ews": {
       "count": 1,
       "max_complexity": 13
     },
-    "spt_desktop/app.py::selection_dialog": {
+    "spt_desktop/app.py::App.on_event": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "spt_desktop/app.py::App.overwrite_dialog": {
+      "count": 1,
+      "max_complexity": 19
+    },
+    "spt_desktop/app.py::App.selection_dialog": {
       "count": 1,
       "max_complexity": 51
     },
-    "spt_desktop/app.py::settings": {
+    "spt_desktop/app.py::App.settings": {
       "count": 1,
       "max_complexity": 48
+    },
+    "spt_desktop/app.py::App.settings.close": {
+      "count": 1,
+      "max_complexity": 13
+    },
+    "spt_desktop/app.py::App.settings.save": {
+      "count": 1,
+      "max_complexity": 13
     },
     "spt_desktop/auth.py::_login_fields": {
       "count": 1,
@@ -973,45 +979,45 @@
       "count": 1,
       "max_complexity": 26
     },
-    "spt_desktop/controller.py::_drain": {
+    "spt_desktop/controller.py::JobController._drain": {
       "count": 1,
       "max_complexity": 12
     },
-    "spt_desktop/controller.py::_finish": {
+    "spt_desktop/controller.py::JobController._finish": {
       "count": 1,
       "max_complexity": 23
     },
-    "spt_desktop/controller.py::_start_worker": {
+    "spt_desktop/controller.py::JobController._start_worker": {
       "count": 1,
       "max_complexity": 21
+    },
+    "spt_desktop/controller.py::JobController._start_worker.prepare": {
+      "count": 1,
+      "max_complexity": 18
+    },
+    "spt_desktop/controller.py::JobController.respond": {
+      "count": 1,
+      "max_complexity": 18
     },
     "spt_desktop/controller.py::parse_event": {
       "count": 1,
       "max_complexity": 27
     },
-    "spt_desktop/controller.py::prepare": {
-      "count": 1,
-      "max_complexity": 18
-    },
-    "spt_desktop/controller.py::respond": {
-      "count": 1,
-      "max_complexity": 18
-    },
-    "spt_desktop/diagnostic_store.py::_prune": {
+    "spt_desktop/diagnostic_store.py::SegmentStore._prune": {
       "count": 1,
       "max_complexity": 15
     },
-    "spt_desktop/diagnostics.py::_consume": {
+    "spt_desktop/diagnostics.py::DiagnosticLog._consume": {
       "count": 1,
       "max_complexity": 12
+    },
+    "spt_desktop/diagnostics.py::DiagnosticLog.record": {
+      "count": 1,
+      "max_complexity": 16
     },
     "spt_desktop/diagnostics.py::_safe_fields": {
       "count": 1,
       "max_complexity": 32
-    },
-    "spt_desktop/diagnostics.py::record": {
-      "count": 1,
-      "max_complexity": 16
     },
     "spt_desktop/faktur.py::_download": {
       "count": 1,
@@ -1033,7 +1039,7 @@
       "count": 1,
       "max_complexity": 17
     },
-    "spt_desktop/interaction.py::request": {
+    "spt_desktop/interaction.py::Requests.request": {
       "count": 1,
       "max_complexity": 11
     },
@@ -1061,7 +1067,7 @@
       "count": 1,
       "max_complexity": 14
     },
-    "spt_desktop/kkp_api.py::_call": {
+    "spt_desktop/kkp_api.py::KkpApi._call": {
       "count": 1,
       "max_complexity": 23
     },
@@ -1113,19 +1119,19 @@
       "count": 1,
       "max_complexity": 11
     },
-    "spt_desktop/kkp_window.py::_reply": {
+    "spt_desktop/kkp_window.py::KkpWindow._reply": {
       "count": 1,
       "max_complexity": 15
     },
-    "spt_desktop/kkp_window.py::_start": {
+    "spt_desktop/kkp_window.py::KkpWindow._start": {
       "count": 1,
       "max_complexity": 14
     },
-    "spt_desktop/kkp_window.py::present": {
+    "spt_desktop/kkp_window.py::KkpWindow.present": {
       "count": 1,
       "max_complexity": 13
     },
-    "spt_desktop/kkp_window.py::update_job": {
+    "spt_desktop/kkp_window.py::KkpWindow.update_job": {
       "count": 1,
       "max_complexity": 19
     },
@@ -1153,13 +1159,13 @@
       "count": 1,
       "max_complexity": 22
     },
+    "spt_desktop/output_windows.py::DirectoryGuard.include": {
+      "count": 1,
+      "max_complexity": 15
+    },
     "spt_desktop/output_windows.py::delete_verified": {
       "count": 1,
       "max_complexity": 14
-    },
-    "spt_desktop/output_windows.py::include": {
-      "count": 1,
-      "max_complexity": 15
     },
     "spt_desktop/owned_process_cpu.py::snapshot": {
       "count": 1,
@@ -1177,11 +1183,11 @@
       "count": 1,
       "max_complexity": 50
     },
-    "spt_desktop/run_metadata.py::_string": {
+    "spt_desktop/run_metadata.py::_Parser._string": {
       "count": 1,
       "max_complexity": 16
     },
-    "spt_desktop/runtime_ownership.py::open_cache": {
+    "spt_desktop/runtime_ownership.py::_Security.open_cache": {
       "count": 1,
       "max_complexity": 11
     },
@@ -1193,11 +1199,11 @@
       "count": 1,
       "max_complexity": 14
     },
-    "spt_desktop/ui_views.py::_reflow": {
+    "spt_desktop/ui_views.py::MainView._reflow": {
       "count": 1,
       "max_complexity": 14
     },
-    "spt_desktop/ui_views.py::render": {
+    "spt_desktop/ui_views.py::MainView.render": {
       "count": 1,
       "max_complexity": 19
     },
@@ -1205,7 +1211,7 @@
       "count": 1,
       "max_complexity": 21
     },
-    "spt_desktop/worker.py::listen": {
+    "spt_desktop/worker.py::_authorized.listen": {
       "count": 1,
       "max_complexity": 11
     },
@@ -1215,7 +1221,7 @@
     },
     "spt_desktop/worker.py::run_job": {
       "count": 1,
-      "max_complexity": 31
+      "max_complexity": 33
     },
     "spt_desktop/worker.py::run_kkp": {
       "count": 1,
@@ -1225,11 +1231,11 @@
       "count": 1,
       "max_complexity": 16
     },
-    "tests/l11a_observer_fixture.py::detail": {
+    "tests/l11a_observer_fixture.py::Fixture.detail": {
       "count": 1,
       "max_complexity": 17
     },
-    "tests/l1d_observer_fixture.py::detail": {
+    "tests/l1d_observer_fixture.py::Fixture.detail": {
       "count": 1,
       "max_complexity": 15
     },
@@ -1237,15 +1243,15 @@
       "count": 1,
       "max_complexity": 11
     },
-    "tests/masa_observer_fixture.py::document": {
+    "tests/masa_observer_fixture.py::Fixture.document": {
       "count": 1,
       "max_complexity": 13
     },
-    "tests/pph21_observer_fixture.py::document": {
+    "tests/pph21_observer_fixture.py::Fixture.document": {
       "count": 1,
       "max_complexity": 14
     },
-    "tests/pph21_observer_fixture.py::route": {
+    "tests/pph21_observer_fixture.py::Fixture.route": {
       "count": 1,
       "max_complexity": 14
     },
@@ -1289,13 +1295,13 @@
       "count": 1,
       "max_complexity": 17
     },
-    "tests/test_corporate_final_lifetimes.py::final": {
-      "count": 1,
-      "max_complexity": 19
-    },
     "tests/test_corporate_final_lifetimes.py::test_final_snapshot_preserves_all_requested_facts_and_local_fences": {
       "count": 1,
       "max_complexity": 25
+    },
+    "tests/test_corporate_final_lifetimes.py::test_final_snapshot_preserves_all_requested_facts_and_local_fences.final": {
+      "count": 1,
+      "max_complexity": 19
     },
     "tests/test_corporate_induk_completeness.py::test_induk_reviewed_profiles_require_original_fields_and_custody": {
       "count": 1,
@@ -1561,29 +1567,25 @@
       "count": 1,
       "max_complexity": 13
     },
-    "tests/test_json_hybrid_native.py::route": {
+    "tests/test_json_hybrid_native.py::NativeFixture.route": {
       "count": 1,
       "max_complexity": 12
-    },
-    "tests/test_json_inventory.py::handle": {
-      "count": 1,
-      "max_complexity": 37
-    },
-    "tests/test_json_inventory.py::listing": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "tests/test_json_inventory.py::opened": {
-      "count": 1,
-      "max_complexity": 39
     },
     "tests/test_json_inventory.py::synthetic_listing_browser": {
       "count": 1,
       "max_complexity": 62
     },
-    "tests/test_kkp_api.py::evaluate": {
+    "tests/test_json_inventory.py::synthetic_listing_browser.listing": {
       "count": 1,
-      "max_complexity": 18
+      "max_complexity": 12
+    },
+    "tests/test_json_inventory.py::synthetic_listing_browser.opened": {
+      "count": 1,
+      "max_complexity": 39
+    },
+    "tests/test_json_inventory.py::synthetic_listing_browser.opened.handle": {
+      "count": 1,
+      "max_complexity": 37
     },
     "tests/test_kkp_api.py::test_pre_create_list_retries_only_transient_read_failure": {
       "count": 1,
@@ -1592,6 +1594,10 @@
     "tests/test_kkp_api.py::test_single_draft_deletion_confirms_and_reconciles_owned_inventory": {
       "count": 1,
       "max_complexity": 32
+    },
+    "tests/test_kkp_api.py::test_single_draft_deletion_confirms_and_reconciles_owned_inventory.evaluate": {
+      "count": 1,
+      "max_complexity": 18
     },
     "tests/test_kkp_ews.py::test_collect_ews_retries_transient_windows_move_locks_and_respects_stop": {
       "count": 1,
@@ -1605,13 +1611,13 @@
       "count": 1,
       "max_complexity": 17
     },
-    "tests/test_masa_direct_grid.py::evaluate": {
-      "count": 1,
-      "max_complexity": 21
-    },
     "tests/test_masa_direct_grid.py::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate": {
       "count": 1,
       "max_complexity": 45
+    },
+    "tests/test_masa_direct_grid.py::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate.evaluate": {
+      "count": 1,
+      "max_complexity": 21
     },
     "tests/test_masa_json_observer.py::test_masa_observer_gate_covers_remaining_real_browser_refusals": {
       "count": 1,
@@ -1621,7 +1627,7 @@
       "count": 1,
       "max_complexity": 97
     },
-    "tests/test_mpn_capture_browser.py::route": {
+    "tests/test_mpn_capture_browser.py::portal.route": {
       "count": 1,
       "max_complexity": 22
     },
@@ -1657,13 +1663,13 @@
       "count": 1,
       "max_complexity": 14
     },
-    "tests/test_mpn_scoped_only.py::route": {
-      "count": 1,
-      "max_complexity": 13
-    },
     "tests/test_mpn_scoped_only.py::test_scoped_only_browser_and_held_publication": {
       "count": 1,
       "max_complexity": 29
+    },
+    "tests/test_mpn_scoped_only.py::test_scoped_only_browser_and_held_publication.route": {
+      "count": 1,
+      "max_complexity": 13
     },
     "tests/test_mpn_source_custody.py::test_multiple_ownership_conflicts_keep_original_short_circuit_and_first_event": {
       "count": 1,
