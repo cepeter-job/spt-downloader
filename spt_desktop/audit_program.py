@@ -1,0 +1,164 @@
+"""Local Audit Program draft model. Contains display labels and no portal request schema."""
+
+from dataclasses import asdict, dataclass, fields
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+
+from .json_policy import strict_object_pairs
+
+
+_CASE_URL = re.compile(
+    r'https://coretax\.intranet\.pajak\.go\.id/case-management/id-ID/case-routing/'
+    r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+)
+_PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
+_MAX_DRAFT_BYTES = 2 * 1024 * 1024
+_SCHEMA_VERSION = 1
+
+DOCUMENT_VERSIONS = ('Normal', 'Perubahan', 'Perubahan Selanjutnya')
+WORKING_PAPERS = (
+    'Kertas Kerja Bea Meterai',
+    'Kertas Kerja PPh Badan Sektor Bank Konvensional',
+    'Kertas Kerja PPh Badan Sektor Bank Syariah',
+    'Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi',
+    'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',
+    'Kertas Kerja PPh Orang Pribadi',
+    'Kertas Kerja Pajak Bumi dan Bangunan',
+    'Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur',
+    'Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan',
+    'Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur',
+    'Kertas Kerja Pajak Penghasilan Migas',
+    'Kertas Kerja Pajak Penjualan atas Barang Mewah',
+    'Kertas Kerja Pajak Pertambahan Nilai',
+    'Kertas Kerja Pemotongan Pajak',
+)
+
+
+class AuditDraftError(ValueError):
+    """A fixed UI error code for an invalid draft or case link."""
+
+
+@dataclass(frozen=True)
+class AuditPosition:
+    working_paper: str
+    return_type: str
+    position: str
+    objective: str = ''
+    method: str = ''
+    technique: str = ''
+    procedure: str = ''
+    assignee: str = ''
+
+
+@dataclass(frozen=True)
+class AuditDraft:
+    case_url: str = ''
+    document_version: str = 'Normal'
+    purpose: str = ''
+    period_start: str = ''
+    period_end: str = ''
+    working_papers: tuple[str, ...] = ()
+    positions: tuple[AuditPosition, ...] = ()
+    business_process: str = ''
+    documents_to_borrow: str = ''
+    attachments: str = ''
+
+
+def validate_case_url(url: str) -> str:
+    """Accept only the inspected top-level case-routing link."""
+    if not isinstance(url, str) or not _CASE_URL.fullmatch(url):
+        raise AuditDraftError('case')
+    return url
+
+
+def validate_position(position: AuditPosition, working_papers: tuple[str, ...]) -> None:
+    if not isinstance(position, AuditPosition) or not _has_valid_text(position):
+        raise AuditDraftError('text')
+    if (position.working_paper not in working_papers
+            or not position.return_type.strip() or not position.position.strip()):
+        raise AuditDraftError('position')
+
+
+def _has_valid_text(record, *, exclude=()) -> bool:
+    return all(_valid_text(getattr(record, field.name)) for field in fields(record)
+               if field.name not in exclude)
+
+
+def validate_draft(draft: AuditDraft) -> None:
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+        raise AuditDraftError('text')
+    validate_case_url(draft.case_url)
+    if draft.document_version not in DOCUMENT_VERSIONS:
+        raise AuditDraftError('version')
+    if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
+            or draft.period_start > draft.period_end):
+        raise AuditDraftError('period')
+    if (not isinstance(draft.working_papers, tuple) or not draft.working_papers
+            or any(paper not in WORKING_PAPERS for paper in draft.working_papers)
+            or len(set(draft.working_papers)) != len(draft.working_papers)):
+        raise AuditDraftError('papers')
+    if not isinstance(draft.positions, tuple) or not draft.positions:
+        raise AuditDraftError('position')
+    for position in draft.positions:
+        validate_position(position, draft.working_papers)
+
+
+def load_draft(path: Path) -> AuditDraft:
+    """Read a versioned draft without accepting substitute types or unknown fields."""
+    try:
+        with path.open('rb') as stream:
+            payload = stream.read(_MAX_DRAFT_BYTES + 1)
+        if len(payload) > _MAX_DRAFT_BYTES:
+            raise AuditDraftError('file')
+        record = json.loads(
+            payload.decode('utf-8'),
+            object_pairs_hook=lambda pairs: strict_object_pairs(pairs, lambda: AuditDraftError('file')),
+        )
+        if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
+                or record.pop('schema_version') != _SCHEMA_VERSION
+                or record.keys() != AuditDraft.__dataclass_fields__.keys()):
+            raise AuditDraftError('file')
+        papers = record.pop('working_papers')
+        positions = record.pop('positions')
+        if (not isinstance(papers, list) or not isinstance(positions, list)
+                or not all(_valid_text(value) for value in (*papers, *record.values()))
+                or not all(_valid_position_record(row) for row in positions)):
+            raise AuditDraftError('file')
+        draft = AuditDraft(**record, working_papers=tuple(papers),
+                           positions=tuple(AuditPosition(**row) for row in positions))
+        validate_draft(draft)
+    except (ValueError, RecursionError) as exc:
+        raise AuditDraftError('file') from exc
+    return draft
+
+
+def _valid_text(value) -> bool:
+    return isinstance(value, str) and '\x00' not in value and not re.search(r'[\ud800-\udfff]', value)
+
+
+def _valid_position_record(record) -> bool:
+    return (isinstance(record, dict) and record.keys() == AuditPosition.__dataclass_fields__.keys()
+            and all(_valid_text(value) for value in record.values()))
+
+
+def save_draft(path: Path, draft: AuditDraft) -> None:
+    """Replace a user-selected draft after the complete new bytes have been written."""
+    validate_draft(draft)
+    record = {'schema_version': _SCHEMA_VERSION, **asdict(draft)}
+    payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if len(payload) > _MAX_DRAFT_BYTES:
+        raise AuditDraftError('size')
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix='.audit-program-', suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

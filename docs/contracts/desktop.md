@@ -50,6 +50,15 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
+Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
+Editor memvalidasi tautan Alur Kasus dan simpan/buka file JSON versi 1.
+Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Kontrak
+[Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan** Coretax
+yang sempit setelah profil payload lengkap ditinjau. Sampai jalur baca formulir,
+baca ulang dan pemetaan kode tersedia, jendela hanya menyimpan draf lokal dan
+tidak memanggil worker atau penulisan Coretax. Lihat
+[panduan](../audit-program-generator.md).
+
 ## Capture-mode dependency boundary
 
 Literal capture-mode validation belongs to the stdlib-only

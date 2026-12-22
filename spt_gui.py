@@ -153,7 +153,8 @@ def self_test(report=None):
                     "desktop tools window")
             tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
             require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                                          copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.close')},
+                                          copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.audit_program'),
+                                          copy_text('tools.close')},
                     "desktop tool choices")
             tool_buttons[copy_text('tools.kkp')].invoke()
             root.update_idletasks()
@@ -166,6 +167,22 @@ def self_test(report=None):
                     and kkp.choice_fields['unifikasi'].objects.size() >= 3,
                     "bundled KKP catalog available offline for every tax")
             app._close_kkp()
+            app.view.tools_button.invoke()
+            root.update_idletasks()
+            tools = app._tools_dialog
+            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
+            tool_buttons[copy_text('tools.audit_program')].invoke()
+            root.update_idletasks()
+            audit_program = app._audit_program_window
+            require(audit_program is not None and audit_program.winfo_ismapped()
+                    and not audit_program.transient() and not app.controller.active,
+                    "Audit Program editor opens offline as an independent window")
+            require(audit_program.resizable() == (1, 1), "Audit Program editor is resizable")
+            audit_program.state('zoomed')
+            root.update_idletasks()
+            require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
+            audit_program.state('normal')
+            app._close_audit_program()
             app.view.tools_button.invoke()
             root.update_idletasks()
             tools = app._tools_dialog
