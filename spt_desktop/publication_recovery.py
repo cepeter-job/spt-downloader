@@ -15,9 +15,11 @@ import uuid
 
 from .output_windows import DirectoryGuard, delete_verified, locked_file
 from .paths import SPT_EXPORT_FOLDER, unified_year_folder
+from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge
 
 
 _MAX_MANIFEST = 64 * 1024 * 1024
+_MAX_RUN_BYTES = RUN_JSON_MAX_BYTES
 _RECOVERY_NAME = re.compile(r'\.spt-[0-9a-f]{32}\.recovery')
 
 
@@ -28,10 +30,12 @@ def _write(path, value):
     _atomic_checkpoint(path, value)
 
 
-def _read(path):
+def _read(path, *, max_bytes=_MAX_MANIFEST):
     with locked_file(path) as stream:
-        raw = stream.read(_MAX_MANIFEST + 1)
-    if len(raw) > _MAX_MANIFEST:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        if Path(path).name == 'run.json':
+            raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
         raise ValueError('Publication recovery manifest is too large')
     value = json.loads(raw)
     if not isinstance(value, dict):
@@ -126,7 +130,7 @@ def _recover_one(source, downloads, notice):
             or saved.get('source') != str(source) or saved.get('downloads') != str(downloads)
             or saved.get('recovery') != str(recovery) or not isinstance(saved.get('target'), str)):
         raise ValueError('Publication recovery scope or path changed')
-    run = _read(source / 'run.json')
+    run = _read(source / 'run.json', max_bytes=_MAX_RUN_BYTES)
     target = output._safe_path(saved['target'])
     # The canonical label may differ from the source name and resume.xlsx
     # may be displaced. Recover the exact journaled target, whose directory

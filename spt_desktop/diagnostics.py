@@ -109,6 +109,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'coretax_portal_request.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
+    'coretax_run_json.py',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
     'coretax_mpn_export.py', 'coretax_mpn_ui.py', 'coretax_mpn_period_probe.py',
     'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',

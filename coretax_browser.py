@@ -42,6 +42,7 @@ from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
+import coretax_run_json
 
 CELL_JS = r'''(cell) => {
  // Each large-page read previously deep-cloned every cell and mutated the
@@ -4322,6 +4323,8 @@ def _atomic_checkpoint(path, value):
     from coretax_pdf import _directories
     from spt_desktop.output_windows import DirectoryGuard
     path = Path(path).absolute()
+    payload = (coretax_run_json.encode_run_json(value) if path.name == 'run.json'
+               else json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8'))
     temporary = path.with_name(path.name + '.' + uuid4().hex + '.tmp')
     created = None
     with DirectoryGuard() as guard:
@@ -4330,7 +4333,7 @@ def _atomic_checkpoint(path, value):
             with temporary.open('xb') as stream:
                 info = os.fstat(stream.fileno())
                 created = (info.st_dev, info.st_ino)
-                stream.write(json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8'))
+                stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, path)

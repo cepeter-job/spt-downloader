@@ -8,13 +8,14 @@ from coretax_browser import _atomic_checkpoint
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
 from coretax_pdf import _directories
+from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge
 from spt_desktop.interaction import select_records
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 
 
 _IDENTITY_FIELDS = ('key', 'record_id', 'meta', 'list_url', 'list_page',
                     'list_page_size', 'row_position', 'source_status')
-_MAX_BYTES = 128 * 1024 * 1024
+_MAX_BYTES = RUN_JSON_MAX_BYTES
 _SELECTION_KEYS = {'schema', 'inventory_sha256', 'scope', 'inventory_count',
                    'selected_ids', 'detail_source'}
 # Additive optional key: absent in legacy/desktop manifests, present for CLI
@@ -26,6 +27,8 @@ def _read(path):
     with locked_file(path) as stream:
         raw = stream.read(_MAX_BYTES + 1)
     if len(raw) > _MAX_BYTES:
+        if Path(path).name == 'run.json':
+            raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
         raise ValueError('Resume inventory or selection exceeds the supported size')
     value = json.loads(raw)
     if not isinstance(value, dict):
