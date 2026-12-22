@@ -159,6 +159,16 @@ _OTHER_URAIAN_ROW_KEYS = {
 _DETAIL_ROW_KEYS = frozenset({'ActivityPurpose', 'AuditTechniques1s', 'AuditProcedures1'})
 _BORROW_ROW_KEYS = frozenset({'DocumentRequiredBasedOnAuditProgram', 'Remark'})
 _ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
+_EXTRA_ROW_KEYS = {
+    'DetailTujuanTeknikDanProsedurPemeriksaans': _DETAIL_ROW_KEYS,
+    'NamaBukuCatatanDanDokumenYangDipinjams': _BORROW_ROW_KEYS,
+    'Lampirans': _ATTACHMENT_ROW_KEYS,
+}
+_PROFILE_KEYS = frozenset({
+    'DocumentVersioning', 'AuditPurpose', 'Taxpayer', 'Tin',
+    'StartTaxablePeriod', 'EndTaxablePeriod',
+    'WorkingPaperTypeSelectionNormals', 'WorkingPaperTypeSelection001s',
+})
 
 
 class AuditProgramRefused(ValueError):
@@ -189,26 +199,32 @@ def _validate_scalar(value):
     raise AuditProgramRefused('row')
 
 
+def _row_keys(collection):
+    if collection in _EXTRA_ROW_KEYS:
+        return _EXTRA_ROW_KEYS[collection]
+    for table in (_PLAN_ROW_KEYS, _URAIAN_ROW_KEYS, _OTHER_PLAN_ROW_KEYS, _OTHER_URAIAN_ROW_KEYS):
+        if collection in table:
+            return table[collection]
+    return None
+
+
+def _validate_row_value(key, value):
+    if key.startswith('ReturnSheetType') or key.startswith('TaxReturnsAccounts'):
+        if not _is_code(value):
+            raise AuditProgramRefused('row')
+        return
+    _validate_scalar(value)
+
+
 def _validate_row(collection, row):
     if type(row) is not dict:
         raise AuditProgramRefused('row')
-    expected = (_PLAN_ROW_KEYS.get(collection) or _URAIAN_ROW_KEYS.get(collection)
-                or _OTHER_PLAN_ROW_KEYS.get(collection) or _OTHER_URAIAN_ROW_KEYS.get(collection))
-    if collection == 'DetailTujuanTeknikDanProsedurPemeriksaans':
-        expected = _DETAIL_ROW_KEYS
-    elif collection == 'NamaBukuCatatanDanDokumenYangDipinjams':
-        expected = _BORROW_ROW_KEYS
-    elif collection == 'Lampirans':
-        expected = _ATTACHMENT_ROW_KEYS
+    expected = _row_keys(collection)
     if expected is not None:
         if frozenset(row) != expected:
             raise AuditProgramRefused('row')
         for key, value in row.items():
-            if key.startswith('ReturnSheetType') or key.startswith('TaxReturnsAccounts'):
-                if not _is_code(value):
-                    raise AuditProgramRefused('row')
-            else:
-                _validate_scalar(value)
+            _validate_row_value(key, value)
         return
     for key, value in row.items():
         if not _is_text(key):
@@ -225,8 +241,7 @@ def _validate_collection(name, value):
         _validate_row(name, row)
 
 
-def validate_save_payload(payload):
-    """Require the complete captured envelope and the reviewed Normal profile."""
+def _validate_envelope(payload):
     if type(payload) is not dict or frozenset(payload) != ENVELOPE_KEYS:
         raise AuditProgramRefused('envelope')
     for key in ('CaseAggregateIdentifier', 'CaseSubProcessIdentifier',
@@ -241,9 +256,9 @@ def validate_save_payload(payload):
             or payload['RequiresValidationEditableForm'] is not True
             or payload['RequiresValidationReadOnlyForm'] is not False):
         raise AuditProgramRefused('flags')
-    data = payload['Data']
-    if type(data) is not dict or frozenset(data) != DATA_KEYS:
-        raise AuditProgramRefused('data')
+
+
+def _validate_profile(data):
     if data['DocumentVersioning'] != 'Normal' or data['AuditPurpose'] != 'COMPLIANCE':
         raise AuditProgramRefused('profile')
     for key in ('Taxpayer', 'Tin'):
@@ -258,12 +273,22 @@ def validate_save_payload(payload):
             or not all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
             or len(set(normals)) != len(normals)):
         raise AuditProgramRefused('profile')
+
+
+def _validate_data(data):
+    if type(data) is not dict or frozenset(data) != DATA_KEYS:
+        raise AuditProgramRefused('data')
+    _validate_profile(data)
     for key in DATA_KEYS:
-        if key in ('DocumentVersioning', 'AuditPurpose', 'Taxpayer', 'Tin',
-                   'StartTaxablePeriod', 'EndTaxablePeriod',
-                   'WorkingPaperTypeSelectionNormals', 'WorkingPaperTypeSelection001s'):
+        if key in _PROFILE_KEYS:
             continue
         _validate_collection(key, data[key])
+
+
+def validate_save_payload(payload):
+    """Require the complete captured envelope and the reviewed Normal profile."""
+    _validate_envelope(payload)
+    _validate_data(payload['Data'])
 
 
 def _post(portal, check_cancel, path, body, *, write=False):
@@ -292,6 +317,30 @@ def _response_outcome(result):
     if document.get('IsSuccessful') is False:
         return 'rejected', status, document
     return 'malformed', status, document
+
+
+def _routing_binding_from_rows(rows, sub_process_id):
+    if type(rows) is not list:
+        raise AuditProgramRefused('routing_shape')
+    matches = [row for row in rows if isinstance(row, dict)
+               and row.get('SubProcessIdentifier') == sub_process_id]
+    if len(matches) != 1:
+        raise AuditProgramRefused('routing_shape')
+    row = matches[0]
+    workflow_step_id = row.get('WorkflowStepIdentifier')
+    components = row.get('Components')
+    if (not isinstance(workflow_step_id, str) or _GUID.fullmatch(workflow_step_id) is None
+            or type(components) is not list):
+        raise AuditProgramRefused('routing_shape')
+    bound = [component for component in components if isinstance(component, dict)
+             and component.get('Code') == FORM_ID
+             and component.get('WorkflowStepIdentifier') == workflow_step_id]
+    if len(bound) != 1:
+        raise AuditProgramRefused('routing_shape')
+    component_id = bound[0].get('RecordId')
+    if not isinstance(component_id, str) or _GUID.fullmatch(component_id) is None:
+        raise AuditProgramRefused('routing_shape')
+    return workflow_step_id, component_id
 
 
 class AuditProgramApi:
@@ -387,28 +436,7 @@ class AuditProgramApi:
             raise AuditProgramRefused('binding') from error
         if outcome != 'ok' or not isinstance(document, dict):
             raise AuditProgramRefused('routing')
-        rows = document.get('Payload')
-        if type(rows) is not list:
-            raise AuditProgramRefused('routing_shape')
-        matches = [row for row in rows if isinstance(row, dict)
-                   and row.get('SubProcessIdentifier') == sub_process_id]
-        if len(matches) != 1:
-            raise AuditProgramRefused('routing_shape')
-        row = matches[0]
-        workflow_step_id = row.get('WorkflowStepIdentifier')
-        components = row.get('Components')
-        if (not isinstance(workflow_step_id, str) or _GUID.fullmatch(workflow_step_id) is None
-                or type(components) is not list):
-            raise AuditProgramRefused('routing_shape')
-        bound = [component for component in components if isinstance(component, dict)
-                 and component.get('Code') == FORM_ID
-                 and component.get('WorkflowStepIdentifier') == workflow_step_id]
-        if len(bound) != 1:
-            raise AuditProgramRefused('routing_shape')
-        component_id = bound[0].get('RecordId')
-        if not isinstance(component_id, str) or _GUID.fullmatch(component_id) is None:
-            raise AuditProgramRefused('routing_shape')
-        return workflow_step_id, component_id
+        return _routing_binding_from_rows(document.get('Payload'), sub_process_id)
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""

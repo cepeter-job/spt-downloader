@@ -204,9 +204,7 @@ def _validate_view_payload(view_payload):
         raise AuditProgramRefused('view_shape')
 
 
-def build_save_payload(view_payload, workflow_step_id, component_id, draft):
-    """Overlay only reviewed draft fields onto one complete loaded record."""
-    _validate_view_payload(view_payload)
+def _validate_draft_binding(view_payload, draft):
     try:
         validate_case_url(draft.case_url)
     except AuditDraftError as error:
@@ -217,13 +215,51 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft):
         raise AuditProgramRefused('profile')
     if draft.purpose != 'Menguji Kepatuhan':
         raise AuditProgramRefused('profile')
+
+
+def _draft_papers(draft):
     papers = [_working_paper_code(paper) for paper in draft.working_papers]
     if not papers or len(set(papers)) != len(papers):
         raise AuditProgramRefused('papers')
+    return papers
+
+
+def _validate_draft_period(draft):
     if not isinstance(draft.period_start, str) or not isinstance(draft.period_end, str):
         raise AuditProgramRefused('period')
     if not draft.positions or draft.period_start > draft.period_end:
         raise AuditProgramRefused('position' if not draft.positions else 'period')
+
+
+def _apply_position(data, position, papers):
+    working_paper = _working_paper_code(position.working_paper)
+    if working_paper not in papers:
+        raise AuditProgramRefused('position')
+    suffix = _WORKING_PAPER_SUFFIX[working_paper]
+    return_code = _return_code(position.return_type)
+    position_code = _position_code(position.position, working_paper)
+    data[_PLAN_COLLECTIONS[working_paper]].append({
+        f'ReturnSheetType{suffix}Normal': return_code,
+        f'TaxReturnsAccounts{suffix}Normal': position_code,
+    })
+    data[_URAIAN_COLLECTIONS[working_paper]].append({
+        f'ReturnSheetType{suffix}A': return_code,
+        f'TaxReturnsAccounts{suffix}A': position_code,
+        f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A':
+            _optional_text(position.objective),
+        f'AuditMethods{suffix}A': _method_code(position.method),
+        f'AuditTechnique{suffix}As': _technique_codes(position.technique),
+        f'AuditProcedures{suffix}A': _optional_text(position.procedure),
+        f'PersonInCharge{suffix}A': _optional_text(position.assignee),
+    })
+
+
+def build_save_payload(view_payload, workflow_step_id, component_id, draft):
+    """Overlay only reviewed draft fields onto one complete loaded record."""
+    _validate_view_payload(view_payload)
+    _validate_draft_binding(view_payload, draft)
+    papers = _draft_papers(draft)
+    _validate_draft_period(draft)
     data = copy.deepcopy(view_payload['Data'])
     data['DocumentVersioning'] = 'Normal'
     data['AuditPurpose'] = 'COMPLIANCE'
@@ -236,26 +272,7 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     for key in _URAIAN_COLLECTIONS.values():
         data[key] = []
     for position in draft.positions:
-        working_paper = _working_paper_code(position.working_paper)
-        if working_paper not in papers:
-            raise AuditProgramRefused('position')
-        suffix = _WORKING_PAPER_SUFFIX[working_paper]
-        return_code = _return_code(position.return_type)
-        position_code = _position_code(position.position, working_paper)
-        data[_PLAN_COLLECTIONS[working_paper]].append({
-            f'ReturnSheetType{suffix}Normal': return_code,
-            f'TaxReturnsAccounts{suffix}Normal': position_code,
-        })
-        data[_URAIAN_COLLECTIONS[working_paper]].append({
-            f'ReturnSheetType{suffix}A': return_code,
-            f'TaxReturnsAccounts{suffix}A': position_code,
-            f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A':
-                _optional_text(position.objective),
-            f'AuditMethods{suffix}A': _method_code(position.method),
-            f'AuditTechnique{suffix}As': _technique_codes(position.technique),
-            f'AuditProcedures{suffix}A': _optional_text(position.procedure),
-            f'PersonInCharge{suffix}A': _optional_text(position.assignee),
-        })
+        _apply_position(data, position, papers)
     envelope = {
         'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
         'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],

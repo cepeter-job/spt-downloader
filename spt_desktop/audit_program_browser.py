@@ -9,7 +9,7 @@ import re
 import time
 
 from . import diagnostics
-from .audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent, FORM_ID
+from .audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent
 from .kkp_plan import GUID, ORIGIN
 
 CASE_PATH = '/case-management/id-ID/case-routing/'
