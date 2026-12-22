@@ -750,9 +750,9 @@ def parser():
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--masa-api-first', nargs='?', const='all',
                      choices=('ppn', 'unifikasi', 'pph21', 'all'), default=None,
-                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh --detail-source json-first')
+                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh owned CLI --detail-source json-first (not with --spt-badan-only, --mpn-only, --inventory-only, --resume, --from-json, --reuse-browser or --reset-build-pins)')
     cli.add_argument('--no-masa-api-first', action='store_true',
-                     help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh --detail-source json-first runs')
+                     help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh owned CLI --detail-source json-first runs')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')

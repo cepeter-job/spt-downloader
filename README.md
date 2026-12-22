@@ -367,10 +367,13 @@ Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 ### Pagination langsung grid Masa dan PPh 21/26
 
 Pengambilan CLI baru dengan `--detail-source json-first` dan browser milik
-aplikasi (tanpa `--spt-badan-only` atau `--mpn-only`) kini mengaktifkan
-pagination langsung ketiga keluarga grid secara default. Gunakan
-`--masa-api-first [ppn|unifikasi|pph21|all]` untuk memilih keluarga tertentu,
-atau `--no-masa-api-first` untuk kembali ke jalur pasif `json-first`.
+aplikasi (tanpa `--spt-badan-only`, `--mpn-only`, `--inventory-only`,
+`--resume`, `--from-json`, `--reuse-browser`, atau `--reset-build-pins`) kini
+mengaktifkan pagination langsung ketiga keluarga grid secara default. Job
+Desktop GUI `json-first` baru memakai default yang sama; mode DOM desktop tetap
+pasif. Gunakan `--masa-api-first [ppn|unifikasi|pph21|all]` untuk memilih
+keluarga tertentu, atau `--no-masa-api-first` untuk kembali ke jalur pasif
+`json-first` di CLI.
 
 Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
 `loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
@@ -397,9 +400,9 @@ diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
 (`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
 halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
 dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
-jumlah baris sama. Default DOM, `--no-masa-api-first`, dan GUI desktop tidak
-berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan waktu operasi
-sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
+jumlah baris sama. Default DOM, `--no-masa-api-first` di CLI, dan mode DOM
+Desktop GUI tidak berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan
+waktu operasi sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
 
 ### Diagnosis kegagalan startup CLI
 
