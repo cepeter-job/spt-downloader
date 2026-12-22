@@ -213,6 +213,7 @@ class AccountingUI:
         self.source_rejection_recorded = False
         self.source_pending = {}
         self.source_ready = {}
+        self.source_active = 0
         self.source_sequence = 0
         self.catalog_frozen = False
         self.closed = False
@@ -358,80 +359,84 @@ class AccountingUI:
         self.source_ready.pop(id(request), None)
         if entry is None or entry[0] is not request or self.closed:
             return
-        self.source_sequence += 1
-        _, pin, catalog, expected_url, expected_kind, attempt = entry
-        url = request.url
-        stage = 'ownership'
-        ownership_reason = None
+        self.source_active += 1
         try:
-            if (not self.observer.committed or self.observer.safety_failed
-                    or attempt is not self.observer._navigation_attempt):
-                ownership_reason = 'navigation'
-            elif request.frame is not self.page.main_frame:
-                ownership_reason = 'frame'
-            elif request.method != 'GET':
-                ownership_reason = 'method'
-            elif self.page.url != self.url:
-                ownership_reason = 'page_route'
-            elif url != expected_url:
-                ownership_reason = 'request_url'
-            elif request.resource_type != expected_kind:
-                ownership_reason = 'resource_kind'
-            if ownership_reason is not None:
-                raise MpnSafetyError('MPN source request ownership changed')
+            self.source_sequence += 1
+            _, pin, catalog, expected_url, expected_kind, attempt = entry
+            url = request.url
+            stage = 'ownership'
+            ownership_reason = None
+            try:
+                if (not self.observer.committed or self.observer.safety_failed
+                        or attempt is not self.observer._navigation_attempt):
+                    ownership_reason = 'navigation'
+                elif request.frame is not self.page.main_frame:
+                    ownership_reason = 'frame'
+                elif request.method != 'GET':
+                    ownership_reason = 'method'
+                elif self.page.url != self.url:
+                    ownership_reason = 'page_route'
+                elif url != expected_url:
+                    ownership_reason = 'request_url'
+                elif request.resource_type != expected_kind:
+                    ownership_reason = 'resource_kind'
+                if ownership_reason is not None:
+                    raise MpnSafetyError('MPN source request ownership changed')
 
-            def current():
-                nonlocal stage, ownership_reason
-                if (attempt is not self.observer._navigation_attempt or self.observer.safety_failed
-                        or self.page.url != self.url):
-                    stage, ownership_reason = 'ownership', 'navigation'
-                    raise MpnSafetyError('MPN source document ownership changed')
-                # A failed grid is terminal, but does not manufacture an identity contradiction.
-                return not self.observer.failed
+                def current():
+                    nonlocal stage, ownership_reason
+                    if (attempt is not self.observer._navigation_attempt or self.observer.safety_failed
+                            or self.page.url != self.url):
+                        stage, ownership_reason = 'ownership', 'navigation'
+                        raise MpnSafetyError('MPN source document ownership changed')
+                    # A failed grid is terminal, but does not manufacture an identity contradiction.
+                    return not self.observer.failed
 
-            if not current():
-                return
-            same = self.observer._same_document()
-            if not current():
-                return
-            if not same:
-                ownership_reason = 'navigation'
-                raise MpnSafetyError('MPN source document ownership is unproved')
-            stage = 'response'
-            response = request.response()
-            if not current():
-                return
-            if response is None or response.url != url or response.status != 200 or response.from_service_worker:
-                raise MpnUnsupported('MPN original loaded source response unavailable')
-            stage = 'body'
-            raw = response.body()
-            if not current():
-                return
-            stage = 'body_budget'
-            if len(raw) > 8 * 1024 * 1024:
-                raise MpnUnsupported('MPN loaded source byte budget exceeded')
-            digest = hashlib.sha256(raw).hexdigest()
-            if pin is not None:
-                stage = 'script_digest'
-                if digest != pin:
-                    raise MpnUnsupported('MPN loaded script differs from reviewed source')
-                self.pins[url.removeprefix(ORIGIN)] = digest
-            elif self.reference_raw is not None:
-                stage = 'catalog_snapshot'
-                if self.reference_raw != raw:
-                    raise MpnSafetyError('MPN reference snapshot changed')
-            else:
-                stage = 'catalog_late'
-                if self.catalog_frozen:
-                    raise MpnUnsupported('MPN first reference reply arrived after catalog binding')
-                stage = 'catalog_decode'
-                self._catalog(raw)
-                self.reference_raw = raw
-                self.reference_origin = 'observed-get-v1'
-        except MpnSafetyError as error:
-            self._reject_source(stage, error, safety=True, ownership_reason=ownership_reason)
-        except Exception as error:
-            self._reject_source(stage, error, ownership_reason=ownership_reason)
+                if not current():
+                    return
+                same = self.observer._same_document()
+                if not current():
+                    return
+                if not same:
+                    ownership_reason = 'navigation'
+                    raise MpnSafetyError('MPN source document ownership is unproved')
+                stage = 'response'
+                response = request.response()
+                if not current():
+                    return
+                if response is None or response.url != url or response.status != 200 or response.from_service_worker:
+                    raise MpnUnsupported('MPN original loaded source response unavailable')
+                stage = 'body'
+                raw = response.body()
+                if not current():
+                    return
+                stage = 'body_budget'
+                if len(raw) > 8 * 1024 * 1024:
+                    raise MpnUnsupported('MPN loaded source byte budget exceeded')
+                digest = hashlib.sha256(raw).hexdigest()
+                if pin is not None:
+                    stage = 'script_digest'
+                    if digest != pin:
+                        raise MpnUnsupported('MPN loaded script differs from reviewed source')
+                    self.pins[url.removeprefix(ORIGIN)] = digest
+                elif self.reference_raw is not None:
+                    stage = 'catalog_snapshot'
+                    if self.reference_raw != raw:
+                        raise MpnSafetyError('MPN reference snapshot changed')
+                else:
+                    stage = 'catalog_late'
+                    if self.catalog_frozen:
+                        raise MpnUnsupported('MPN first reference reply arrived after catalog binding')
+                    stage = 'catalog_decode'
+                    self._catalog(raw)
+                    self.reference_raw = raw
+                    self.reference_origin = 'observed-get-v1'
+            except MpnSafetyError as error:
+                self._reject_source(stage, error, safety=True, ownership_reason=ownership_reason)
+            except Exception as error:
+                self._reject_source(stage, error, ownership_reason=ownership_reason)
+        finally:
+            self.source_active -= 1
 
     def _catalog(self, raw):
         self.catalogs, self.catalog_codes = captured_catalogs(decode_mpn(raw), include_codes=True)
@@ -933,12 +938,13 @@ class AccountingUI:
         if self.catalog_frozen:
             return
         deadline = time.monotonic() + 5
-        while self.source_pending:
+        while True:
             self._owned()
+            if not self.source_pending and not getattr(self, 'source_active', 0):
+                break
             if time.monotonic() >= deadline:
                 raise MpnUnsupported('MPN original reference readiness deadline exceeded')
             self.page.wait_for_timeout(min(100, max(1, int((deadline-time.monotonic())*1000))))
-        self._owned()
         if time.monotonic() >= deadline:
             raise MpnUnsupported('MPN original reference readiness deadline exceeded')
         # Readiness is not an authorization to invent a reference fetch.
@@ -970,7 +976,8 @@ class AccountingUI:
                 raise MpnSafetyError('MPN reference acquisition ownership changed')
             self._stop()
             if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
-                    or self.pins not in self._source_pin_pairs() or self.source_pending):
+                    or self.pins not in self._source_pin_pairs() or self.source_pending
+                    or getattr(self, 'source_active', 0)):
                 raise MpnUnsupported('MPN reference acquisition source/context is unproved')
             experimental_anchor = (
                 snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
@@ -1219,7 +1226,8 @@ class AccountingUI:
                 or observer.latest.get(kind) is not previous):
             raise MpnSafetyError('MPN grid changed before direct dispatch')
         if (self.pins not in self._source_pin_pairs() or not self.catalog_frozen
-                or self.source_pending or observer.pending or observer.direct_action is not None
+                or self.source_pending or getattr(self, 'source_active', 0)
+                or observer.pending or observer.direct_action is not None
                 or getattr(self.page.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
             raise MpnUnsupported('MPN direct source readiness is unproved')
         script = (
@@ -1252,7 +1260,8 @@ class AccountingUI:
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response is unavailable')
             result = self._wait(marker, kind, timeout=max(.001, deadline - time.monotonic()))
-            if (self.source_pending or self.source_sequence != source_marker or observer.pending
+            if (self.source_pending or getattr(self, 'source_active', 0)
+                    or self.source_sequence != source_marker or observer.pending
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
             expected_origin = (SCOPED_BOOTSTRAP_ORIGIN if scoped_bootstrap else
@@ -1624,14 +1633,14 @@ class AccountingUI:
             self._direct_detail_query = initial['request']
 
     def finish(self):
-        pending = bool(self.observer.pending or self.source_pending)
+        pending = bool(self.observer.pending or self.source_pending or getattr(self, 'source_active', 0))
         self.catalog_frozen = True
         self._stop()
         self._state()
         sequence = self.observer.sequence
         source_sequence = self.source_sequence
         # An already pending reply cannot become COMPLETE by arriving in drain.
-        if pending or self.observer.pending or self.source_pending:
+        if pending or self.observer.pending or self.source_pending or getattr(self, 'source_active', 0):
             raise MpnUnsupported('MPN has pending owned replies at final sampling')
         deadline = time.monotonic() + .5
         while time.monotonic() < deadline:
@@ -1639,11 +1648,12 @@ class AccountingUI:
             self.page.wait_for_timeout(100)
             self._state()
             if (self.observer.pending or self.observer.sequence != sequence
-                    or self.source_pending or self.source_sequence != source_sequence):
+                    or self.source_pending or getattr(self, 'source_active', 0)
+                    or self.source_sequence != source_sequence):
                 raise MpnUnsupported('MPN received a late owned reply during final drain')
         providers = self.page.evaluate('''() => [...document.scripts].filter(e=>e.isConnected).map(e=>e.src)''')
         self._owned()
-        if (pending or self.observer.pending or self.source_pending
+        if (pending or self.observer.pending or self.source_pending or getattr(self, 'source_active', 0)
                 or self.observer.sequence != sequence or self.source_sequence != source_sequence):
             raise MpnUnsupported('MPN received late owned traffic during final provider validation')
         actual = {url for url in providers if re.match(

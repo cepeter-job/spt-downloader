@@ -1876,7 +1876,9 @@ def _list_paginator(container, selector):
 
 
 DETAIL_READY_TIMEOUT = 30
-DETAIL_PANEL_TIMEOUT = 30
+# Live corporate Induk tab control reads stalled ~123 s; keep one bounded
+# per-tab deadline for eligibility, caption, click and panel readiness.
+DETAIL_PANEL_TIMEOUT = 180
 _PPN_FORMS = {'INDUK', 'A1', 'A2', 'B1', 'B2', 'B3', 'C'}
 
 
@@ -1930,10 +1932,105 @@ def _record_panel_timeout(view, panel_id, duration_ms):
                        duration_ms=duration_ms, **fields)
 
 
-def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None):
-    """Follow a changing control binding without extending the panel budget."""
+def _read_tab_control(read, check_cancel, deadline):
+    """Bound one tab-control read to a slice of the shared tab deadline.
+
+    Playwright's locator-evaluation timeout bounds locator resolution, not JS
+    execution. A successful result that arrives after the deadline is therefore
+    rejected before the caller may use it.
+    """
+    message = 'Timeout waiting for tab control: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            result = read(timeout)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return result
+
+
+def _click_tab_control(tab, caption, check_cancel, deadline):
+    """Resolve a validated tab element, then dispatch exactly one click."""
+    message = 'Timeout waiting for tab click: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            handle = tab.element_handle(timeout=timeout)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        if handle is None:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            continue
+        try:
+            _check_cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                raise PlaywrightTimeoutError(message)
+            clicked = handle.evaluate('''(e, expected) => {
+                if (!e.isConnected || e.getAttribute('role') !== 'tab' ||
+                    e.getAttribute('aria-disabled') === 'true' ||
+                    e.closest('li')?.classList.contains('p-disabled') ||
+                    (e.innerText || '').trim() !== expected) return false;
+                e.click();
+                return true;
+            }''', caption)
+        finally:
+            try:
+                handle.dispose()
+            except Exception:  # nosec B110 - Owned cleanup must not replace Stop or the original failure.
+                pass
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        if clicked:
+            return
+
+
+def _wait_tab_overlay(page, deadline, check_cancel):
+    """Keep the overlay authoritative while honoring the shared tab deadline."""
+    message = 'Timeout waiting for tab overlay: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            wait_idle(page, timeout_ms=timeout, settle=False)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return
+
+
+def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None, deadline=None):
+    """Follow a changing control binding without extending the tab budget."""
     started = time.monotonic()
-    deadline = started + DETAIL_PANEL_TIMEOUT
+    if deadline is None:
+        deadline = started + DETAIL_PANEL_TIMEOUT
     panel_id = initial_panel_id
     controlled = initial_panel_id is not None
 
@@ -2576,21 +2673,29 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
         for i in range(count):
             _check_cancel(check_cancel)
             name = prefix + 'Tab ' + str(i + 1)
+            deadline = time.monotonic() + DETAIL_PANEL_TIMEOUT
             failure_stage = 'tab_eligibility'
             try:
                 tab = tabs.nth(i)
-                if tab.evaluate('(e)=>e.closest(\"li\").classList.contains(\"p-disabled\")||e.getAttribute(\"aria-disabled\")===\"true\"'):
+                if _read_tab_control(
+                        lambda timeout: tab.evaluate(
+                            '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
+                            timeout=timeout),
+                        check_cancel, deadline):
                     continue
                 failure_stage = 'tab_caption'
-                caption = tab.inner_text().strip()
+                caption = _read_tab_control(
+                    lambda timeout: tab.inner_text(timeout=timeout),
+                    check_cancel, deadline).strip()
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
                     failure_stage = 'tab_click'
-                    tab.evaluate('(e)=>e.click()')
+                    _click_tab_control(tab, caption, check_cancel, deadline)
                     failure_stage = 'idle_wait'
-                    wait_idle(page, settle=False)
+                    _wait_tab_overlay(page, deadline, check_cancel)
                     failure_stage = 'panel_binding'
-                    panel = _wait_tab_panel(view, tab, caption, check_cancel)
+                    panel = _wait_tab_panel(view, tab, caption, check_cancel,
+                                            deadline=deadline)
                 _check_cancel(check_cancel)
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
