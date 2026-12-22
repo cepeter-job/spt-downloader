@@ -42,8 +42,7 @@ EVENTS = frozenset({
     'mpn.catalog_readiness', 'mpn.catalog_preparation', 'mpn.reference_guard_failed', 'corporate.observe_unavailable', 'corporate.observe_timing', 'table.elapsed_budget',
     'corporate.l7_negative_gate', 'corporate.l7_capture_gate', 'corporate.l7_history_arm',
     'corporate.l9_detail_gate', 'corporate.l9_group_pagination', 'corporate.l10c_detail_gate', 'corporate.induk_control_gate',
-    'corporate.l3b_api_page_timing', 'corporate.l3b_api_footer_timing',
-    'corporate.l3b_request_gate', 'corporate.l3b_dom_gate', 'corporate.l3b_rows_mismatch', 'corporate.l3b_mismatch_evidence', 'corporate.l3b_literal_tax_label', 'corporate.l3b_name_whitespace', 'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.l4_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed', 'corporate.l3b_observation', 'corporate.l3b_catalog_acquisition',
+    'corporate.l3b_native_acquisition', 'corporate.l3b_api_progress', 'corporate.l10a_direct_acquisition', 'corporate.l11a_direct_acquisition', 'corporate.l4_direct_acquisition', 'corporate.direct_grid_cleanup_failed', 'corporate.l9_dom_reconcile', 'corporate.l3b_native_pagination', 'corporate.l3b_native_cleanup_failed',
     'corporate.l4_catalog_acquisition', 'corporate.l10a_catalog_acquisition', 'corporate.induk_rate_acquisition',
     'pph21.observer_gate', 'build.unfamiliar_build', 'build.auto_admitted',
     'build.contract_drift', 'build.partial_refreshed',
@@ -107,7 +106,7 @@ _CORPORATE_FORM_NAMES = frozenset({
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
     'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_pilot.py', 'coretax_l9_pagination.py',
+    'coretax_portal_request.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
@@ -161,24 +160,8 @@ ENUMS = {
         'destination_check', 'destination_read', 'destination_write', 'destination_remove',
         'temporary_cleanup'}),
     'runtime_resource_outcome': frozenset({'retry', 'failed'}),
-    'l3b_catalog_source': frozenset({'passive', 'reacquired'}),
-    'l3b_catalog_outcome': frozenset({'verified', 'unverified'}),
-    'l3b_mismatch_category': frozenset({'shape', 'same_date_permutation', 'page_permutation',
-        'cross_page_membership', 'ordinal', 'tax_label', 'amount_format', 'amount_difference',
-        'date_difference', 'row_content'}),
-    'l3b_identity_position': frozenset({'unavailable', 'absent', 'ambiguous', 'same_position',
-                                        'same_page', 'other_page'}),
-    'l3b_name_difference': frozenset({'exact', 'edge_whitespace', 'whitespace', 'unicode_canonical',
-                                      'unicode_compatibility', 'case_only', 'different'}),
-    'l3b_identity_name_difference': frozenset({'exact', 'edge_whitespace', 'whitespace', 'unicode_canonical',
-                                               'unicode_compatibility', 'case_only', 'different'}),
-    'l3b_order_evidence': frozenset({'unresolved', 'same_order', 'same_date_permutation',
-                                     'page_permutation', 'cross_page_membership'}),
-    'l3b_dom_gate': frozenset({'incomplete', 'headers', 'footer_spans', 'source_total', 'body_count',
-                              'footer_shape', 'footer_label'}),
     'panel_failure_stage': frozenset({'tab_eligibility', 'tab_caption', 'tab_click', 'idle_wait',
                                       'panel_binding', 'panel_capture'}),
-    'l3b_request_gate': frozenset({'page_size_invalid', 'footer_unobserved', 'offset_coverage'}),
     'l3b_native_gate': frozenset({'session', 'initial_lifetime', 'scope', 'table_owner', 'initial_marker', 'initial_request',
         'initial_state', 'initial_state_verified', 'size_control', 'size_option', 'size_response',
         'first_control', 'first_response', 'reset_state', 'reset_timeout', 'seed_state_verified',
@@ -186,7 +169,6 @@ ENUMS = {
         'catalog_packet', 'clock', 'catalog_projection', 'seed_projection', 'seed_mismatch',
         'footer_mismatch', 'page_guard', 'page_transport', 'page_packet', 'page_projection',
         'final_snapshot', 'final_lifetime', 'verified'}),
-    'l3b_api_outcome': frozenset({'returned', 'timeout', 'refused', 'raised'}),
     'job_metadata_context': frozenset({'storage_inventory', 'seal_verification', 'prune_eligibility'}),
     'portal_block_reason': frozenset({'automation_blocked'}),
     'portal_block_point': frozenset({'table_failure', 'panel_failure', 'detail_failure',
@@ -547,8 +529,7 @@ ENUMS = {
 COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
-    'l3b_expected_pages', 'l3b_observed_pages', 'l3b_missing_pages', 'l3b_extra_pages',
-    'l3b_grid_observed', 'l3b_footer_observed', 'l3b_catalog_observed', 'l3b_native_offset', 'l9_pagination_offset',
+    'l3b_native_offset', 'l9_pagination_offset',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
     'faktur_header_rows', 'faktur_header_count', 'faktur_header_index', 'faktur_header_colspan',
@@ -559,7 +540,7 @@ COUNTERS = frozenset({
     'faktur_result_title_controls', 'faktur_result_links', 'faktur_result_buttons',
     'count', 'selected', 'removed', 'rejected', 'eligible', 'pending', 'unsupported', 'period_unparsed', 'output_gone', 'no_seal',
     'processed', 'total', 'verified', 'scanned', 'percent', 'blocked_requests', 'ordinal', 'form_ordinal', 'table_ordinal', 'body_rows', 'pages', 'page_rows', 'page_size_cap', 'grids', 'forms', 'panel_matches', 'document_panel_matches', 'tab_views', 'attachment_tables', 'candidate_controls', 'table_request_observed',
-    'l3b_mismatch_row', 'l3b_mismatch_column', 'l3b_identity_row', 'l3b_page_mismatch_rows', 'table_request_finished', 'table_request_failed', 'table_request_pending',
+    'table_request_finished', 'table_request_failed', 'table_request_pending',
     'table_first_page_finished_requests',
     'search_requests', 'search_responses', 'search_failed', 'search_http_1xx', 'search_http_2xx',
     'search_http_3xx', 'search_http_4xx', 'search_http_5xx', 'search_http_401', 'search_http_403', 'search_http_429'})
@@ -720,10 +701,6 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
-    for name in ('l3b_difference_mask', 'l3b_identity_difference_mask'):
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 255:
-            result[name] = value
     status = fields.get('cli_http_status')
     if type(status) is int and 100 <= status <= 599:
         result['cli_http_status'] = status
@@ -734,7 +711,7 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is int and 0 <= value <= 1 << 30:
             result[name] = value
-    for name in ('l3b_pre_view_catalog_resource', 'cli_search_control_visible', 'headless',
+    for name in ('cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
                  'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
                  'kkp_ews_unblock'):

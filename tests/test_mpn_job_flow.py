@@ -195,7 +195,7 @@ def test_offline_legacy_export_never_fetches_or_fabricates_mpn(tmp_path, monkeyp
     ['--detail-limit', '1'], ['--detail-source', 'json-only'], ['--resume', 'unused'],
     ['--from-json', 'unused'], ['--reuse-browser', 'http://localhost:1234'],
     ['--pilot-direct-pagination'], ['--direct-pagination-baseline', 'unused'],
-    ['--pilot-l3b-direct-api'], ['--reset-build-pins'],
+    ['--reset-build-pins'],
 ])
 def test_cli_mpn_only_rejects_incompatible_flags_before_browser(monkeypatch, flags):
     import coretax

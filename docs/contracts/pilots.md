@@ -13,7 +13,7 @@ GET, preserve each observed original response and require byte-for-byte
 agreement before using the earliest sequence. Changed catalog snapshots are
 fatal. Each grid and footer request still requires a unique response.
 Derive only First from the
-observed query (Rows=10); do not promote the comparison pilot's Rows=500
+observed query (Rows=10); do not promote a DOM-only pilot's Rows=500
 to native evidence. A persistent paginator may open at Rows=500/First=4500. Before native
 acquisition, inspect the owned paginator and observed initial query, choose
 exactly 10 through the UI and click the inspected First control only if
@@ -32,7 +32,12 @@ finished-response custody; verify direct reply bytes against the original
 observer packet. Use bounded 500 pages (also respect max_pages), 180 seconds
 acquisition, 8 seconds transport/request, 4 MiB response cap and existing
 capture limits. Preserve raw native names; display normalization is solely
-for seed comparison. No UI page turns on successful acquisition. Record
+for seed comparison. No UI page turns on successful acquisition.
+The production API-first seed comparator also accepts an exact bare Pasal 22
+or Pasal 23 caption when the same raw row carries that bare alias and the fresh
+catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
+row order must still match exactly. The workbook keeps the catalog caption;
+ Record
 only aggregate acquisition timing/status/page count. No change to native
 contract replay or whole-return eligibility: all existing registry, coverage,
 projection, privacy, identity and attachment gates apply. Ordinary evidence
@@ -63,90 +68,6 @@ catalogs. The original-packet adapter revalidates this on replay.
 Use 120s shared L9 acquisition budget, 8s request timeout, 4 MiB body,
 existing max_pages/response budgets, Stop and identity/privacy/auth
 hard stops. Log only fixed gates and aggregate ordinal/offset/count.
-
-## Corporate L3-B direct API comparison
-
-The opt-in `--pilot-l3b-direct-api` is a fresh, owned CLI DOM capture of
-`--spt-badan-only`. It compares one table, the submitted Corporate L3-B
-domestic withholding grid, against direct read-only requests after the
-original DOM table has reconciled. Require the bound document, exact
-submitted return route and identity, installed id-ID/Asia/Jakarta display
-environment, the observed B component and its original complete DOM
-headers, body and footer spans. Arm the passive context observer immediately before the verified View; bind the
-first eligible main-frame request to its actual document and the selected detail
-page (same tab or owned popup). Refuse navigation or pending source requests.
-Log fixed request-gate categories and aggregate coverage counts only. Replay only successful same-document grid
-POST queries with unchanged filter, order, period, and page size, plus the
-original single-purpose footer POST. Use the observed original tax-type catalog, or one bounded cache-reload GET
-via the native L3 reference reacquisition primitive if absent and grid/footer
-evidence is complete. The exact singleton endpoint, original document, table,
-route, id-ID locale and Jakarta clock interval must remain bound; reject
-redirects, wrong metadata, oversized/late bodies or unstable versions. The
-reacquired response is temporary comparison evidence, not a native provider
-receipt or publication authorization. Log source and outcome only; a prior
-resource timing entry is a hint, never cache provenance. The reference GET
-has its own 8-second transport budget and 4 MiB limit. Each comparison is bounded to 20 pages, 60 seconds
-per request and a total window of 60 seconds per page plus one footer and
-5 seconds overhead. Log grid and footer dispatch timings with fixed outcomes,
-page ordinal and duration only; never record source identifiers or values. Refuse unsupported or changed shapes and
-keep Stop checks between calls. Credentials stay in the browser.
-
-Compare the exact ordered displayed body, source record count, and the two
-live footer-callback amounts in the exact reviewed TOTAL (live DOM) or
-JUMLAH (native projection) footer label with matching headers and spans.
-Never rewrite the source caption or relax exact amount equality.
-Record fixed l3b_dom_gate categories for each DOM refusal. A tab eligibility
-timeout is not a panel binding timeout; record the fixed panel_failure_stage
-and local tab ordinal without changing traversal or retry behavior. Keep the overseas and combined
-credit footer lines under existing DOM custody. Store only the fixed pilot
-outcome/reason and page count on the captured table. Fixed reasons are
-`exact_match`, `dom_unverified`, `request_unverified`, `page_budget_or_shape`,
-`catalog_unverified`, `owner_unverified`, `request_failed`, `unverified_response`,
-`count_mismatch`, `rows_mismatch`, `totals_mismatch` and `pilot_error`.
-An ordinary comparison exception records only `pilot_error`; cancellation
-and confirmed access refusal still propagate. Both match and refusal
-keep the original DOM table authoritative, including its completeness and
-other form/attachment gates. This comparison grants no native publication
-authority, alternate request profile, write permission or speed claim.
-
-L3-B mismatch diagnostics report only one-based page, absolute row, column
-(0 for unknown shape), and fixed categories. Same-date permutations and
-cross-page membership are diagnostic hints, not acceptance or proof of
-server ordering. Never sort or normalize rows to obtain a match.
-
-For the L3-B direct parity pilot only, the reviewed l3bcit renderer can show
-literal ARTICLE23 while its async caption is unresolved (November 1 renderer
-evidence; December 16 checkpoint row 502). Project that exact literal branch
-only when the same-position raw API TaxType is ARTICLE23 and the verified
-catalog resolves it to PPh Pasal 23. Do not equate the bare Pasal 23 source
-alias with the literal branch, accept unknown codes, rewrite DOM, change native
-projection, or relax exact comparisons of any other cell, order or footer.
-Record only a per-page aggregate literal-branch count.
-
-The production API-first seed comparator also accepts an exact bare Pasal 22
-or Pasal 23 caption when the same raw row carries that bare alias and the fresh
-catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
-row order must still match exactly. The workbook keeps the catalog caption;
-the optional direct parity pilot's literal-code branch is unchanged.
-
-## Additional L3-B parity diagnostics
-
-For L3-B row mismatches, compare first mismatched row and its unique visible
-TIN/slip-number pair in memory only. The diagnostic evidence event records
-8-bit column masks (bit zero is column one), row positions, mismatch counts,
-fixed name-format categories and order hints excluding only ordinal/tax-label
-presentation. Empty or duplicate identity pairs never authorize alignment.
-These hints cannot change the comparison, sort rows, normalize text, or
-grant acceptance. No raw values, identity digests or character samples leave
-the comparison.
-
-For L3-B direct parity only, project the validated Name field through the
-existing CELL_JS text-node whitespace contract: ECMAScript /\s+/g to one
-ASCII space, then trim. The transformation is deterministic, independent
-of the expected DOM name, and happens before full exact comparison.
-Do not apply Python Unicode whitespace rules, Unicode normalization, case
-folding, or this projection to other columns, native JSON output or DOM
-checkpoints. Log only the count of changed projected names per page.
 
 ## L10-A/L11-A/L4 direct page acquisition (experimental, follow-up to #469)
 

@@ -6,7 +6,7 @@ import pytest
 import coretax
 import coretax_browser as driver
 import coretax_corporate
-import coretax_l3b_pilot as pilot
+import coretax_l3b_native as pilot
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l3_observer_fixture import Fixture, ASSET
