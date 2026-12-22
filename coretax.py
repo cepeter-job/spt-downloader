@@ -872,8 +872,8 @@ def _main(argv=None):
     if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
                                     or args.mpn_scoped_only or args.mpn_period_probe):
         cli.error('--mpn-coverage-probe requires --mpn-only --mpn-direct-api and an all-years baseline')
-    if args.mpn_scoped_only and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
-        cli.error('--mpn-scoped-only requires --mpn-only --mpn-direct-api without --mpn-period-probe')
+    if args.mpn_scoped_only and (not args.mpn_direct_api or args.mpn_period_probe):
+        cli.error('--mpn-scoped-only requires --mpn-direct-api without --mpn-period-probe')
     if args.mpn_all_years and not args.mpn_direct_api:
         cli.error('--mpn-all-years requires --mpn-direct-api')
     if args.mpn_period_probe and not (args.mpn_only and args.mpn_direct_api):
@@ -1102,6 +1102,8 @@ def _main(argv=None):
                                     **detail_options)
                     if args.tax_scope is None:
                         mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
+                        if args.mpn_scoped_only:
+                            mpn_options['scoped_only'] = True
                         collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                     detail_source=args.detail_source, **mpn_options)
             run['finished_at'] = datetime.now().astimezone().isoformat()
