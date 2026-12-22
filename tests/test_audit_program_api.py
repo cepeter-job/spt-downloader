@@ -622,6 +622,87 @@ def test_view_refuses_unsupported_loaded_profile_and_save_writes_nothing(change)
     assert portal.calls == []
 
 
+@pytest.mark.parametrize('change', ['version', 'purpose', 'revision', 'case'])
+def test_failed_view_refresh_invalidates_primed_evidence(change):
+    from spt_desktop.audit_program_api import AuditProgramRefused, VIEW_PATH
+
+    portal = Portal()
+    api = ready_api(portal)
+    loaded = view_payload()
+    if change == 'version':
+        loaded['Data']['DocumentVersioning'] = 'Perubahan'
+        reason = 'profile'
+    elif change == 'purpose':
+        loaded['Data']['AuditPurpose'] = 'OTHER'
+        reason = 'profile'
+    elif change == 'revision':
+        loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
+        reason = 'profile'
+    else:
+        loaded['CaseAggregateIdentifier'] = '00000000-0000-4000-8000-000000000099'
+        reason = 'view_shape'
+    portal.read_result = {
+        VIEW_PATH: {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': loaded}},
+    }
+    with pytest.raises(AuditProgramRefused, match=reason):
+        api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
+    with pytest.raises(AuditProgramRefused, match='binding'):
+        api.save(payload())
+    assert portal.calls == []
+    assert api.dispatch_attempted is False
+
+
+@pytest.mark.parametrize('change', ['shape', 'duplicate', 'frame'])
+def test_failed_routing_refresh_invalidates_primed_evidence(change):
+    from spt_desktop.audit_program_api import AuditProgramRefused, ROUTING_VIEW_PATH
+
+    class FramePortal(Portal):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.frame_sub = SUB_PROCESS_ID
+
+        def frame_ids(self):
+            return (self.frame_sub, COMPONENT_ID)
+
+    portal = FramePortal()
+    api = ready_api(portal)
+    response = routing_response()
+    if change == 'shape':
+        response['Payload'] = []
+        reason = 'routing_shape'
+    elif change == 'duplicate':
+        response['Payload'].append(dict(response['Payload'][0]))
+        reason = 'routing_shape'
+    else:
+        portal.frame_sub = '00000000-0000-4000-8000-000000000099'
+        reason = 'frame_binding'
+    portal.read_result = {ROUTING_VIEW_PATH: {'status': 200, 'json': response}}
+    with pytest.raises(AuditProgramRefused, match=reason):
+        api.routing_binding(SUB_PROCESS_ID)
+    with pytest.raises(AuditProgramRefused, match='binding'):
+        api.save(payload())
+    assert portal.calls == []
+    assert api.dispatch_attempted is False
+
+
+def test_refresh_keeps_read_back_and_dispatch_marker_after_one_shot():
+    from spt_desktop.audit_program_api import AuditProgramRefused, VIEW_PATH
+
+    portal = Portal()
+    api = ready_api(portal)
+    assert api.save(payload()) == 'ok'
+    assert api.dispatch_attempted is True
+    portal.read_result = {
+        VIEW_PATH: {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                             'Payload': view_payload()}},
+    }
+    assert api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID) == view_payload()
+    assert api.dispatch_attempted is True
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.save(payload())
+    assert len(portal.calls) == 1
+
+
 def test_routing_binding_refuses_read_transport_error():
     from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
 

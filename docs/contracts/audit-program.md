@@ -116,10 +116,15 @@ evidence: the payload case, subprocess, workflow step and component must match
 the unique routing binding and the loaded record, and the loaded `Taxpayer` and
 `Tin` must remain unchanged. Mismatches refuse before transport. The API checks
 Stop and the case/frame binding before dispatch, sends at most one request and
-never retries. One API instance may dispatch one save: after a success or an
-uncertain outcome, another save raises `already_dispatched`. A proven
-pre-dispatch binding refusal, token, expired-token or origin refusal rolls back
-the attempt marker and may be retried.
+never retries. Each new `view()` or `routing_binding()` refresh clears its
+corresponding cached evidence before transport and publishes replacement
+evidence only after full validation, so a refused or contradictory refresh
+leaves `save()` refused. A later successful form-load refresh keeps read-back
+access after a dispatch without resetting the attempt marker. One API instance
+may dispatch one save: after a success or an uncertain outcome, another save
+raises `already_dispatched`. A proven pre-dispatch binding refusal, token,
+expired-token or origin refusal rolls back the attempt marker and may be
+retried.
 
 Only HTTP 200 with `IsSuccessful: true` and `ErrorCode: 0` is `ok`. An explicit
 `IsSuccessful: false` is `rejected`. Other responses, transport failures and

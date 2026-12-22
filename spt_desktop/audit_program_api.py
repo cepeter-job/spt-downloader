@@ -390,6 +390,7 @@ class AuditProgramApi:
 
     def view(self, main_sub_process_id, workflow_step_id):
         """Load the current form record through the reviewed read endpoint."""
+        self._view = None
         for value in (main_sub_process_id, workflow_step_id):
             if not isinstance(value, str) or _GUID.fullmatch(value) is None:
                 raise AuditProgramRefused('identifier')
@@ -444,6 +445,7 @@ class AuditProgramApi:
 
     def routing_binding(self, sub_process_id):
         """Return the component/step binding for one sub-process from routing."""
+        self._routing = None
         if not isinstance(sub_process_id, str) or _GUID.fullmatch(sub_process_id) is None:
             raise AuditProgramRefused('identifier')
         self.check_cancel()
