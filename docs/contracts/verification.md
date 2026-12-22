@@ -211,9 +211,35 @@ Intentional limitations: whole-unit grandfathering (no-growth and function-level
 ratchets plus stale-baseline cleanup are follow-up), module-level file length is
 not gated, and the synthetic Git-byte regression covers class, nested method,
 sync/async function, the exact 200/201 boundary and new-vs-grandfathered
-multiplicity. `tests/length_ratchet_baseline.json` is the one exact `.gitignore`
-negation under `tests/`; the global `*.json` data-safety ignore still blocks
-captured taxpayer/run JSON.
+multiplicity. `tests/length_ratchet_baseline.json` and
+`tests/complexity_ratchet_baseline.json` are the exact `.gitignore` negations
+under `tests/`; the global `*.json` data-safety ignore still blocks captured
+taxpayer/run JSON.
+
+The complexity ratchet (`tests/test_complexity_ratchet.py`,
+`tests/complexity_ratchet_baseline.json`) replaces the 162 per-file C901 ignores
+in `ruff.toml`. C901 is not selected in `ruff.toml`; the ratchet runs Ruff with
+`--isolated --select C901`, an explicit `lint.mccabe.max-complexity=10` config,
+`--ignore-noqa`, JSON output and the Ruff version pinned in
+`requirements-test.txt` (0.17.8). A missing, unusable or differently versioned
+Ruff binary fails the test instead of skipping. The report must be a non-empty
+valid JSON list whose exit status matches its diagnostics, containing only C901
+entries whose reported threshold is 10; missing output, non-C901 reports,
+threshold mismatches and count mismatches fail closed. Baseline keys are exact
+`file::qualified-name` identities mapped from Ruff diagnostic locations to
+lexical AST definitions (for example `file::Class.method` or
+`file::outer.inner`), with occurrence `count` and maximum observed complexity.
+A candidate fails on a new over-threshold function, a second definition sharing
+a grandfathered qualified name, or a higher complexity than that qualified key's
+baseline maximum; same-named definitions in different scopes keep separate
+ceilings. Growth of source length inside an existing definition is allowed only
+while its complexity stays at or below the baseline maximum; stale keys are not
+failures. The module is in the reviewed portable subset (`scripts/ci_tests.py`
+`PORTABLE_FILES`); Windows runs it in the full suite. Regenerate the baseline
+only from committed bytes with reviewed approval using the pinned Ruff version,
+record `baseline_revision` and `ruff_version`, and never hand-edit it or widen it
+to admit a new violation; reconcile growth already merged on `main` explicitly
+before regenerating.
 
 Windows parent-process coverage uses the existing `.coveragerc` and separately
 declared line/branch/module/diff floors in `coverage-policy.json`. Before package

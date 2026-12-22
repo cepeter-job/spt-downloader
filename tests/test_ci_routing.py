@@ -313,6 +313,14 @@ def test_unknown_tests_are_routed_to_windows_and_never_dropped():
         'portable', 'windows', 'windows', 'portable', 'windows']
 
 
+def test_complexity_ratchet_is_registered_in_the_portable_workload():
+    routing = ci_module('ci_tests')
+    assert 'tests/test_complexity_ratchet.py' in routing.PORTABLE_FILES
+    assert routing.workload_for(
+        'tests/test_complexity_ratchet.py::test_no_new_or_more_complex_c901_function'
+    ) == 'portable'
+
+
 def test_windows_executes_every_test_including_the_portable_subset(tmp_path):
     fixture = tmp_path / 'tests'
     fixture.mkdir()
