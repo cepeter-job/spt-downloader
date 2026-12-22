@@ -94,29 +94,29 @@ def _counters(event: Mapping[str, object]) -> Counters | None:
     return Counters(**counts)
 
 
-def _attachment_progress(event: Mapping[str, object]) -> AttachmentProgress | bool | None:
+def _attachment_progress(event: Mapping[str, object]) -> tuple[bool, AttachmentProgress | None]:
     if 'attachment' not in event:
-        return None
+        return True, None
     label = event.get('attachment')
     if not isinstance(label, str) or not label or len(label) > 64:
-        return False
+        return False, None
     done = event.get('attachment_done')
     if type(done) is not int or done < 0:
-        return False
+        return False, None
     total = event.get('attachment_total')
     if total is not None and (type(total) is not int or total < done):
-        return False
+        return False, None
     verified = event.get('attachment_verified')
     if verified is not None and (type(verified) is not int or verified < 0
                                  or (total is not None and verified > total)
                                  or verified > done):
-        return False
+        return False, None
     mode = event.get('attachment_mode')
     if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
-        return False
+        return False, None
     if 'attachment' in event and 'attachment_done' not in event:
-        return False
-    return AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
+        return False, None
+    return True, AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
 
 
 def _progress_changes(event: Mapping[str, object], stage: str, percent: int) -> _ProgressChanges:
@@ -171,8 +171,8 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
     stage = event.get('stage')
     if kind != 'progress' or not isinstance(stage, str) or stage not in _STAGE_STATES:
         return state
-    attachment = _attachment_progress(event)
-    if attachment is False:
+    valid, attachment = _attachment_progress(event)
+    if not valid:
         return state
     changes = _progress_changes(event, stage, percent)
     if attachment is not None:
