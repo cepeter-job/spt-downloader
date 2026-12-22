@@ -21,6 +21,7 @@ Local State
 !.github/rulesets/main.json
 !/coverage-policy.json
 !/resources/kkp-catalog-default.json
+!/tests/length_ratchet_baseline.json
 *.jsonl
 *.zip
 .env
