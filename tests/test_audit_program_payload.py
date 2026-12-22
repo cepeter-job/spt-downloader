@@ -261,3 +261,17 @@ def test_builder_refuses_non_empty_revision_collection_from_loaded_record():
     loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     with pytest.raises(AuditProgramRefused, match='profile'):
         build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+
+
+@pytest.mark.parametrize(('field', 'value'), [
+    ('DocumentVersioning', 'Perubahan'),
+    ('AuditPurpose', 'OTHER'),
+])
+def test_builder_refuses_unsupported_loaded_profile(field, value):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    loaded['Data'][field] = value
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())

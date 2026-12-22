@@ -78,6 +78,9 @@ class Portal:
         self.reads.append((script, request))
         if self.read_error is not None:
             raise self.read_error
+        if (isinstance(self.read_result, dict) and 'status' not in self.read_result
+                and 'error' not in self.read_result):
+            return self.read_result.get(request['path'])
         return self.read_result
 
     def evaluate_write(self, script, request):
@@ -87,6 +90,20 @@ class Portal:
         if self.write_error is not None:
             raise self.write_error
         return self.result
+
+
+def ready_api(portal, case_id=CASE_ID):
+    from spt_desktop.audit_program_api import AuditProgramApi, ROUTING_VIEW_PATH, VIEW_PATH
+
+    portal.read_result = {
+        ROUTING_VIEW_PATH: {'status': 200, 'json': routing_response()},
+        VIEW_PATH: {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': view_payload()}},
+    }
+    api = AuditProgramApi(portal, lambda: None, case_id)
+    assert api.routing_binding(SUB_PROCESS_ID) == (WORKFLOW_STEP_ID, COMPONENT_ID)
+    assert api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID) == view_payload()
+    portal.reads.clear()
+    return api
 
 
 def test_valid_payload_passes():
@@ -208,10 +225,10 @@ def test_rows_require_exact_keys_and_scalar_types():
 
 
 def test_save_posts_once_to_captured_route():
-    from spt_desktop.audit_program_api import AuditProgramApi, SAVE_PATH
+    from spt_desktop.audit_program_api import SAVE_PATH
 
     portal = Portal()
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    api = ready_api(portal)
     record = payload()
     assert api.save(record) == 'ok'
     assert api.dispatch_attempted is True
@@ -233,10 +250,8 @@ def test_save_posts_once_to_captured_route():
     ('not-a-dict', 'malformed'),
 ])
 def test_save_reports_fixed_outcomes(result, expected):
-    from spt_desktop.audit_program_api import AuditProgramApi
-
     portal = Portal(result)
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    api = ready_api(portal)
     assert api.save(payload()) == expected
     assert len(portal.calls) == 1
 
@@ -252,10 +267,10 @@ def test_save_refuses_case_mismatch_before_dispatch():
     assert api.dispatch_attempted is False
 
 
-def test_save_refuses_binding_before_dispatch():
+def test_save_requires_routing_and_view_evidence():
     from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
 
-    portal = Portal(guard_error=RuntimeError('changed'))
+    portal = Portal()
     api = AuditProgramApi(portal, lambda: None, CASE_ID)
     with pytest.raises(AuditProgramRefused, match='binding'):
         api.save(payload())
@@ -263,34 +278,100 @@ def test_save_refuses_binding_before_dispatch():
     assert api.dispatch_attempted is False
 
 
+@pytest.mark.parametrize(('field', 'value', 'reason'), [
+    ('CaseSubProcessIdentifier', '00000000-0000-4000-8000-000000000099', 'sub_process_binding'),
+    ('WorkflowStepIdentifier', '00000000-0000-4000-8000-000000000099', 'step_binding'),
+    ('workflowComponentIdentifier', '00000000-0000-4000-8000-000000000099', 'component_binding'),
+])
+def test_save_refuses_mismatched_bound_ids_before_transport(field, value, reason):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal()
+    api = ready_api(portal)
+    record = payload()
+    record[field] = value
+    with pytest.raises(AuditProgramRefused, match=reason):
+        api.save(record)
+    assert portal.calls == []
+    assert api.dispatch_attempted is False
+
+
+def test_save_refuses_changed_loaded_identity():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal()
+    api = ready_api(portal)
+    record = payload()
+    record['Data']['Taxpayer'] = 'Different taxpayer'
+    with pytest.raises(AuditProgramRefused, match='view_binding'):
+        api.save(record)
+    assert portal.calls == []
+
+
+def test_api_binds_to_portal_case():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    class CasePortal(Portal):
+        case_id = CASE_ID
+
+    with pytest.raises(AuditProgramRefused, match='case_binding'):
+        AuditProgramApi(CasePortal(), lambda: None, '00000000-0000-4000-8000-000000000099')
+
+
+def test_save_refuses_binding_before_dispatch():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal()
+    api = ready_api(portal)
+
+    def changed():
+        raise RuntimeError('changed')
+
+    portal.guard = changed
+    with pytest.raises(AuditProgramRefused, match='binding'):
+        api.save(payload())
+    assert portal.calls == []
+    assert api.dispatch_attempted is False
+
+
 def test_save_returns_uncertain_after_dispatch_exception_without_retry():
-    from spt_desktop.audit_program_api import AuditProgramApi
+    from spt_desktop.audit_program_api import AuditProgramRefused
 
     portal = Portal(write_error=RuntimeError('transport'))
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    api = ready_api(portal)
     assert api.save(payload()) == 'uncertain'
     assert len(portal.calls) == 1
     assert api.dispatch_attempted is True
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.save(payload())
+    assert len(portal.calls) == 1
 
 
 def test_save_returns_uncertain_when_post_guard_fails():
-    from spt_desktop.audit_program_api import AuditProgramApi
+    portal = Portal()
+    api = ready_api(portal)
+    guards = 0
 
-    portal = Portal(guard_after_error=RuntimeError('changed'))
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    def guard():
+        nonlocal guards
+        guards += 1
+        if guards > 1:
+            raise RuntimeError('changed')
+        return {}
+
+    portal.guard = guard
     assert api.save(payload()) == 'uncertain'
     assert len(portal.calls) == 1
 
 
 def test_save_honors_stop_before_dispatch():
-    from spt_desktop.audit_program_api import AuditProgramApi
-
     portal = Portal()
+    api = ready_api(portal)
 
     def stop():
         raise RuntimeError('stopped')
 
-    api = AuditProgramApi(portal, stop, CASE_ID)
+    api.check_cancel = stop
     with pytest.raises(RuntimeError, match='stopped'):
         api.save(payload())
     assert portal.calls == []
@@ -309,8 +390,18 @@ def test_stop_raised_inside_guard_is_not_wrapped(method):
         if calls > 1:
             raise RuntimeError('stopped')
 
-    portal = Portal(guard_error=RuntimeError('stopped'))
-    api = AuditProgramApi(portal, stop, CASE_ID)
+    if method == 'save':
+        portal = Portal()
+        api = ready_api(portal)
+
+        def guard():
+            raise RuntimeError('stopped')
+
+        portal.guard = guard
+        api.check_cancel = stop
+    else:
+        portal = Portal(guard_error=RuntimeError('stopped'))
+        api = AuditProgramApi(portal, stop, CASE_ID)
     with pytest.raises(RuntimeError, match='stopped'):
         if method == 'view':
             api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
@@ -478,20 +569,23 @@ def test_routing_binding_refuses_ambiguous_binding(change):
         api.routing_binding(SUB_PROCESS_ID)
 
 
-def test_save_pre_dispatch_refusal_keeps_previous_marker():
-    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramWriteNotSent
+def test_save_pre_dispatch_refusal_allows_retry_and_success_is_one_shot():
+    from spt_desktop.audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent
 
     portal = Portal(write_not_sent=AuditProgramWriteNotSent('frame_changed'))
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    api = ready_api(portal)
     with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
         api.save(payload())
     assert api.dispatch_attempted is False
     assert len(portal.calls) == 1
 
-    api.dispatch_attempted = True
-    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
-        api.save(payload())
+    portal.write_not_sent = None
+    assert api.save(payload()) == 'ok'
     assert api.dispatch_attempted is True
+    assert len(portal.calls) == 2
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.save(payload())
+    assert len(portal.calls) == 2
 
 
 def test_view_refuses_read_transport_error():
@@ -533,11 +627,22 @@ def test_routing_binding_requires_browser_frame_binding():
     assert portal.routing == (SUB_PROCESS_ID, COMPONENT_ID)
 
 
-def test_guid_comparisons_ignore_hex_case():
-    from spt_desktop.audit_program_api import AuditProgramApi
+def test_routing_binding_refuses_mismatched_frame_ids():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
 
+    class FramePortal(Portal):
+        def frame_ids(self):
+            return (SUB_PROCESS_ID, '00000000-0000-4000-8000-000000000099')
+
+    portal = FramePortal(read_result={'status': 200, 'json': routing_response()})
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='frame_binding'):
+        api.routing_binding(SUB_PROCESS_ID)
+
+
+def test_guid_comparisons_ignore_hex_case():
     portal = Portal()
-    api = AuditProgramApi(portal, lambda: None, CASE_ID.upper())
+    api = ready_api(portal, case_id=CASE_ID.upper())
     record = payload()
     record['CaseAggregateIdentifier'] = CASE_ID.upper()
     assert api.save(record) == 'ok'
@@ -546,10 +651,11 @@ def test_guid_comparisons_ignore_hex_case():
 
 @pytest.mark.parametrize('outcome', ['token', 'token_expired', 'origin'])
 def test_save_token_refusal_rolls_back_attempt_marker(outcome):
-    from spt_desktop.audit_program_api import AuditProgramApi
-
     portal = Portal(result={'error': outcome})
-    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    api = ready_api(portal)
     assert api.save(payload()) == outcome
     assert api.dispatch_attempted is False
     assert len(portal.calls) == 1
+    portal.result = {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0}}
+    assert api.save(payload()) == 'ok'
+    assert len(portal.calls) == 2

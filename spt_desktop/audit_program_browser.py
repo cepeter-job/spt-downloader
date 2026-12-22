@@ -91,19 +91,23 @@ class AuditProgramPage:
             page.wait_for_timeout(150)
         raise AuditProgramRefused('frame')
 
+    def frame_ids(self):
+        return (sub_process_id_from_frame(self.frame_url), component_id_from_frame(self.frame_url))
+
     def require_routing(self, sub_process_id, component_id):
         if not isinstance(sub_process_id, str) or not isinstance(component_id, str):
             raise AuditProgramRefused('identifier')
-        if (sub_process_id_from_frame(self.frame_url).lower() != sub_process_id.lower()
-                or component_id_from_frame(self.frame_url).lower() != component_id.lower()):
+        frame_sub, frame_component = self.frame_ids()
+        if (frame_sub.lower() != sub_process_id.lower()
+                or frame_component.lower() != component_id.lower()):
             raise AuditProgramRefused('frame_binding')
         self._routing = (sub_process_id.lower(), component_id.lower())
 
     def _guard_routing(self):
         if self._routing is None:
             return
-        if (sub_process_id_from_frame(self.frame_url).lower() != self._routing[0]
-                or component_id_from_frame(self.frame_url).lower() != self._routing[1]):
+        frame_sub, frame_component = self.frame_ids()
+        if frame_sub.lower() != self._routing[0] or frame_component.lower() != self._routing[1]:
             raise AuditProgramRefused('frame_binding')
 
     def guard_route(self):

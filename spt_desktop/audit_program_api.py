@@ -368,9 +368,14 @@ class AuditProgramApi:
     def __init__(self, portal, check_cancel, case_id):
         if not isinstance(case_id, str) or _GUID.fullmatch(case_id) is None:
             raise AuditProgramRefused('case')
+        portal_case = getattr(portal, 'case_id', None)
+        if portal_case is not None and not _same_guid(case_id, portal_case):
+            raise AuditProgramRefused('case_binding')
         self.portal = portal
         self.check_cancel = check_cancel
         self.case_id = case_id
+        self._routing = None
+        self._view = None
         self.dispatch_attempted = False
 
     def view(self, main_sub_process_id, workflow_step_id):
@@ -416,6 +421,12 @@ class AuditProgramApi:
                 or type(payload.get('Data')) is not dict
                 or frozenset(payload['Data']) != DATA_KEYS):
             raise AuditProgramRefused('view_shape')
+        self._view = {
+            'sub_process_id': main_sub_process_id.lower(),
+            'workflow_step_id': workflow_step_id.lower(),
+            'taxpayer': payload['Data']['Taxpayer'],
+            'tin': payload['Data']['Tin'],
+        }
         return payload
 
     def routing_binding(self, sub_process_id):
@@ -444,26 +455,57 @@ class AuditProgramApi:
         if outcome != 'ok' or not isinstance(document, dict):
             raise AuditProgramRefused('routing')
         binding = _routing_binding_from_rows(document.get('Payload'), sub_process_id)
+        frame_ids = getattr(self.portal, 'frame_ids', None)
+        if callable(frame_ids):
+            frame_sub, frame_component = frame_ids()
+            if (not _same_guid(frame_sub, sub_process_id)
+                    or not _same_guid(frame_component, binding[1])):
+                raise AuditProgramRefused('frame_binding')
         require_routing = getattr(self.portal, 'require_routing', None)
         if require_routing is not None:
             require_routing(sub_process_id, binding[1])
+        self._routing = {
+            'sub_process_id': sub_process_id.lower(),
+            'workflow_step_id': binding[0].lower(),
+            'component_id': binding[1].lower(),
+        }
         return binding
+
+    def _require_bound_evidence(self, payload):
+        if self._routing is None or self._view is None:
+            raise AuditProgramRefused('binding')
+        routing, view = self._routing, self._view
+        expected = (
+            (payload['CaseSubProcessIdentifier'], view['sub_process_id'], 'sub_process_binding'),
+            (payload['CaseSubProcessIdentifier'], routing['sub_process_id'], 'sub_process_binding'),
+            (payload['WorkflowStepIdentifier'], view['workflow_step_id'], 'step_binding'),
+            (payload['WorkflowStepIdentifier'], routing['workflow_step_id'], 'step_binding'),
+            (payload['workflowComponentIdentifier'], routing['component_id'], 'component_binding'),
+        )
+        for value, expected_value, reason in expected:
+            if not _same_guid(value, expected_value):
+                raise AuditProgramRefused(reason)
+        data = payload['Data']
+        if data['Taxpayer'] != view['taxpayer'] or data['Tin'] != view['tin']:
+            raise AuditProgramRefused('view_binding')
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""
         validate_save_payload(payload)
         if not _same_guid(payload['CaseAggregateIdentifier'], self.case_id):
             raise AuditProgramRefused('case_binding')
+        if self.dispatch_attempted:
+            raise AuditProgramRefused('already_dispatched')
+        self._require_bound_evidence(payload)
         self.check_cancel()
         _guard(self.portal, self.check_cancel)
-        previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
         started = time.perf_counter()
         try:
             result = _post(self.portal, self.check_cancel, SAVE_PATH, payload, write=True)
         except AuditProgramWriteNotSent:
             # Only a proven pre-dispatch binding refusal clears this attempt's marker.
-            self.dispatch_attempted = previously_dispatched
+            self.dispatch_attempted = False
             raise
         except Exception:
             diagnostics.record('audit_program.api_call', operation='audit_program',
@@ -474,7 +516,7 @@ class AuditProgramApi:
         outcome, status, _ = _response_outcome(result)
         if outcome in ('token', 'token_expired', 'origin'):
             # The transport refused before sending this request.
-            self.dispatch_attempted = previously_dispatched
+            self.dispatch_attempted = False
         diagnostics.record('audit_program.api_call', operation='audit_program',
                            audit_program_api_outcome=outcome,
                            audit_program_api_status=status if type(status) is int else None,

@@ -90,6 +90,7 @@ def test_binding_records_load_steps_and_never_clicks(context, monkeypatch):
 def test_routing_binding_matches_frame_ids(context):
     _serve(context)
     portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    assert portal.frame_ids() == (SUB_PROCESS_ID, COMPONENT_ID)
     portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
     assert portal.guard() == {}
     with pytest.raises(AuditProgramRefused, match='frame_binding'):

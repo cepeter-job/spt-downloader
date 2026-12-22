@@ -81,15 +81,17 @@ unknown working-paper codes, non-empty revision collections, unknown row keys
 and unsupported scalar types.
 
 `spt_desktop/audit_program_payload.py` builds a complete payload only from one
-loaded form record. It preserves the loaded `Data` object and overlays only the
-reviewed draft fields: document version, purpose, periods, working-paper
-selection and the Normal plan/uraian rows. Loaded identity, attachments, other
-rows and revision collections stay as returned by Coretax; the validator still
-refuses a non-empty revision collection because this flow is Normal-only. The
-local draft never replaces the whole `Data` object, and the builder refuses
-unknown working-paper, return-type, position, method or technique mappings
-instead of guessing codes. The draft's exact case-routing link must also match
-the loaded `CaseAggregateIdentifier`.
+loaded form record. It refuses a loaded record whose `DocumentVersioning` is
+not `Normal` or whose `AuditPurpose` is not `COMPLIANCE`, then preserves that
+loaded profile and identity. It preserves the loaded `Data` object and overlays
+only the reviewed draft fields: periods, working-paper selection and the Normal
+plan/uraian rows. Loaded identity, attachments, other rows and revision
+collections stay as returned by Coretax; the validator still refuses a
+non-empty revision collection because this flow is Normal-only. The local draft
+never replaces the whole `Data` object, and the builder refuses unknown
+working-paper, return-type, position, method or technique mappings instead of
+guessing codes. The draft's exact case-routing link must also match the loaded
+`CaseAggregateIdentifier`.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
@@ -105,12 +107,16 @@ disabled until its confirmation flow is reviewed and wired.
 
 The call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum
 inside the bound iframe. The session token stays in the page and never reaches
-Python, logs, files or process arguments. The API checks Stop and the case/frame
-binding before dispatch, sends at most one request and never retries. A
-pre-dispatch binding refusal raises `AuditProgramWriteNotSent` and rolls back
-that attempt's `dispatch_attempted` marker; an uncertain dispatched write stays
-marked. Token, expired-token and origin refusals also roll back the marker
-because the transport returns before fetching.
+Python, logs, files or process arguments. The API binds its case to the bound
+page case when exposed, and a save requires prior routing and form-load
+evidence: the payload case, subprocess, workflow step and component must match
+the unique routing binding and the loaded record, and the loaded `Taxpayer` and
+`Tin` must remain unchanged. Mismatches refuse before transport. The API checks
+Stop and the case/frame binding before dispatch, sends at most one request and
+never retries. One API instance may dispatch one save: after a success or an
+uncertain outcome, another save raises `already_dispatched`. A proven
+pre-dispatch binding refusal, token, expired-token or origin refusal rolls back
+the attempt marker and may be retried.
 
 Only HTTP 200 with `IsSuccessful: true` and `ErrorCode: 0` is `ok`. An explicit
 `IsSuccessful: false` is `rejected`. Other responses, transport failures and

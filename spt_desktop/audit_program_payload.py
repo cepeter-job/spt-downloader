@@ -204,6 +204,11 @@ def _validate_view_payload(view_payload):
         raise AuditProgramRefused('view_shape')
 
 
+def _validate_loaded_profile(data):
+    if data['DocumentVersioning'] != 'Normal' or data['AuditPurpose'] != 'COMPLIANCE':
+        raise AuditProgramRefused('profile')
+
+
 def _validate_draft_binding(view_payload, draft):
     try:
         validate_case_url(draft.case_url)
@@ -257,12 +262,11 @@ def _apply_position(data, position, papers):
 def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
+    _validate_loaded_profile(view_payload['Data'])
     _validate_draft_binding(view_payload, draft)
     papers = _draft_papers(draft)
     _validate_draft_period(draft)
     data = copy.deepcopy(view_payload['Data'])
-    data['DocumentVersioning'] = 'Normal'
-    data['AuditPurpose'] = 'COMPLIANCE'
     data['StartTaxablePeriod'] = _period_code(draft.period_start)
     data['EndTaxablePeriod'] = _period_code(draft.period_end)
     data['WorkingPaperTypeSelectionNormals'] = papers
