@@ -41,14 +41,15 @@ jumlah halaman/bukti yang diterima, total baris jika diketahui, dan durasi
 pada jalur opt-in API-first. Event ini tidak memuat isi permintaan atau
 respons, dan statusnya bukan bukti bahwa seluruh SPT dipublikasikan via API.
 
-## Akuisisi halaman langsung grid Masa dan PPh 21/26 di CLI
+## Akuisisi halaman langsung grid Masa dan PPh 21/26 di CLI dan Desktop
 
 Event `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, dan
 `pph21.direct_acquisition` mencatat status (`COMPLETE`/`PARTIAL`), kategori gate
 tetap `masa_direct_gate`, `masa_direct_role` (`ppn`/`unifikasi`/`pph21`/`unresolved`),
 `table_ordinal`, jumlah halaman (`pages`), `total` jika diketahui, dan `duration_ms`
 pada jalur langsung Masa/PPh21 (default untuk CLI `--detail-source json-first`
-baru; `--masa-api-first` memilih keluarga, `--no-masa-api-first` menonaktifkan).
+baru dan job Desktop GUI `json-first`; `--masa-api-first` memilih keluarga,
+`--no-masa-api-first` menonaktifkan di CLI).
 Endpoint yang tidak dikenali tidak lagi
 diatribusikan ke keluarga PPN: event netral `masa.direct_acquisition_refused`
 dipakai dengan `masa_direct_role=unresolved`. Gate `masa_direct_gate` membedakan
