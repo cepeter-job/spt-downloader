@@ -145,6 +145,12 @@ def test_profile_refuses_unknown_working_paper_and_revision_data():
     with pytest.raises(AuditProgramRefused, match='profile'):
         validate_save_payload(unknown)
 
+    empty = payload()
+    empty['Data']['WorkingPaperTypeSelectionNormals'] = []
+    empty['Data']['WorkingPaperTypeSelection001s'] = []
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(empty)
+
     revision = payload()
     revision['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     with pytest.raises(AuditProgramRefused, match='profile'):
@@ -154,6 +160,22 @@ def test_profile_refuses_unknown_working_paper_and_revision_data():
     changed['Data']['DocumentVersioning'] = 'Perubahan'
     with pytest.raises(AuditProgramRefused, match='profile'):
         validate_save_payload(changed)
+
+
+@pytest.mark.parametrize(('start', 'end'), [
+    ('99999999', '12122025'),
+    ('00000000', '12122025'),
+    ('31122025', '31122025'),
+    ('12122025', '01012025'),
+])
+def test_profile_refuses_invalid_or_reversed_period_codes(start, end):
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    record = payload()
+    record['Data']['StartTaxablePeriod'] = start
+    record['Data']['EndTaxablePeriod'] = end
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(record)
 
 
 def test_rows_require_exact_keys_and_scalar_types():
@@ -171,6 +193,18 @@ def test_rows_require_exact_keys_and_scalar_types():
         'AuditTechnique2As'] = [1]
     with pytest.raises(AuditProgramRefused, match='row'):
         validate_save_payload(bad_type)
+
+    bad_list = payload()
+    bad_list['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'][0][
+        'AuditProcedures2A'] = ['Synthetic procedure']
+    with pytest.raises(AuditProgramRefused, match='row'):
+        validate_save_payload(bad_list)
+
+    bad_technique = payload()
+    bad_technique['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'][0][
+        'AuditTechnique2As'] = 'AUDIT_TECHNIQUES_14'
+    with pytest.raises(AuditProgramRefused, match='row'):
+        validate_save_payload(bad_technique)
 
 
 def test_save_posts_once_to_captured_route():
@@ -261,6 +295,29 @@ def test_save_honors_stop_before_dispatch():
         api.save(payload())
     assert portal.calls == []
     assert api.dispatch_attempted is False
+
+
+@pytest.mark.parametrize('method', ['view', 'routing_binding', 'save'])
+def test_stop_raised_inside_guard_is_not_wrapped(method):
+    from spt_desktop.audit_program_api import AuditProgramApi
+
+    calls = 0
+
+    def stop():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError('stopped')
+
+    portal = Portal(guard_error=RuntimeError('stopped'))
+    api = AuditProgramApi(portal, stop, CASE_ID)
+    with pytest.raises(RuntimeError, match='stopped'):
+        if method == 'view':
+            api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
+        elif method == 'routing_binding':
+            api.routing_binding(SUB_PROCESS_ID)
+        else:
+            api.save(payload())
 
 
 def test_expanded_reviewed_row_shapes_pass():
@@ -437,11 +494,62 @@ def test_save_pre_dispatch_refusal_keeps_previous_marker():
     assert api.dispatch_attempted is True
 
 
-def test_save_token_refusal_rolls_back_attempt_marker():
+def test_view_refuses_read_transport_error():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    portal = Portal(read_error=RuntimeError('transport'))
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='view'):
+        api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
+    assert portal.calls == []
+    assert portal.reads
+
+
+def test_routing_binding_refuses_read_transport_error():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    portal = Portal(read_error=RuntimeError('transport'))
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='routing'):
+        api.routing_binding(SUB_PROCESS_ID)
+    assert portal.calls == []
+    assert portal.reads
+
+
+def test_routing_binding_requires_browser_frame_binding():
     from spt_desktop.audit_program_api import AuditProgramApi
 
-    portal = Portal(result={'error': 'token'})
+    class BrowserPortal(Portal):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.routing = None
+
+        def require_routing(self, sub_process_id, component_id):
+            self.routing = (sub_process_id, component_id)
+
+    portal = BrowserPortal(read_result={'status': 200, 'json': routing_response()})
     api = AuditProgramApi(portal, lambda: None, CASE_ID)
-    assert api.save(payload()) == 'token'
+    assert api.routing_binding(SUB_PROCESS_ID) == (WORKFLOW_STEP_ID, COMPONENT_ID)
+    assert portal.routing == (SUB_PROCESS_ID, COMPONENT_ID)
+
+
+def test_guid_comparisons_ignore_hex_case():
+    from spt_desktop.audit_program_api import AuditProgramApi
+
+    portal = Portal()
+    api = AuditProgramApi(portal, lambda: None, CASE_ID.upper())
+    record = payload()
+    record['CaseAggregateIdentifier'] = CASE_ID.upper()
+    assert api.save(record) == 'ok'
+    assert portal.calls[0][1]['body'] is record
+
+
+@pytest.mark.parametrize('outcome', ['token', 'token_expired', 'origin'])
+def test_save_token_refusal_rolls_back_attempt_marker(outcome):
+    from spt_desktop.audit_program_api import AuditProgramApi
+
+    portal = Portal(result={'error': outcome})
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    assert api.save(payload()) == outcome
     assert api.dispatch_attempted is False
     assert len(portal.calls) == 1

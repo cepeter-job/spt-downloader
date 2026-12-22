@@ -73,10 +73,12 @@ example `31122025` is absent.
 `spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
 validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
-57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the eight-digit
-period codes, the reviewed working-paper codes and the typed row shapes. It
-refuses unknown working-paper codes, non-empty revision collections, unknown
-row keys and unsupported scalar types.
+57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
+working-paper selection, the eight-digit repeated-month period codes with
+start no later than end, and the typed row shapes. Technique fields are the only
+list-valued row fields; other scalar fields accept `None` or text. It refuses
+unknown working-paper codes, non-empty revision collections, unknown row keys
+and unsupported scalar types.
 
 `spt_desktop/audit_program_payload.py` builds a complete payload only from one
 loaded form record. It preserves the loaded `Data` object and overlays only the
@@ -90,10 +92,11 @@ instead of guessing codes. The draft's exact case-routing link must also match
 the loaded `CaseAggregateIdentifier`.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
-page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It waits
-for the form's visible enabled `Simpan` control, checks the case route and the
-iframe binding before and after each call, and uses the read transport for
-`view`/`routing` and the write transport for `save`.
+page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
+compares the frame's `subProcessId` and `componentId` with the reviewed routing
+binding, waits for the form's visible enabled `Simpan` control, checks the case
+route and the iframe binding before and after each call, and uses the read
+transport for `view`/`routing` and the write transport for `save`.
 
 The desktop editor still saves local JSON drafts. A direct-save action remains
 disabled until its confirmation flow is reviewed and wired.

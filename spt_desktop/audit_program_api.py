@@ -23,7 +23,7 @@ _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 _CODE = re.compile(r'[A-Za-z0-9_]{1,120}')
-_PERIOD = re.compile(r'[0-9]{8}')
+_PERIOD = re.compile(r'(0[1-9]|1[0-2])\1[0-9]{4}')
 
 ENVELOPE_KEYS = frozenset({
     'CaseAggregateIdentifier', 'CaseSubProcessIdentifier', 'FormId', 'Data',
@@ -191,10 +191,16 @@ def _is_code(value):
     return isinstance(value, str) and _CODE.fullmatch(value) is not None
 
 
-def _validate_scalar(value):
+def _same_guid(value, expected):
+    return isinstance(value, str) and value.lower() == expected.lower()
+
+
+def _validate_scalar(key, value):
+    if key.startswith('AuditTechnique'):
+        if type(value) is list and all(_is_text(item) for item in value):
+            return
+        raise AuditProgramRefused('row')
     if value is None or _is_text(value):
-        return
-    if type(value) is list and all(_is_text(item) for item in value):
         return
     raise AuditProgramRefused('row')
 
@@ -213,7 +219,7 @@ def _validate_row_value(key, value):
         if not _is_code(value):
             raise AuditProgramRefused('row')
         return
-    _validate_scalar(value)
+    _validate_scalar(key, value)
 
 
 def _validate_row(collection, row):
@@ -229,7 +235,7 @@ def _validate_row(collection, row):
     for key, value in row.items():
         if not _is_text(key):
             raise AuditProgramRefused('row')
-        _validate_scalar(value)
+        _validate_scalar(key, value)
 
 
 def _validate_collection(name, value):
@@ -267,9 +273,14 @@ def _validate_profile(data):
     for key in ('StartTaxablePeriod', 'EndTaxablePeriod'):
         if not isinstance(data[key], str) or _PERIOD.fullmatch(data[key]) is None:
             raise AuditProgramRefused('profile')
+    start = data['StartTaxablePeriod']
+    end = data['EndTaxablePeriod']
+    if start[4:] + start[:2] > end[4:] + end[:2]:
+        raise AuditProgramRefused('profile')
     normals = data['WorkingPaperTypeSelectionNormals']
     zeroes = data['WorkingPaperTypeSelection001s']
     if (type(normals) is not list or type(zeroes) is not list or normals != zeroes
+            or not normals
             or not all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
             or len(set(normals)) != len(normals)):
         raise AuditProgramRefused('profile')
@@ -319,11 +330,19 @@ def _response_outcome(result):
     return 'malformed', status, document
 
 
+def _guard(portal, check_cancel):
+    try:
+        portal.guard()
+    except Exception as error:
+        check_cancel()
+        raise AuditProgramRefused('binding') from error
+
+
 def _routing_binding_from_rows(rows, sub_process_id):
     if type(rows) is not list:
         raise AuditProgramRefused('routing_shape')
     matches = [row for row in rows if isinstance(row, dict)
-               and row.get('SubProcessIdentifier') == sub_process_id]
+               and _same_guid(row.get('SubProcessIdentifier'), sub_process_id)]
     if len(matches) != 1:
         raise AuditProgramRefused('routing_shape')
     row = matches[0]
@@ -334,7 +353,7 @@ def _routing_binding_from_rows(rows, sub_process_id):
         raise AuditProgramRefused('routing_shape')
     bound = [component for component in components if isinstance(component, dict)
              and component.get('Code') == FORM_ID
-             and component.get('WorkflowStepIdentifier') == workflow_step_id]
+             and _same_guid(component.get('WorkflowStepIdentifier'), workflow_step_id)]
     if len(bound) != 1:
         raise AuditProgramRefused('routing_shape')
     component_id = bound[0].get('RecordId')
@@ -360,10 +379,7 @@ class AuditProgramApi:
             if not isinstance(value, str) or _GUID.fullmatch(value) is None:
                 raise AuditProgramRefused('identifier')
         self.check_cancel()
-        try:
-            self.portal.guard()
-        except Exception as error:
-            raise AuditProgramRefused('binding') from error
+        _guard(self.portal, self.check_cancel)
         body = {
             'CaseAggregateIdentifier': self.case_id,
             'CaseSubProcessIdentifier': main_sub_process_id,
@@ -387,17 +403,14 @@ class AuditProgramApi:
                            audit_program_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000)
         self.check_cancel()
-        try:
-            self.portal.guard()
-        except Exception as error:
-            raise AuditProgramRefused('binding') from error
+        _guard(self.portal, self.check_cancel)
         if outcome != 'ok' or not isinstance(document, dict):
             raise AuditProgramRefused('view')
         payload = document.get('Payload')
         if (not isinstance(payload, dict)
                 or frozenset(payload) != VIEW_PAYLOAD_KEYS
-                or payload.get('CaseAggregateIdentifier') != self.case_id
-                or payload.get('CaseSubProcessIdentifier') != main_sub_process_id
+                or not _same_guid(payload.get('CaseAggregateIdentifier'), self.case_id)
+                or not _same_guid(payload.get('CaseSubProcessIdentifier'), main_sub_process_id)
                 or payload.get('FormId') != FORM_ID
                 or payload.get('Portal') is not False
                 or type(payload.get('Data')) is not dict
@@ -410,10 +423,7 @@ class AuditProgramApi:
         if not isinstance(sub_process_id, str) or _GUID.fullmatch(sub_process_id) is None:
             raise AuditProgramRefused('identifier')
         self.check_cancel()
-        try:
-            self.portal.guard()
-        except Exception as error:
-            raise AuditProgramRefused('binding') from error
+        _guard(self.portal, self.check_cancel)
         body = {'AggregateIdentifier': self.case_id, 'LanguageId': 'id-ID'}
         started = time.perf_counter()
         try:
@@ -430,24 +440,22 @@ class AuditProgramApi:
                            audit_program_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000)
         self.check_cancel()
-        try:
-            self.portal.guard()
-        except Exception as error:
-            raise AuditProgramRefused('binding') from error
+        _guard(self.portal, self.check_cancel)
         if outcome != 'ok' or not isinstance(document, dict):
             raise AuditProgramRefused('routing')
-        return _routing_binding_from_rows(document.get('Payload'), sub_process_id)
+        binding = _routing_binding_from_rows(document.get('Payload'), sub_process_id)
+        require_routing = getattr(self.portal, 'require_routing', None)
+        if require_routing is not None:
+            require_routing(sub_process_id, binding[1])
+        return binding
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""
         validate_save_payload(payload)
-        if payload['CaseAggregateIdentifier'] != self.case_id:
+        if not _same_guid(payload['CaseAggregateIdentifier'], self.case_id):
             raise AuditProgramRefused('case_binding')
         self.check_cancel()
-        try:
-            self.portal.guard()
-        except Exception as error:
-            raise AuditProgramRefused('binding') from error
+        _guard(self.portal, self.check_cancel)
         previously_dispatched = self.dispatch_attempted
         self.dispatch_attempted = True
         started = time.perf_counter()
@@ -475,5 +483,6 @@ class AuditProgramApi:
         try:
             self.portal.guard()
         except Exception:
+            self.check_cancel()
             return 'uncertain'
         return outcome

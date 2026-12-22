@@ -24,6 +24,7 @@ _HOST = ('<iframe class="connector-iframe" src="{frame}" '
 _COMPONENT = '''
 <button id="save" type="submit">Simpan</button>
 <script>
+window.clicks = 0;
 window.reads = 0;
 window.writes = 0;
 document.getElementById('save').addEventListener('click', () => { window.clicks++; });
@@ -84,6 +85,56 @@ def test_binding_records_load_steps_and_never_clicks(context, monkeypatch):
     assert all(fields['duration_ms'] >= 0 for event, fields in events
                if event == 'audit_program.load_timing')
     assert portal.frame.evaluate('window.clicks') == 0
+
+
+def test_routing_binding_matches_frame_ids(context):
+    _serve(context)
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+    assert portal.guard() == {}
+    with pytest.raises(AuditProgramRefused, match='frame_binding'):
+        portal.require_routing(SUB_PROCESS_ID, '00000000-0000-4000-8000-000000000099')
+
+
+def test_frame_requires_same_case_id(context):
+    wrong_case = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+    _serve(context, frame=_FRAME.replace(CASE_ID, wrong_case))
+    with pytest.raises(AuditProgramRefused, match='case_binding'):
+        AuditProgramPage(context.new_page(), _CASE, lambda: None)
+
+
+def test_multiple_matching_frames_are_refused(context):
+    host = _HOST.format(frame=_FRAME.replace('&', '&amp;'), component=COMPONENT_ID)
+    context.route('**/*', lambda route: route.fulfill(content_type='text/html', body=(
+        host + host if route.request.url == _CASE else _COMPONENT
+    )) if route.request.url in (_CASE, _FRAME) else route.abort())
+    with pytest.raises(AuditProgramRefused, match='frame'):
+        AuditProgramPage(context.new_page(), _CASE, lambda: None)
+
+
+def test_duplicate_save_buttons_are_refused(context):
+    _serve(context, component='<button type="submit">Simpan</button>'
+                             '<button type="submit">Simpan</button>')
+    with pytest.raises(AuditProgramRefused, match='frame'):
+        AuditProgramPage(context.new_page(), _CASE, lambda: None)
+
+
+def test_disabled_save_button_times_out(context, monkeypatch):
+    monkeypatch.setattr(audit_program_browser, '_FRAME_READY_SECONDS', 0.2)
+    _serve(context, component='<button type="submit" disabled>Simpan</button>')
+    with pytest.raises(AuditProgramRefused, match='frame'):
+        AuditProgramPage(context.new_page(), _CASE, lambda: None)
+
+
+def test_read_pre_dispatch_refusal_is_not_write_not_sent(context):
+    _serve(context)
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    portal.page.evaluate("""() => {
+        const host = document.querySelector('iframe.connector-iframe');
+        host.after(host.cloneNode(true));
+    }""")
+    with pytest.raises(AuditProgramRefused, match='frame_changed'):
+        portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-read'))
 
 
 def test_guard_refuses_a_replaced_iframe_or_changed_case_route(context):

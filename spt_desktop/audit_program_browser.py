@@ -49,6 +49,7 @@ class AuditProgramPage:
         self.url = url
         self.check_cancel = check_cancel
         self.case_id = case_id_from_url(url)
+        self._routing = None
         self._load_case()
 
     @staticmethod
@@ -71,7 +72,7 @@ class AuditProgramPage:
             for frame in page.frames:
                 match = _FRAME_ROUTE.fullmatch(frame.url)
                 if frame.parent_frame == page.main_frame and match:
-                    if match[1] != self.case_id:
+                    if match[1].lower() != self.case_id.lower():
                         raise AuditProgramRefused('case_binding')
                     frames.append(frame)
             if len(frames) > 1:
@@ -90,6 +91,21 @@ class AuditProgramPage:
             page.wait_for_timeout(150)
         raise AuditProgramRefused('frame')
 
+    def require_routing(self, sub_process_id, component_id):
+        if not isinstance(sub_process_id, str) or not isinstance(component_id, str):
+            raise AuditProgramRefused('identifier')
+        if (sub_process_id_from_frame(self.frame_url).lower() != sub_process_id.lower()
+                or component_id_from_frame(self.frame_url).lower() != component_id.lower()):
+            raise AuditProgramRefused('frame_binding')
+        self._routing = (sub_process_id.lower(), component_id.lower())
+
+    def _guard_routing(self):
+        if self._routing is None:
+            return
+        if (sub_process_id_from_frame(self.frame_url).lower() != self._routing[0]
+                or component_id_from_frame(self.frame_url).lower() != self._routing[1]):
+            raise AuditProgramRefused('frame_binding')
+
     def guard_route(self):
         self.check_cancel()
         if self.page.url != self.url:
@@ -99,6 +115,7 @@ class AuditProgramPage:
         self.guard_route()
         if self.frame.is_detached() or self.frame.url != self.frame_url:
             raise AuditProgramRefused('frame_changed')
+        self._guard_routing()
         result = self.frame_element.evaluate(
             f'({_FRAME_BINDING})(frame, expected)', self.frame_url)
         if result is not True:
@@ -110,6 +127,7 @@ class AuditProgramPage:
         if (self.frame.is_detached() or self.frame.url != self.frame_url
                 or self.frame.parent_frame != self.page.main_frame):
             raise AuditProgramRefused('frame_changed')
+        self._guard_routing()
 
     def evaluate_read(self, script, request):
         return self._evaluate_bound(script, request, write=False)
