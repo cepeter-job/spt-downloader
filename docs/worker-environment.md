@@ -39,10 +39,40 @@ rather than inheriting a potentially hostile external override. The uv-only
 trust flags `UV_NATIVE_TLS` and `UV_SYSTEM_CERTS` are allowed for
 bootstrap, not the application worker.
 
+uv 0.14.0 defaults to the operating-system certificate store on Windows
+and macOS instead of its bundled Mozilla roots (Linux still uses the
+bundled roots). The owned bootstrap therefore inherits machine trust
+(also covering corporate proxy roots already installed in the system
+store). The supported owned-bootstrap rollback is `UV_SYSTEM_CERTS=false`
+in the parent environment: it is in `_UV_TRUST_ALLOWLIST`, so
+`bootstrap_environment()` forwards it to uv and it never reaches the
+worker. Upstream also offers `UV_TLS_CA_STORE=bundled` (or
+`--tls-ca-store bundled`), but the packaged launcher filters parent
+settings to the allowlist above, so that variable is silently dropped
+for owned bootstrap and cannot recover a packaged-app failure; it
+remains a direct-uv-CLI option only. The legacy `UV_NATIVE_TLS` stays
+in the allowlist for compatibility but uv 0.14.0 ignores it, so it has
+no effect with the pinned uv. Do not broaden the allowlist or weaken
+TLS/hash verification to work around a trust failure — fix the machine
+trust root or use the documented rollback instead. See
+[uv 0.14.0 release notes](https://github.com/astral-sh/uv/releases/tag/0.14.0).
+
 The launcher owns `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`,
 `PYTHONNOUSERSITE=1`, and `PYTHONBREAKPOINT=0`. The uv bootstrap also
 owns `UV_NO_CONFIG=1`, `UV_PYTHON_INSTALL_DIR`, and `UV_CACHE_DIR`.
 No unreviewed parent setting may supersede these choices.
+
+uv 0.14.0 stores cached wheels content-addressed by default: wheel
+identity deduplicates across indexes, and identical files may be
+hardlinked across wheels on supporting filesystems, instead of
+separate copies per index. No cache clear is required on
+upgrade — existing entries are reused as-is and only newly cached
+wheels are deduplicated; the cache directory remains shareable with
+older uv versions for artifact identity. Ownership is unchanged:
+bootstrap still forces the owned `UV_CACHE_DIR` under the application
+root, and hash-verified installs (`uv pip sync --require-hashes`) remain
+the acceptance gate regardless of cache hits. See
+[ci-dan-rilis cache notes](ci-dan-rilis.md#cache-dan-cpu).
 
 ## Exclusions and security boundary
 

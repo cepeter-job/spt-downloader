@@ -94,8 +94,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.16'
-          checksum: '26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806'
+          version: '0.14.0'
+          checksum: '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -229,8 +229,8 @@ jobs:
         id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.16'
-          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
+          version: '0.14.0'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true
@@ -346,8 +346,8 @@ jobs:
       - name: Set up pinned uv and audit dependency cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.16'
-          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
+          version: '0.14.0'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
           cache-python: true
@@ -427,8 +427,8 @@ jobs:
       - name: Set up pinned uv, build wheel cache and managed Python cache
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.16'
-          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
+          version: '0.14.0'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-python: true

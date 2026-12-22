@@ -23,8 +23,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.16'
-          checksum: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351'
+          version: '0.14.0'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
           python-version: '3.14.8'
           enable-cache: true
           cache-python: true

@@ -3,6 +3,7 @@ import importlib.util
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -389,23 +390,33 @@ def _runtime_uv_pin():
 
 
 def test_build_uv_pin_matches_runtime_and_hashed_lock():
-    expected = 'uv==' + _runtime_uv_pin()
+    pin = _runtime_uv_pin()
+    expected = 'uv==' + pin
     for relative in ('requirements-build.txt', 'locks/build.txt'):
         lines = (ROOT / relative).read_text(encoding='utf-8').splitlines()
         pins = [line.split()[0] for line in lines if line.startswith('uv==')]
         assert pins == [expected], f'{relative} must match the application uv pin'
+    # setup.cmd gates CLI setup on the exact pin in three literals (missing-binary
+    # message, PowerShell version check, guidance message). It drifted to 0.13.7
+    # while runtime stayed 0.13.16 until #510, so assert every uv literal matches.
+    # Match only uv-context literals so the CPython pin in the same file is ignored.
+    setup_text = (ROOT / 'setup.cmd').read_text(encoding='utf-8')
+    literals = (re.findall(r'uv (\d+\.\d+\.\d+)', setup_text)
+                + re.findall(r"-ne '(\d+\.\d+\.\d+)'", setup_text))
+    assert literals == [pin, pin, pin], (
+        f'setup.cmd uv literals {literals} must all match the application uv pin {pin!r}')
 
 
 def test_every_uv_bootstrap_checks_the_reviewed_platform_archive_bytes():
     from support_workflows import load_workflow
 
-    # Official uv 0.13.16 release asset digests, recorded independently of the
+    # Official uv 0.14.0 release asset digests, recorded independently of the
     # setup action's remotely resolved release manifest:
-    # https://github.com/astral-sh/uv/releases/tag/0.13.16
-    assert _runtime_uv_pin() == '0.13.16'
+    # https://github.com/astral-sh/uv/releases/tag/0.14.0
+    assert _runtime_uv_pin() == '0.14.0'
     reviewed = {
-        'ubuntu-24.04': '26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806',
-        'windows-2022': '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351',
+        'ubuntu-24.04': '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9',
+        'windows-2022': '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f',
     }
     checked = 0
     for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
