@@ -75,15 +75,18 @@ validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
 57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
 working-paper selection, the eight-digit repeated-month period codes with
-start no later than end, and the typed row shapes. Technique fields are the only
-list-valued row fields; other scalar fields accept `None` or text. It refuses
-unknown working-paper codes, non-empty revision collections, unknown row keys
-and unsupported scalar types.
+start no later than end, and the typed row shapes. The form-load path also
+requires the loaded record to have the supported `Normal`/`COMPLIANCE` profile
+and empty revision collections, sharing the same loaded-profile check as the
+builder. Technique fields are the only list-valued row fields; other scalar
+fields accept `None` or text. It refuses unknown working-paper codes, non-empty
+revision collections, unknown row keys and unsupported scalar types.
 
 `spt_desktop/audit_program_payload.py` builds a complete payload only from one
-loaded form record. It refuses a loaded record whose `DocumentVersioning` is
-not `Normal` or whose `AuditPurpose` is not `COMPLIANCE`, then preserves that
-loaded profile and identity. It preserves the loaded `Data` object and overlays
+loaded form record. It uses the same loaded-profile check as the API and
+refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
+`AuditPurpose` is not `COMPLIANCE`, or whose revision collections are non-empty,
+then preserves that loaded profile and identity. It preserves the loaded `Data` object and overlays
 only the reviewed draft fields: periods, working-paper selection and the Normal
 plan/uraian rows. Loaded identity, attachments, other rows and revision
 collections stay as returned by Coretax; the validator still refuses a

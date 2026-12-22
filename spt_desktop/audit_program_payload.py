@@ -12,7 +12,8 @@ import re
 
 from .audit_program import DOCUMENT_VERSIONS, AuditDraftError, validate_case_url
 from .audit_program_api import (
-    AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, validate_save_payload,
+    AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, validate_loaded_profile,
+    validate_save_payload,
 )
 
 _WORKING_PAPER_CODES = {
@@ -204,11 +205,6 @@ def _validate_view_payload(view_payload):
         raise AuditProgramRefused('view_shape')
 
 
-def _validate_loaded_profile(data):
-    if data['DocumentVersioning'] != 'Normal' or data['AuditPurpose'] != 'COMPLIANCE':
-        raise AuditProgramRefused('profile')
-
-
 def _validate_draft_binding(view_payload, draft):
     try:
         validate_case_url(draft.case_url)
@@ -262,7 +258,7 @@ def _apply_position(data, position, papers):
 def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
-    _validate_loaded_profile(view_payload['Data'])
+    validate_loaded_profile(view_payload['Data'])
     _validate_draft_binding(view_payload, draft)
     papers = _draft_papers(draft)
     _validate_draft_period(draft)

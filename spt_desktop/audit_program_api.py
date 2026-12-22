@@ -264,9 +264,19 @@ def _validate_envelope(payload):
         raise AuditProgramRefused('flags')
 
 
-def _validate_profile(data):
-    if data['DocumentVersioning'] != 'Normal' or data['AuditPurpose'] != 'COMPLIANCE':
+def validate_loaded_profile(data):
+    """Require the loaded record to be the supported Normal/COMPLIANCE profile."""
+    if (type(data) is not dict
+            or data.get('DocumentVersioning') != 'Normal'
+            or data.get('AuditPurpose') != 'COMPLIANCE'):
         raise AuditProgramRefused('profile')
+    for key in _REVISION_COLLECTIONS:
+        if data.get(key):
+            raise AuditProgramRefused('profile')
+
+
+def _validate_profile(data):
+    validate_loaded_profile(data)
     for key in ('Taxpayer', 'Tin'):
         if not _is_text(data[key]) or not data[key].strip():
             raise AuditProgramRefused('profile')
@@ -421,11 +431,14 @@ class AuditProgramApi:
                 or type(payload.get('Data')) is not dict
                 or frozenset(payload['Data']) != DATA_KEYS):
             raise AuditProgramRefused('view_shape')
+        validate_loaded_profile(payload['Data'])
         self._view = {
             'sub_process_id': main_sub_process_id.lower(),
             'workflow_step_id': workflow_step_id.lower(),
             'taxpayer': payload['Data']['Taxpayer'],
             'tin': payload['Data']['Tin'],
+            'document_version': payload['Data']['DocumentVersioning'],
+            'audit_purpose': payload['Data']['AuditPurpose'],
         }
         return payload
 
@@ -488,6 +501,8 @@ class AuditProgramApi:
         data = payload['Data']
         if data['Taxpayer'] != view['taxpayer'] or data['Tin'] != view['tin']:
             raise AuditProgramRefused('view_binding')
+        if view['document_version'] != 'Normal' or view['audit_purpose'] != 'COMPLIANCE':
+            raise AuditProgramRefused('profile')
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""

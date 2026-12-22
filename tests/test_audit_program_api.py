@@ -599,6 +599,29 @@ def test_view_refuses_read_transport_error():
     assert portal.reads
 
 
+@pytest.mark.parametrize('change', ['version', 'purpose', 'revision'])
+def test_view_refuses_unsupported_loaded_profile_and_save_writes_nothing(change):
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    loaded = view_payload()
+    if change == 'version':
+        loaded['Data']['DocumentVersioning'] = 'Perubahan'
+    elif change == 'purpose':
+        loaded['Data']['AuditPurpose'] = 'OTHER'
+    else:
+        loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
+    portal = Portal(read_result={
+        'status': 200,
+        'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': loaded},
+    })
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID)
+    with pytest.raises(AuditProgramRefused, match='binding'):
+        api.save(payload())
+    assert portal.calls == []
+
+
 def test_routing_binding_refuses_read_transport_error():
     from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
 
