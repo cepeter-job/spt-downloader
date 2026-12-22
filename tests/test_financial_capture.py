@@ -178,7 +178,7 @@ def test_induk_timeout_records_structure_without_private_dom_or_repairing_captur
     assert event['tab_views'] == want_views
     assert event['panel_controlled'] is True and event['tab_state'] == 'selected'
     assert event['ordinal'] == 1 and event['tax_kind'] == 'corporate'
-    assert event['source_requested'] == 'dom' and event['duration_ms'] >= 2000
+    assert event['source_requested'] == 'dom' and 0 < event['duration_ms'] <= 2000
     text = json.dumps(diagnostic_records(tmp_path))
     for secret in ('SYNTHETIC_PANEL_SECRET', 'SYNTHETIC_FIELD_SECRET', '0000123',
                    '1.234,56', ORIGIN, RECORD['record_id'], 'aria-controls', 'outerHTML'):
