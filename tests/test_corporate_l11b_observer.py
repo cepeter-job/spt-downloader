@@ -17,7 +17,7 @@ def test_observer_emits_only_exact_two_pin_proof(monkeypatch, defect):
         def __init__(self, name):
             self.name = name
 
-        def evaluate(self, script):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.name not in ('Induk', 'L11-B')
 
         def inner_text(self):

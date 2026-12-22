@@ -345,7 +345,7 @@ def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatc
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -391,6 +391,112 @@ def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatc
     assert inspected == ['Induk']
 
 
+def _tab_read_observer(monkeypatch, tab, *, check_cancel=None, inspected=None):
+    import coretax_browser
+    import coretax_corporate
+    import coretax_json
+
+    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
+    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
+    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
+    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    tabs = [tab]
+    monkeypatch.setattr(coretax_corporate, '_tabs',
+                        lambda page: (object(), SimpleNamespace(count=lambda: len(tabs),
+                                                                 nth=lambda i: tabs[i])))
+    form = SimpleNamespace(count=lambda: 1, is_visible=lambda: True)
+    panel = SimpleNamespace(locator=lambda selector: form)
+
+    def fake_panel(page, view, tab_arg, caption, record, cancel):
+        if inspected is not None:
+            inspected.append(caption)
+        return panel
+
+    monkeypatch.setattr(coretax_corporate, '_native_panel', fake_panel)
+    page = _build_gate_page('c' * 64)
+    return coretax_corporate.observe_forms(
+        page, {'list_url': 'https://synthetic.invalid/list',
+               'record_id': 'SYNTHETIC-ID'},
+        ('synthetic', 2025, 'period'), object(), approved_digest='c' * 64,
+        check_cancel=check_cancel)
+
+
+def test_corporate_tab_read_retries_transient_timeout(monkeypatch):
+    import coretax_browser
+
+    calls, inspected = [], []
+
+    class Tab:
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
+            if len(calls) == 1:
+                raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
+            return False
+
+        def inner_text(self):
+            return 'Induk'
+
+    forms = _tab_read_observer(monkeypatch, Tab(), inspected=inspected)
+    assert forms is not None and forms[0]['name'] == 'Induk'
+    assert inspected == ['Induk']
+    assert len(calls) == 2
+    assert all(timeout is not None and 0 < timeout <= 1000 for timeout in calls)
+
+
+def test_corporate_tab_read_persistent_timeout_falls_back_whole_record(
+        monkeypatch, tmp_path):
+    import coretax_browser
+    import coretax_corporate
+    from spt_desktop import diagnostics
+
+    clock = [0.0]
+    monkeypatch.setattr(coretax_corporate.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(coretax_browser, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(coretax_browser, 'DETAIL_PANEL_TIMEOUT', 2)
+    calls, inspected = [], []
+
+    class Tab:
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
+            clock[0] += 1.0
+            raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
+
+        def inner_text(self):
+            return 'Induk'
+
+    with diagnostics.session(tmp_path, 'worker') as log:
+        forms = _tab_read_observer(monkeypatch, Tab(), inspected=inspected)
+        assert log.flush()
+    assert forms is None and inspected == []
+    assert len(calls) == 2
+    event, = [e for e in records(tmp_path) if e['event'] == 'corporate.observe_unavailable']
+    assert event['corporate_observer_stage'] == 'tab'
+    assert event['corporate_refusal_reason'] == 'tab_unrecognized'
+    assert event['error']['type'] == 'TimeoutError'
+
+
+def test_corporate_tab_read_retry_honors_stop(monkeypatch):
+    import coretax_browser
+
+    calls = []
+
+    class Tab:
+        def evaluate(self, expression, arg=None, *, timeout=None):
+            calls.append(timeout)
+            raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
+
+        def inner_text(self):
+            return 'Induk'
+
+    def cancel():
+        if calls:
+            raise coretax_browser.CaptureCancelled('synthetic stop')
+
+    with pytest.raises(coretax_browser.CaptureCancelled):
+        _tab_read_observer(monkeypatch, Tab(), check_cancel=cancel)
+    assert len(calls) == 1
+
+
 def _observe_with_tabs(monkeypatch, tabs, captions):
     import coretax_browser
     import coretax_corporate
@@ -405,7 +511,7 @@ def _observe_with_tabs(monkeypatch, tabs, captions):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -554,7 +660,7 @@ def test_corporate_observe_timing_records_stage_bounds_only(monkeypatch, tmp_pat
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
@@ -669,7 +775,7 @@ def _observe_with_capture(monkeypatch, tmp_path, *, missing_tab=None):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, expression, arg=None, *, timeout=None):
             return self.disabled
 
         def inner_text(self):
