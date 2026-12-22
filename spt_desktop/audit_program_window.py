@@ -28,40 +28,8 @@ _ERRORS = {
 }
 
 
-class AuditProgramWindow(tk.Toplevel):
-    def __init__(self, root, close):
-        super().__init__(root)
-        self.title(copy_text('tools.audit_program'))
-        self.scale = configure_dialog(self, root, size_dip=(990, 650))
-        self._close = close
-        self.protocol('WM_DELETE_WINDOW', self._close_requested)
-        self.status = tk.StringVar(self)
-        self.fields = {name: tk.StringVar(self) for name in _HEADER}
-        self.positions = []
-        self._position_dialog = None
-        self._paper_order = ()
-
-        shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
-        shell.pack(fill='both', expand=True)
-        ttk.Label(shell, text=copy_text('audit_program.scope'),
-                  style='SPT.Caption.TLabel', wraplength=self._px(490)).pack(anchor='w')
-        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
-        footer.pack(side='bottom', fill='x', pady=(self._px(10), 0))
-        ttk.Label(footer, textvariable=self.status, style='SPT.TLabel',
-                  wraplength=self._px(490)).pack(anchor='w')
-        buttons = ttk.Frame(footer, style='SPT.Card.TFrame')
-        buttons.pack(fill='x', pady=(self._px(6), 0))
-        self._button(buttons, 'audit_program.open_draft', self._open_draft).pack(side='left', padx=(0, self._px(8)))
-        self._button(buttons, 'audit_program.open_case', self._open_case).pack(side='left')
-        self._button(buttons, 'audit_program.save', self._save, primary=True).pack(side='right')
-
-        notebook = ttk.Notebook(shell)
-        notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
-        self._make_case_tab(self._tab(notebook, 'audit_program.tab.case'))
-        self._make_positions_tab(self._tab(notebook, 'audit_program.tab.positions'))
-        self._make_notes_tab(self._tab(notebook, 'audit_program.tab.notes'))
-        notebook.enable_traversal()
-        self._populate(AuditDraft())
+class _AuditProgramLayout:
+    """Build the notebook, form fields and position table."""
 
     def _px(self, dip):
         return dip_to_px(dip, self.scale)
@@ -164,31 +132,14 @@ class AuditProgramWindow(tk.Toplevel):
         box.pack(fill='both', expand=True)
         return box
 
+
+class _AuditProgramPositions:
+    """Manage selected working papers and the position editor dialog."""
+
     def _selected_papers(self):
         selected = tuple(self.paper_list.get(index) for index in self.paper_list.curselection())
         return tuple(paper for paper in self._paper_order if paper in selected) + tuple(
             paper for paper in selected if paper not in self._paper_order)
-
-    def _snapshot(self):
-        return AuditDraft(
-            **{name: value.get() for name, value in self.fields.items()},
-            working_papers=self._selected_papers(), positions=tuple(self.positions),
-            **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
-        )
-
-    def _populate(self, draft):
-        for name, value in self.fields.items():
-            value.set(getattr(draft, name))
-        self._paper_order = draft.working_papers
-        self.paper_list.selection_clear(0, 'end')
-        for paper in draft.working_papers:
-            self.paper_list.selection_set(WORKING_PAPERS.index(paper))
-        self.positions[:] = draft.positions
-        self._show_positions()
-        for name, box in self.notes.items():
-            box.delete('1.0', 'end')
-            box.insert('1.0', getattr(draft, name))
-        self._baseline = draft
 
     def _show_positions(self, select=None):
         self.position_table.delete(*self.position_table.get_children())
@@ -279,6 +230,63 @@ class AuditProgramWindow(tk.Toplevel):
         self._button(controls, 'audit_program.apply_position', apply, primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         paper.focus_set()
+
+
+class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Toplevel):
+    def __init__(self, root, close):
+        super().__init__(root)
+        self.title(copy_text('tools.audit_program'))
+        self.scale = configure_dialog(self, root, size_dip=(990, 650))
+        self._close = close
+        self.protocol('WM_DELETE_WINDOW', self._close_requested)
+        self.status = tk.StringVar(self)
+        self.fields = {name: tk.StringVar(self) for name in _HEADER}
+        self.positions = []
+        self._position_dialog = None
+        self._paper_order = ()
+
+        shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
+        shell.pack(fill='both', expand=True)
+        ttk.Label(shell, text=copy_text('audit_program.scope'),
+                  style='SPT.Caption.TLabel', wraplength=self._px(490)).pack(anchor='w')
+        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
+        footer.pack(side='bottom', fill='x', pady=(self._px(10), 0))
+        ttk.Label(footer, textvariable=self.status, style='SPT.TLabel',
+                  wraplength=self._px(490)).pack(anchor='w')
+        buttons = ttk.Frame(footer, style='SPT.Card.TFrame')
+        buttons.pack(fill='x', pady=(self._px(6), 0))
+        self._button(buttons, 'audit_program.open_draft', self._open_draft).pack(side='left', padx=(0, self._px(8)))
+        self._button(buttons, 'audit_program.open_case', self._open_case).pack(side='left')
+        self._button(buttons, 'audit_program.save', self._save, primary=True).pack(side='right')
+
+        notebook = ttk.Notebook(shell)
+        notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        self._make_case_tab(self._tab(notebook, 'audit_program.tab.case'))
+        self._make_positions_tab(self._tab(notebook, 'audit_program.tab.positions'))
+        self._make_notes_tab(self._tab(notebook, 'audit_program.tab.notes'))
+        notebook.enable_traversal()
+        self._populate(AuditDraft())
+
+    def _snapshot(self):
+        return AuditDraft(
+            **{name: value.get() for name, value in self.fields.items()},
+            working_papers=self._selected_papers(), positions=tuple(self.positions),
+            **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
+        )
+
+    def _populate(self, draft):
+        for name, value in self.fields.items():
+            value.set(getattr(draft, name))
+        self._paper_order = draft.working_papers
+        self.paper_list.selection_clear(0, 'end')
+        for paper in draft.working_papers:
+            self.paper_list.selection_set(WORKING_PAPERS.index(paper))
+        self.positions[:] = draft.positions
+        self._show_positions()
+        for name, box in self.notes.items():
+            box.delete('1.0', 'end')
+            box.insert('1.0', getattr(draft, name))
+        self._baseline = draft
 
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
