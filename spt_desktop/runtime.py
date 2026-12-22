@@ -21,14 +21,16 @@ RUNTIME_LOCK = 'locks/runtime.txt'
 # Daftar eksplisit ini adalah batas paket worker; jangan salin workspace
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
-    'coretax.py', 'coretax_browser.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
+    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
     'coretax_portal_request.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_mpn.py', 'coretax_mpn_browser.py',
     'coretax_mpn_export.py', 'coretax_mpn_ui.py', 'coretax_mpn_period_probe.py',
     'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',
-    'coretax_corporate_projection.py', 'coretax_corporate_l10d.py',
+    'coretax_corporate_projection.py', 'coretax_corporate_projection_l10c.py',
+    'coretax_corporate_projection_l11b.py', 'coretax_corporate_projection_l11c.py',
+    'coretax_corporate_l10d.py',
     'coretax_pph21_json_bindings.py', 'coretax_pph21_observer.py', 'coretax_pph21_projection.py',
     'coretax_template_cells.py', 'coretax_masa_templates.py',
     'coretax_badan_template.py', 'resources/corporate_format.xlsx',

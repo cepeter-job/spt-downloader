@@ -288,7 +288,7 @@ corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
 Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
 maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
 akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
-body 4 MiB. Pilot DOM 500 baris tidak memperluas kontrak native ini.
+body 4 MiB. Baseline DOM 500 baris tidak memperluas kontrak native ini.
 Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
 dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
 seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
@@ -297,6 +297,15 @@ privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
 Periksa detail_source.used dan corporate.l3b_native_acquisition pada
 checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
 tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+
+Catatan pensiun: flag `--pilot-l3b-direct-api` untuk pilot perbandingan
+DOM-only L3-B sudah dihentikan. Parser masih mengenalinya, tetapi menolaknya
+dengan pesan migrasi sebelum browser dimulai. Pilot tersebut mengambil tabel
+L3-B segar melalui DOM lalu membandingkannya dengan request baca langsung;
+`--l3b-api-first` adalah jalur akuisisi native API-first untuk `json-first`,
+bukan alias diam-diam. Gunakan
+`--spt-badan-only --detail-source json-first --l3b-api-first` untuk akuisisi
+native.
 Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
 diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
 atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
@@ -355,14 +364,13 @@ berdasarkan jumlah request.
 
 Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
 
-### Eksperimen pagination langsung grid Masa dan PPh 21/26
+### Pagination langsung grid Masa dan PPh 21/26
 
-Gunakan `--detail-source json-first --masa-api-first [ppn|unifikasi|pph21|all]`
-pada pengambilan CLI baru dengan browser milik aplikasi (tanpa `--spt-badan-only`
-atau `--mpn-only`). Tanpa argumen tambahan, `--masa-api-first` mengaktifkan
-ketiga keluarga grid yang ditinjau (`ppn`, `unifikasi`, `pph21`); nilai keluarga
-tunggal membatasi eksperimen hanya pada keluarga tersebut agar pengujian bertahap
-dapat dilakukan terpisah.
+Pengambilan CLI baru dengan `--detail-source json-first` dan browser milik
+aplikasi (tanpa `--spt-badan-only` atau `--mpn-only`) kini mengaktifkan
+pagination langsung ketiga keluarga grid secara default. Gunakan
+`--masa-api-first [ppn|unifikasi|pph21|all]` untuk memilih keluarga tertentu,
+atau `--no-masa-api-first` untuk kembali ke jalur pasif `json-first`.
 
 Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
 `loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
@@ -389,9 +397,9 @@ diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
 (`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
 halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
 dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
-jumlah baris sama. Default CLI, mode pasif tanpa flag, dan GUI desktop tidak
-berubah; live acceptance pada akun berwenang tetap diperlukan sebelum mengubah
-default.
+jumlah baris sama. Default DOM, `--no-masa-api-first`, dan GUI desktop tidak
+berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan waktu operasi
+sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
 
 ### Diagnosis kegagalan startup CLI
 

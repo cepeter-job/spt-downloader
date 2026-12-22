@@ -36,15 +36,23 @@ for seed comparison. No UI page turns on successful acquisition.
 The production API-first seed comparator also accepts an exact bare Pasal 22
 or Pasal 23 caption when the same raw row carries that bare alias and the fresh
 catalog binds ARTICLE22 or ARTICLE23 to its exact full caption. Other cells and
-row order must still match exactly. The workbook keeps the catalog caption;
- Record
-only aggregate acquisition timing/status/page count. No change to native
+row order must still match exactly. The workbook keeps the catalog caption.
+Record only aggregate acquisition timing/status/page count. No change to native
 contract replay or whole-return eligibility: all existing registry, coverage,
 projection, privacy, identity and attachment gates apply. Ordinary evidence
 refusal uses the existing whole-return json-first DOM fallback; fatal
 identity/privacy/auth errors and Stop remain fatal. No defaults or GUI
 behavior changes. Require live acceptance before removing opt-in or
 widening page size.
+
+The retired `--pilot-l3b-direct-api` flag is still recognized by argparse but
+rejected with exit status 2 and a migration notice before any browser starts.
+The old DOM-only L3-B comparison pilot captured a fresh Corporate table through
+the DOM and compared direct reads against the reconciled table. It is not an
+alias for the JSON-first `--l3b-api-first` native API-first path, which
+acquires pages from verified original API responses under the native contract
+above. Use `--spt-badan-only --detail-source json-first --l3b-api-first` for
+native acquisition.
 
 ## L9 group-aware read initialization (experimental)
 

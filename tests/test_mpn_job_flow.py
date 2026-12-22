@@ -144,6 +144,7 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
     def mpn(page, data, folder, **kwargs):
         assert 'page-close' not in calls and 'context-close' not in calls
         assert kwargs.get('direct_api', False) is direct_api
+        assert kwargs.get('scoped_only', False) is False
         calls.append('MPN')
         if mpn_only:
             assert data['records'] == [] and data['cli_detail_scope'] == 'mpn-only'
@@ -175,6 +176,62 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
     else:
         assert result == 0 and calls.index('SPT') < calls.index('MPN') < calls.index('page-close')
         assert (tmp_path / 'output' / 'MPN_2025.xlsx').is_file()
+
+
+@pytest.mark.parametrize('mpn_only', [False, True])
+def test_cli_scoped_only_forwards_direct_and_scoped_options(tmp_path, monkeypatch, mpn_only):
+    import coretax
+    calls = []
+    run = scope_run()
+    page = SimpleNamespace(set_viewport_size=lambda _: None, is_closed=lambda: False,
+                           close=lambda: calls.append('page-close'))
+    context = SimpleNamespace(new_page=lambda: page, close=lambda: calls.append('context-close'))
+    manager = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **k: context))
+    class Engine:
+        def __enter__(self):
+            return manager
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(coretax, 'sync_playwright', Engine)
+    monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
+    if mpn_only:
+        monkeypatch.setattr(coretax, 'bind_mpn_taxpayer',
+                            lambda page, npwp, year: {key: run[key] for key in (
+                                'npwp', 'year', 'year_basis', 'taxpayer_name', 'sources')})
+    else:
+        monkeypatch.setattr(coretax, 'collect_inventory', lambda *args, **kwargs: deepcopy(run))
+        def details(page, data, folder, **kwargs):
+            calls.append('SPT')
+            data['complete'] = True
+            return data
+        monkeypatch.setattr(coretax, 'collect_details', details)
+    options = {}
+    def mpn(page, data, folder, **kwargs):
+        assert 'page-close' not in calls and 'context-close' not in calls
+        if mpn_only:
+            assert data['records'] == [] and data['cli_detail_scope'] == 'mpn-only'
+            assert 'mpn' not in data
+        else:
+            assert data['mpn']['status'] == 'PENDING'
+        options.update(kwargs)
+        calls.append('MPN')
+        return capture_result(data)
+    monkeypatch.setattr(coretax, 'collect_mpn', mpn, raising=False)
+    args = [
+        '--npwp', run['npwp'], '--year', '2025', '--output', str(tmp_path / 'output'),
+        '--non-interactive', '--mpn-direct-api', '--mpn-scoped-only']
+    if mpn_only:
+        args.append('--mpn-only')
+    result = coretax._main(args)
+    assert result == 0
+    if mpn_only:
+        assert 'SPT' not in calls
+    else:
+        assert calls.index('SPT') < calls.index('MPN')
+    assert calls.index('MPN') < calls.index('page-close')
+    assert options == {'max_pages': 1000, 'detail_source': 'dom',
+                       'direct_api': True, 'scoped_only': True}
+    assert (tmp_path / 'output' / 'MPN_2025.xlsx').is_file()
 
 
 def test_offline_legacy_export_never_fetches_or_fabricates_mpn(tmp_path, monkeypatch):

@@ -22,6 +22,7 @@ PORTABLE_FILES = frozenset({
     'tests/test_ci_sharding.py',
     'tests/test_ci_four_shard_timing.py',
     'tests/test_coverage_ratchet.py',
+    'tests/test_length_ratchet.py',
     'tests/test_quality_inventory.py',
     'tests/test_workflow_contracts.py',
     'tests/test_dependency_locks.py',

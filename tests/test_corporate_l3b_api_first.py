@@ -224,6 +224,16 @@ def test_api_first_cli_requires_json_first(mode, capsys):
     assert '--l3b-api-first requires fresh' in capsys.readouterr().err
 
 
+def test_retired_dom_pilot_flag_rejected_with_migration_notice(capsys):
+    with pytest.raises(SystemExit) as error:
+        coretax._main(['--pilot-l3b-direct-api'])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert '--pilot-l3b-direct-api is retired' in message
+    assert '--l3b-api-first' in message
+    assert 'different capture path, not an alias' in message
+
+
 @pytest.mark.parametrize('mode', ['seed_mismatch', 'http', 'duplicate', 'auth'])
 def test_api_first_failure_uses_whole_return_dom_or_stops(
         browser, monkeypatch, tmp_path, mode):

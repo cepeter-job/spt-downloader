@@ -3,8 +3,8 @@ import html
 import json
 
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET as ASSET
-from test_corporate_l11a_native import GRIDS, OWNERS, GROUPS, entertainment_inputs, packets, request
-from test_corporate_l11a_projection import HEADERS, CAPTIONS
+from support_corporate_l11a_native import (GRIDS, OWNERS, GROUPS, entertainment_inputs,
+    packets, request, HEADERS, CAPTIONS)
 import support_json_corpus as corpus
 from conftest import pin_override
 

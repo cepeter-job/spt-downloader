@@ -38,11 +38,13 @@ Masa checkpoint reuse and offline --from-json publication consume already projec
 
 2026-12-10 live follow-up: the current public runtime 6e1a50667bfe5243 maps Article2126 to 353.f9ca123939467939.js (SHA256 116fe7ad2252aa81722cd9ac9d615bddf01152fba434e1bbb690a4af14e44464), not 803. The verified asset contains the Induk and L-IA selectors, Article2126 prefill and grid bindings, and branchid-summary-grid. Treat 353 and 803 as the two reviewed L1 aliases; never guess additional numeric IDs. Ambiguous candidates do not grant refresh authority; require the same origin/directory, hashed filename and loaded-script digest proof as before. Reviewed default resources are unchanged so the previous bundle remains supported; the overlay can follow either reviewed alias.
 
-## Opt-in Masa and PPh21 direct grid page acquisition (experimental)
+## Masa and PPh21 direct grid page acquisition
 
-Only a fresh owned CLI `--detail-source json-first --masa-api-first [ppn|unifikasi|pph21|all]`
-run (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`,
-`--from-json`, `--reuse-browser` or `--reset-build-pins`) may acquire missing
+A fresh owned CLI `--detail-source json-first` run (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`,
+`--from-json`, `--reuse-browser` or `--reset-build-pins`) defaults to direct
+missing-page acquisition for all three families. `--masa-api-first [ppn|unifikasi|pph21|all]`
+may still narrow the families, and `--no-masa-api-first` restores passive
+`json-first`. Only these fresh runs may acquire missing
 pages for the eighteen reviewed online paginated grids: six PPN `loadndvat`
 grids (`la1`, `la2`, `lb1`, `lb2`, `lb3`, `lc`), five Unifikasi `loadwtr` grids
 (`list-i-bpu`, `list-i-bpnr`, `list-ii-sp`, `list-ii-cy`, `attachment-i`) and
@@ -85,9 +87,8 @@ budget and stale-document refusals), a fixed role token, table ordinal, status,
 page/total counts and duration; an unresolved endpoint emits the neutral
 `masa.direct_acquisition_refused` event. The shared paginator-total parser now
 accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths;
-only former refusals become accepted. Default CLI, passive `json-first` without
-the flag and Desktop GUI behavior are unchanged; authorized live acceptance per
-family is required before widening or changing defaults.
+only former refusals become accepted. Default DOM, passive `json-first` with
+`--no-masa-api-first`, and Desktop GUI behavior are unchanged.
 
 PPN `No.` column contract: PPN component grids render the page-local `Data`
 index (`1..len(Data)`) exactly as the existing projection does; Unifikasi grids

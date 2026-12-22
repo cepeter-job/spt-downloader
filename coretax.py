@@ -744,11 +744,15 @@ def parser():
                      help='After COMPLETE MPN-only direct capture, compare read-only experimental period/50-row list queries; no production scope change')
     cli.add_argument('--mpn-direct-api', action='store_true',
                      help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
+    cli.add_argument('--pilot-l3b-direct-api', action='store_true',
+                     help='Retired DOM-only L3-B comparison pilot; rejected with migration guidance')
     cli.add_argument('--l3b-api-first', action='store_true',
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--masa-api-first', nargs='?', const='all',
                      choices=('ppn', 'unifikasi', 'pph21', 'all'), default=None,
-                     help='Experimental Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback')
+                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh --detail-source json-first')
+    cli.add_argument('--no-masa-api-first', action='store_true',
+                     help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh --detail-source json-first runs')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')
@@ -855,9 +859,29 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
     return 1
 
 
+def _resolve_masa_api_first(args):
+    """Default direct Masa/PPh21 grids on for fresh owned CLI json-first runs."""
+    if args.masa_api_first is not None:
+        return args.masa_api_first
+    if args.no_masa_api_first:
+        return None
+    if (args.detail_source == 'json-first'
+            and not (args.spt_badan_only or args.mpn_only or args.inventory_only
+                     or args.from_json or args.resume or args.reuse_browser
+                     or args.reset_build_pins)):
+        return 'all'
+    return None
+
+
 def _main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
+    if args.pilot_l3b_direct_api:
+        cli.error('--pilot-l3b-direct-api is retired; the DOM-only L3-B comparison pilot was removed. '
+                  'Use --spt-badan-only --detail-source json-first --l3b-api-first for native API-first '
+                  'acquisition (a different capture path, not an alias).')
+    if args.masa_api_first is not None and args.no_masa_api_first:
+        cli.error('--masa-api-first and --no-masa-api-first cannot be combined')
     # Normalize the legacy boolean alias into the single tax-scope selector.
     # The mutually exclusive group already rejects --spt-only together with --spt-badan-only.
     if args.spt_badan_only and not args.spt_only:
@@ -870,8 +894,8 @@ def _main(argv=None):
     if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
                                     or args.mpn_scoped_only or args.mpn_period_probe):
         cli.error('--mpn-coverage-probe requires --mpn-only --mpn-direct-api and an all-years baseline')
-    if args.mpn_scoped_only and (not args.mpn_only or not args.mpn_direct_api or args.mpn_period_probe):
-        cli.error('--mpn-scoped-only requires --mpn-only --mpn-direct-api without --mpn-period-probe')
+    if args.mpn_scoped_only and (not args.mpn_direct_api or args.mpn_period_probe):
+        cli.error('--mpn-scoped-only requires --mpn-direct-api without --mpn-period-probe')
     if args.mpn_all_years and not args.mpn_direct_api:
         cli.error('--mpn-all-years requires --mpn-direct-api')
     if args.mpn_period_probe and not (args.mpn_only and args.mpn_direct_api):
@@ -905,6 +929,7 @@ def _main(argv=None):
             args.detail_source != 'json-first' or args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-badan-only or --mpn-only and with an owned browser')
+    args.masa_api_first = _resolve_masa_api_first(args)
     if args.reset_build_pins:
         # An explicit operator reset, never an implicit one: the overlay is the
         # only record of an auto-admitted build, so dropping it must be visible.
@@ -1096,6 +1121,8 @@ def _main(argv=None):
                                     **detail_options)
                     if args.tax_scope is None:
                         mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
+                        if args.mpn_scoped_only:
+                            mpn_options['scoped_only'] = True
                         collect_mpn(work_page, run, folder, max_pages=args.max_pages,
                                     detail_source=args.detail_source, **mpn_options)
             run['finished_at'] = datetime.now().astimezone().isoformat()

@@ -163,6 +163,10 @@ the entered tax year. The CLI supports an explicit scoped-only run:
 
     python coretax.py --mpn-only --mpn-direct-api --mpn-scoped-only
 
+The same explicit flags work for a fresh combined SPT+MPN CLI run without
+`--mpn-only`; `--mpn-direct-api` is required and combined runs keep the
+ordinary all-years default unless `--mpn-scoped-only` is passed.
+
 To explicitly run all-years acquisition, use the CLI with `--mpn-all-years`
 and omit `--mpn-scoped-only`.
 
