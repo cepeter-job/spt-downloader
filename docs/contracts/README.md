@@ -7,7 +7,7 @@ Start with [AGENTS.md](../../AGENTS.md) and the [code map](../peta-kode.md). Ope
 | Scope, login/session reuse, SPT Dilaporkan, list/View restoration, inventory acceleration | [Inventory and access](inventory.md) |
 | Corporate native admission, selector or source pins, catalogs, projector, replay or #382 | [Corporate native](native-corporate.md); for acceptance, [#382 verification](verification.md#corporate-382-verification-and-acceptance) |
 | PPh21, PPN or Unifikasi native source, catalogs or build pins | [Masa native](native-masa.md); for shared catalog ordering, [Corporate native](native-corporate.md#component-lifetimes-l1-d-and-catalog-ordering) |
-| Corporate L3-B direct/API-first or L9 experimental acquisition | [Corporate opt-in pilots](pilots.md) and [Corporate native](native-corporate.md) |
+| Corporate L3-B API-first or L9 experimental acquisition | [Corporate opt-in pilots](pilots.md) and [Corporate native](native-corporate.md) |
 | DOM table pagination, timeouts, diagnostic events or opt-in probes | [Capture diagnostics and DOM pagination](diagnostics.md); for tab and panel readiness, [inventory](inventory.md#tab-and-panel-readiness) |
 | Accounting/MPN scope, UI binding, catalogs, pagination or physical proof | [MPN](mpn.md) and [MPN diagnostics](diagnostics.md#issue-143-diagnostics-boundary) |
 | Excel form slots, footers, compact layouts or unresolved mapping | [Mapping](mapping.md) and [workbook grouping and verification](output.md) |

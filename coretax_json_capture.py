@@ -2013,7 +2013,7 @@ class DetailJsonCapture:
         """Reset the read query, not global paginator storage; use original custody."""
         from coretax_corporate_projection import L9_GRIDS
         from coretax_json import _UnsupportedMetadata
-        from coretax_l3b_pilot import _payload, _reviewed_url
+        from coretax_l3b_native import _payload, _reviewed_url
         from coretax_l9_pagination import valid_query, page_shape, plan
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
@@ -2174,7 +2174,7 @@ class DetailJsonCapture:
             _l4_reviewed_query, _active_grid_payload, _L11A_OWNERS)
         from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
                                   CORPORATE_L4_GRID_URL, _UnsupportedMetadata, _corporate_integer)
-        from coretax_l3b_pilot import _payload, _reviewed_url
+        from coretax_l3b_native import _payload, _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1),
@@ -2350,7 +2350,7 @@ class DetailJsonCapture:
 
         from coretax_corporate_projection import _active_grid_payload
         from coretax_json import _UnsupportedMetadata, _corporate_integer, _paginator_total
-        from coretax_l3b_pilot import _payload
+        from coretax_l3b_native import _payload
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         tax = (record.get('meta', {}).get('Jenis Pajak')
@@ -2612,7 +2612,7 @@ class DetailJsonCapture:
         """At most one size selection and one First click; observe fresh packets."""
         from coretax_browser import _overlay_wait, _DeadlineExpired
         from coretax_json import CORPORATE_L3_GRID_URL
-        from coretax_l3b_pilot import _grid_request
+        from coretax_l3b_native import _grid_request
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
         page = self._bound
@@ -2743,7 +2743,7 @@ class DetailJsonCapture:
             _project_corporate_catalog,
         )
         from coretax_json import CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _UnsupportedMetadata
-        from coretax_l3b_pilot import (
+        from coretax_l3b_native import (
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
             native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
         )
@@ -2826,7 +2826,7 @@ class DetailJsonCapture:
                 return False
             total = int(re.sub(r'[^0-9]', '', match[1]))
             gate = 'initial_request'
-            from coretax_l3b_pilot import _grid_request
+            from coretax_l3b_native import _grid_request
             observations = self.request_observations()
             grids = [item for item in observations if item['url'] == CORPORATE_L3_GRID_URL]
             if (len(grids) != 1 or grids[0]['method'] != 'POST' or grids[0]['status'] != 200
