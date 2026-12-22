@@ -77,8 +77,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if not _valid_attachment_event(event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews'):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or not _valid_attachment_event(event):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')

@@ -161,12 +161,11 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                         progress.details(0,len(run['records']),0)
                     # Default DOM keeps its existing call contract; hybrid mode
                     # adds the reviewed direct Masa/PPh21 grid default.
-                    source_options = ({'detail_source': detail_source, 'masa_api_first': 'all'}
+                    source_options = ({'detail_source': detail_source, 'masa_api_first': 'all',
+                                       'on_attachment_progress': (
+                                           lambda label, done, total, verified_count=None, *, mode=None:
+                                           _attachment_progress(progress, label, done, total, verified_count, mode=mode))}
                                       if detail_source == 'json-first' else {})
-                    if detail_source == 'json-first':
-                        source_options['on_attachment_progress'] = (
-                            lambda label, done, total, verified_count=None, *, mode=None:
-                            _attachment_progress(progress, label, done, total, verified_count, mode=mode))
                     run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
                                         **source_options)
                     if not run['records']:progress.details(0,0,0)
