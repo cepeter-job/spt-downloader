@@ -142,7 +142,7 @@ class AuditProgramPage:
         try:
             self._read_local_guard()
         except AuditProgramRefused as error:
-            if write and error.reason in ('route_changed', 'frame_changed'):
+            if write and error.reason in ('route_changed', 'frame_changed', 'frame_binding'):
                 raise AuditProgramWriteNotSent(error.reason) from error
             raise
         combined = r"""async (frame, args) => {
@@ -200,7 +200,7 @@ class AuditProgramPage:
         try:
             self._read_local_guard()
         except AuditProgramRefused as error:
-            if before_refusal and error.reason in ('route_changed', 'frame_changed'):
+            if before_refusal and error.reason in ('route_changed', 'frame_changed', 'frame_binding'):
                 raise AuditProgramWriteNotSent(error.reason) from error
             raise
         if before_refusal:

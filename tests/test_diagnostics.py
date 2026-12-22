@@ -1,4 +1,5 @@
 """Synthetic local diagnostics contracts; never use real taxpayer inputs."""
+import ast
 from concurrent.futures import ThreadPoolExecutor
 import gc
 import importlib
@@ -151,6 +152,34 @@ def test_audit_program_diagnostics_keep_reviewed_values_only(tmp_path):
     assert routing_call['audit_program_api_outcome'] == 'malformed'
     assert routing_call['audit_program_api_status'] == 500
     assert private not in json.dumps(rows)
+
+
+def test_audit_program_refusal_reason_enum_matches_raised_reasons():
+    root = Path(__file__).resolve().parents[1]
+
+    def strings(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.IfExp):
+            return strings(node.body) | strings(node.orelse)
+        return set()
+
+    reasons = set()
+    for name in ('audit_program_api.py', 'audit_program_browser.py', 'audit_program_payload.py'):
+        tree = ast.parse((root / 'spt_desktop' / name).read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in ('AuditProgramRefused', 'AuditProgramWriteNotSent')
+                    and node.args):
+                reasons |= strings(node.args[0])
+            # Bound evidence carries its refusal reason in the third tuple item.
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)
+                    and any(isinstance(target, ast.Name) and target.id == 'expected'
+                            for target in node.targets)):
+                for item in node.value.elts:
+                    if isinstance(item, ast.Tuple) and len(item.elts) == 3:
+                        reasons |= strings(item.elts[2])
+    assert reasons == set(diagnostics().ENUMS['audit_program_refusal_reason'])
 
 
 def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):

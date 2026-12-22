@@ -209,3 +209,21 @@ def test_write_pre_dispatch_refusal_does_not_fetch(context):
     with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
         portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
     assert writes == []
+
+
+def test_write_pre_dispatch_frame_binding_is_not_sent(context):
+    _serve(context)
+    writes = []
+    context.route('**/synthetic-write', lambda request: (
+        writes.append(request.request.url),
+        request.fulfill(content_type='application/json', body='{"IsSuccessful":true}'),
+    ))
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+    portal.frame_ids = lambda: (SUB_PROCESS_ID, '00000000-0000-4000-8000-000000000099')
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_binding'):
+        portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
+    assert writes == []
+    with pytest.raises(AuditProgramRefused, match='frame_binding'):
+        portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-read'))

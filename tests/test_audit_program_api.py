@@ -569,12 +569,13 @@ def test_routing_binding_refuses_ambiguous_binding(change):
         api.routing_binding(SUB_PROCESS_ID)
 
 
-def test_save_pre_dispatch_refusal_allows_retry_and_success_is_one_shot():
+@pytest.mark.parametrize('reason', ['frame_changed', 'frame_binding'])
+def test_save_pre_dispatch_refusal_allows_retry_and_success_is_one_shot(reason):
     from spt_desktop.audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent
 
-    portal = Portal(write_not_sent=AuditProgramWriteNotSent('frame_changed'))
+    portal = Portal(write_not_sent=AuditProgramWriteNotSent(reason))
     api = ready_api(portal)
-    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
+    with pytest.raises(AuditProgramWriteNotSent, match=reason):
         api.save(payload())
     assert api.dispatch_attempted is False
     assert len(portal.calls) == 1
