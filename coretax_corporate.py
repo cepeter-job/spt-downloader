@@ -2374,7 +2374,7 @@ def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=10
             disabled = _browser._read_tab_control(
                 lambda timeout: tab.evaluate(
                     '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
-                    None, timeout),
+                    timeout=timeout),
                 check_cancel,
                 _browser.time.monotonic() + _browser.DETAIL_PANEL_TIMEOUT)
             if disabled:

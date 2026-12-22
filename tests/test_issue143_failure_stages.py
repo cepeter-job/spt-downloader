@@ -345,7 +345,7 @@ def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatc
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, *a, **k):
             return self.disabled
 
         def inner_text(self):
@@ -427,8 +427,8 @@ def test_corporate_tab_read_retries_transient_timeout(monkeypatch):
     calls, inspected = [], []
 
     class Tab:
-        def evaluate(self, *args):
-            calls.append(args)
+        def evaluate(self, script, **kwargs):
+            calls.append(kwargs)
             if len(calls) == 1:
                 raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
             return False
@@ -440,7 +440,8 @@ def test_corporate_tab_read_retries_transient_timeout(monkeypatch):
     assert forms is not None and forms[0]['name'] == 'Induk'
     assert inspected == ['Induk']
     assert len(calls) == 2
-    assert all(len(args) == 3 and 0 < args[2] <= 1000 for args in calls)
+    assert all(set(kwargs) == {'timeout'} and 0 < kwargs['timeout'] <= 1000
+               for kwargs in calls)
 
 
 def test_corporate_tab_read_persistent_timeout_falls_back_whole_record(
@@ -456,8 +457,8 @@ def test_corporate_tab_read_persistent_timeout_falls_back_whole_record(
     calls, inspected = [], []
 
     class Tab:
-        def evaluate(self, *args):
-            calls.append(args)
+        def evaluate(self, script, **kwargs):
+            calls.append(kwargs)
             clock[0] += 1.0
             raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
 
@@ -481,8 +482,8 @@ def test_corporate_tab_read_retry_honors_stop(monkeypatch):
     calls = []
 
     class Tab:
-        def evaluate(self, *args):
-            calls.append(args)
+        def evaluate(self, script, **kwargs):
+            calls.append(kwargs)
             raise coretax_browser.PlaywrightTimeoutError('synthetic busy renderer')
 
         def inner_text(self):
@@ -511,7 +512,7 @@ def _observe_with_tabs(monkeypatch, tabs, captions):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, *a, **k):
             return self.disabled
 
         def inner_text(self):
@@ -660,7 +661,7 @@ def test_corporate_observe_timing_records_stage_bounds_only(monkeypatch, tmp_pat
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, *a, **k):
             return self.disabled
 
         def inner_text(self):
@@ -775,7 +776,7 @@ def _observe_with_capture(monkeypatch, tmp_path, *, missing_tab=None):
         def __init__(self, name, disabled):
             self.name, self.disabled = name, disabled
 
-        def evaluate(self, *a):
+        def evaluate(self, *a, **k):
             return self.disabled
 
         def inner_text(self):
