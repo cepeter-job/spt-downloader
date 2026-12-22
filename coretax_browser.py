@@ -1933,19 +1933,66 @@ def _record_panel_timeout(view, panel_id, duration_ms):
 
 
 def _read_tab_control(read, check_cancel, deadline):
-    """Bound one tab-control read to a slice of the shared tab deadline."""
+    """Bound one tab-control read to a slice of the shared tab deadline.
+
+    Playwright's locator-evaluation timeout bounds locator resolution, not JS
+    execution. A successful result that arrives after the deadline is therefore
+    rejected before the caller may use it.
+    """
+    message = 'Timeout waiting for tab control: readiness deadline exhausted'
     while True:
         _check_cancel(check_cancel)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise PlaywrightTimeoutError('Timeout waiting for tab control: readiness deadline exhausted')
+            raise PlaywrightTimeoutError(message)
         timeout = min(1000, max(1, int(remaining * 1000)))
         try:
-            return read(timeout)
+            result = read(timeout)
         except PlaywrightTimeoutError:
             if time.monotonic() >= deadline:
                 _check_cancel(check_cancel)
                 raise
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return result
+
+
+def _click_tab_control(tab, check_cancel, deadline):
+    """Dispatch one tab click; never retry an uncertain dispatched click."""
+    message = 'Timeout waiting for tab click: readiness deadline exhausted'
+    _check_cancel(check_cancel)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PlaywrightTimeoutError(message)
+    timeout = min(1000, max(1, int(remaining * 1000)))
+    tab.evaluate('(e)=>e.click()', timeout=timeout)
+    _check_cancel(check_cancel)
+    if time.monotonic() >= deadline:
+        raise PlaywrightTimeoutError(message)
+
+
+def _wait_tab_overlay(page, deadline, check_cancel):
+    """Keep the overlay authoritative while honoring the shared tab deadline."""
+    message = 'Timeout waiting for tab overlay: readiness deadline exhausted'
+    while True:
+        _check_cancel(check_cancel)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlaywrightTimeoutError(message)
+        timeout = min(1000, max(1, int(remaining * 1000)))
+        try:
+            wait_idle(page, timeout_ms=timeout, settle=False)
+        except PlaywrightTimeoutError:
+            if time.monotonic() >= deadline:
+                _check_cancel(check_cancel)
+                raise PlaywrightTimeoutError(message) from None
+            continue
+        _check_cancel(check_cancel)
+        if time.monotonic() >= deadline:
+            raise PlaywrightTimeoutError(message)
+        return
 
 
 def _wait_tab_panel(view, tab, caption, check_cancel, *, initial_panel_id=None, deadline=None):
@@ -2626,11 +2673,9 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder, l3b_co
                 name = prefix + caption
                 with diagnostics.measure('panel_ready', form_ordinal=len(sections) + 1):
                     failure_stage = 'tab_click'
-                    _read_tab_control(
-                        lambda timeout: tab.evaluate('(e)=>e.click()', timeout=timeout),
-                        check_cancel, deadline)
+                    _click_tab_control(tab, check_cancel, deadline)
                     failure_stage = 'idle_wait'
-                    wait_idle(page, settle=False)
+                    _wait_tab_overlay(page, deadline, check_cancel)
                     failure_stage = 'panel_binding'
                     panel = _wait_tab_panel(view, tab, caption, check_cancel, deadline=deadline)
                 _check_cancel(check_cancel)
