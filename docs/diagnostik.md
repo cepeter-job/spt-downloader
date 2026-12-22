@@ -47,7 +47,9 @@ Event `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, dan
 `pph21.direct_acquisition` mencatat status (`COMPLETE`/`PARTIAL`), kategori gate
 tetap `masa_direct_gate`, `masa_direct_role` (`ppn`/`unifikasi`/`pph21`/`unresolved`),
 `table_ordinal`, jumlah halaman (`pages`), `total` jika diketahui, dan `duration_ms`
-pada jalur opt-in `--masa-api-first`. Endpoint yang tidak dikenali tidak lagi
+pada jalur langsung Masa/PPh21 (default untuk CLI `--detail-source json-first`
+baru; `--masa-api-first` memilih keluarga, `--no-masa-api-first` menonaktifkan).
+Endpoint yang tidak dikenali tidak lagi
 diatribusikan ke keluarga PPN: event netral `masa.direct_acquisition_refused`
 dipakai dengan `masa_direct_role=unresolved`. Gate `masa_direct_gate` membedakan
 `endpoint_role`, `family_opt_in`, `record_identity`, `binding`, `document`,

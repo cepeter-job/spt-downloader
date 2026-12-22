@@ -750,7 +750,9 @@ def parser():
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--masa-api-first', nargs='?', const='all',
                      choices=('ppn', 'unifikasi', 'pph21', 'all'), default=None,
-                     help='Experimental Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback')
+                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh --detail-source json-first')
+    cli.add_argument('--no-masa-api-first', action='store_true',
+                     help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh --detail-source json-first runs')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')
@@ -857,9 +859,25 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
     return 1
 
 
+def _resolve_masa_api_first(args):
+    """Default direct Masa/PPh21 grids on for fresh owned CLI json-first runs."""
+    if args.masa_api_first is not None:
+        return args.masa_api_first
+    if args.no_masa_api_first:
+        return None
+    if (args.detail_source == 'json-first'
+            and not (args.spt_badan_only or args.mpn_only or args.inventory_only
+                     or args.from_json or args.resume or args.reuse_browser
+                     or args.reset_build_pins)):
+        return 'all'
+    return None
+
+
 def _main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
+    if args.masa_api_first is not None and args.no_masa_api_first:
+        cli.error('--masa-api-first and --no-masa-api-first cannot be combined')
     # Normalize the legacy boolean alias into the single tax-scope selector.
     # The mutually exclusive group already rejects --spt-only together with --spt-badan-only.
     if args.spt_badan_only and not args.spt_only:
@@ -911,6 +929,7 @@ def _main(argv=None):
             args.detail_source != 'json-first' or args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-badan-only or --mpn-only and with an owned browser')
+    args.masa_api_first = _resolve_masa_api_first(args)
     if args.reset_build_pins:
         # An explicit operator reset, never an implicit one: the overlay is the
         # only record of an auto-admitted build, so dropping it must be visible.
