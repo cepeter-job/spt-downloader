@@ -9,7 +9,6 @@ import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -33,6 +32,7 @@ from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
 from coretax_resume_layout import summary_scope
+import coretax_run_json
 from coretax_mpn import mpn_filename, mpn_custody, require_mpn
 from coretax_mpn_browser import collect_mpn
 from coretax_mpn_export import (read_mpn_proof, verify_mpn_workbook,
@@ -303,7 +303,7 @@ def _check_output_scope(run, folder, staging=None):
         raise FileExistsError('Output scope cannot be a symbolic link')
     previous = None
     if scope_file.exists():
-        previous = json.loads(scope_file.read_text(encoding='utf-8'))
+        previous = coretax_run_json.load_run_json(scope_file)
         scope_keys = ('npwp', 'year', 'year_basis')
         if (not isinstance(previous, dict) or
                 any(previous.get(key) != run.get(key) for key in scope_keys)):
@@ -360,8 +360,8 @@ def _publish_output(staging, folder, names, run, verified_digests):
     # Bind the manifest and all published files to their verified staging bytes.
     if set(names) != set(verified_digests) or len(names) != len(verified_digests):
         raise ValueError('Published file digest declarations differ from the selected set')
-    expected_manifest = json.dumps(run, ensure_ascii=False, indent=2)
-    if (staging / 'run.json').read_text(encoding='utf-8') != expected_manifest:
+    expected_manifest = coretax_run_json.encode_run_json(run)
+    if coretax_run_json.read_run_json_bytes(staging / 'run.json') != expected_manifest:
         raise ValueError('Staged run.json differs from the verified export manifest')
     backup = staging / 'backup'
     backup.mkdir()
@@ -386,7 +386,7 @@ def _publish_output(staging, folder, names, run, verified_digests):
         verify_outputs(run, folder, staging=staging)
         if any(_verified_digest(folder / name) != verified_digests[name] for name in names):
             raise ValueError('Published output bytes differ from the verified digest')
-        if (folder / 'run.json').read_text(encoding='utf-8') != expected_manifest:
+        if coretax_run_json.read_run_json_bytes(folder / 'run.json') != expected_manifest:
             raise ValueError('Published run.json differs from the verified export manifest')
     except BaseException as error:
         diagnostics.record('publish.rollback', phase='rollback', error=error, level='WARNING')
@@ -435,7 +435,7 @@ def save_output(run, folder, *, json_source=None):
             verify_outputs(saved_run, staging)
             names = [*current['output_json'], *files, 'run.json']
             verified_digests = {name: _verified_digest(staging / name) for name in names[:-1]}
-            (staging / 'run.json').write_text(json.dumps(saved_run, ensure_ascii=False, indent=2), encoding='utf-8')
+            (staging / 'run.json').write_bytes(coretax_run_json.encode_run_json(saved_run))
             verified_digests['run.json'] = _verified_digest(staging / 'run.json')
             _check_output_scope(run, folder, staging)
             # Simpan staging/backup sejak publikasi dimulai agar interupsi atau
@@ -825,6 +825,7 @@ def _close_cli_page(page):
 
 def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, language_mismatch=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
+    size_refused = False
     if run is not None:
         try:
             run['complete'] = False
@@ -841,6 +842,14 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
         except KeyboardInterrupt as error:
             interrupted = True
             diagnostics.record('operation.cancelled', error=error, phase='cli', status='CANCELLED')
+        except coretax_run_json.RunJsonTooLarge as error:
+            # A deterministic size refusal is not a transient capture failure.
+            # The atomic writer already preserved the last durable checkpoint.
+            # Keep Stop/blocked precedence for the terminal result below.
+            size_refused = True
+            diagnostics.record('operation.failed', error=error, level='ERROR', phase='cli',
+                               status='ERROR', reason='run_json_too_large')
+            print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
         except Exception as error:
             # Best effort only. Invalid scope or failed storage preserves the
             # last durable bytes and the original terminal result.
@@ -855,6 +864,8 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
     if language_mismatch:
         print(CoretaxLanguageMismatch.public_message, file=sys.stderr)
         return 3
+    if size_refused:
+        return 1
     print('BLOCKED: capture/export failed; inspect diagnostics and original checkpoints.', file=sys.stderr)
     return 1
 
@@ -939,7 +950,10 @@ def _main(argv=None):
         return 0
     diagnostics.record('operation.started', operation='offline' if args.from_json else 'resume' if args.resume else 'export')
     if args.from_json:
-        run = json.loads(args.from_json.read_text(encoding='utf-8'))
+        try:
+            run = coretax_run_json.load_run_json(args.from_json)
+        except (OSError, ValueError) as error:
+            cli.error(str(error))
         validate_scope(run['npwp'], run['year'])
         folder = args.output or args.from_json.parent
         path = save_output(run, folder, json_source=args.from_json.parent)
@@ -975,7 +989,9 @@ def _main(argv=None):
         aggregate_unreadable = False
         if prior.exists():
             try:
-                prior_run = json.loads(prior.read_text(encoding='utf-8'))
+                prior_run = coretax_run_json.load_run_json(prior)
+            except coretax_run_json.RunJsonTooLarge as error:
+                cli.error(str(error))
             except (OSError, ValueError):
                 prior_run = {}
                 aggregate_unreadable = True
@@ -1137,6 +1153,13 @@ def _main(argv=None):
     except KeyboardInterrupt as error:
         diagnostics.record('operation.cancelled', error=error, status='CANCELLED')
         return _failed_cli_run(run, folder, interrupted=True)
+    except coretax_run_json.RunJsonTooLarge as error:
+        # Do not retry the aggregate write: its size is deterministic. Prior
+        # durable checkpoints and any staged publication are already intact.
+        diagnostics.record('operation.failed', error=error, level='ERROR',
+                           status='ERROR', reason='run_json_too_large')
+        print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
+        return 1
     except Exception as error:
         diagnostics.record('operation.failed', error=error, level='ERROR', status='ERROR')
         return _failed_cli_run(run, folder)

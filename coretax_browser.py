@@ -42,6 +42,7 @@ from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
+import coretax_run_json
 
 CELL_JS = r'''(cell) => {
  // Each large-page read previously deep-cloned every cell and mutated the
@@ -4427,6 +4428,8 @@ def _atomic_checkpoint(path, value):
     from coretax_pdf import _directories
     from spt_desktop.output_windows import DirectoryGuard
     path = Path(path).absolute()
+    payload = (coretax_run_json.encode_run_json(value) if path.name == 'run.json'
+               else json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8'))
     temporary = path.with_name(path.name + '.' + uuid4().hex + '.tmp')
     created = None
     with DirectoryGuard() as guard:
@@ -4435,7 +4438,7 @@ def _atomic_checkpoint(path, value):
             with temporary.open('xb') as stream:
                 info = os.fstat(stream.fileno())
                 created = (info.st_dev, info.st_ino)
-                stream.write(json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8'))
+                stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, path)
@@ -4857,130 +4860,154 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                         print(f"Detail {ordinal}/{len(run['records'])}: {record['meta'].get('Jenis Pajak', '')} | {record['meta'].get('Masa Pajak', '')}", flush=True)
                         detail, is_popup, json_capture = None, False, None
                         portal_blocked = False
+                        # Explicit sentinel: only this record's own unwinding
+                        # counts. sys.exception() alone would also see an
+                        # unrelated exception the caller is handling.
+                        unwinding = None
                         try:
-                            taxpayer_id = list_taxpayer_id(record['list_url'])
-                            condition = record.get('list_filter')
-                            # Pemulihan daftar harus memakai halaman, ukuran, dan filter asal;
-                            # RecordId tetap dicocokkan sebelum View meski posisi baris berubah.
-                            group = (record['list_url'], record['list_page'], record.get('list_page_size'),
-                                     json.dumps(condition, sort_keys=True, ensure_ascii=False))
-                            if group != active_group:
-                                with diagnostics.measure('list_restore'):
-                                    observer.request_filter = None
-                                    group_routes.close()
-                                    if condition is not None:
-                                        observer.request_filter = group_routes.enter_context(
-                                            InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
-                                    current_response = _restore_inventory_page(
-                                        page, observer, record, taxpayer_id, max_pages, check_cancel,
-                                        history=history if history['group'] == group else None)
-                                    history['detail_url'] = None
-                                    history['group'] = None
-                                    active_group = group
-                            observer._check_state()
-                            if condition is not None:
-                                validate_partition_response(current_response, condition)
-                                if current_response['binding']['request']['Rows'] != record.get('list_page_size'):
-                                    raise JsonSafetyError('Filtered inventory page size changed during restoration')
-                            identifiers = validate_inventory_rows(current_response['rows'], taxpayer_id)
-                            if record['record_id'] not in identifiers:
-                                raise RuntimeError('Inventoried SPT is not on the expected source page; rerun inventory')
-                            position = identifiers.index(record['record_id'])
-                            table = page.locator('.main-content table').first
-                            source_row = table.locator('tbody tr').nth(position)
-                            data = table.evaluate(TABLE_JS)
-                            current_meta = dict(zip(data['headers'], data['rows'][position]))
-                            _verify_restored_metadata(page, run, record, current_meta,
-                                current_response['rows'][position], folder, ordinal, check_cancel)
-                            observer._check_state()
-                            if detail_source in ('json-first', 'json-only') and record['meta'].get('Jenis Pajak') in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi', 'PPh Badan'):
-                                from coretax_masa_json import (bind_ppn_listing_identity, bind_pph21_listing_identity,
-                                                               bind_unifikasi_listing_identity, bind_corporate_listing_identity)
-                                prefix, bind_identity = {
-                                    'PPN': ('ppn', bind_ppn_listing_identity),
-                                    'PPh Pasal 21/26': ('pph21', bind_pph21_listing_identity),
-                                    'PPh Unifikasi': ('unifikasi', bind_unifikasi_listing_identity),
-                                    'PPh Badan': ('corporate', bind_corporate_listing_identity),
-                                }[record['meta']['Jenis Pajak']]
-                                identity = bind_identity(current_response, record=record, scope=scope)
-                                if identity['eligible']:
-                                    from coretax_pdf import _directories
-                                    from spt_desktop.output_windows import DirectoryGuard
-                                    relative = Path('listing-responses') / f'{prefix}-identity-{ordinal:04d}-{uuid4().hex}.json'
-                                    target = (folder / relative).absolute()
-                                    with DirectoryGuard() as guard:
-                                        # Detail-only/resumed collection need not have saved inventory bodies.
-                                        guard.include(_directories(target.parent.parent))
-                                        target.parent.mkdir(exist_ok=True)
-                                        guard.include(_directories(target.parent))
-                                        with target.open('xb') as handle:
-                                            handle.write(current_response['body'])
-                                            handle.flush()
-                                            os.fsync(handle.fileno())
-                                    record['source_fields'] = identity['source_fields']
-                                    record['source_identity'] = {**identity['source_identity'],
-                                                                 'relative_path': relative.as_posix()}
-                            session = nullcontext(None)
-                            if detail_source in ('json-first', 'json-only'):
-                                from coretax_json_capture import DetailJsonCapture
-                                api_options = {}
-                                if detail_source == 'json-first':
-                                    if l3b_api_first:
-                                        api_options['l3b_api_first'] = True
-                                    if masa_api_first:
-                                        api_options['masa_api_first'] = masa_api_first
-                                session = DetailJsonCapture(page.context, page, record, scope, folder,
-                                                            ordinal=ordinal, check_cancel=check_cancel, **api_options)
-                            with session as json_capture:
-                                with diagnostics.measure('open_detail'):
-                                    detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
-                                                                            json_capture=json_capture,
-                                                                            verify_source=observer._check_state)
-                                    detail.set_viewport_size({'width': 1600, 'height': 1000})
-                                if json_capture is None:
-                                    timing['source_used'] = 'dom'
-                                    diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
-                                    capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                             record=record, folder=folder)
-                                else:
-                                    capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
-                                                             check_cancel, detail_source=detail_source)
-                            timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
-                            if 'detail_source' in capture:
-                                record['detail_source'] = capture['detail_source']
-                            record.update({'detail_url': detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
-                            record['attachments'] = capture.get('attachments', [])
-                            for error in capture['errors']:
-                                _check_cancel(check_cancel)
-                                run['errors'].append({'object': record['record_id'] + '/' + error['object'], 'phase': 'details', 'message': error['message']})
-                        except CaptureCancelled as exc:
-                            portal_blocked = isinstance(exc, PortalAccessBlocked)
-                            record.update(capture_complete=False, sections=[], attachments=[])
-                            record.pop('detail_source', None)
-                            raise
-                        except Exception as exc:
-                            diagnostics.record('capture.partial', level='WARNING', error=exc)
-                            active_group = None
-                            record['capture_complete'] = False
-                            if isinstance(exc, JsonSafetyError) and json_capture is not None:
-                                record.update(sections=[], attachments=[])
-                                record.pop('detail_source', None)
-                                raise
+                            # Outer sentinel: anything escaping the capture
+                            # body or its inner handlers (including a Stop or
+                            # Ctrl+C raised by the recovery probe) is this
+                            # record's own unwinding. An unrelated exception
+                            # the caller is handling never passes here.
                             try:
-                                _refuse_confirmed_portal_block(
-                                    detail if detail is not None else page, check_cancel,
-                                    stage='details', point='detail_failure')
-                            except PortalAccessBlocked:
-                                portal_blocked = True
-                                record.update(sections=[], attachments=[])
+                                taxpayer_id = list_taxpayer_id(record['list_url'])
+                                condition = record.get('list_filter')
+                                # Pemulihan daftar harus memakai halaman, ukuran, dan filter asal;
+                                # RecordId tetap dicocokkan sebelum View meski posisi baris berubah.
+                                group = (record['list_url'], record['list_page'], record.get('list_page_size'),
+                                         json.dumps(condition, sort_keys=True, ensure_ascii=False))
+                                if group != active_group:
+                                    with diagnostics.measure('list_restore'):
+                                        observer.request_filter = None
+                                        group_routes.close()
+                                        if condition is not None:
+                                            observer.request_filter = group_routes.enter_context(
+                                                InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
+                                        current_response = _restore_inventory_page(
+                                            page, observer, record, taxpayer_id, max_pages, check_cancel,
+                                            history=history if history['group'] == group else None)
+                                        history['detail_url'] = None
+                                        history['group'] = None
+                                        active_group = group
+                                observer._check_state()
+                                if condition is not None:
+                                    validate_partition_response(current_response, condition)
+                                    if current_response['binding']['request']['Rows'] != record.get('list_page_size'):
+                                        raise JsonSafetyError('Filtered inventory page size changed during restoration')
+                                identifiers = validate_inventory_rows(current_response['rows'], taxpayer_id)
+                                if record['record_id'] not in identifiers:
+                                    raise RuntimeError('Inventoried SPT is not on the expected source page; rerun inventory')
+                                position = identifiers.index(record['record_id'])
+                                table = page.locator('.main-content table').first
+                                source_row = table.locator('tbody tr').nth(position)
+                                data = table.evaluate(TABLE_JS)
+                                current_meta = dict(zip(data['headers'], data['rows'][position]))
+                                _verify_restored_metadata(page, run, record, current_meta,
+                                    current_response['rows'][position], folder, ordinal, check_cancel)
+                                observer._check_state()
+                                if detail_source in ('json-first', 'json-only') and record['meta'].get('Jenis Pajak') in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi', 'PPh Badan'):
+                                    from coretax_masa_json import (bind_ppn_listing_identity, bind_pph21_listing_identity,
+                                                                   bind_unifikasi_listing_identity, bind_corporate_listing_identity)
+                                    prefix, bind_identity = {
+                                        'PPN': ('ppn', bind_ppn_listing_identity),
+                                        'PPh Pasal 21/26': ('pph21', bind_pph21_listing_identity),
+                                        'PPh Unifikasi': ('unifikasi', bind_unifikasi_listing_identity),
+                                        'PPh Badan': ('corporate', bind_corporate_listing_identity),
+                                    }[record['meta']['Jenis Pajak']]
+                                    identity = bind_identity(current_response, record=record, scope=scope)
+                                    if identity['eligible']:
+                                        from coretax_pdf import _directories
+                                        from spt_desktop.output_windows import DirectoryGuard
+                                        relative = Path('listing-responses') / f'{prefix}-identity-{ordinal:04d}-{uuid4().hex}.json'
+                                        target = (folder / relative).absolute()
+                                        with DirectoryGuard() as guard:
+                                            # Detail-only/resumed collection need not have saved inventory bodies.
+                                            guard.include(_directories(target.parent.parent))
+                                            target.parent.mkdir(exist_ok=True)
+                                            guard.include(_directories(target.parent))
+                                            with target.open('xb') as handle:
+                                                handle.write(current_response['body'])
+                                                handle.flush()
+                                                os.fsync(handle.fileno())
+                                        record['source_fields'] = identity['source_fields']
+                                        record['source_identity'] = {**identity['source_identity'],
+                                                                     'relative_path': relative.as_posix()}
+                                session = nullcontext(None)
+                                if detail_source in ('json-first', 'json-only'):
+                                    from coretax_json_capture import DetailJsonCapture
+                                    api_options = {}
+                                    if detail_source == 'json-first':
+                                        if l3b_api_first:
+                                            api_options['l3b_api_first'] = True
+                                        if masa_api_first:
+                                            api_options['masa_api_first'] = masa_api_first
+                                    session = DetailJsonCapture(page.context, page, record, scope, folder,
+                                                                ordinal=ordinal, check_cancel=check_cancel, **api_options)
+                                with session as json_capture:
+                                    with diagnostics.measure('open_detail'):
+                                        detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
+                                                                                json_capture=json_capture,
+                                                                                verify_source=observer._check_state)
+                                        detail.set_viewport_size({'width': 1600, 'height': 1000})
+                                    if json_capture is None:
+                                        timing['source_used'] = 'dom'
+                                        diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
+                                        capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
+                                                                 record=record, folder=folder)
+                                    else:
+                                        capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
+                                                                 check_cancel, detail_source=detail_source)
+                                timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
+                                if 'detail_source' in capture:
+                                    record['detail_source'] = capture['detail_source']
+                                record.update({'detail_url': detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
+                                record['attachments'] = capture.get('attachments', [])
+                                for error in capture['errors']:
+                                    _check_cancel(check_cancel)
+                                    run['errors'].append({'object': record['record_id'] + '/' + error['object'], 'phase': 'details', 'message': error['message']})
+                            except CaptureCancelled as exc:
+                                portal_blocked = isinstance(exc, PortalAccessBlocked)
+                                unwinding = exc
+                                record.update(capture_complete=False, sections=[], attachments=[])
                                 record.pop('detail_source', None)
                                 raise
-                            # The external driver may include tokens, URLs or tax
-                            # payloads in its message; retain only a fixed category.
-                            message = _capture_failure_message(exc)
-                            run['errors'].append({'object': record['record_id'], 'phase': 'details', 'message': message})
-                            print(f'Detail partial: {message}', flush=True)
+                            except Exception as exc:
+                                diagnostics.record('capture.partial', level='WARNING', error=exc)
+                                active_group = None
+                                record['capture_complete'] = False
+                                if isinstance(exc, JsonSafetyError) and json_capture is not None:
+                                    unwinding = exc
+                                    record.update(sections=[], attachments=[])
+                                    record.pop('detail_source', None)
+                                    raise
+                                try:
+                                    _refuse_confirmed_portal_block(
+                                        detail if detail is not None else page, check_cancel,
+                                        stage='details', point='detail_failure')
+                                except PortalAccessBlocked as blocked:
+                                    portal_blocked = True
+                                    unwinding = blocked
+                                    record.update(sections=[], attachments=[])
+                                    record.pop('detail_source', None)
+                                    raise
+                                # The external driver may include tokens, URLs or tax
+                                # payloads in its message; retain only a fixed category.
+                                message = _capture_failure_message(exc)
+                                run['errors'].append({'object': record['record_id'], 'phase': 'details', 'message': message})
+                                print(f'Detail partial: {message}', flush=True)
+                        except BaseException as exc:
+                            # Anything escaping the capture body or its
+                            # inner handlers, including Stop/Ctrl+C from
+                            # the recovery probe, is this record's own
+                            # unwinding; the outer finally owns it.
+                            unwinding = exc
+                            raise
                         finally:
+                            # Only this record's own unwinding counts. The
+                            # sentinel excludes an unrelated exception that
+                            # the caller happens to be handling.
+                            active_error = unwinding
                             if detail is not None and is_popup:
                                 detail.close()
                             elif detail is not None:
@@ -4989,10 +5016,21 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                     history['detail_url'] = record.get('detail_url')
                                     history['group'] = group
                             _atomic_checkpoint(checkpoint, record)
-                            _atomic_checkpoint(folder / 'run.json', run)
+                            try:
+                                _atomic_checkpoint(folder / 'run.json', run)
+                            except coretax_run_json.RunJsonTooLarge as error:
+                                # A deterministic size refusal never replaces an
+                                # active Stop, portal block, interrupt or fatal
+                                # refusal. Prior aggregate bytes stay durable.
+                                diagnostics.record('operation.failed', level='ERROR', error=error,
+                                                   phase='details', status='ERROR',
+                                                   reason='run_json_too_large')
+                                if active_error is None:
+                                    raise
                             # CLI progress may export every fifth return. A
-                            # confirmed refusal must not trigger that export.
-                            if on_progress and not portal_blocked:
+                            # confirmed refusal or any unwinding failure must
+                            # not trigger that export.
+                            if on_progress and not portal_blocked and active_error is None:
                                 on_progress(run, ordinal)
                     finally:
                         timing.update(_benchmark_result(record))

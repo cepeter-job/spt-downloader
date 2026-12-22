@@ -18,6 +18,7 @@ from . import diagnostics
 from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _identity, _ordinary
 from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
+from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE
 
 DEFAULT_KEEP_JOBS = 10
 MAX_KEEP_JOBS = 100
@@ -27,7 +28,8 @@ _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
 # Issue #413: bounded streaming supports observed ~79 MiB metadata.
 # Larger experimental caps remain benchmark-only; small markers are independent.
-_MAX_RUN_BYTES = 128 * 1024 * 1024
+# Issue #509: share the exact 128 MiB bound with every run.json writer/reader.
+_MAX_RUN_BYTES = RUN_JSON_MAX_BYTES
 # Four-state result of the single authoritative verification path.  Absence is a
 # classification *within* that path, never a parallel one, so it can never
 # diverge from the deletion contract.  ``_OUTPUT_GONE`` is eligible: every
@@ -161,7 +163,7 @@ def _stream_run_metadata(path, *, deadline):
     _check_deadline(deadline)
     initial = _plain(path)
     if initial.st_size > _MAX_RUN_BYTES:
-        raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+        raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
     state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
     digest = hashlib.sha256()
     received = 0
@@ -180,7 +182,7 @@ def _stream_run_metadata(path, *, deadline):
             check()
             received += len(part)
             if received > _MAX_RUN_BYTES:
-                raise _MetadataTooLarge('Job pruning metadata exceeds its bound')
+                raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
             digest.update(part)
             return part
 
