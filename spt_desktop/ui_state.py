@@ -13,6 +13,15 @@ class Counters:
 
 
 @dataclass(frozen=True)
+class AttachmentProgress:
+    label: str | None = None
+    done: int | None = None
+    total: int | None = None
+    verified: int | None = None
+    mode: str | None = None
+
+
+@dataclass(frozen=True)
 class ExportState:
     job_id: str | None = None
     view_state: str = 'idle'
@@ -22,6 +31,7 @@ class ExportState:
     year: str = ''
     inventory: Counters | None = None
     details: Counters | None = None
+    attachment: AttachmentProgress | None = None
     selected_count: int | None = None
     terminal_status: str | None = None
     output: str | None = None
@@ -46,6 +56,7 @@ class _ProgressChanges(TypedDict):
     percent: int
     inventory: NotRequired[Counters | None]
     details: NotRequired[Counters | None]
+    attachment: NotRequired[AttachmentProgress | None]
 
 
 def scope_errors(npwp: str, year: str) -> dict[str, str]:
@@ -81,6 +92,29 @@ def _counters(event: Mapping[str, object]) -> Counters | None:
         if left is not None and right is not None and left > right:
             return None
     return Counters(**counts)
+
+
+def _attachment_progress(event: Mapping[str, object]) -> AttachmentProgress | None:
+    label = event.get('attachment')
+    if not isinstance(label, str) or not label or len(label) > 64:
+        return None
+    done = event.get('attachment_done')
+    if type(done) is not int or done < 0:
+        return None
+    total = event.get('attachment_total')
+    if total is not None and (type(total) is not int or total < done):
+        return None
+    verified = event.get('attachment_verified')
+    if verified is not None and (type(verified) is not int or verified < 0
+                                 or (total is not None and verified > total)
+                                 or verified > done):
+        return None
+    mode = event.get('attachment_mode')
+    if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+        return None
+    if 'attachment' in event and 'attachment_done' not in event:
+        return None
+    return AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
 
 
 def reduce_export(state: ExportState, event: Mapping[str, object], *,
@@ -126,7 +160,14 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
     stage = event.get('stage')
     if kind != 'progress' or not isinstance(stage, str) or stage not in _STAGE_STATES:
         return state
-    changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
+    if 'attachment' in event:
+        attachment = _attachment_progress(event)
+        if attachment is None:
+            return state
+        changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent,
+                                     'attachment': attachment}
+    else:
+        changes = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
     if stage == 'inventory':
         changes['inventory'] = _counters(event)
     elif stage == 'details':

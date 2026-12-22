@@ -151,12 +151,19 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                         # Baca hanya detail terbaru agar total biaya progress tetap linear.
                         verified+=bool(data['records'][ordinal-1].get('capture_complete'))
                         progress.details(ordinal,len(data['records']),verified)
+                    def attachment_progress(label, done, total, verified_count=None, *, mode=None):
+                        try:
+                            progress.attachment(label, done, total, verified_count, mode=mode)
+                        except (RuntimeError, ValueError):
+                            pass
                     if run['records']:
                         progress.details(0,len(run['records']),0)
                     # Default DOM keeps its existing call contract; hybrid mode
                     # adds the reviewed direct Masa/PPh21 grid default.
                     source_options = ({'detail_source': detail_source, 'masa_api_first': 'all'}
                                       if detail_source == 'json-first' else {})
+                    if detail_source == 'json-first':
+                        source_options['on_attachment_progress'] = attachment_progress
                     run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
                                         **source_options)
                     if not run['records']:progress.details(0,0,0)

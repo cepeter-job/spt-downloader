@@ -408,6 +408,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="view.metric.lengkap.verified">Lengkap: {verified}</string>
   <string id="view.metric.title.bagian.daftar.dibaca">Bagian daftar dibaca</string>
   <string id="view.metric.title.spt.diproses">SPT diproses</string>
+  <string id="view.metric.title.lampiran.diproses">Lampiran diproses</string>
+  <string id="view.metric.lampiran.progress">{label}: {done}{total}</string>
   <string id="view.state.title.membaca.daftar.spt">Membaca daftar SPT</string>
   <string id="view.state.title.memeriksa.akses.ke.coretax">Memeriksa akses ke Coretax</string>
   <string id="view.state.title.mengambil.rincian.spt">Mengambil rincian SPT</string>

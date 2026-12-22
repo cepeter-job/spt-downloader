@@ -59,6 +59,26 @@ class Progress:
                    f'KKP EWS terverifikasi {verified}/{total}.',
                    processed=done, total=total, verified=verified)
 
+    def attachment(self, label, done, total, verified=None, *, mode=None):
+        if (not isinstance(label, str) or not label or len(label) > 64
+                or type(done) is not int or done < 0
+                or (total is not None and (type(total) is not int or total < done))
+                or (verified is not None and (type(verified) is not int or verified < 0
+                                            or (total is not None and verified > total)
+                                            or verified > done))):
+            raise ValueError('Invalid attachment progress')
+        if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+            raise ValueError('Invalid attachment mode')
+        values = {'attachment': label, 'attachment_done': done,
+                  'attachment_mode': mode} if mode is not None else {'attachment': label, 'attachment_done': done}
+        if total is not None:
+            values['attachment_total'] = total
+        if verified is not None:
+            values['attachment_verified'] = verified
+        self._send('details', self.percent,
+                   f'Lampiran {label}: {done}' + (f'/{total}' if total is not None else '') + '.',
+                   **values)
+
     def faktur_publishing(self):
         self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')
 

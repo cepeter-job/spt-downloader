@@ -219,6 +219,13 @@ class MainView(ttk.Frame):
                 metrics.append(format_text('view.metric.lengkap.verified', verified=counts.verified))
                 if counts.processed is not None:
                     metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
+        if state.attachment is not None and state.attachment.label is not None:
+            attachment = state.attachment
+            total_text = f"/{attachment.total}" if attachment.total is not None else ""
+            metrics.append(format_text('view.metric.lampiran.progress', label=attachment.label,
+                                      done=attachment.done if attachment.done is not None else 0, total=total_text))
+            if attachment.verified is not None:
+                metrics.append(format_text('view.metric.lengkap.verified', verified=attachment.verified))
         self.metric_text.set('\n'.join(metrics))
         is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
         if is_form:

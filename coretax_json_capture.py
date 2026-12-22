@@ -728,7 +728,7 @@ class DetailJsonCapture:
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
-                 l3b_api_first=False, masa_api_first=False):
+                 l3b_api_first=False, masa_api_first=False, on_attachment_progress=None):
         if (not isinstance(scope, (list, tuple)) or len(scope) != 3
                 or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
                 or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
@@ -795,6 +795,7 @@ class DetailJsonCapture:
         self._corporate = corporate
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
+        self.on_attachment_progress = on_attachment_progress
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_document = None
         self._masa_last_gate = None
@@ -2724,8 +2725,7 @@ class DetailJsonCapture:
             self._cancel(check_cancel)
             return None, 'reset_timeout'
 
-    @staticmethod
-    def _report_l3b_progress(pages, total):
+    def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
         # Best-effort console output cannot authorize or interrupt capture.
         diagnostics.record('corporate.l3b_api_progress', pages=pages, total=total,
@@ -2733,7 +2733,13 @@ class DetailJsonCapture:
         try:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
-            return
+            pass
+        callback = getattr(self, 'on_attachment_progress', None)
+        if callable(callback):
+            try:
+                callback('L3-B', pages, total, None, mode='direct_api')
+            except Exception:
+                pass
 
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
         """Opt-in native acquisition; original packets still pass all v1 gates."""
