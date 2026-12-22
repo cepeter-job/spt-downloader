@@ -713,14 +713,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
         if not include_details or not run['records']:
             raise ValueError('A forms-only workbook requires selected return details')
         return _export_form_workbook(run, path)
-    wb = Workbook()
-    summary = wb.active
-    summary.title = 'Ringkasan'
-    setup_sheet(summary, [30, 58, 20, 20, 20, 20, 20, 20], 'A12')
-    band(summary, 1, 'CORETAX | EKSPOR SPT')
-    put(summary, 2, 1, 'READ-ONLY • Data perpajakan rahasia / Confidential')
-    records = run['records']
-    captured = sum(bool(r.get('capture_complete')) for r in records)
+    wb = Workbook(); summary = wb.active; summary.title = 'Ringkasan'; setup_sheet(summary, [30, 58, 20, 20, 20, 20, 20, 20], 'A12'); band(summary, 1, 'CORETAX | EKSPOR SPT'); put(summary, 2, 1, 'READ-ONLY • Data perpajakan rahasia / Confidential'); records = run['records']; captured = sum(bool(r.get('capture_complete')) for r in records)
     for row, label, value in [(4, 'NPWP', run['npwp']), (5, 'Tahun', run['year']),
                               (6, 'Wajib Pajak', run.get('taxpayer_name', '')),
                               (7, 'Dasar Tahun', 'Masa/Tahun Pajak' if run['year_basis'] == 'period' else 'Tanggal Submit SPT'),
@@ -730,49 +723,25 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                               (11, 'Waktu mulai', run.get('started_at', ''))]:
         put(summary, row, 1, label).font = Font(bold=True, color=NAVY)
         put(summary, row, 2, value)
-    summary['B8'].fill = PatternFill('solid', fgColor='DDF1E2' if run['complete'] else 'FFE5CC')
-    put(summary, 13, 1, 'Ruang lingkup')
-    summary.merge_cells('B13:H14')
-    put(summary, 13, 2, run.get('scope_description', 'Semua status SPT yang tersedia, jenis SPT dan pembetulan dalam tahun pilihan. Isi halaman, tab, dan tabel ditangkap; isi file lampiran/PDF dan dialog rincian per baris tidak termasuk. Lihat Audit untuk batasan dan kegagalan.'))
-    summary.row_dimensions[13].height = 46
-    header(summary, 16, ['Jenis Pajak', 'Jumlah SPT'])
-    counts = Counter(r['meta'].get('Jenis Pajak', 'Tidak diketahui') for r in records)
+    summary['B8'].fill = PatternFill('solid', fgColor='DDF1E2' if run['complete'] else 'FFE5CC'); put(summary, 13, 1, 'Ruang lingkup'); summary.merge_cells('B13:H14'); put(summary, 13, 2, run.get('scope_description', 'Semua status SPT yang tersedia, jenis SPT dan pembetulan dalam tahun pilihan. Isi halaman, tab, dan tabel ditangkap; isi file lampiran/PDF dan dialog rincian per baris tidak termasuk. Lihat Audit untuk batasan dan kegagalan.')); summary.row_dimensions[13].height = 46; header(summary, 16, ['Jenis Pajak', 'Jumlah SPT']); counts = Counter(r['meta'].get('Jenis Pajak', 'Tidak diketahui') for r in records)
     for row, (tax, count) in enumerate(sorted(counts.items()), 17):
         put(summary, row, 1, tax)
         put(summary, row, 2, count)
     if counts:
-        chart = BarChart()
-        chart.title = 'SPT menurut jenis pajak'
-        chart.add_data(Reference(summary, min_col=2, min_row=16, max_row=16 + len(counts)), titles_from_data=True)
-        chart.set_categories(Reference(summary, min_col=1, min_row=17, max_row=16 + len(counts)))
-        chart.width, chart.height = 18, 9
+        chart = BarChart(); chart.title = 'SPT menurut jenis pajak'; chart.add_data(Reference(summary, min_col=2, min_row=16, max_row=16 + len(counts)), titles_from_data=True); chart.set_categories(Reference(summary, min_col=1, min_row=17, max_row=16 + len(counts))); chart.width, chart.height = 18, 9
         summary.add_chart(chart, 'D16')
-    index = wb.create_sheet('Daftar SPT')
-    setup_sheet(index, [8, 23, 40, 23, 24, 23, 36, 20, 28, 18, 45], 'D5')
-    band(index, 1, f"DAFTAR SPT | {run['year']} | {run['npwp']}", 11)
-    index.merge_cells('A2:K2')
-    index.row_dimensions[2].height = 30
-    put(index, 2, 1, 'Klik nomor untuk membuka lembar detail; tautan sumber membuka Coretax.' if include_details else 'Klik nomor untuk membuka file SPT terpisah. Simpan semua file Excel dalam satu folder.')
-    columns = ['No.', 'Jenis Pajak', 'Jenis SPT', 'Masa Pajak', 'Model / Pembetulan', 'Status Daftar', 'Bukti Penerimaan', 'Tanggal Submit', 'Hasil Capture', 'Bagian', 'URL Sumber']
-    header(index, 4, columns)
-    audit = wb.create_sheet('Audit')
-    setup_sheet(audit, [26, 18, 18, 18, 55, 80], 'A5')
-    band(audit, 1, 'AUDIT | Kelengkapan & Batasan', 6)
-    header(audit, 4, ['Status / Objek', 'Total sumber', 'Baris dibaca', 'Dipilih', 'Hasil', 'Keterangan'])
+    index = wb.create_sheet('Daftar SPT'); setup_sheet(index, [8, 23, 40, 23, 24, 23, 36, 20, 28, 18, 45], 'D5'); band(index, 1, f"DAFTAR SPT | {run['year']} | {run['npwp']}", 11); index.merge_cells('A2:K2'); index.row_dimensions[2].height = 30; put(index, 2, 1, 'Klik nomor untuk membuka lembar detail; tautan sumber membuka Coretax.' if include_details else 'Klik nomor untuk membuka file SPT terpisah. Simpan semua file Excel dalam satu folder.'); columns = ['No.', 'Jenis Pajak', 'Jenis SPT', 'Masa Pajak', 'Model / Pembetulan', 'Status Daftar', 'Bukti Penerimaan', 'Tanggal Submit', 'Hasil Capture', 'Bagian', 'URL Sumber']; header(index, 4, columns); audit = wb.create_sheet('Audit'); setup_sheet(audit, [26, 18, 18, 18, 55, 80], 'A5'); band(audit, 1, 'AUDIT | Kelengkapan & Batasan', 6); header(audit, 4, ['Status / Objek', 'Total sumber', 'Baris dibaca', 'Dipilih', 'Hasil', 'Keterangan'])
     for i, entry in enumerate(run.get('audit', []), 5):
         values = [entry.get('status', ''), entry.get('total'), entry.get('scanned'), entry.get('selected'), entry.get('result', ''), entry.get('note', '')]
         for j, value in enumerate(values, 1):
             put(audit, i, j, value)
     ar = audit.max_row + 1
     for error in run.get('errors', []):
-        put(audit, ar, 1, error.get('object', 'Run'))
-        put(audit, ar, 5, 'ERROR / PARTIAL')
-        put(audit, ar, 6, error.get('message', str(error)))
+        put(audit, ar, 1, error.get('object', 'Run')); put(audit, ar, 5, 'ERROR / PARTIAL'); put(audit, ar, 6, error.get('message', str(error)))
         ar += 1
     mapping_reports = run.get('template_mapping', [])
     if mapping_reports:
-        put(summary, 23, 1, 'Pemetaan template pengambilan terbaru')
-        put(summary, 23, 2, 'COMPLETE' if all(r['complete'] for r in mapping_reports) else 'PARTIAL')
+        put(summary, 23, 1, 'Pemetaan template pengambilan terbaru'); put(summary, 23, 2, 'COMPLETE' if all(r['complete'] for r in mapping_reports) else 'PARTIAL')
         header(audit, ar, ['Status / Objek', 'Field belum dipetakan', 'Tabel belum dipetakan',
                            'Baris belum dipetakan', 'Hasil', 'Keterangan'])
         ar += 1
@@ -856,8 +825,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 put(audit, ar, col, value)
             ar += 1
     if any(record.get('attachments') for record in records):
-        header(audit, ar, ['ID SPT', 'Lampiran PDF', 'Status', 'Byte', 'SHA-256', 'Berkas relatif'])
-        ar += 1
+        header(audit, ar, ['ID SPT', 'Lampiran PDF', 'Status', 'Byte', 'SHA-256', 'Berkas relatif']); ar += 1
         for record in records:
             for attachment in record.get('attachments', []):
                 values = [record['record_id'], attachment['label'], attachment['status'],
@@ -871,22 +839,16 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
     title_groups = (checked_title_plan(records, workbook_sheet_titles(records, reserved=wb.sheetnames))
                     if include_details else [])
     for ordinal, record in enumerate(records, 1):
-        meta = record['meta']
-        url = record.get('detail_url', '')
+        meta = record['meta']; url = record.get('detail_url', '')
         if include_details:
-            title_label, scope_label = detail_labels(run, record)
-            titles = title_groups[ordinal - 1]
+            title_label, scope_label = detail_labels(run, record); titles = title_groups[ordinal - 1]
             for form_index, (sheet_title, (_, sections)) in enumerate(zip(titles, record_forms(record), strict=True), 1):
-                detail = wb.create_sheet(sheet_title)
-                setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A6')
-                band(detail, 1, title_label, 12)
-                back = put(detail, 2, 1, 'Resume' if resume_file else 'Daftar SPT')
+                detail = wb.create_sheet(sheet_title); setup_sheet(detail, [36, 44, 36, 28, 28, 28, 28, 28, 28, 28, 28, 28], 'A6'); band(detail, 1, title_label, 12); back = put(detail, 2, 1, 'Resume' if resume_file else 'Daftar SPT')
                 if resume_file:
                     back.hyperlink = Hyperlink(ref=back.coordinate, target=resume_file, location="'Daftar SPT'!A1")
                 else:
                     back.hyperlink = "#'Daftar SPT'!A1"
-                back.font = Font(color=BLUE, underline='single')
-                put(detail, 2, 2, scope_label)
+                back.font = Font(color=BLUE, underline='single'); put(detail, 2, 2, scope_label)
                 if url:
                     source_cell = put(detail, 3, 1, url)
                     if web_source_url(url):
@@ -894,8 +856,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
                 render_form(detail, sections, ordinal, form_index)
             # Indeks selalu menarget form pertama sesuai urutan sumber.
             detail = wb[titles[0]]
-        ir = ordinal + 4
-        values = [ordinal, meta.get('Jenis Pajak', ''), meta.get('Jenis Surat Pemberitahuan Pajak', ''), meta.get('Masa Pajak', ''), meta.get('Model SPT', ''), record.get('source_status', ''), meta.get('Nomor Bukti Penerimaan', ''), meta.get('Tanggal Submit SPT', ''), 'OK' if record.get('capture_complete') else 'PARTIAL', len(record.get('sections', [])), url]
+        ir = ordinal + 4; values = [ordinal, meta.get('Jenis Pajak', ''), meta.get('Jenis Surat Pemberitahuan Pajak', ''), meta.get('Masa Pajak', ''), meta.get('Model SPT', ''), record.get('source_status', ''), meta.get('Nomor Bukti Penerimaan', ''), meta.get('Tanggal Submit SPT', ''), 'OK' if record.get('capture_complete') else 'PARTIAL', len(record.get('sections', [])), url]
         for col, value in enumerate(values, 1):
             put(index, ir, col, value)
         if include_details:
@@ -908,16 +869,11 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
             index.cell(ir, 11).hyperlink = url
         index.row_dimensions[ir].height = 36
     if records:
-        table = Table(displayName='SPTIndex', ref=f'A4:K{4+len(records)}')
-        table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
+        table = Table(displayName='SPTIndex', ref=f'A4:K{4+len(records)}'); table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
         index.add_table(table)
     for ws in [summary, index, audit]:
         ws.print_area = f'A1:{get_column_letter(ws.max_column)}{ws.max_row}'
-    index.print_title_rows = '1:4'
-    audit.print_title_rows = '1:4'
-    apply_resume_layout(wb, run)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    index.print_title_rows = '1:4'; audit.print_title_rows = '1:4'; apply_resume_layout(wb, run); path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
 
 

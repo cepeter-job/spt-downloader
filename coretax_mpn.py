@@ -780,6 +780,101 @@ def validate_provenance(rows, provenance, evidence):
                 raise MpnSafetyError('MPN qualified provenance has an invalid original row binding')
 
 
+def _mpn_reconcile_out_of_year(headers, detail_offsets, year):
+    # Parents without detail bindings are complete only when their own
+    # header PeriodCode proves a different year; anything else (in-year
+    # or malformed) leaves the COMPLETE gate below to refuse.
+    for parent, header in headers.items():
+        if parent not in detail_offsets:
+            year_of_code = period_code_year(header.get('PeriodCode'))
+            if year_of_code is not None and year_of_code != year:
+                detail_offsets[parent] = (0, 0)
+
+
+def _mpn_reconcile_originals(headers, details, detail_offsets, catalogs, run, value, complete):
+    originals, expected_ids = {}, []
+    for parent, header in headers.items():
+        if parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1]:
+            continue
+        for detail in details.get(parent, []):
+            try:
+                projected = project_payment(
+                    header, detail, year=run['year'], catalog=catalogs.get('PERIOD'),
+                    allow_blank_classification=value.get('blank_detail_classification') is True)
+            except MpnUnsupported:
+                if complete:
+                    raise MpnSafetyError('MPN COMPLETE includes an unqualified original detail') from None
+                continue
+            if projected is not None:
+                expected_ids.append(detail['RecordId'])
+                originals[detail['RecordId']] = (detail, projected)
+    return originals, expected_ids
+
+
+def _mpn_reconcile_provenance(value, occurrences, complete):
+    for entry in value.get('provenance', []):
+        expected_occurrences = occurrences[entry['record_id']]
+        actual_occurrences = entry['occurrences']
+        if actual_occurrences != (expected_occurrences if complete
+                                  else expected_occurrences[:len(actual_occurrences)]):
+            raise MpnSafetyError('MPN qualified row provenance differs from original evidence')
+
+
+def _mpn_reconcile_rows(value, originals, catalogs, direct_detail_parents):
+    for row in value['rows']:
+        detail, expected = originals[row['record_id']]
+        if row['source'] == 'dom':
+            if row['header_id'] in direct_detail_parents:
+                raise MpnSafetyError('MPN direct detail has no DOM source')
+            dates = [source_display_date(detail.get(key)) for key in ('TransactionDate', 'PostingDate')]
+            if any(date is None for date in dates):
+                raise MpnSafetyError('MPN DOM date lacks its bounded original projection')
+            expected.update(source='dom', transaction_date=dates[0], posting_date=dates[1],
+                            accounting_type=catalogs.get('ACCOUNTING_TYPE', {}).get(detail['AccountingTypeCode'], detail['AccountingTypeCode']),
+                            accounting_detail=catalogs.get('ACCOUNTING_TYPE_DETAIL', {}).get(detail['AccountingTypeDetailCode'], detail['AccountingTypeDetailCode']))
+        if row != expected:
+            raise MpnSafetyError('MPN canonical row differs from its original numeric/text source')
+
+
+def _mpn_reconcile_detail_rows(rows, parent, *, path, by_item, header_locations,
+                               occurrences, detail_hashes, values):
+    for detail_index, detail in enumerate(rows):
+        if (not isinstance(detail, dict) or not _identity(detail.get('RecordId'))
+                or detail.get('HeaderRecordId') != parent):
+            raise MpnSafetyError('MPN held detail identity changed')
+        identifier, fingerprint = detail['RecordId'], _source_digest(detail)
+        header_sha, header_index = header_locations[parent]
+        occurrences.setdefault(identifier, []).append({
+            'header_sha256': header_sha, 'header_index': header_index,
+            'detail_sha256': by_item[path]['sha256'], 'detail_index': detail_index})
+        if identifier in detail_hashes:
+            if detail_hashes[identifier] != (parent, fingerprint):
+                raise MpnSafetyError('MPN held duplicate detail changed')
+            continue
+        detail_hashes[identifier] = (parent, fingerprint)
+        values.append(detail)
+
+
+def _mpn_reconcile_complete_gates(value, complete, *, scoped_only, scoped_context,
+                                  scoped_list_first, observed_detail_parent, header_hashes,
+                                  headers, rounded_tail, terminal_proved, list_total,
+                                  list_first, detail_offsets):
+    if scoped_only and complete and (
+            scoped_context is None
+            or any(header_hashes.get(key) != digest for key, digest in scoped_context['year_fingerprints'].items())
+            or headers and not scoped_list_first and observed_detail_parent != next(iter(headers))
+            or {key: header_hashes[key] for key, header in headers.items()
+                if header['PeriodCode'] in scoped_context['controls']} != scoped_context['selected_control']):
+        raise MpnSafetyError('MPN scoped-only held inventory/observed detail coverage is incomplete')
+    if rounded_tail is not None and not terminal_proved and (complete or value['inventory_complete']):
+        raise MpnSafetyError('MPN rounded terminal inventory has no original empty probe')
+    if complete and (list_total is None or list_first != list_total or any(
+            parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1] for parent in headers)):
+        raise MpnSafetyError('MPN original inventories do not prove COMPLETE')
+    if complete and (value['headers'] != len(headers) or value['details'] != sum(offset[1] for offset in detail_offsets.values())):
+        raise MpnSafetyError('MPN captured counters differ from its original inventories')
+
+
 def _reconcile_held(run, readers, scoped_context=None):
     value = run.get('mpn', {})
     if 'attempt' not in value:
@@ -787,18 +882,7 @@ def _reconcile_held(run, readers, scoped_context=None):
     bindings = value.get('bindings')
     if not isinstance(bindings, list):
         raise MpnSafetyError('MPN captured page bindings are unavailable')
-    by_path = {item['path']: stream for item, stream in readers}
-    by_item = {item['path']: item for item, _ in readers}
-    catalogs, headers, header_hashes, details, detail_hashes = {}, {}, {}, {}, {}
-    header_locations, occurrences = {}, {}
-    list_first, list_total, detail_offsets = 0, None, {}
-    list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}
-    request_language = None
-    seen_paths = set()
-    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
-    inventory_scope = value.get('inventory_scope')
-    scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES
-    scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
+    by_path = {item['path']: stream for item, stream in readers}; by_item = {item['path']: item for item, _ in readers}; catalogs, headers, header_hashes, details, detail_hashes = {}, {}, {}, {}, {}; header_locations, occurrences = {}, {}; list_first, list_total, detail_offsets = 0, None, {}; list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}; request_language = None; seen_paths = set(); direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT); inventory_scope = value.get('inventory_scope'); scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES; scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
 
     def list_filters(request):
         if scoped_only:
@@ -807,29 +891,17 @@ def _reconcile_held(run, readers, scoped_context=None):
                     and request == {**scoped_context['initial'], 'First': request['First']})
         return mpn_parent_filters_match(request, inventory_scope=inventory_scope)
 
-    original_list_query = None
-    list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
-    direct_list_started = False
-    direct_detail_parents = set()
-    direct_started = False
-    observed_detail_parent = None
-    current_list_ids = set()
-    rounded_tail = None
-    terminal_proved = False
+    original_list_query = None; list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT; direct_list_started = False; direct_detail_parents = set(); direct_started = False; observed_detail_parent = None; current_list_ids = set(); rounded_tail = None; terminal_proved = False
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get('path') not in by_path:
             raise MpnSafetyError('MPN captured page binding is invalid')
         path = binding['path']
         if path in seen_paths:
             raise MpnSafetyError('MPN original page binding is duplicated')
-        seen_paths.add(path)
-        stream = by_path[path]
-        stream.seek(0)
-        raw = stream.read(MAX_BODY + 1)
+        seen_paths.add(path); stream = by_path[path]; stream.seek(0); raw = stream.read(MAX_BODY + 1)
         if hashlib.sha256(raw).hexdigest() != by_item[path]['sha256']:
             raise MpnSafetyError('MPN held source bytes changed')
-        body = decode_mpn(raw)
-        kind = binding.get('kind')
+        body = decode_mpn(raw); kind = binding.get('kind')
         if kind not in ('catalog', 'list', 'detail') or not path.endswith('-' + kind + '.json'):
             raise MpnSafetyError('MPN page kind differs from its evidence namespace')
         if terminal_proved:
@@ -846,10 +918,7 @@ def _reconcile_held(run, readers, scoped_context=None):
         payload, request = body.get('Payload'), binding.get('request')
         if not isinstance(payload, dict) or not isinstance(request, dict):
             raise MpnSafetyError('MPN held page/request is unsupported')
-        total = source_integer(payload.get('TotalRecords'))
-        rows = payload.get('Data')
-        identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
-        role = binding.get('terminal_role')
+        total = source_integer(payload.get('TotalRecords')); rows = payload.get('Data'); identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'; role = binding.get('terminal_role')
         if (role not in (None, 'rounded-tail-v1', 'empty-probe-v1')
                 or role is not None and (kind != 'list' or inventory_scope != DEBIT_NONZERO_INVENTORY
                                          or binding.get('total_mode') != 'frontier-v1')):
@@ -868,8 +937,7 @@ def _reconcile_held(run, readers, scoped_context=None):
             request_language = request['LanguageId']
         elif request['LanguageId'] != request_language:
             raise MpnSafetyError('MPN held original request language changed')
-        mode = binding.get('total_mode', 'fixed-v1')
-        query = normalized_mpn_query(request)
+        mode = binding.get('total_mode', 'fixed-v1'); query = normalized_mpn_query(request)
         if role == 'empty-probe-v1':
             if (rounded_tail is None or binding.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
                     or request != {**original_list_query, 'First': rounded_tail}
@@ -878,9 +946,7 @@ def _reconcile_held(run, readers, scoped_context=None):
                     or binding.get('parent_id') is not None
                     or list_total != rounded_tail):
                 raise MpnSafetyError('MPN held terminal probe binding changed')
-            validate_terminal_probe(payload, request['First'], request['Rows'], list_first)
-            terminal_proved = True
-            list_total = list_first
+            validate_terminal_probe(payload, request['First'], request['Rows'], list_first); terminal_proved = True; list_total = list_first
             continue
         if binding.get('origin') == TERMINAL_PROBE_ORIGIN:
             raise MpnSafetyError('MPN terminal probe origin has no proof role')
@@ -948,10 +1014,7 @@ def _reconcile_held(run, readers, scoped_context=None):
                 rounded_tail = total
             else:
                 validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
-            list_first += len(rows)
-            list_total = total
-            list_mode, list_query = mode, query
-            current_list_ids.clear()
+            list_first += len(rows); list_total = total; list_mode, list_query = mode, query; current_list_ids.clear()
             for header_index, header in enumerate(rows):
                 if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
                         or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
@@ -973,13 +1036,10 @@ def _reconcile_held(run, readers, scoped_context=None):
                     raise MpnSafetyError('MPN rounded terminal parent is duplicated')
                 if identifier in header_hashes and header_hashes[identifier] != fingerprint:
                     raise MpnSafetyError('MPN held duplicate parent changed')
-                header_hashes[identifier] = fingerprint
-                headers.setdefault(identifier, header)
-                header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
+                header_hashes[identifier] = fingerprint; headers.setdefault(identifier, header); header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
                 current_list_ids.add(identifier)
         else:
-            parent = request[identity]
-            previous_first, previous_total = detail_offsets.get(parent, (0, None))
+            parent = request[identity]; previous_first, previous_total = detail_offsets.get(parent, (0, None))
             if (binding.get('origin') == DIRECT_POST_ORIGIN
                     and (parent not in current_list_ids
                          or period_code_year(headers[parent].get('PeriodCode')) not in (None, run['year']))):
@@ -989,66 +1049,21 @@ def _reconcile_held(run, readers, scoped_context=None):
                     or parent in detail_queries and detail_queries[parent] != query
                     or binding.get('parent_id') != parent):
                 raise MpnSafetyError('MPN held detail query/parent changed')
-            validate_page_total(payload, request['First'], request['Rows'], previous_total, mode=mode)
-            detail_offsets[parent] = (previous_first + len(rows), total)
-            detail_modes[parent], detail_queries[parent] = mode, query
-            values = details.setdefault(parent, [])
-            for detail_index, detail in enumerate(rows):
-                if (not isinstance(detail, dict) or not _identity(detail.get('RecordId'))
-                        or detail.get('HeaderRecordId') != parent):
-                    raise MpnSafetyError('MPN held detail identity changed')
-                identifier, fingerprint = detail['RecordId'], _source_digest(detail)
-                header_sha, header_index = header_locations[parent]
-                occurrences.setdefault(identifier, []).append({
-                    'header_sha256': header_sha, 'header_index': header_index,
-                    'detail_sha256': by_item[path]['sha256'], 'detail_index': detail_index})
-                if identifier in detail_hashes:
-                    if detail_hashes[identifier] != (parent, fingerprint):
-                        raise MpnSafetyError('MPN held duplicate detail changed')
-                    continue
-                detail_hashes[identifier] = (parent, fingerprint)
-                values.append(detail)
+            validate_page_total(payload, request['First'], request['Rows'], previous_total, mode=mode); detail_offsets[parent] = (previous_first + len(rows), total); detail_modes[parent], detail_queries[parent] = mode, query; values = details.setdefault(parent, [])
+            _mpn_reconcile_detail_rows(rows, parent, path=path, by_item=by_item,
+                header_locations=header_locations, occurrences=occurrences,
+                detail_hashes=detail_hashes, values=values)
     if seen_paths != set(by_path):
         raise MpnSafetyError('MPN original evidence lacks its owned page binding')
-    # Parents without detail bindings are complete only when their own
-    # header PeriodCode proves a different year; anything else (in-year
-    # or malformed) leaves the COMPLETE gate below to refuse.
-    for parent, header in headers.items():
-        if parent not in detail_offsets:
-            year_of_code = period_code_year(header.get('PeriodCode'))
-            if year_of_code is not None and year_of_code != run['year']:
-                detail_offsets[parent] = (0, 0)
+    _mpn_reconcile_out_of_year(headers, detail_offsets, run['year'])
     complete = value['status'] == 'COMPLETE'
-    if scoped_only and complete and (
-            scoped_context is None
-            or any(header_hashes.get(key) != digest for key, digest in scoped_context['year_fingerprints'].items())
-            or headers and not scoped_list_first and observed_detail_parent != next(iter(headers))
-            or {key:header_hashes[key] for key,header in headers.items()
-                if header['PeriodCode'] in scoped_context['controls']} != scoped_context['selected_control']):
-        raise MpnSafetyError('MPN scoped-only held inventory/observed detail coverage is incomplete')
-    if rounded_tail is not None and not terminal_proved and (complete or value['inventory_complete']):
-        raise MpnSafetyError('MPN rounded terminal inventory has no original empty probe')
-    if complete and (list_total is None or list_first != list_total or any(
-            parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1] for parent in headers)):
-        raise MpnSafetyError('MPN original inventories do not prove COMPLETE')
-    if complete and (value['headers'] != len(headers) or value['details'] != sum(offset[1] for offset in detail_offsets.values())):
-        raise MpnSafetyError('MPN captured counters differ from its original inventories')
-    originals, expected_ids = {}, []
-    for parent, header in headers.items():
-        if parent not in detail_offsets or detail_offsets[parent][0] != detail_offsets[parent][1]:
-            continue
-        for detail in details.get(parent, []):
-            try:
-                projected = project_payment(
-                    header, detail, year=run['year'], catalog=catalogs.get('PERIOD'),
-                    allow_blank_classification=value.get('blank_detail_classification') is True)
-            except MpnUnsupported:
-                if complete:
-                    raise MpnSafetyError('MPN COMPLETE includes an unqualified original detail') from None
-                continue
-            if projected is not None:
-                expected_ids.append(detail['RecordId'])
-                originals[detail['RecordId']] = (detail, projected)
+    _mpn_reconcile_complete_gates(value, complete, scoped_only=scoped_only,
+        scoped_context=scoped_context, scoped_list_first=scoped_list_first,
+        observed_detail_parent=observed_detail_parent, header_hashes=header_hashes,
+        headers=headers, rounded_tail=rounded_tail, terminal_proved=terminal_proved,
+        list_total=list_total, list_first=list_first, detail_offsets=detail_offsets)
+    originals, expected_ids = _mpn_reconcile_originals(
+        headers, details, detail_offsets, catalogs, run, value, complete)
     actual_ids = [row['record_id'] for row in value['rows']]
     if actual_ids != (expected_ids if complete else expected_ids[:len(actual_ids)]):
         raise MpnSafetyError('MPN qualified row inventory differs from original evidence')
@@ -1056,25 +1071,8 @@ def _reconcile_held(run, readers, scoped_context=None):
             'excluded': len(detail_hashes) - len(expected_ids), 'unresolved': 0,
             'duplicates': sum(offset[1] for offset in detail_offsets.values()) - len(detail_hashes)}:
         raise MpnSafetyError('MPN coverage differs from its original inventories')
-    for entry in value.get('provenance', []):
-        expected_occurrences = occurrences[entry['record_id']]
-        actual_occurrences = entry['occurrences']
-        if actual_occurrences != (expected_occurrences if complete
-                                  else expected_occurrences[:len(actual_occurrences)]):
-            raise MpnSafetyError('MPN qualified row provenance differs from original evidence')
-    for row in value['rows']:
-        detail, expected = originals[row['record_id']]
-        if row['source'] == 'dom':
-            if row['header_id'] in direct_detail_parents:
-                raise MpnSafetyError('MPN direct detail has no DOM source')
-            dates = [source_display_date(detail.get(key)) for key in ('TransactionDate', 'PostingDate')]
-            if any(date is None for date in dates):
-                raise MpnSafetyError('MPN DOM date lacks its bounded original projection')
-            expected.update(source='dom', transaction_date=dates[0], posting_date=dates[1],
-                            accounting_type=catalogs.get('ACCOUNTING_TYPE', {}).get(detail['AccountingTypeCode'], detail['AccountingTypeCode']),
-                            accounting_detail=catalogs.get('ACCOUNTING_TYPE_DETAIL', {}).get(detail['AccountingTypeDetailCode'], detail['AccountingTypeDetailCode']))
-        if row != expected:
-            raise MpnSafetyError('MPN canonical row differs from its original numeric/text source')
+    _mpn_reconcile_provenance(value, occurrences, complete)
+    _mpn_reconcile_rows(value, originals, catalogs, direct_detail_parents)
 
 
 @contextmanager

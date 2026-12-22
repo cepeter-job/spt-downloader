@@ -101,39 +101,7 @@ def _valid_faktur_output(output, downloads, job_id, scope):
     return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
 
 
-class JobController:
-    def __init__(self,root,on_event):
-        self.root=Path(root)
-        self.on_event=on_event
-        self.active=False
-        self.operation='export'
-        self._faktur_scope=None
-        self.job_id=None
-        self.process=None
-        self._job=None
-        self._queue=queue.Queue(maxsize=128)
-        self._cancel=threading.Event()
-        self._preparing=False
-        self._prepare_thread=None
-        self._profile_cleanup_thread=None
-        self.keep_jobs=DEFAULT_KEEP_JOBS
-        self._readers=[]
-        self._terminal=None
-        self._kkp_create_row=0
-        self._stop_at=None
-        self._percent=0
-        self._pending_request=None
-        self._seen_requests=set()
-        self._kkp_inventory_only=False
-
-    def _enqueue(self,event):
-        try:self._queue.put_nowait(event)
-        except queue.Full:
-            try:self._queue.get_nowait()
-            except queue.Empty:pass
-            try:self._queue.put_nowait(event)
-            except queue.Full:pass
-
+class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
         if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
@@ -278,6 +246,8 @@ class JobController:
         self._prepare_thread.start()
         return job_id
 
+
+class _JobConsentMixin:
     def stop(self):
         if not self.active:return
         process = self.process
@@ -366,6 +336,16 @@ class JobController:
                                accepted=payload.get('confirm', payload.get('overwrite', True)),
                                count=count)
         return True
+
+
+class _JobLifecycleMixin:
+    def _enqueue(self,event):
+        try:self._queue.put_nowait(event)
+        except queue.Full:
+            try:self._queue.get_nowait()
+            except queue.Empty:pass
+            try:self._queue.put_nowait(event)
+            except queue.Full:pass
 
     def _drain(self):
         for _ in range(128):
@@ -511,3 +491,29 @@ class JobController:
         if self._job:self._job.close();self._job=None
         if self._prepare_thread and self._prepare_thread.is_alive():self._prepare_thread.join(timeout=1)
         if self._job:self._job.close();self._job=None
+
+
+class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+    def __init__(self,root,on_event):
+        self.root=Path(root)
+        self.on_event=on_event
+        self.active=False
+        self.operation='export'
+        self._faktur_scope=None
+        self.job_id=None
+        self.process=None
+        self._job=None
+        self._queue=queue.Queue(maxsize=128)
+        self._cancel=threading.Event()
+        self._preparing=False
+        self._prepare_thread=None
+        self._profile_cleanup_thread=None
+        self.keep_jobs=DEFAULT_KEEP_JOBS
+        self._readers=[]
+        self._terminal=None
+        self._kkp_create_row=0
+        self._stop_at=None
+        self._percent=0
+        self._pending_request=None
+        self._seen_requests=set()
+        self._kkp_inventory_only=False

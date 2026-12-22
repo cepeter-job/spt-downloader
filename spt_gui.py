@@ -58,75 +58,60 @@ def _finalize_tk_objects_on_gui_thread(function):
 
 
 @_finalize_tk_objects_on_gui_thread
+class _SelfTestController:
+    # Injection proves that constructing/rendering the GUI never prepares a worker.
+    active = False; operation = 'export'; job_id = None
+
+    def start(self, npwp, year, browser, headless, *, detail_source='dom', account=''):
+        self.detail_source = detail_source; self.account = account; self.job_id = 'synthetic-self-test'; self.active = True
+        return self.job_id
+
+    def poll(self):
+        return self.active
+
+    def read_request(self, event):
+        return {'records': [
+            {'record_id': '::synthetic {return}; [literal] / id', 'meta': {
+                'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 10'}},
+            {'record_id': 'synthetic-badan-one', 'meta': {
+                'Jenis Pajak': 'PPh Badan', 'Masa Pajak': '2025', 'Model SPT': 'Pembetulan 2'}},
+            {'record_id': 'synthetic-21', 'meta': {
+                'Jenis Pajak': 'PPh Pasal 21/26', 'Masa Pajak': '02022025', 'Model SPT': 'Normal'}},
+            {'record_id': 'synthetic-badan-two', 'meta': {
+                'Jenis Pajak': 'pph badan', 'Masa Pajak': 'Januari - Desember 2025', 'Model SPT': 'Normal'}},
+            {'record_id': 'synthetic-ppn-normal', 'meta': {
+                'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}},
+            {'record_id': 'synthetic-ppn-one', 'meta': {
+                'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 1'}},
+            {'record_id': 'synthetic-ppn-two', 'meta': {
+                'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 2'}},
+            {'record_id': 'synthetic-ppn-feb', 'meta': {
+                'Jenis Pajak': 'PPN', 'Masa Pajak': 'Februari 2025', 'Model SPT': 'Normal'}},
+            {'record_id': 'synthetic-unifikasi', 'meta': {
+                'Jenis Pajak': 'PPh Unifikasi', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}},
+        ]}
+
+    def respond(self, kind, request_id, payload):
+        self.selection_reply = (kind, request_id, payload)
+        return True
+
+    def stop(self):
+        self.active = False
+
+    def close(self):
+        self.active = False
+
+
 def self_test(report=None):
-    class SyntheticController:
-        # Injection proves that constructing/rendering the GUI never prepares a worker.
-        active = False
-        operation = 'export'
-        job_id = None
-
-        def start(self, npwp, year, browser, headless, *, detail_source='dom', account=''):
-            self.detail_source = detail_source
-            self.account = account
-            self.job_id = 'synthetic-self-test'
-            self.active = True
-            return self.job_id
-
-        def poll(self):
-            return self.active
-
-        def read_request(self, event):
-            return {'records': [
-                {'record_id': '::synthetic {return}; [literal] / id', 'meta': {
-                    'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 10'}},
-                {'record_id': 'synthetic-badan-one', 'meta': {
-                    'Jenis Pajak': 'PPh Badan', 'Masa Pajak': '2025', 'Model SPT': 'Pembetulan 2'}},
-                {'record_id': 'synthetic-21', 'meta': {
-                    'Jenis Pajak': 'PPh Pasal 21/26', 'Masa Pajak': '02022025', 'Model SPT': 'Normal'}},
-                {'record_id': 'synthetic-badan-two', 'meta': {
-                    'Jenis Pajak': 'pph badan', 'Masa Pajak': 'Januari - Desember 2025', 'Model SPT': 'Normal'}},
-                {'record_id': 'synthetic-ppn-normal', 'meta': {
-                    'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}},
-                {'record_id': 'synthetic-ppn-one', 'meta': {
-                    'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 1'}},
-                {'record_id': 'synthetic-ppn-two', 'meta': {
-                    'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Pembetulan 2'}},
-                {'record_id': 'synthetic-ppn-feb', 'meta': {
-                    'Jenis Pajak': 'PPN', 'Masa Pajak': 'Februari 2025', 'Model SPT': 'Normal'}},
-                {'record_id': 'synthetic-unifikasi', 'meta': {
-                    'Jenis Pajak': 'PPh Unifikasi', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}},
-            ]}
-
-        def respond(self, kind, request_id, payload):
-            self.selection_reply = (kind, request_id, payload)
-            return True
-
-        def stop(self):
-            self.active = False
-
-        def close(self):
-            self.active = False
-
+    SyntheticController = _SelfTestController
     root=tk.Tk();root.withdraw();app=None
     try:
         with tempfile.TemporaryDirectory(prefix='spt-desktop-selftest-') as folder:
             app=App(root,Path(folder),controller=SyntheticController());root.update_idletasks()
             # A mapped window is required: grid options alone do not prove placement.
-            root.deiconify()
-            contact=app.view.bugreport_label
-            contact_font=root.tk.call('ttk::style','lookup',contact.cget('style'),'-font')
-            require(int(root.tk.call('font','actual',contact_font,'-size'))==12, "footer font size")
-            positions=[]
+            root.deiconify(); contact=app.view.bugreport_label; contact_font=root.tk.call('ttk::style','lookup',contact.cget('style'),'-font'); require(int(root.tk.call('font','actual',contact_font,'-size'))==12, "footer font size"); positions=[]
             for width,height in ((540,430),(800,620)):
-                root.geometry(f'{width}x{height}')
-                settled=tk.BooleanVar(root)
-                root.after(250,lambda s=settled:s.set(True))
-                root.wait_variable(settled)
-                root.update_idletasks()
-                left=contact.winfo_rootx()-root.winfo_rootx()
-                top=contact.winfo_rooty()-root.winfo_rooty()
-                right=left+contact.winfo_width()
-                bottom=top+contact.winfo_height()
+                root.geometry(f'{width}x{height}'); settled=tk.BooleanVar(root); root.after(250,lambda s=settled:s.set(True)); root.wait_variable(settled); root.update_idletasks(); left=contact.winfo_rootx()-root.winfo_rootx(); top=contact.winfo_rooty()-root.winfo_rooty(); right=left+contact.winfo_width(); bottom=top+contact.winfo_height()
                 positions.append(bool(root.winfo_width()==max(width,root.minsize()[0])
                     and root.winfo_height()==max(height,root.minsize()[1])
                     and contact.winfo_viewable()
@@ -136,19 +121,14 @@ def self_test(report=None):
                     and root.winfo_height()-bottom<=app.view.px(32)
                     and contact.winfo_rooty()>=app.results_label.winfo_rooty()+app.results_label.winfo_height()))
                 del settled
-            bugreport_footer={'text':str(contact.cget('text')),'bottom_right':all(positions)}
-            require(bugreport_footer=={'text':copy_text('app.bugreport'),'bottom_right':True}, "footer text and placement")
+            bugreport_footer={'text':str(contact.cget('text')),'bottom_right':all(positions)}; require(bugreport_footer=={'text':copy_text('app.bugreport'),'bottom_right':True}, "footer text and placement")
 
             def descendants(widget):
                 for child in widget.winfo_children():
                     yield child
                     yield from descendants(child)
 
-            require(app.start_button.cget('text')==copy_text('action.start'), "start button caption")
-            require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption")
-            app.view.tools_button.invoke()
-            root.update_idletasks()
-            tools = app._tools_dialog
+            require(app.start_button.cget('text')==copy_text('action.start'), "start button caption"); require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption"); app.view.tools_button.invoke(); root.update_idletasks(); tools = app._tools_dialog
             require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
                     "desktop tools window")
             tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
@@ -156,9 +136,7 @@ def self_test(report=None):
                                           copy_text('tools.kkp'), copy_text('tools.kkp_ews'), copy_text('tools.audit_program'),
                                           copy_text('tools.close')},
                     "desktop tool choices")
-            tool_buttons[copy_text('tools.kkp')].invoke()
-            root.update_idletasks()
-            kkp = app._kkp_dialog
+            tool_buttons[copy_text('tools.kkp')].invoke(); root.update_idletasks(); kkp = app._kkp_dialog
             require(kkp is not None and kkp.winfo_ismapped()
                     and kkp.title() == copy_text('tools.kkp') and kkp.url.get() == ''
                     and not app.controller.active, "KKP form opens offline")
@@ -166,62 +144,31 @@ def self_test(report=None):
                     and all(fields.worksheet.cget('values') for fields in kkp.choice_fields.values())
                     and kkp.choice_fields['unifikasi'].objects.size() >= 3,
                     "bundled KKP catalog available offline for every tax")
-            app._close_kkp()
-            app.view.tools_button.invoke()
-            root.update_idletasks()
-            tools = app._tools_dialog
-            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
-            tool_buttons[copy_text('tools.audit_program')].invoke()
-            root.update_idletasks()
-            audit_program = app._audit_program_window
+            app._close_kkp(); app.view.tools_button.invoke(); root.update_idletasks(); tools = app._tools_dialog; tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}; tool_buttons[copy_text('tools.audit_program')].invoke(); root.update_idletasks(); audit_program = app._audit_program_window
             require(audit_program is not None and audit_program.winfo_ismapped()
                     and not audit_program.transient() and not app.controller.active,
                     "Audit Program editor opens offline as an independent window")
-            require(audit_program.resizable() == (1, 1), "Audit Program editor is resizable")
-            audit_program.state('zoomed')
-            root.update_idletasks()
-            require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
-            audit_program.state('normal')
-            app._close_audit_program()
-            app.view.tools_button.invoke()
-            root.update_idletasks()
-            tools = app._tools_dialog
-            tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}
-            tool_buttons[copy_text('tools.close')].invoke()
+            require(audit_program.resizable() == (1, 1), "Audit Program editor is resizable"); audit_program.state('zoomed'); root.update_idletasks(); require(audit_program.state() == 'zoomed', "Audit Program editor can maximize"); audit_program.state('normal'); app._close_audit_program(); app.view.tools_button.invoke(); root.update_idletasks(); tools = app._tools_dialog; tool_buttons = {w.cget('text'): w for w in descendants(tools) if w.winfo_class() == 'TButton'}; tool_buttons[copy_text('tools.close')].invoke()
             require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
                     "desktop tools window closes")
-            root.withdraw()
-            require(app.npwp.get()=='', "blank initial NPWP")
-            require(app.stop_button.instate(['disabled']), "stop button initially disabled")
+            root.withdraw(); require(app.npwp.get()=='', "blank initial NPWP"); require(app.stop_button.instate(['disabled']), "stop button initially disabled")
             dialog=app.settings();root.update_idletasks()
-            main_labels={w.cget('text') for w in descendants(root) if w.winfo_class()=='TLabel'}
-            personal_use_labels=sorted(text for text in main_labels if text == copy_text('app.subtitle'))
-            require(personal_use_labels==[copy_text('app.subtitle')], "personal-use heading")
-            require(not any('read-only' in text or 'data perpajakan rahasia' in text for text in main_labels), "private/readonly labels absent")
-            widgets=list(descendants(dialog))
-            from spt_desktop.credentials import LOGIN_ORIGIN,ALLOWED_ORIGINS
+            main_labels={w.cget('text') for w in descendants(root) if w.winfo_class()=='TLabel'}; personal_use_labels=sorted(text for text in main_labels if text == copy_text('app.subtitle')); require(personal_use_labels==[copy_text('app.subtitle')], "personal-use heading"); require(not any('read-only' in text or 'data perpajakan rahasia' in text for text in main_labels), "private/readonly labels absent"); widgets=list(descendants(dialog)); from spt_desktop.credentials import LOGIN_ORIGIN,ALLOWED_ORIGINS
             origin_selector=any(w.winfo_class()=='TCombobox' and
                 any(origin in tuple(w.cget('values')) for origin in ALLOWED_ORIGINS) for w in widgets)
             automatic_login={'origin_selector_present':origin_selector,
                 'credential_origin':'satu' if app.preferences['login_origin']==LOGIN_ORIGIN else 'other'}
-            require(not origin_selector, "login origin selector absent")
-            require('Origin login' not in {w.cget('text') for w in widgets if w.winfo_class()=='TLabel'}, "login origin label absent")
-            labels={w.cget('text') for w in widgets if w.winfo_class()=='TButton'}
+            require(not origin_selector, "login origin selector absent"); require('Origin login' not in {w.cget('text') for w in widgets if w.winfo_class()=='TLabel'}, "login origin label absent"); labels={w.cget('text') for w in widgets if w.winfo_class()=='TButton'}
             require({copy_text('settings.widget.simpan'),copy_text('settings.delete'),
                      copy_text('settings.widget.tutup'),copy_text('settings.widget.buka.folder.log')}<=labels, "settings actions present")
             require({copy_text('settings.widget.bersihkan.cache.job'),
                      copy_text('settings.widget.hapus.job.partial.gagal'),
                      copy_text('settings.widget.perbarui.penggunaan.storage')}<=labels,
                     "maintenance controls present")
-            require(not {'Cek login','Batalkan cek'}.intersection(labels), "legacy login actions absent")
-            require('Hapus username Appportal' not in labels, "one saved login removal action")
-            require(not dialog.bind('<Alt-c>'), "legacy login shortcut absent")
-            passwords = [w for w in widgets if w.winfo_class() == 'TEntry' and w.cget('show') == '●']
-            require(len(passwords) == 1, "one shared password entry masked")
+            require(not {'Cek login','Batalkan cek'}.intersection(labels), "legacy login actions absent"); require('Hapus username Appportal' not in labels, "one saved login removal action"); require(not dialog.bind('<Alt-c>'), "legacy login shortcut absent"); passwords = [w for w in widgets if w.winfo_class() == 'TEntry' and w.cget('show') == '●']; require(len(passwords) == 1, "one shared password entry masked")
             require(any(w.winfo_class() == 'TEntry' and w.winfo_name() == 'appportal_user' and not w.cget('show')
                         for w in widgets), "separate Appportal username entry")
-            background=[w for w in widgets if w.winfo_class()=='TCheckbutton']
-            require(len(background)==1, "exactly one background toggle")
+            background=[w for w in widgets if w.winfo_class()=='TCheckbutton']; require(len(background)==1, "exactly one background toggle")
             headings=[w for w in descendants(root) if w.winfo_class()=='TLabel'
                       and str(w.cget('style'))=='Title.TLabel']
             require(len(headings)==1, "exactly one heading")
@@ -236,41 +183,22 @@ def self_test(report=None):
             modes=[w for w in widgets if w.winfo_class()=='TCombobox'
                    and tuple(w.cget('values'))==(copy_text('main.source.label.dom'),
                          copy_text('main.source.label.json.hybrid.pilot'))]
-            require(len(modes)==1 and modes[0].get()=='JSON' and modes[0].instate(['readonly']), "single read-only source selector")
-            mode_control={'labels':list(modes[0].cget('values')),'default':app.preferences['detail_source']}
-            modes[0].current(1)
-            next(w for w in widgets if w.winfo_class()=='TButton' and w.cget('text')==copy_text('settings.widget.simpan')).invoke()
-            from spt_desktop.app import load_preferences
-            mode_control['saved']=load_preferences(Path(folder))['detail_source']
-            require(mode_control['saved']=='json-first', "saved JSON source preference")
-            app._settings_close()
-            require(all((resource_root()/name).is_file() for name in WORKER_FILES), "worker resources bundled")
+            require(len(modes)==1 and modes[0].get()=='JSON' and modes[0].instate(['readonly']), "single read-only source selector"); mode_control={'labels':list(modes[0].cget('values')),'default':app.preferences['detail_source']}; modes[0].current(1); next(w for w in widgets if w.winfo_class()=='TButton' and w.cget('text')==copy_text('settings.widget.simpan')).invoke(); from spt_desktop.app import load_preferences; mode_control['saved']=load_preferences(Path(folder))['detail_source']; require(mode_control['saved']=='json-first', "saved JSON source preference"); app._settings_close(); require(all((resource_root()/name).is_file() for name in WORKER_FILES), "worker resources bundled")
             if getattr(sys,'frozen',False):
                 require((resource_root()/'tools'/'uv.exe').is_file(), "frozen uv bundled")
             app.npwp.set('0000000000000001');app.year.set('2025')
-            app.preferences['identifier']='SYNTHETIC_ACCOUNT'
-            app.start()
-            automatic_login['account_forwarded']=app.controller.account=='SYNTHETIC_ACCOUNT'
-            require(automatic_login=={'origin_selector_present':False,'credential_origin':'satu','account_forwarded':True}, "automatic account forwarded")
-            mode_control['started']=app.controller.detail_source
-            require(mode_control['started']=='json-first', "started JSON source")
+            app.preferences['identifier']='SYNTHETIC_ACCOUNT'; app.start(); automatic_login['account_forwarded']=app.controller.account=='SYNTHETIC_ACCOUNT'; require(automatic_login=={'origin_selector_present':False,'credential_origin':'satu','account_forwarded':True}, "automatic account forwarded"); mode_control['started']=app.controller.detail_source; require(mode_control['started']=='json-first', "started JSON source")
             app.on_event({'job_id':app.controller.job_id, 'type':'selection_required',
                           'request_id':'a'*32, 'stage':'selection', 'percent':20,
                           'message':'Synthetic selection self-test'})
-            root.update()
-            selection=app._interaction['dialog']
-            tree=next(w for w in descendants(selection) if w.winfo_class()=='Treeview')
-            initial=list(tree.get_children())
-            initial_ids=[tree.item(iid,'values')[3] for iid in initial]
+            root.update(); selection=app._interaction['dialog']; tree=next(w for w in descendants(selection) if w.winfo_class()=='Treeview'); initial=list(tree.get_children()); initial_ids=[tree.item(iid,'values')[3] for iid in initial]
             require((initial_ids==[
                 'synthetic-badan-two','synthetic-badan-one','synthetic-21','synthetic-unifikasi',
                 'synthetic-ppn-normal','synthetic-ppn-one','synthetic-ppn-two',
                 '::synthetic {return}; [literal] / id','synthetic-ppn-feb']), "synthetic initial inventory order")
             require(not tree.selection(), "initial selection empty")
             # Header and reply oracles refer to inventory order, not the new display order.
-            by_id={tree.item(iid,'values')[3]:iid for iid in initial}
-            original=[by_id[record['record_id']] for record in app.controller.read_request(None)['records']]
-            shortcuts={w.winfo_name():w for w in descendants(selection) if w.winfo_class()=='TCheckbutton'}
+            by_id={tree.item(iid,'values')[3]:iid for iid in initial}; original=[by_id[record['record_id']] for record in app.controller.read_request(None)['records']]; shortcuts={w.winfo_name():w for w in descendants(selection) if w.winfo_class()=='TCheckbutton'}
             shortcut_report={'labels':[shortcuts['select_'+name].cget('text')
                                       for name in ('all','latest','pph21','unifikasi','ppn')]}
             require(shortcut_report['labels']==[
@@ -278,8 +206,7 @@ def self_test(report=None):
                 copy_text('selection.shortcuts.pph21'), copy_text('selection.shortcuts.unifikasi'),
                 copy_text('selection.shortcuts.ppn')], "selection shortcut labels")
             shortcuts['select_all'].invoke();root.update()
-            shortcut_report['all_count']=len(tree.selection())
-            require(shortcut_report['all_count']==9, "select-all count")
+            shortcut_report['all_count']=len(tree.selection()); require(shortcut_report['all_count']==9, "select-all count")
             shortcuts['select_all'].invoke();root.update()
             require(not tree.selection(), "select-all clearing")
             shortcuts['select_latest'].invoke();root.update()
@@ -297,41 +224,24 @@ def self_test(report=None):
                 '::synthetic {return}; [literal] / id','synthetic-21','synthetic-ppn-feb','synthetic-unifikasi']), "combined-selection shortcuts")
             require(not hasattr(app.controller,'selection_reply'), "selection reply not premature")
             shortcuts['select_all'].invoke();shortcuts['select_all'].invoke();root.update()
-            shortcut_report['cleared']=not tree.selection()
-            require(shortcut_report['cleared'], "shortcut clearing retained")
-            chosen=(original[0],original[3])
-            tree.selection_set(chosen)
-            tree.event_generate('<<TreeviewSelect>>')
-            root.update()
+            shortcut_report['cleared']=not tree.selection(); require(shortcut_report['cleared'], "shortcut clearing retained"); chosen=(original[0],original[3]); tree.selection_set(chosen); tree.event_generate('<<TreeviewSelect>>'); root.update()
             sorting={'heading':tree.heading('type','text'), 'directions':[],
                      'hierarchy':['type','year','month','model'], 'ordered_ids':[],
                      'default_ordered_ids':initial_ids}
-            values={iid:tuple(tree.item(iid,'values')) for iid in original}
-            sorting['period_labels']=[values[iid][1] for iid in original]
+            values={iid:tuple(tree.item(iid,'values')) for iid in original}; sorting['period_labels']=[values[iid][1] for iid in original]
             require((sorting['period_labels']==[
                 'Januari','Tahunan','Februari','Tahunan','Januari',
                 'Januari','Januari','Februari','Januari']), "source period labels")
             # Independent literal oracles: never compute expectations with the sort key.
             for expected_order in ((3,1,2,8,4,5,6,0,7),(4,5,6,0,7,8,2,3,1)):
-                root.tk.call(tree.heading('type','command'))
-                root.update()
-                observed=list(tree.get_children())
-                require(observed==[original[index] for index in expected_order], "sort order")
-                sorting['ordered_ids'].append([tree.item(iid,'values')[3] for iid in observed])
-                require(set(tree.selection())==set(chosen), "selection preserved while sorting")
-                require({iid:tuple(tree.item(iid,'values')) for iid in observed}==values, "sort preserves literal row values")
+                root.tk.call(tree.heading('type','command')); root.update(); observed=list(tree.get_children()); require(observed==[original[index] for index in expected_order], "sort order"); sorting['ordered_ids'].append([tree.item(iid,'values')[3] for iid in observed]); require(set(tree.selection())==set(chosen), "selection preserved while sorting"); require({iid:tuple(tree.item(iid,'values')) for iid in observed}==values, "sort preserves literal row values")
                 sorting['directions'].append(tree.heading('type','text'))
             next(w for w in descendants(selection) if w.winfo_class()=='TButton'
                  and w.cget('text')==copy_text('selection.confirm')).invoke()
-            expected_ids=[values[iid][3] for iid in chosen]
-            require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids}), "selected identifiers forwarded")
-            require(app._interaction is None, "interaction released")
-            sorting['confirmed_ids']=app.controller.selection_reply[2]['selected_ids']
-            sorting['selection_preserved']=True
+            expected_ids=[values[iid][3] for iid in chosen]; require(app.controller.selection_reply==('selection','a'*32,{'selected_ids':expected_ids}), "selected identifiers forwarded"); require(app._interaction is None, "interaction released"); sorting['confirmed_ids']=app.controller.selection_reply[2]['selected_ids']; sorting['selection_preserved']=True
             app.on_event({'job_id':app.controller.job_id,'type':'progress','stage':'details',
                           'percent':42,'message':'Self-test synthetic progress'})
-            require(app.percent.get()=='42%', "progress percentage rendered")
-            diagnostic_report=diagnostics.self_test(Path(folder)/'diagnostic-test')
+            require(app.percent.get()=='42%', "progress percentage rendered"); diagnostic_report=diagnostics.self_test(Path(folder)/'diagnostic-test')
             data={'diagnostics':diagnostic_report,'ok':True,'python':sys.version.split()[0],'bits':struct.calcsize('P')*8,
                   'python_implementation':platform.python_implementation(),
                   'free_threaded':bool(sysconfig.get_config_var('Py_GIL_DISABLED')),

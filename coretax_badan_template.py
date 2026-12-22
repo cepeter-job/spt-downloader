@@ -1605,23 +1605,15 @@ def render_template_form(sheet, form, sections, *, period=None):
         _current_l7_header(sheet, sections, period)
     der_row, averages = 26, {}
     if form == 'l11-b':
-        _write(sheet, der_row, 1, 'PERHITUNGAN DER')
-        _write(sheet, der_row, 2, 'Jumlah Saldo Rata-Rata Utang')
-        _write(sheet, der_row + 1, 2, 'Jumlah Saldo Rata-Rata Modal')
+        _write(sheet, der_row, 1, 'PERHITUNGAN DER'); _write(sheet, der_row, 2, 'Jumlah Saldo Rata-Rata Utang'); _write(sheet, der_row + 1, 2, 'Jumlah Saldo Rata-Rata Modal')
         sheet.cell(der_row, 4).number_format = '0.00'
-    blocks = BLOCKS[form]
-    grouped = [[] for _ in blocks]
-    fields = [field for section in sections for field in section.get('fields', [])]
-    fields = _scalar_fields(sheet, form, fields)
+    blocks = BLOCKS[form]; grouped = [[] for _ in blocks]; fields = [field for section in sections for field in section.get('fields', [])]; fields = _scalar_fields(sheet, form, fields)
     if form == 'l6':
         _thin_grid(sheet, 2, 8, 2)
-    pending = []
-    source_tables = [table for section in sections for table in section.get('tables', [])]
+    pending = []; source_tables = [table for section in sections for table in section.get('tables', [])]
     for section in sections:
         for table in section.get('tables', []):
-            rows = table.get('rows', [])
-            count = table.get('body_row_count', len(rows))
-            footer = table.get('footer', [])
+            rows = table.get('rows', []); count = table.get('body_row_count', len(rows)); footer = table.get('footer', [])
             candidates = [(index, _columns(table, sheet, header))
                           for index, (header, _, _) in enumerate(blocks)]
             candidates = [(index, columns) for index, columns in candidates if columns]
@@ -1638,31 +1630,22 @@ def render_template_form(sheet, form, sections, *, period=None):
                 continue
             index, columns = candidates[0]
             grouped[index].append((table, columns, rows[:count]))
-    offset, deleted = 0, set()
-    l3_boundary = 5
+    offset, deleted = 0, set(); l3_boundary = 5
     for block, ((header, first, last), items) in enumerate(zip(blocks, grouped)):
         if (form, block) == ('l3', 1):
             l3_boundary += offset
         header, first, last = header + offset, first + offset, last + offset
         if len(items) != 1:
-            pending.extend({**table, 'complete': False} for table, _, _ in items)
-            deleted.update(range(first + 1, last + 1))
+            pending.extend({**table, 'complete': False} for table, _, _ in items); deleted.update(range(first + 1, last + 1))
             continue
-        table, columns, rows = items[0]
-        money = _money_columns(sheet, form, header, columns, block)
+        table, columns, rows = items[0]; money = _money_columns(sheet, form, header, columns, block)
         percentages = {column for column in columns
                        if form == 'l2' and '%' in str(sheet.cell(header, column).value)}
-        footer_numbers = money | percentages
-        foot = _footer_plan(sheet, form, block, table, last + 1, footer_numbers, columns)
-        growth = _l1d_growth(sheet, table, first, last, columns, rows) if (form, block) == ('l1-d', 0) else None
-        body, style_row = _body_plan(sheet, form, first, last, columns, rows, growth=growth)
+        footer_numbers = money | percentages; foot = _footer_plan(sheet, form, block, table, last + 1, footer_numbers, columns); growth = _l1d_growth(sheet, table, first, last, columns, rows) if (form, block) == ('l1-d', 0) else None; body, style_row = _body_plan(sheet, form, first, last, columns, rows, growth=growth)
         if foot is None or body is None:
-            pending.append({**table, 'complete': False})
-            deleted.update(range(first + 1, last + 1))
+            pending.append({**table, 'complete': False}); deleted.update(range(first + 1, last + 1))
             continue
-        extra = max(0, len(rows) - (last - first + 1))
-        _grow(sheet, growth if growth is not None else last + 1, extra, style_row)
-        occupied = {first + index for index, values in enumerate(rows) if any(map(_present, values))}
+        extra = max(0, len(rows) - (last - first + 1)); _grow(sheet, growth if growth is not None else last + 1, extra, style_row); occupied = {first + index for index, values in enumerate(rows) if any(map(_present, values))}
         if not occupied:
             occupied.add(first)
         deleted.update(set(range(first, last + extra + 1)) - occupied)
@@ -1702,8 +1685,7 @@ def render_template_form(sheet, form, sections, *, period=None):
                 if form == 'l11-b' and ((block, column) in ((0, 16), (1, 14))):
                     averages[block] = sheet.cell(row, column).coordinate
                 if form == 'l9' and block == 0 and row_offset == 0 and column == 8:
-                    font = copy(sheet.cell(row, column).font)
-                    font.bold = True
+                    font = copy(sheet.cell(row, column).font); font.bold = True
                     sheet.cell(row, column).font = font
             else:
                 _write(sheet, row, column, value)
@@ -1718,9 +1700,7 @@ def render_template_form(sheet, form, sections, *, period=None):
         offset += extra
     if form == 'l3':
         fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
-    der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
-    fields, dom_header_mapped = _dom_header_extension(sheet, form, fields, sections)
-    l11b_controls_mapped = False
+    der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages); fields, dom_header_mapped = _dom_header_extension(sheet, form, fields, sections); l11b_controls_mapped = False
     if form == 'l11-b':
         fields, l11b_controls_mapped = _l11b_control_extension(sheet, fields, sections)
         if l11b_controls_mapped or dom_header_mapped:
@@ -1729,17 +1709,14 @@ def render_template_form(sheet, form, sections, *, period=None):
             der_row += 2
             averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
                         for index, address in averages.items()}
-    der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None
-    derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
+    der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None; derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
     if dom_header_mapped:
         derived['mapped_dom_header_fields'] = 2
     if l11b_controls_mapped:
         derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
     fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
     if form == 'l11-a':
-        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending)
-        before = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
-        fields = _l11a_recap_extension(sheet, fields, dom_section=dom_section)
+        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending); before = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields); fields = _l11a_recap_extension(sheet, fields, dom_section=dom_section)
         if dom_section is not None:
             after = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
             if before > after:
@@ -1747,8 +1724,7 @@ def render_template_form(sheet, form, sections, *, period=None):
     if form == 'l10-c':
         fields = _l10c_control_extension(sheet, fields, sections)
     if form in ('l10-c', 'l11-b'):
-        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending)
-        fields, mapped_question = _dom_attachment_question(sheet, form, fields, dom_section)
+        dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending); fields, mapped_question = _dom_attachment_question(sheet, form, fields, dom_section)
         if mapped_question:
             derived['mapped_dom_question_fields'] = 1
     # A projected section that is still partial (for example a form whose detail
@@ -1769,8 +1745,7 @@ def render_template_form(sheet, form, sections, *, period=None):
         # The populated row candidate has no approved destination for header
         # controls or the unproved radio. Count identities without inventing
         # display values, and preserve PARTIAL even if its inventory is absent.
-        derived = {'derived_complete': False, 'derived_reason': 'unprojected_l10c_controls'}
-        identities = {(field.get('group'), field.get('field'), field.get('label')) for field in fields}
+        derived = {'derived_complete': False, 'derived_reason': 'unprojected_l10c_controls'}; identities = {(field.get('group'), field.get('field'), field.get('label')) for field in fields}
         for section in sections:
             if section.get('projection_complete') is not False:
                 continue

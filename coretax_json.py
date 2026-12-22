@@ -1240,7 +1240,17 @@ def _empty_absent_l4_payload(payload):
         for value in payload.values())
 
 
-def _corporate_primary(payload, record, selected, scope, paths, provenance):
+def _corporate_expected_year(period, literal_period, scope):
+    if isinstance(period, str) and re.search(r'[0-9]{4}$', period):
+        return int(period[-4:])
+    if literal_period is not None:
+        return int(literal_period[4:])
+    if scope[2] == 'period':
+        return scope[1]
+    return None
+
+
+def _corporate_primary_outer(payload, record, selected, scope):
     fields = selected['native_fields']
     if 'TIN' in payload and (type(payload['TIN']) is not str or payload['TIN'] != scope[0]):
         raise JsonSafetyError('Outer corporate taxpayer number contradicts selected scope')
@@ -1256,17 +1266,15 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
             raise JsonSafetyError('Selected corporate literal period contradicts native code')
         if scope[2] == 'period' and int(literal_period[4:]) != scope[1]:
             raise JsonSafetyError('Selected corporate literal period contradicts scope year')
-    expected_year = None
-    if isinstance(period, str) and re.search(r'[0-9]{4}$', period):
-        expected_year = int(period[-4:])
-    elif literal_period is not None:
-        expected_year = int(literal_period[4:])
-    elif scope[2] == 'period':
-        expected_year = scope[1]
+    expected_year = _corporate_expected_year(period, literal_period, scope)
     if 'PeriodYear' in payload:
         outer_year = _corporate_integer(payload['PeriodYear'])
         if expected_year is not None and outer_year != expected_year:
             raise JsonSafetyError('Outer corporate year contradicts selected native period')
+    return literal_period, expected_year, period, meta
+
+
+def _corporate_primary_current(payload, selected, literal_period):
     raw = payload.get('CurrentFormData')
     if not isinstance(raw, str):
         raise _UnsupportedMetadata('unsupported_current_form_encoding')
@@ -1289,6 +1297,10 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
                 raise JsonSafetyError('Current corporate form identity contradicts selected source')
         else:
             missing_binding = True
+    return root, missing_binding
+
+
+def _corporate_primary_validate_main(payload, root, meta, scope, expected_year):
     main = root.get('MainFormData')
     if not isinstance(main, dict):
         raise _UnsupportedMetadata('missing_corporate_main_source')
@@ -1309,6 +1321,10 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
             raise JsonSafetyError('Current corporate tax year contradicts selected period scope')
         if 'PeriodYear' in payload and _corporate_integer(payload['PeriodYear']) != year:
             raise JsonSafetyError('Outer corporate year contradicts current source form')
+    return main, year
+
+
+def _corporate_primary_require_identity(payload, root, main, year, meta, scope, period, missing_binding, provenance):
     if 'Tin' not in main:
         raise _UnsupportedMetadata('missing_corporate_taxpayer_number')
     if year is None:
@@ -1324,11 +1340,17 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     if type(root.get('IsDraft')) is not bool or type(payload.get('IsDraft')) is not bool:
         raise _UnsupportedMetadata('unsupported_corporate_draft_observation')
     provenance['draft_flags'] = {'outer': payload['IsDraft'], 'inner': root['IsDraft']}
+
+
+def _corporate_primary_controls(root, provenance):
     controls = []
     for key, value in root.items():
         if key in _CIT_CONTROLS:
             _corporate_rows(value, (key,), controls)
     provenance['controls'] = controls
+
+
+def _corporate_primary_omissions(root, paths, provenance):
     # Reviewed metadata/omission handling for the rebuild's new top-level keys.
     # Null omissions are proven inert only as exact nulls; data keys below
     # validate type, range and relation before any value is recorded.
@@ -1340,31 +1362,37 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
                 raise _UnsupportedMetadata('unverified_corporate_null_omission_value')
             omitted.append(key)
     provenance['omitted_null_keys'] = sorted(omitted)
-    metadata = {}
-    metadata_rows = []
-    if 'ActualMonths' in root:
-        months = root['ActualMonths']
-        if isinstance(months, bool) or not (isinstance(months, (_CorporateNumber, int))
-                and str(months).isdigit() and 1 <= int(str(months)) <= 12):
-            raise _UnsupportedMetadata('unverified_corporate_actual_months')
-        start, end = payload.get('PeriodMonthStart'), payload.get('PeriodMonthEnd')
-        if isinstance(start, bool) or isinstance(end, bool) or isinstance(start, dict) or isinstance(end, dict):
-            raise _UnsupportedMetadata('unverified_corporate_actual_months')
-        try:
-            start, end = int(str(start)), int(str(end))
-        except (ValueError, TypeError):
-            raise _UnsupportedMetadata('unverified_corporate_actual_months') from None
-        if not (1 <= start <= 12 and 1 <= end <= 12):
-            raise _UnsupportedMetadata('unverified_corporate_actual_months')
-        # Cross-year wraps are unsupported: the 525 fallback's odd 13-End+Start
-        # rule is itself unreviewed, so fail closed instead of guessing.
-        if start > end:
-            raise _UnsupportedMetadata('unverified_corporate_actual_months')
-        derived = end - start + 1
-        if int(str(months)) != derived:
-            raise _UnsupportedMetadata('unverified_corporate_actual_months')
-        metadata['ActualMonths'] = int(str(months))
-        _corporate_rows(months, ('ActualMonths',), metadata_rows)
+    return owned_l1a, omitted
+
+
+def _corporate_primary_actual_months(root, payload, metadata, metadata_rows):
+    if 'ActualMonths' not in root:
+        return
+    months = root['ActualMonths']
+    if isinstance(months, bool) or not (isinstance(months, (_CorporateNumber, int))
+            and str(months).isdigit() and 1 <= int(str(months)) <= 12):
+        raise _UnsupportedMetadata('unverified_corporate_actual_months')
+    start, end = payload.get('PeriodMonthStart'), payload.get('PeriodMonthEnd')
+    if isinstance(start, bool) or isinstance(end, bool) or isinstance(start, dict) or isinstance(end, dict):
+        raise _UnsupportedMetadata('unverified_corporate_actual_months')
+    try:
+        start, end = int(str(start)), int(str(end))
+    except (ValueError, TypeError):
+        raise _UnsupportedMetadata('unverified_corporate_actual_months') from None
+    if not (1 <= start <= 12 and 1 <= end <= 12):
+        raise _UnsupportedMetadata('unverified_corporate_actual_months')
+    # Cross-year wraps are unsupported: the 525 fallback's odd 13-End+Start
+    # rule is itself unreviewed, so fail closed instead of guessing.
+    if start > end:
+        raise _UnsupportedMetadata('unverified_corporate_actual_months')
+    derived = end - start + 1
+    if int(str(months)) != derived:
+        raise _UnsupportedMetadata('unverified_corporate_actual_months')
+    metadata['ActualMonths'] = int(str(months))
+    _corporate_rows(months, ('ActualMonths',), metadata_rows)
+
+
+def _corporate_primary_metadata_tokens(root, metadata, metadata_rows):
     if 'PrefillFromId' in root:
         prefill_id = root['PrefillFromId']
         if (not isinstance(prefill_id, str)
@@ -1385,6 +1413,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
             raise _UnsupportedMetadata('unverified_corporate_receipt_status')
         metadata['ElectronicReceiptSubmission'] = receipt
         _corporate_rows(receipt, ('ElectronicReceiptSubmission',), metadata_rows)
+
+
+def _corporate_primary_disabled_paths(root, paths):
     # A declared disabled panel carries no DOM proof; its JSON root is bound
     # only when the source value is exactly null/missing (this also gives the
     # inert null evidence row a pointer). Any other value refuses closed,
@@ -1399,6 +1430,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         else:
             if value is not None:
                 raise _UnsupportedMetadata('unverified_corporate_disabled_panel')
+
+
+def _corporate_primary_documents(root, metadata, metadata_rows):
     doc_keys = {'DocumentAggregateIdentifier', 'DocumentId', 'FileName', 'DocumentType', 'CreationDate'}
     for name in ('AuditOpinion', 'FinancialStatement', 'OtherDocuments'):
         if name not in root:
@@ -1430,7 +1464,9 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         metadata[name] = {'count': len(items),
                           'types': sorted({item['DocumentType'] for item in items}),
                           'rows': item_rows}
-    provenance['corporate_metadata'] = metadata
+
+
+def _corporate_primary_evidence(root, payload, paths, owned_l1a, metadata_rows, omitted):
     # Only the verified L1-A-only projection profile can omit explicit
     # null L1-D. Do not create an L1-D binding or swallow non-null data.
     main = root.get('MainFormData')
@@ -1459,6 +1495,10 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
     evidence.extend(metadata_rows)
     for key in omitted:
         _corporate_rows(None, (key,), evidence)
+    return evidence
+
+
+def _corporate_primary_tables(root, paths):
     for path, section in paths:
         # The backend omits the empty L10-A section; the frontend reads it
         # via ?. and the grid coverage below stands on its own.
@@ -1478,6 +1518,24 @@ def _corporate_primary(payload, record, selected, scope, paths, provenance):
         rows = []
         _corporate_rows(value, path, rows)
         section['tables'].append(_corporate_table(_corporate_pointer(path), rows))
+
+
+def _corporate_primary(payload, record, selected, scope, paths, provenance):
+    literal_period, expected_year, period, meta = _corporate_primary_outer(payload, record, selected, scope)
+    root, missing_binding = _corporate_primary_current(payload, selected, literal_period)
+    main, year = _corporate_primary_validate_main(payload, root, meta, scope, expected_year)
+    _corporate_primary_require_identity(payload, root, main, year, meta, scope, period, missing_binding, provenance)
+    _corporate_primary_controls(root, provenance)
+    owned_l1a, omitted = _corporate_primary_omissions(root, paths, provenance)
+    metadata = {}
+    metadata_rows = []
+    _corporate_primary_actual_months(root, payload, metadata, metadata_rows)
+    _corporate_primary_metadata_tokens(root, metadata, metadata_rows)
+    _corporate_primary_disabled_paths(root, paths)
+    _corporate_primary_documents(root, metadata, metadata_rows)
+    provenance['corporate_metadata'] = metadata
+    evidence = _corporate_primary_evidence(root, payload, paths, owned_l1a, metadata_rows, omitted)
+    _corporate_primary_tables(root, paths)
     return len(root), len(evidence), root
 
 
@@ -1560,27 +1618,125 @@ def _financial_statement_hint(root, document_url):
     return {'document_url': document_url, 'filenames': (name,)}
 
 
-def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
-                           accept_financial_statement=None) -> dict:
-    """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
+def _corporate_observe_lifetimes(event, clocks, lifetimes, reference_providers,
+                                  l8_lifetimes, l7_lifetimes, l10b_lifetimes,
+                                  l10c_lifetimes, l10d_lifetimes):
+    clocks.add(_corporate_request_key(event.get('clock_interval')))
+    if len(clocks) != 1:
+        raise JsonSafetyError('Corporate capture clock evidence is missing or mixed within one attempt')
+    lifetimes.add(_corporate_request_key(event.get('component_lifetime')))
+    if len(lifetimes) != 1:
+        raise JsonSafetyError('Corporate component lifetime is missing or mixed within one attempt')
+    reference_providers.add(_corporate_request_key(event.get('corporate_reference_providers')))
+    if len(reference_providers) != 1:
+        raise JsonSafetyError('Corporate reference providers are missing or mixed within one attempt')
+    l8_lifetimes.add(_corporate_request_key(event.get('corporate_l8_lifetime')))
+    l7_lifetimes.add(_corporate_request_key(event.get('corporate_l7_lifetime')))
+    l10b_lifetimes.add(_corporate_request_key(event.get('corporate_l10b_lifetime')))
+    if len(l10b_lifetimes) != 1:
+        raise JsonSafetyError('Corporate L10-B history is missing or mixed within one attempt')
+    if len(l7_lifetimes) != 1:
+        raise JsonSafetyError('Corporate L7 history is missing or mixed within one attempt')
+    l10c_lifetimes.add(_corporate_request_key(event.get('corporate_l10c_lifetime')))
+    if len(l10c_lifetimes) != 1:
+        raise JsonSafetyError('Corporate L10-C history is missing or mixed within one attempt')
+    if len(l8_lifetimes) != 1:
+        raise JsonSafetyError('Corporate L8 history is missing or mixed within one attempt')
+    l10d_lifetimes.add(_corporate_request_key(event.get('corporate_l10d_lifetime')))
+    if len(l10d_lifetimes) != 1:
+        raise JsonSafetyError('Corporate L10-D history is missing or mixed within one attempt')
 
-    Observed UI paths and exact request/offset bindings are trusted caller input,
-    not inferred API aliases. Consume the capture iterator once; unsafe evidence
-    anywhere aborts even after an earlier response was safely unsupported.
-    """
-    selected = _corporate_selected(record, scope)
-    sections, paths, request_bindings, grids, responses, dependencies, primary = _corporate_bindings(observed_forms)
-    coverage = {'complete': False, 'source_root_count': 0, 'evidence_row_count': 0, 'grids': []}
-    provenance = {'events': [], 'controls': [], 'draft_flags': {}}
-    reasons, sequences, snapshots, clocks, lifetimes, l8_lifetimes = [], set(), {}, set(), set(), set()
-    l7_lifetimes, l10b_lifetimes, l10c_lifetimes, l10d_lifetimes = set(), set(), set(), set()
-    reference_providers = set()
-    query_counts, catalog_snapshots = {}, {}
-    attempt, primary_hash, total_bytes = None, None, 0
-    primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
-    financial_statement = None
-    grid_packets = {}
-    supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
+
+def _corporate_grid_coverage(grids, coverage, reasons):
+    # Jumlah baris saja belum membuktikan cakupan; offset harus menyambung
+    # dari nol sampai total tanpa celah atau tumpang tindih.
+    for state in grids:
+        pages = sorted(state['seen'].values(), key=lambda page: page['offset'])
+        total = state.get('total')
+        received = sum(page['count'] for page in pages)
+        cursor = 0
+        complete = total is not None and len(state['seen']) == len(state['expected'])
+        rows = []
+        for page in pages:
+            if page['offset'] < cursor and page['count']:
+                raise JsonSafetyError('Corporate grid source spans overlap')
+            if page['offset'] != cursor:
+                complete = False
+            cursor = page['offset'] + page['count']
+            rows.extend(page['rows'])
+        complete = bool(complete and cursor == total and received == total)
+        coverage['grids'].append({'name': state['name'], 'total': total,
+                                  'received': received, 'complete': complete})
+        if not complete:
+            reasons.append('incomplete_corporate_grid_source')
+        else:
+            state['section']['tables'].append(_corporate_table(state['name'], rows))
+            coverage['evidence_row_count'] += len(rows)
+
+
+def _corporate_collect_responses(responses, dependencies, coverage, provenance, reasons):
+    for state in responses + dependencies:
+        if len(state['seen']) != len(state['expected']):
+            reasons.append('missing_declared_corporate_source_response')
+            continue
+        rows = [row for key in state['expected'] for row in state['seen'][key]['rows']]
+        if state['kind'] == 'responses':
+            state['section']['tables'].append(_corporate_table(state['name'], rows))
+            coverage['evidence_row_count'] += len(rows)
+        else:
+            provenance.setdefault('dependencies', []).append(
+                {'endpoint': state['endpoint'], 'rows': rows})
+
+
+def _corporate_original_custody(observed_forms, record, primary_source, provenance, reasons):
+    if not reasons and primary_source is not None:
+        # Original-only custody is independent of worksheet projection. An
+        # offered L10-D candidate retains every raw operand but cannot supply
+        # the unobserved final-Induk/continuous-child capability. Keep that
+        # blocker explicit; never add dummy fields or exempt its dump table.
+        from coretax_corporate_l10d import collect_original_custody, FINAL_CUSTODY_BLOCKER
+        root, payload, event = primary_source
+        for binding in observed_forms:
+            if 'original_custody' not in binding:
+                continue
+            try:
+                candidate = collect_original_custody(binding, observed_forms, root=root,
+                    payload=payload, record=record, event=event)
+                provenance.setdefault('non_display_originals', []).append(candidate)
+                # Approved 2026-11-18: L10-D is non-display custody. Its raw
+                # originals stay sealed and its admission stays False, but the
+                # unobserved final-Induk capability is reported as a partial
+                # rather than vetoing the whole record's native source.
+                provenance.setdefault('non_display_partials', []).append(
+                    {'kind': candidate['kind'], 'blocker': FINAL_CUSTODY_BLOCKER})
+            except _UnsupportedMetadata as error:
+                reasons.append(str(error))
+
+
+def _corporate_apply_projections(sections, observed_forms, record, primary_source,
+                                 country_packets, reference_packets, auxiliary_packets,
+                                 grid_packets, provenance, reasons):
+    if not reasons and primary_source is not None:
+        from coretax_corporate_projection import apply_projections
+        try:
+            root, payload, event = primary_source
+            # Bind downstream completeness checks to the actual verified
+            # primary selected by this adapter, independently of the ledger.
+            provenance['primary_sequence'] = event['sequence']
+            contracts = {}
+            projected = apply_projections(sections, observed_forms, root=root, payload=payload,
+                record=record, event=event, country_packets=country_packets,
+                reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
+                grid_packets=grid_packets, contracts=contracts)
+            if contracts:
+                provenance['field_contracts'] = contracts
+            if projected:
+                provenance['projections'] = projected
+        except _UnsupportedMetadata as error:
+            reasons.append(str(error))
+
+
+def _corporate_initial_reasons(reasons, supported_tax, selected, observed_forms, paths, primary):
     if not supported_tax:
         reasons.append('unsupported_corporate_tax_kind')
     if not selected['aggregate_id'] or not selected['taxpayer_id']:
@@ -1589,46 +1745,40 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
         reasons.append('missing_observed_corporate_forms')
     if primary is None:
         reasons.append('missing_observed_corporate_primary_binding')
+
+
+def _corporate_disable_non_display(sections, observed_forms):
+    # Non-display custody (approved 2026-11-18 for L10-D) keeps its originals in
+    # `sections` for positional pairing but never publishes a worksheet.
+    non_display = {binding['name'] for binding in observed_forms
+                   if 'original_custody' in binding and 'projection' not in binding}
+    for section in sections:
+        if section.get('name') in non_display:
+            section['disabled'] = True
+
+
+def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
+                           accept_financial_statement=None) -> dict:
+    """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
+
+    Observed UI paths and exact request/offset bindings are trusted caller input,
+    not inferred API aliases. Consume the capture iterator once; unsafe evidence
+    anywhere aborts even after an earlier response was safely unsupported.
+    """
+    selected = _corporate_selected(record, scope); sections, paths, request_bindings, grids, responses, dependencies, primary = _corporate_bindings(observed_forms); coverage = {'complete': False, 'source_root_count': 0, 'evidence_row_count': 0, 'grids': []}; provenance = {'events': [], 'controls': [], 'draft_flags': {}}; reasons, sequences, snapshots, clocks, lifetimes, l8_lifetimes = [], set(), {}, set(), set(), set(); l7_lifetimes, l10b_lifetimes, l10c_lifetimes, l10d_lifetimes = set(), set(), set(), set(); reference_providers = set(); query_counts, catalog_snapshots = {}, {}; attempt, primary_hash, total_bytes = None, None, 0; primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}; financial_statement = None; grid_packets = {}; supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
+    _corporate_initial_reasons(reasons, supported_tax, selected, observed_forms, paths, primary)
     for item in bodies:
         envelope, ctx, attempt, event = _corporate_packet(item, selected, scope, attempt, sequences,
                                                         allow_corporate_reference=supported_tax)
-        clocks.add(_corporate_request_key(event.get('clock_interval')))
-        if len(clocks) != 1:
-            raise JsonSafetyError('Corporate capture clock evidence is missing or mixed within one attempt')
-        lifetimes.add(_corporate_request_key(event.get('component_lifetime')))
-        if len(lifetimes) != 1:
-            raise JsonSafetyError('Corporate component lifetime is missing or mixed within one attempt')
-        reference_providers.add(_corporate_request_key(event.get('corporate_reference_providers')))
-        if len(reference_providers) != 1:
-            raise JsonSafetyError('Corporate reference providers are missing or mixed within one attempt')
-        l8_lifetimes.add(_corporate_request_key(event.get('corporate_l8_lifetime')))
-        l7_lifetimes.add(_corporate_request_key(event.get('corporate_l7_lifetime')))
-        l10b_lifetimes.add(_corporate_request_key(event.get('corporate_l10b_lifetime')))
-        if len(l10b_lifetimes) != 1:
-            raise JsonSafetyError('Corporate L10-B history is missing or mixed within one attempt')
-        if len(l7_lifetimes) != 1:
-            raise JsonSafetyError('Corporate L7 history is missing or mixed within one attempt')
-        l10c_lifetimes.add(_corporate_request_key(event.get('corporate_l10c_lifetime')))
-        if len(l10c_lifetimes) != 1:
-            raise JsonSafetyError('Corporate L10-C history is missing or mixed within one attempt')
-        if len(l8_lifetimes) != 1:
-            raise JsonSafetyError('Corporate L8 history is missing or mixed within one attempt')
-        l10d_lifetimes.add(_corporate_request_key(event.get('corporate_l10d_lifetime')))
-        if len(l10d_lifetimes) != 1:
-            raise JsonSafetyError('Corporate L10-D history is missing or mixed within one attempt')
+        _corporate_observe_lifetimes(event, clocks, lifetimes, reference_providers,
+            l8_lifetimes, l7_lifetimes, l10b_lifetimes, l10c_lifetimes, l10d_lifetimes)
         total_bytes += ctx['bytes']
         if len(sequences) > 1024 or total_bytes > 128 * 1024 * 1024:
             raise JsonSafetyError('Corporate source response budget exceeded')
-        provenance['events'].append(event)
-        payload = envelope.get('Payload') if isinstance(envelope, dict) else None
+        provenance['events'].append(event); payload = envelope.get('Payload') if isinstance(envelope, dict) else None
         success = (200 <= ctx['status'] < 300 and isinstance(envelope, dict)
                    and envelope.get('IsSuccessful') is True)
-        request = ctx.get('request_json')
-        key = (ctx['url'], _corporate_request_key(request))
-        binding = request_bindings.get(key)
-        is_primary = primary is not None and key == primary
-        is_country = ctx['url'] == CORPORATE_COUNTRY_REFERENCE_URL
-        reference_kinds = CORPORATE_REFERENCE_REQUESTS.get(ctx['url'])
+        request = ctx.get('request_json'); key = (ctx['url'], _corporate_request_key(request)); binding = request_bindings.get(key); is_primary = primary is not None and key == primary; is_country = ctx['url'] == CORPORATE_COUNTRY_REFERENCE_URL; reference_kinds = CORPORATE_REFERENCE_REQUESTS.get(ctx['url'])
         is_auxiliary = ctx['url'] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
                                       CORPORATE_L4_FOOTER_URL, *CORPORATE_L11A_GRID_URLS)
         if is_primary or binding is not None or reference_kinds is not None or is_auxiliary:
@@ -1657,8 +1807,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                 kind = catalog.get('ReferenceDataType')
                 if type(kind) is not str or kind not in reference_kinds:
                     continue
-                fingerprint = _corporate_catalog_fingerprint(catalog)
-                prior = catalog_snapshots.setdefault(kind, {})
+                fingerprint = _corporate_catalog_fingerprint(catalog); prior = catalog_snapshots.setdefault(kind, {})
                 if any(url != ctx['url'] and values != {fingerprint} for url, values in prior.items()):
                     raise JsonSafetyError('Corporate catalog snapshot changed across admitted transports')
                 prior.setdefault(ctx['url'], set()).add(fingerprint)
@@ -1685,8 +1834,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                     event['reference_catalog'] = reference_kinds[0]
                 else:
                     event['reference_catalogs'] = list(reference_kinds)
-                packet = {'payload': payload, 'event': event, 'successful': success}
-                reference_packets[event['sequence']] = packet
+                packet = {'payload': payload, 'event': event, 'successful': success}; reference_packets[event['sequence']] = packet
                 if is_country:
                     country_packets[event['sequence']] = packet
             elif is_primary:
@@ -1695,13 +1843,10 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                 if not isinstance(payload, dict):
                     raise _UnsupportedMetadata('unsupported_corporate_primary_payload')
                 if primary_hash is None:
-                    primary_hash = ctx['sha256']
-                    roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance)
-                    primary_source = (root, payload, event)
+                    primary_hash = ctx['sha256']; roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance); primary_source = (root, payload, event)
                     if success and supported_tax and accept_financial_statement is not None:
                         financial_statement = _financial_statement_hint(root, ctx['frame_url'])
-                    coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows
-                    wrapper_rows = []
+                    coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows; wrapper_rows = []
                     for field, value in envelope.items():
                         if field == 'Payload':
                             for name, source in payload.items():
@@ -1742,9 +1887,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                     if old is not None and old['sha256'] != ctx['sha256']:
                         raise JsonSafetyError('Repeated corporate bound response changed within one attempt')
                     if old is None:
-                        rows = []
-                        _corporate_rows(payload, ('Payload',), rows)
-                        state['seen'][key] = {'sha256': ctx['sha256'], 'rows': rows}
+                        rows = []; _corporate_rows(payload, ('Payload',), rows); state['seen'][key] = {'sha256': ctx['sha256'], 'rows': rows}
                         if state['endpoint'] == CORPORATE_L4_FOOTER_URL:
                             if primary_source is None or not isinstance(payload, dict) \
                                     or set(payload) != {'IncomeTax', 'IncomeTaxUsd', 'TaxBase', 'TaxBaseUsd'}:
@@ -1795,85 +1938,12 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
         del item
     if primary_hash is None:
         reasons.append('missing_corporate_primary_response')
-    # Jumlah baris saja belum membuktikan cakupan; offset harus menyambung
-    # dari nol sampai total tanpa celah atau tumpang tindih.
-    for state in grids:
-        pages = sorted(state['seen'].values(), key=lambda page: page['offset'])
-        total = state.get('total')
-        received = sum(page['count'] for page in pages)
-        cursor, complete = 0, total is not None and len(state['seen']) == len(state['expected'])
-        rows = []
-        for page in pages:
-            if page['offset'] < cursor and page['count']:
-                raise JsonSafetyError('Corporate grid source spans overlap')
-            if page['offset'] != cursor:
-                complete = False
-            cursor = page['offset'] + page['count']
-            rows.extend(page['rows'])
-        complete = bool(complete and cursor == total and received == total)
-        coverage['grids'].append({'name': state['name'], 'total': total, 'received': received, 'complete': complete})
-        if not complete:
-            reasons.append('incomplete_corporate_grid_source')
-        else:
-            state['section']['tables'].append(_corporate_table(state['name'], rows))
-            coverage['evidence_row_count'] += len(rows)
-    for state in responses + dependencies:
-        if len(state['seen']) != len(state['expected']):
-            reasons.append('missing_declared_corporate_source_response')
-            continue
-        rows = [row for key in state['expected'] for row in state['seen'][key]['rows']]
-        if state['kind'] == 'responses':
-            state['section']['tables'].append(_corporate_table(state['name'], rows))
-            coverage['evidence_row_count'] += len(rows)
-        else:
-            provenance.setdefault('dependencies', []).append({'endpoint': state['endpoint'], 'rows': rows})
-    if not reasons and primary_source is not None:
-        # Original-only custody is independent of worksheet projection. An
-        # offered L10-D candidate retains every raw operand but cannot supply
-        # the unobserved final-Induk/continuous-child capability. Keep that
-        # blocker explicit; never add dummy fields or exempt its dump table.
-        from coretax_corporate_l10d import collect_original_custody, FINAL_CUSTODY_BLOCKER
-        root, payload, event = primary_source
-        for binding in observed_forms:
-            if 'original_custody' not in binding:
-                continue
-            try:
-                candidate = collect_original_custody(binding, observed_forms, root=root,
-                    payload=payload, record=record, event=event)
-                provenance.setdefault('non_display_originals', []).append(candidate)
-                # Approved 2026-11-18: L10-D is non-display custody. Its raw
-                # originals stay sealed and its admission stays False, but the
-                # unobserved final-Induk capability is reported as a partial
-                # rather than vetoing the whole record's native source.
-                provenance.setdefault('non_display_partials', []).append(
-                    {'kind': candidate['kind'], 'blocker': FINAL_CUSTODY_BLOCKER})
-            except _UnsupportedMetadata as error:
-                reasons.append(str(error))
-    # Non-display custody (approved 2026-11-18 for L10-D) keeps its originals in
-    # `sections` for positional pairing but never publishes a worksheet.
-    non_display = {binding['name'] for binding in observed_forms
-                   if 'original_custody' in binding and 'projection' not in binding}
-    for section in sections:
-        if section.get('name') in non_display:
-            section['disabled'] = True
-    if not reasons and primary_source is not None:
-        from coretax_corporate_projection import apply_projections
-        try:
-            root, payload, event = primary_source
-            # Bind downstream completeness checks to the actual verified
-            # primary selected by this adapter, independently of the ledger.
-            provenance['primary_sequence'] = event['sequence']
-            contracts = {}
-            projected = apply_projections(sections, observed_forms, root=root, payload=payload,
-                record=record, event=event, country_packets=country_packets,
-                reference_packets=reference_packets, auxiliary_packets=auxiliary_packets,
-                grid_packets=grid_packets, contracts=contracts)
-            if contracts:
-                provenance['field_contracts'] = contracts
-            if projected:
-                provenance['projections'] = projected
-        except _UnsupportedMetadata as error:
-            reasons.append(str(error))
+    _corporate_grid_coverage(grids, coverage, reasons)
+    _corporate_collect_responses(responses, dependencies, coverage, provenance, reasons)
+    _corporate_original_custody(observed_forms, record, primary_source, provenance, reasons)
+    _corporate_disable_non_display(sections, observed_forms)
+    _corporate_apply_projections(sections, observed_forms, record, primary_source,
+        country_packets, reference_packets, auxiliary_packets, grid_packets, provenance, reasons)
     if financial_statement is not None and accept_financial_statement is not None:
         accept_financial_statement(financial_statement)
     if reasons:

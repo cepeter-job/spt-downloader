@@ -586,8 +586,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     if Path(downloads).absolute() != downloads_folder().absolute():
         return _REFUSED
     try:
-        final = Path(output).absolute()
-        root = Path(downloads).absolute()
+        final = Path(output).absolute(); root = Path(downloads).absolute()
     except (OSError, ValueError):
         return _REFUSED
     if not final.is_relative_to(root) or final == root:
@@ -681,8 +680,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # locked_file denies WRITE and DELETE sharing on Windows.  Acquiring
         # every declared file before any job mutation closes the verify/delete
         # TOCTOU window identified by the independent review.
-        guard.include(_checked_ancestors(target.parent))
-        stream = outputs.enter_context(locked_file(target))
+        guard.include(_checked_ancestors(target.parent)); stream = outputs.enter_context(locked_file(target))
         if _hash_held_output(stream, deadline=deadline) != claim:
             return _REFUSED
     # Match the original parsed and authenticated metadata, NOT the current
