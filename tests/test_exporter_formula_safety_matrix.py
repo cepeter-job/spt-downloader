@@ -44,7 +44,7 @@ def assert_literal(cell, payload):
 
 
 def external_links(path):
-    """Sheet/coordinate/target/location inventory of every saved hyperlink and external link."""
+    """Sheet/coordinate hyperlinks plus stable external workbook-link identities."""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, keep_links=True)
@@ -56,7 +56,11 @@ def external_links(path):
                     if cell.hyperlink is not None:
                         link = cell.hyperlink
                         links.add((sheet.title, cell.coordinate, link.target, link.location))
-        return links, set(workbook._external_links)
+        # ExternalLink objects have identity equality; compare their stable
+        # relationship identity (target, type, target mode), never the objects.
+        external = {(link.file_link.Target, link.file_link.Type, link.file_link.TargetMode)
+                    for link in workbook._external_links}
+        return links, external
     finally:
         workbook.close()
 
@@ -66,11 +70,13 @@ def assert_link_inventory(path, baseline_path):
 
     The baseline is the same route exported from a benign payload, so a newly
     created, rewritten, relocated or unrelated link fails here even when it
-    does not contain the tested payload.
+    does not contain the tested payload. External workbook links must be empty
+    in both inventories: no route may emit one.
     """
     links, external = external_links(path)
     expected_links, expected_external = external_links(baseline_path)
-    assert external == expected_external
+    assert expected_external == set()
+    assert external == set()
     assert links == expected_links
     assert not any((target or '').startswith(('file:', 'javascript:', 'ms-excel:', 'cmd:'))
                    for _, _, target, _ in links)
@@ -279,7 +285,7 @@ def test_link_inventory_helper_rejects_moved_duplicated_and_transformed_targets(
     workbook.save(baseline)
     workbook.close()
 
-    def saved(name, links):
+    def saved(name, links, external=None):
         path = tmp_path / f'{name}.xlsx'
         book = Workbook()
         second = book.create_sheet('Other')
@@ -288,6 +294,12 @@ def test_link_inventory_helper_rejects_moved_duplicated_and_transformed_targets(
             cell = target_sheet[coordinate]
             cell.value = 'synthetic'
             cell.hyperlink = target if location is None else f"{target}#{location}"
+        if external is not None:
+            from openpyxl.packaging.relationship import Relationship
+            from openpyxl.workbook.external_link.external import ExternalBook, ExternalLink
+            link = ExternalLink(externalBook=ExternalBook())
+            link.file_link = Relationship(type='externalLink', Target=external, TargetMode='External')
+            book._external_links.append(link)
         book.save(path)
         book.close()
         return path
@@ -303,6 +315,15 @@ def test_link_inventory_helper_rejects_moved_duplicated_and_transformed_targets(
             ('other-sheet', [('Other', 'A1', 'https://trusted.invalid/source', None)])):
         with pytest.raises(AssertionError):
             assert_link_inventory(saved(name, links), baseline)
+    # Negative external workbook-link case: a payload-side external link fails,
+    # even with the trusted hyperlink unchanged and even if the baseline has one.
+    trusted = [('Sheet', 'A1', 'https://trusted.invalid/source', None)]
+    with pytest.raises(AssertionError):
+        assert_link_inventory(saved('external', trusted, 'file:///synthetic-only/external.xlsx'), baseline)
+    with_external_baseline = saved('external-baseline', trusted, 'file:///synthetic-only/external.xlsx')
+    with pytest.raises(AssertionError):
+        assert_link_inventory(saved('external-both', trusted, 'file:///synthetic-only/external.xlsx'),
+                              with_external_baseline)
 
 
 @pytest.mark.parametrize('field', ['status', 'operation'])
