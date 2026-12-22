@@ -44,7 +44,7 @@ def assert_literal(cell, payload):
 
 
 def external_links(path):
-    """Address/target/location inventory of every saved hyperlink and external link."""
+    """Sheet/coordinate/target/location inventory of every saved hyperlink and external link."""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, keep_links=True)
@@ -55,26 +55,25 @@ def external_links(path):
                 for cell in row:
                     if cell.hyperlink is not None:
                         link = cell.hyperlink
-                        links.add((cell.coordinate, link.target, link.location))
+                        links.add((sheet.title, cell.coordinate, link.target, link.location))
         return links, set(workbook._external_links)
     finally:
         workbook.close()
 
 
 def assert_link_inventory(path, baseline_path):
-    """Only the baseline's trusted links survive; no new or transformed target.
+    """Only the baseline's trusted links survive at the same place; no new or moved target.
 
     The baseline is the same route exported from a benign payload, so a newly
-    created, rewritten or unrelated link fails here even when it does not
-    contain the tested payload.
+    created, rewritten, relocated or unrelated link fails here even when it
+    does not contain the tested payload.
     """
     links, external = external_links(path)
     expected_links, expected_external = external_links(baseline_path)
     assert external == expected_external
-    assert {(target, location) for _, target, location in links} == \
-        {(target, location) for _, target, location in expected_links}
+    assert links == expected_links
     assert not any((target or '').startswith(('file:', 'javascript:', 'ms-excel:', 'cmd:'))
-                   for _, target, _ in links)
+                   for _, _, target, _ in links)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -179,9 +178,10 @@ def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, p
             with (source / filename).open('w', encoding='utf-8', newline='') as stream:
                 csv.writer(stream).writerows([header, ('001', value)])
             files[filename] = (source / filename).read_bytes()
-        raw[name] = {filename: (source / filename).read_bytes() for filename in files}
         destinations[name] = tmp_path / name / 'Faktur.xlsx'
         write_faktur_workbook(source, sorted(files), destinations[name], lambda: None)
+        # Re-read after the write: the source CSVs must be unchanged raw evidence.
+        raw[name] = {filename: (source / filename).read_bytes() for filename in files}
         assert raw[name] == files
 
     reopened = load_workbook(destinations['payload'], keep_links=False)
@@ -268,6 +268,41 @@ def test_corporate_control_rejects_control_characters_and_non_text():
 
     for value in ('SYNTHETIC\x00', 'SYNTHETIC\x1f', '\ud800', 123, ['=1+1']):
         assert _literal_control(value) == (False, None)
+
+
+def test_link_inventory_helper_rejects_moved_duplicated_and_transformed_targets(tmp_path):
+    # Synthetic control for the predicate itself: baseline has one trusted link.
+    baseline = tmp_path / 'baseline.xlsx'
+    workbook = Workbook()
+    workbook.active['A1'] = 'trusted'
+    workbook.active['A1'].hyperlink = 'https://trusted.invalid/source'
+    workbook.save(baseline)
+    workbook.close()
+
+    def saved(name, links):
+        path = tmp_path / f'{name}.xlsx'
+        book = Workbook()
+        second = book.create_sheet('Other')
+        for sheet, coordinate, target, location in links:
+            target_sheet = book.active if sheet == book.active.title else second
+            cell = target_sheet[coordinate]
+            cell.value = 'synthetic'
+            cell.hyperlink = target if location is None else f"{target}#{location}"
+        book.save(path)
+        book.close()
+        return path
+
+    assert_link_inventory(baseline, baseline)
+    for name, links in (
+            ('moved', [('Sheet', 'B2', 'https://trusted.invalid/source', None)]),
+            ('duplicated', [('Sheet', 'A1', 'https://trusted.invalid/source', None),
+                            ('Other', 'A1', 'https://trusted.invalid/source', None)]),
+            ('transformed', [('Sheet', 'A1', 'https://transformed.invalid/other', None)]),
+            ('unrelated', [('Sheet', 'A1', 'https://trusted.invalid/source', None),
+                           ('Other', 'A2', 'https://unrelated.invalid/', None)]),
+            ('other-sheet', [('Other', 'A1', 'https://trusted.invalid/source', None)])):
+        with pytest.raises(AssertionError):
+            assert_link_inventory(saved(name, links), baseline)
 
 
 @pytest.mark.parametrize('field', ['status', 'operation'])
