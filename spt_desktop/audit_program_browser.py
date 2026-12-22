@@ -116,8 +116,7 @@ class AuditProgramPage:
         if self.frame.is_detached() or self.frame.url != self.frame_url:
             raise AuditProgramRefused('frame_changed')
         self._guard_routing()
-        result = self.frame_element.evaluate(
-            f'({_FRAME_BINDING})(frame, expected)', self.frame_url)
+        result = self.frame_element.evaluate(_FRAME_BINDING, self.frame_url)
         if result is not True:
             raise AuditProgramRefused('frame_changed')
         return {}
