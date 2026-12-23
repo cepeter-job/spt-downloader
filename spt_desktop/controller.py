@@ -126,39 +126,7 @@ def _valid_faktur_output(output, downloads, job_id, scope):
     return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
 
 
-class JobController:
-    def __init__(self,root,on_event):
-        self.root=Path(root)
-        self.on_event=on_event
-        self.active=False
-        self.operation='export'
-        self._faktur_scope=None
-        self.job_id=None
-        self.process=None
-        self._job=None
-        self._queue=queue.Queue(maxsize=128)
-        self._cancel=threading.Event()
-        self._preparing=False
-        self._prepare_thread=None
-        self._profile_cleanup_thread=None
-        self.keep_jobs=DEFAULT_KEEP_JOBS
-        self._readers=[]
-        self._terminal=None
-        self._kkp_create_row=0
-        self._stop_at=None
-        self._percent=0
-        self._pending_request=None
-        self._seen_requests=set()
-        self._kkp_inventory_only=False
-
-    def _enqueue(self,event):
-        try:self._queue.put_nowait(event)
-        except queue.Full:
-            try:self._queue.get_nowait()
-            except queue.Empty:pass
-            try:self._queue.put_nowait(event)
-            except queue.Full:pass
-
+class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
         if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
@@ -282,7 +250,8 @@ class JobController:
                         if discarded:diagnostics.record('worker.stderr_discarded', job_id=job_id, count=discarded, level='DEBUG')
                 for target in (read_events,drain_errors):
                     reader=threading.Thread(target=target,daemon=True)
-                    self._readers.append(reader);reader.start()
+                    self._readers.append(reader)
+                    reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
                 command='stop' if self._cancel.is_set() else 'start'
@@ -303,6 +272,8 @@ class JobController:
         self._prepare_thread.start()
         return job_id
 
+
+class _JobConsentMixin:
     def stop(self):
         if not self.active:return
         process = self.process
@@ -392,6 +363,23 @@ class JobController:
                                count=count)
         return True
 
+
+class _JobLifecycleMixin:
+    def _enqueue(self, event):
+        try:
+            self._queue.put_nowait(event)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                # Queue emptied concurrently; retry the bounded enqueue.
+                pass
+            try:
+                self._queue.put_nowait(event)
+            except queue.Full:
+                # Still full after one drop; this event is dropped.
+                pass
+
     def _drain(self):
         for _ in range(128):
             try:event=self._queue.get_nowait()
@@ -426,7 +414,8 @@ class JobController:
 
     def _finish(self,exit_code):
         if self._job:
-            self._job.close();self._job=None
+            self._job.close()
+            self._job=None
         # Anak proses dapat mewarisi stdout/stderr. Tutup pohon milik aplikasi
         # sebelum menunggu EOF melalui poll; jangan tutup pipe yang masih
         # dimiliki thread pembaca.
@@ -525,7 +514,8 @@ class JobController:
         if (process and process.poll() is None and self._stop_at is not None
                 and time.monotonic()>=self._stop_at and self._job):
             diagnostics.record('worker.forced_stop', job_id=self.job_id, level='WARNING')
-            self._job.close();self._job=None
+            self._job.close()
+            self._job=None
         if not self._preparing:
             if process is not None and process.poll() is not None:self._finish(process.returncode)
             elif process is None and self._terminal is not None:self._finish(None)
@@ -533,6 +523,36 @@ class JobController:
 
     def close(self):
         self.stop()
-        if self._job:self._job.close();self._job=None
+        if self._job:
+            self._job.close()
+            self._job=None
         if self._prepare_thread and self._prepare_thread.is_alive():self._prepare_thread.join(timeout=1)
-        if self._job:self._job.close();self._job=None
+        if self._job:
+            self._job.close()
+            self._job=None
+
+
+class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+    def __init__(self,root,on_event):
+        self.root=Path(root)
+        self.on_event=on_event
+        self.active=False
+        self.operation='export'
+        self._faktur_scope=None
+        self.job_id=None
+        self.process=None
+        self._job=None
+        self._queue=queue.Queue(maxsize=128)
+        self._cancel=threading.Event()
+        self._preparing=False
+        self._prepare_thread=None
+        self._profile_cleanup_thread=None
+        self.keep_jobs=DEFAULT_KEEP_JOBS
+        self._readers=[]
+        self._terminal=None
+        self._kkp_create_row=0
+        self._stop_at=None
+        self._percent=0
+        self._pending_request=None
+        self._seen_requests=set()
+        self._kkp_inventory_only=False

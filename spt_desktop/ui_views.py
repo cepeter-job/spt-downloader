@@ -40,7 +40,318 @@ def _attachment_metrics(attachment):
     return metrics
 
 
-class MainView(ttk.Frame):
+class _MainViewRenderMixin:
+    def render(self, state: ExportState, *, active: bool) -> None:
+        if self._disposed:
+            return
+        if (state.view_state != self._state.view_state
+                or state.terminal_status != self._state.terminal_status):
+            self._pending_reveal = self._priority_area(state)
+        self._state = state
+        self.scope_npwp.set(state.npwp or copy_text('view.placeholder.unknown'))
+        self.scope_year.set(state.year or copy_text('view.placeholder.unknown'))
+        self.scope_selected.set(str(state.selected_count) if state.selected_count is not None else copy_text('scope.selected.empty'))
+        self.process_title.set(_TITLES.get(state.view_state, ''))
+        help_text = copy_text('view.hint.persentase.menunjukkan.progres.seluruh.proses')
+        if state.view_state == 'preparing':
+            help_text = copy_text('view.hint.saat.pertama.kali.digunakan.aplikasi')
+        elif state.view_state == 'login_required':
+            help_text = copy_text('view.hint.selesaikan.login.captcha.atau.mfa')
+        elif state.view_state in ('stopping', 'cancellation_pending'):
+            help_text = copy_text('view.hint.tunggu.sampai.proses.berhenti.data')
+        self.process_help.set(help_text)
+        counts = state.inventory if state.view_state == 'inventory' else state.details
+        metrics = []
+        if counts is not None:
+            if counts.processed is not None and counts.total is not None:
+                caption = (copy_text('view.metric.title.bagian.daftar.dibaca') if state.view_state == 'inventory' else copy_text('view.metric.title.spt.diproses'))
+                metrics.append(format_text('view.metric.caption.processed.total', caption=caption, processed=counts.processed, total=counts.total))
+            if state.view_state == 'inventory' and counts.scanned is not None:
+                metrics.append(format_text('view.metric.baris.terbaca.scanned', scanned=counts.scanned))
+            elif state.view_state != 'inventory' and counts.verified is not None:
+                metrics.append(format_text('view.metric.lengkap.verified', verified=counts.verified))
+                if counts.processed is not None:
+                    metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
+        metrics.extend(_attachment_metrics(state.attachment))
+        self.metric_text.set('\n'.join(metrics))
+        is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
+        if is_form:
+            self.form.grid(row=0, column=0, sticky='ew')
+            self.progress_panel.grid_remove()
+        else:
+            self.form.grid_remove()
+            self.progress_panel.grid(row=0, column=0, sticky='ew')
+        if state.terminal_status:
+            self.result_panel.grid(row=1, column=0, sticky='ew', pady=(self.px(12), 0))
+        else:
+            self.result_panel.grid_remove()
+        self.percent.set(copy_text('view.placeholder.unknown') if state.percent is None else f'{state.percent}%')
+        if state.percent is None:
+            if not self._indeterminate:
+                self.bar.configure(mode='indeterminate')
+                self.bar.start(20)
+                self._indeterminate = True
+        else:
+            if self._indeterminate:
+                self.bar.stop()
+                self._indeterminate = False
+            self.bar.configure(mode='determinate', value=state.percent)
+        index = _STAGE_INDEX.get(state.stage, 0)
+        if state.view_state in ('awaiting_selection', 'selection_submitted'):
+            index = 1
+        elif state.view_state in ('awaiting_overwrite', 'complete', 'empty_complete', 'partial'):
+            index = 3
+        for ordinal, label in enumerate(self.stage_labels):
+            label.configure(style='SPT.ActiveStage.TLabel' if active and ordinal == index else 'SPT.Stage.TLabel')
+        self.set_busy(active, stopping=state.view_state in ('stopping', 'cancellation_pending'))
+        self.open_button.configure(text=copy_text('action.open_partial' if state.terminal_status == 'PARTIAL' else 'action.open_result'))
+        can_open = bool(not active and state.output and state.terminal_status in ('COMPLETE', 'PARTIAL'))
+        self.open_button.state(['!disabled' if can_open else 'disabled'])
+        self.request_reflow()
+
+    def set_busy(self, active: bool, *, stopping: bool = False) -> None:
+        for widget in (self.start_button, self.settings_button, self.tools_button, self.npwp_entry, self.year_entry):
+            widget.state(['disabled' if active else '!disabled'])
+        self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
+
+    def show_errors(self, errors: Mapping[str, str]) -> None:
+        for name, value, entry, (_, _, label) in zip(('npwp', 'year'),
+                (self.npwp_error, self.year_error), (self.npwp_entry, self.year_entry), self._field_wrappers):
+            value.set(copy_text(errors[name]) if name in errors else '')
+            entry.state(['invalid' if name in errors else '!invalid'])
+            if name in errors:
+                label.grid()
+            else:
+                label.grid_remove()
+        self.request_reflow()
+
+    @staticmethod
+    def _priority_area(state: ExportState) -> str:
+        if state.terminal_status is not None:
+            return 'result'
+        return 'form' if state.view_state in ('idle', 'form_invalid') else 'progress'
+
+
+class _MainViewReflowMixin:
+    def request_reflow(self, event=None) -> None:
+        if self._disposed or (event is not None and event.widget not in (self, self.canvas)):
+            return
+        size = (self.winfo_width(), self.winfo_height(),
+                self.canvas.winfo_width(), self.canvas.winfo_height())
+        if event is not None and size == self._layout_size:
+            return
+        if (event is None or self._layout_size is None
+                or size[:2] == self._layout_size[:2]):
+            # Wrapping can change the viewport after a content reflow returns.
+            # With unchanged outer dimensions, finish that layout at idle too;
+            # only an actual shell resize belongs behind the debounce.
+            # Reuse pending idle work; promote only a delayed resize callback.
+            if self._reflow_after is not None:
+                if self._reflow_idle:
+                    return
+                self.after_cancel(self._reflow_after)
+            self._reflow_idle = True
+            self._reflow_after = self.after_idle(self._reflow)
+        elif self._reflow_after is None:
+            self._reflow_idle = False
+            self._reflow_after = self.after(75, self._reflow)
+
+    @staticmethod
+    def _wrap(label, width):
+        width = max(80, int(width))
+        if int(label.cget('wraplength') or 0) != width:
+            label.configure(wraplength=width)
+
+    def _reveal_priority(self):
+        """Show the actual input, progress, or outcome when a compact viewport is short."""
+        self._reveal_after = None
+        priority, self._pending_reveal = self._pending_reveal, None
+        if self._disposed or priority is None or self.canvas.winfo_height() <= 1:
+            return
+        if priority == 'result':
+            start, end = self.result_title_label, self.result_status_label
+        elif priority == 'progress':
+            start, end = self.progress_title_label, self.bar
+        else:
+            start, end = self.npwp_label, self.npwp_entry
+        if not start.winfo_ismapped() or not end.winfo_ismapped():
+            return
+        # Reflowed children have now settled; use the final scroll region.
+        self._update_scrollregion()
+        above = self.canvas.winfo_rooty()
+        below = above + self.canvas.winfo_height()
+        first, last = start.winfo_rooty(), end.winfo_rooty() + end.winfo_height()
+        offset = self.canvas.canvasy(0)
+        # If the compact summary title and the primary action fit together
+        # at scroll position zero, keep both visible instead of clipping
+        # the summary heading merely to add unnecessary bottom whitespace.
+        if (priority in ('form', 'progress') and self.scope_title.winfo_ismapped()
+                and self.window.winfo_width() / self.scale < 960
+                and self.scope_title.winfo_rooty() + offset >= above
+                and last + offset <= below):
+            if offset > 0:
+                self.canvas.yview_moveto(0)
+            return
+        if first >= above and last <= below:
+            return
+        height = max(0, last - first)
+        viewport_height = below - above
+        margin = min(self.px(6), max(0, (viewport_height - height) // 2))
+        if height <= viewport_height and last > below:
+            shift = last - below + margin
+        else:
+            # If the whole section cannot fit, keep its leading label visible.
+            shift = first - above - margin
+        extent = max(1, self.workspace.winfo_height())
+        limit = max(0, extent - self.canvas.winfo_height())
+        self.canvas.yview_moveto(min(limit, max(0, self.canvas.canvasy(0) + shift)) / extent)
+
+    def _reflow(self):
+        self._reflow_after = None
+        self._reflow_idle = False
+        if self._disposed or self.winfo_width() <= 1 or self.canvas.winfo_width() <= 1:
+            # Native mapping supplies the next usable size; never spin idle work.
+            return
+        self._layout_size = (self.winfo_width(), self.winfo_height(),
+                             self.canvas.winfo_width(), self.canvas.winfo_height())
+        policy = layout_policy(self.window.winfo_width() / self.scale, 0)
+        # Keep the usable viewport large enough for a field label and entry
+        # even when Windows restores the minimum-size application window.
+        tiny = policy.compact and self.window.winfo_height() / self.scale < 480
+        padding = self.px(8 if tiny else (16 if policy.compact else 24))
+        # Keep the compact summary and inputs visible with the larger contact
+        # footer, retaining the existing horizontal wrapping measurements.
+        vertical_padding = self.px(8 if tiny else (12 if policy.compact else 24))
+        self.configure(padding=(padding, vertical_padding))
+        available = self.canvas.winfo_width()
+        self.canvas.itemconfigure(self._canvas_window, width=available)
+        gap, summary_width = self.px(10 if policy.compact else policy.gap_dip), self.px(policy.summary_width_dip)
+        main_width = available if policy.compact else max(1, available - summary_width - gap)
+        content_width = max(self.px(160), main_width - self.px(24 if policy.compact else 32))
+        policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
+        geometry = (self.winfo_width(), self.winfo_height())
+        if (self._last_geometry is not None
+                and (self._last_compact != policy.compact
+                     or geometry[1] < self._last_geometry[1] - self.px(12))):
+            self._pending_reveal = self._priority_area(self._state)
+        self._last_compact, self._last_geometry = policy.compact, geometry
+        self.form.configure(padding=self.px(12 if policy.compact else 16))
+        self.progress_panel.configure(padding=self.px(12 if policy.compact else 16))
+        # Grid updates move mapped panels directly. Hiding them first remaps
+        # every native child during otherwise unchanged status/layout updates.
+        self.workspace.columnconfigure(0, weight=1)
+        self.workspace.columnconfigure(1, weight=0, minsize=0 if policy.compact else summary_width)
+        self.scope_panel.grid_propagate(policy.compact)
+        self.scope_panel.configure(padding=self.px(8 if policy.compact else 16))
+        self.scope_title.grid_configure(pady=(0, self.px(4 if policy.compact else 12)))
+        for entry in (self.npwp_entry, self.year_entry):
+            entry.grid_configure(pady=(0, self.px(4)) if policy.compact
+                                 else (self.px(4), self.px(8)))
+        for column in range(3):
+            self.scope_panel.columnconfigure(column, weight=1 if policy.compact else (1 if column == 0 else 0))
+        for ordinal, holder in enumerate(self._scope_holders):
+            holder.grid(row=1 if policy.compact else ordinal + 1,
+                        column=ordinal if policy.compact else 0, sticky='ew',
+                        padx=(0, self.px(8)) if policy.compact and ordinal < 2 else (0, 0),
+                        pady=(0, 0) if policy.compact else (0, self.px(8)))
+        if policy.compact:
+            self.scope_panel.grid(row=0, column=0, sticky='ew', pady=(0, gap))
+            self.content_slot.grid(row=1, column=0, sticky='ew')
+        else:
+            self.scope_panel.configure(width=summary_width, height=1)
+            self.content_slot.grid(row=0, column=0, sticky='ew', padx=(0, gap))
+            self.scope_panel.grid(row=0, column=1, sticky='nsew')
+        for column in range(4):
+            self.stage_strip.columnconfigure(column, weight=1 if column < policy.stage_columns else 0)
+        stage_width = max(80, (self.winfo_width() - 2 * padding) // policy.stage_columns - self.px(8))
+        for ordinal, label in enumerate(self.stage_labels):
+            label.grid(row=ordinal // policy.stage_columns, column=ordinal % policy.stage_columns, sticky='ew', padx=(0, self.px(8)))
+            self._wrap(label, stage_width)
+        self.fields.columnconfigure(0, weight=3)
+        self.fields.columnconfigure(1, weight=0 if policy.form_stacked else 1)
+        self.npwp_field.grid(row=0, column=0, sticky='ew', padx=(0, 0 if policy.form_stacked else self.px(16)))
+        self.year_field.grid(row=1 if policy.form_stacked else 0, column=0 if policy.form_stacked else 1,
+                             sticky='ew', pady=(self.px(12) if policy.form_stacked else 0, 0))
+        for holder, helper, error in self._field_wrappers:
+            width = holder.winfo_width() if holder.winfo_width() > 1 else content_width
+            self._wrap(helper, width)
+            self._wrap(error, width)
+        for label in (self.form_title, self.form_help, self.progress_title_label, self.progress_help_label,
+                       self.metrics_label, self.status_label, self.setup_hint, self.result_title_label, self.result_status_label):
+            self._wrap(label, content_width)
+        for label in self._scope_labels:
+            width = ((available - self.px(20) - self.px(16)) // 3 if policy.compact
+                     else summary_width - self.px(32))
+            self._wrap(label, width)
+        outer = self.winfo_width() - 2 * padding
+        self._wrap(self.heading, outer - self.settings_button.winfo_reqwidth() - self.px(12))
+        self._wrap(self.subtitle, outer)
+        self._wrap(self.results_label, outer)
+        self._wrap(self.bugreport_label, outer)
+        action_gap = self.px(6)
+        last_action = len(self._actions) - 1
+        action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
+        for ordinal, button in enumerate(self._actions):
+            wrap = action_width > outer and ordinal >= 2
+            button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
+                        padx=(0, action_gap if ordinal < last_action else 0),
+                        pady=(self.px(4) if wrap else 0, 0))
+        self._update_scrollregion()
+        if self._pending_reveal is not None and self._reveal_after is None:
+            # Tk may still be arranging the newly re-gridded compact summary
+            # during the next idle; reveal against its settled measurements.
+            self._reveal_after = self.after(60, self._reveal_priority)
+
+    def _update_scrollregion(self, event=None):
+        if not self._disposed:
+            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
+
+
+class _MainViewLifecycleMixin:
+    def _wheel(self, event) -> str | None:
+        if not self._disposed and (event.widget is self.canvas or str(event.widget).startswith(str(self.workspace))):
+            self.canvas.yview_scroll(-int(event.delta / 120), 'units')
+            return 'break'
+        return None
+
+    def _reveal_focus(self, event):
+        if self._disposed or not str(event.widget).startswith(str(self.workspace)):
+            return
+        top = event.widget.winfo_rooty() - self.canvas.winfo_rooty()
+        height = self.canvas.winfo_height()
+        if top < 0 or top + event.widget.winfo_height() > height:
+            total = max(1, self.workspace.winfo_height())
+            target = self.canvas.canvasy(0) + top - self.px(8)
+            self.canvas.yview_moveto(max(0, target / total))
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            self.dispose()
+
+    def dispose(self) -> None:
+        if self._disposed:
+            return
+        self._disposed = True
+        for callback in (self._reflow_after, self._reveal_after):
+            if callback is not None:
+                try:
+                    self.after_cancel(callback)
+                except tk.TclError:
+                    # Widget destruction may already have removed this Tcl timer.
+                    pass
+        self._reflow_after = None
+        self._reveal_after = None
+        try:
+            self.bar.stop()
+            for sequence, identifier in self._root_bindings:
+                self.window.unbind(sequence, identifier)
+        except (tk.TclError, AttributeError):
+            # The root may already be disposing its Tcl commands.
+            pass
+        self._root_bindings.clear()
+
+
+class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMixin, ttk.Frame):
     def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
                  on_open_result: Callable[[], object], on_tools: Callable[[], object]):
@@ -202,308 +513,3 @@ class MainView(ttk.Frame):
         self.result_title_label.grid(row=0, sticky='ew')
         self.result_status_label = ttk.Label(self.result_panel, textvariable=self.status, style='SPT.TLabel', wraplength=self.px(500))
         self.result_status_label.grid(row=1, sticky='ew', pady=(self.px(8), 0))
-
-    def render(self, state: ExportState, *, active: bool) -> None:
-        if self._disposed:
-            return
-        if (state.view_state != self._state.view_state
-                or state.terminal_status != self._state.terminal_status):
-            self._pending_reveal = self._priority_area(state)
-        self._state = state
-        self.scope_npwp.set(state.npwp or copy_text('view.placeholder.unknown'))
-        self.scope_year.set(state.year or copy_text('view.placeholder.unknown'))
-        self.scope_selected.set(str(state.selected_count) if state.selected_count is not None else copy_text('scope.selected.empty'))
-        self.process_title.set(_TITLES.get(state.view_state, ''))
-        help_text = copy_text('view.hint.persentase.menunjukkan.progres.seluruh.proses')
-        if state.view_state == 'preparing':
-            help_text = copy_text('view.hint.saat.pertama.kali.digunakan.aplikasi')
-        elif state.view_state == 'login_required':
-            help_text = copy_text('view.hint.selesaikan.login.captcha.atau.mfa')
-        elif state.view_state in ('stopping', 'cancellation_pending'):
-            help_text = copy_text('view.hint.tunggu.sampai.proses.berhenti.data')
-        self.process_help.set(help_text)
-        counts = state.inventory if state.view_state == 'inventory' else state.details
-        metrics = []
-        if counts is not None:
-            if counts.processed is not None and counts.total is not None:
-                caption = (copy_text('view.metric.title.bagian.daftar.dibaca') if state.view_state == 'inventory' else copy_text('view.metric.title.spt.diproses'))
-                metrics.append(format_text('view.metric.caption.processed.total', caption=caption, processed=counts.processed, total=counts.total))
-            if state.view_state == 'inventory' and counts.scanned is not None:
-                metrics.append(format_text('view.metric.baris.terbaca.scanned', scanned=counts.scanned))
-            elif state.view_state != 'inventory' and counts.verified is not None:
-                metrics.append(format_text('view.metric.lengkap.verified', verified=counts.verified))
-                if counts.processed is not None:
-                    metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
-        metrics.extend(_attachment_metrics(state.attachment))
-        self.metric_text.set('\n'.join(metrics))
-        is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
-        if is_form:
-            self.form.grid(row=0, column=0, sticky='ew')
-            self.progress_panel.grid_remove()
-        else:
-            self.form.grid_remove()
-            self.progress_panel.grid(row=0, column=0, sticky='ew')
-        if state.terminal_status:
-            self.result_panel.grid(row=1, column=0, sticky='ew', pady=(self.px(12), 0))
-        else:
-            self.result_panel.grid_remove()
-        self.percent.set(copy_text('view.placeholder.unknown') if state.percent is None else f'{state.percent}%')
-        if state.percent is None:
-            if not self._indeterminate:
-                self.bar.configure(mode='indeterminate')
-                self.bar.start(20)
-                self._indeterminate = True
-        else:
-            if self._indeterminate:
-                self.bar.stop()
-                self._indeterminate = False
-            self.bar.configure(mode='determinate', value=state.percent)
-        index = _STAGE_INDEX.get(state.stage, 0)
-        if state.view_state in ('awaiting_selection', 'selection_submitted'):
-            index = 1
-        elif state.view_state in ('awaiting_overwrite', 'complete', 'empty_complete', 'partial'):
-            index = 3
-        for ordinal, label in enumerate(self.stage_labels):
-            label.configure(style='SPT.ActiveStage.TLabel' if active and ordinal == index else 'SPT.Stage.TLabel')
-        self.set_busy(active, stopping=state.view_state in ('stopping', 'cancellation_pending'))
-        self.open_button.configure(text=copy_text('action.open_partial' if state.terminal_status == 'PARTIAL' else 'action.open_result'))
-        can_open = bool(not active and state.output and state.terminal_status in ('COMPLETE', 'PARTIAL'))
-        self.open_button.state(['!disabled' if can_open else 'disabled'])
-        self.request_reflow()
-
-    def set_busy(self, active: bool, *, stopping: bool = False) -> None:
-        for widget in (self.start_button, self.settings_button, self.tools_button, self.npwp_entry, self.year_entry):
-            widget.state(['disabled' if active else '!disabled'])
-        self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
-
-    def show_errors(self, errors: Mapping[str, str]) -> None:
-        for name, value, entry, (_, _, label) in zip(('npwp', 'year'),
-                (self.npwp_error, self.year_error), (self.npwp_entry, self.year_entry), self._field_wrappers):
-            value.set(copy_text(errors[name]) if name in errors else '')
-            entry.state(['invalid' if name in errors else '!invalid'])
-            if name in errors:
-                label.grid()
-            else:
-                label.grid_remove()
-        self.request_reflow()
-
-    def request_reflow(self, event=None) -> None:
-        if self._disposed or (event is not None and event.widget not in (self, self.canvas)):
-            return
-        size = (self.winfo_width(), self.winfo_height(),
-                self.canvas.winfo_width(), self.canvas.winfo_height())
-        if event is not None and size == self._layout_size:
-            return
-        if (event is None or self._layout_size is None
-                or size[:2] == self._layout_size[:2]):
-            # Wrapping can change the viewport after a content reflow returns.
-            # With unchanged outer dimensions, finish that layout at idle too;
-            # only an actual shell resize belongs behind the debounce.
-            # Reuse pending idle work; promote only a delayed resize callback.
-            if self._reflow_after is not None:
-                if self._reflow_idle:
-                    return
-                self.after_cancel(self._reflow_after)
-            self._reflow_idle = True
-            self._reflow_after = self.after_idle(self._reflow)
-        elif self._reflow_after is None:
-            self._reflow_idle = False
-            self._reflow_after = self.after(75, self._reflow)
-
-    @staticmethod
-    def _wrap(label, width):
-        width = max(80, int(width))
-        if int(label.cget('wraplength') or 0) != width:
-            label.configure(wraplength=width)
-
-    @staticmethod
-    def _priority_area(state: ExportState) -> str:
-        if state.terminal_status is not None:
-            return 'result'
-        return 'form' if state.view_state in ('idle', 'form_invalid') else 'progress'
-
-    def _reveal_priority(self):
-        """Show the actual input, progress, or outcome when a compact viewport is short."""
-        self._reveal_after = None
-        priority, self._pending_reveal = self._pending_reveal, None
-        if self._disposed or priority is None or self.canvas.winfo_height() <= 1:
-            return
-        if priority == 'result':
-            start, end = self.result_title_label, self.result_status_label
-        elif priority == 'progress':
-            start, end = self.progress_title_label, self.bar
-        else:
-            start, end = self.npwp_label, self.npwp_entry
-        if not start.winfo_ismapped() or not end.winfo_ismapped():
-            return
-        # Reflowed children have now settled; use the final scroll region.
-        self._update_scrollregion()
-        above = self.canvas.winfo_rooty()
-        below = above + self.canvas.winfo_height()
-        first, last = start.winfo_rooty(), end.winfo_rooty() + end.winfo_height()
-        offset = self.canvas.canvasy(0)
-        # If the compact summary title and the primary action fit together
-        # at scroll position zero, keep both visible instead of clipping
-        # the summary heading merely to add unnecessary bottom whitespace.
-        if (priority in ('form', 'progress') and self.scope_title.winfo_ismapped()
-                and self.window.winfo_width() / self.scale < 960
-                and self.scope_title.winfo_rooty() + offset >= above
-                and last + offset <= below):
-            if offset > 0:
-                self.canvas.yview_moveto(0)
-            return
-        if first >= above and last <= below:
-            return
-        height = max(0, last - first)
-        viewport_height = below - above
-        margin = min(self.px(6), max(0, (viewport_height - height) // 2))
-        if height <= viewport_height and last > below:
-            shift = last - below + margin
-        else:
-            # If the whole section cannot fit, keep its leading label visible.
-            shift = first - above - margin
-        extent = max(1, self.workspace.winfo_height())
-        limit = max(0, extent - self.canvas.winfo_height())
-        self.canvas.yview_moveto(min(limit, max(0, self.canvas.canvasy(0) + shift)) / extent)
-
-    def _reflow(self):
-        self._reflow_after = None
-        self._reflow_idle = False
-        if self._disposed or self.winfo_width() <= 1 or self.canvas.winfo_width() <= 1:
-            # Native mapping supplies the next usable size; never spin idle work.
-            return
-        self._layout_size = (self.winfo_width(), self.winfo_height(),
-                             self.canvas.winfo_width(), self.canvas.winfo_height())
-        policy = layout_policy(self.window.winfo_width() / self.scale, 0)
-        # Keep the usable viewport large enough for a field label and entry
-        # even when Windows restores the minimum-size application window.
-        tiny = policy.compact and self.window.winfo_height() / self.scale < 480
-        padding = self.px(8 if tiny else (16 if policy.compact else 24))
-        # Keep the compact summary and inputs visible with the larger contact
-        # footer, retaining the existing horizontal wrapping measurements.
-        vertical_padding = self.px(8 if tiny else (12 if policy.compact else 24))
-        self.configure(padding=(padding, vertical_padding))
-        available = self.canvas.winfo_width()
-        self.canvas.itemconfigure(self._canvas_window, width=available)
-        gap, summary_width = self.px(10 if policy.compact else policy.gap_dip), self.px(policy.summary_width_dip)
-        main_width = available if policy.compact else max(1, available - summary_width - gap)
-        content_width = max(self.px(160), main_width - self.px(24 if policy.compact else 32))
-        policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
-        geometry = (self.winfo_width(), self.winfo_height())
-        if (self._last_geometry is not None
-                and (self._last_compact != policy.compact
-                     or geometry[1] < self._last_geometry[1] - self.px(12))):
-            self._pending_reveal = self._priority_area(self._state)
-        self._last_compact, self._last_geometry = policy.compact, geometry
-        self.form.configure(padding=self.px(12 if policy.compact else 16))
-        self.progress_panel.configure(padding=self.px(12 if policy.compact else 16))
-        # Grid updates move mapped panels directly. Hiding them first remaps
-        # every native child during otherwise unchanged status/layout updates.
-        self.workspace.columnconfigure(0, weight=1)
-        self.workspace.columnconfigure(1, weight=0, minsize=0 if policy.compact else summary_width)
-        self.scope_panel.grid_propagate(policy.compact)
-        self.scope_panel.configure(padding=self.px(8 if policy.compact else 16))
-        self.scope_title.grid_configure(pady=(0, self.px(4 if policy.compact else 12)))
-        for entry in (self.npwp_entry, self.year_entry):
-            entry.grid_configure(pady=(0, self.px(4)) if policy.compact
-                                 else (self.px(4), self.px(8)))
-        for column in range(3):
-            self.scope_panel.columnconfigure(column, weight=1 if policy.compact else (1 if column == 0 else 0))
-        for ordinal, holder in enumerate(self._scope_holders):
-            holder.grid(row=1 if policy.compact else ordinal + 1,
-                        column=ordinal if policy.compact else 0, sticky='ew',
-                        padx=(0, self.px(8)) if policy.compact and ordinal < 2 else (0, 0),
-                        pady=(0, 0) if policy.compact else (0, self.px(8)))
-        if policy.compact:
-            self.scope_panel.grid(row=0, column=0, sticky='ew', pady=(0, gap))
-            self.content_slot.grid(row=1, column=0, sticky='ew')
-        else:
-            self.scope_panel.configure(width=summary_width, height=1)
-            self.content_slot.grid(row=0, column=0, sticky='ew', padx=(0, gap))
-            self.scope_panel.grid(row=0, column=1, sticky='nsew')
-        for column in range(4):
-            self.stage_strip.columnconfigure(column, weight=1 if column < policy.stage_columns else 0)
-        stage_width = max(80, (self.winfo_width() - 2 * padding) // policy.stage_columns - self.px(8))
-        for ordinal, label in enumerate(self.stage_labels):
-            label.grid(row=ordinal // policy.stage_columns, column=ordinal % policy.stage_columns, sticky='ew', padx=(0, self.px(8)))
-            self._wrap(label, stage_width)
-        self.fields.columnconfigure(0, weight=3)
-        self.fields.columnconfigure(1, weight=0 if policy.form_stacked else 1)
-        self.npwp_field.grid(row=0, column=0, sticky='ew', padx=(0, 0 if policy.form_stacked else self.px(16)))
-        self.year_field.grid(row=1 if policy.form_stacked else 0, column=0 if policy.form_stacked else 1,
-                             sticky='ew', pady=(self.px(12) if policy.form_stacked else 0, 0))
-        for holder, helper, error in self._field_wrappers:
-            width = holder.winfo_width() if holder.winfo_width() > 1 else content_width
-            self._wrap(helper, width)
-            self._wrap(error, width)
-        for label in (self.form_title, self.form_help, self.progress_title_label, self.progress_help_label,
-                       self.metrics_label, self.status_label, self.setup_hint, self.result_title_label, self.result_status_label):
-            self._wrap(label, content_width)
-        for label in self._scope_labels:
-            width = ((available - self.px(20) - self.px(16)) // 3 if policy.compact
-                     else summary_width - self.px(32))
-            self._wrap(label, width)
-        outer = self.winfo_width() - 2 * padding
-        self._wrap(self.heading, outer - self.settings_button.winfo_reqwidth() - self.px(12))
-        self._wrap(self.subtitle, outer)
-        self._wrap(self.results_label, outer)
-        self._wrap(self.bugreport_label, outer)
-        action_gap = self.px(6)
-        last_action = len(self._actions) - 1
-        action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
-        for ordinal, button in enumerate(self._actions):
-            wrap = action_width > outer and ordinal >= 2
-            button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
-                        padx=(0, action_gap if ordinal < last_action else 0),
-                        pady=(self.px(4) if wrap else 0, 0))
-        self._update_scrollregion()
-        if self._pending_reveal is not None and self._reveal_after is None:
-            # Tk may still be arranging the newly re-gridded compact summary
-            # during the next idle; reveal against its settled measurements.
-            self._reveal_after = self.after(60, self._reveal_priority)
-
-    def _update_scrollregion(self, event=None):
-        if not self._disposed:
-            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
-
-    def _wheel(self, event) -> str | None:
-        if not self._disposed and (event.widget is self.canvas or str(event.widget).startswith(str(self.workspace))):
-            self.canvas.yview_scroll(-int(event.delta / 120), 'units')
-            return 'break'
-        return None
-
-    def _reveal_focus(self, event):
-        if self._disposed or not str(event.widget).startswith(str(self.workspace)):
-            return
-        top = event.widget.winfo_rooty() - self.canvas.winfo_rooty()
-        height = self.canvas.winfo_height()
-        if top < 0 or top + event.widget.winfo_height() > height:
-            total = max(1, self.workspace.winfo_height())
-            target = self.canvas.canvasy(0) + top - self.px(8)
-            self.canvas.yview_moveto(max(0, target / total))
-
-    def _on_destroy(self, event):
-        if event.widget is self:
-            self.dispose()
-
-    def dispose(self) -> None:
-        if self._disposed:
-            return
-        self._disposed = True
-        for callback in (self._reflow_after, self._reveal_after):
-            if callback is not None:
-                try:
-                    self.after_cancel(callback)
-                except tk.TclError:
-                    # Widget destruction may already have removed this Tcl timer.
-                    pass
-        self._reflow_after = None
-        self._reveal_after = None
-        try:
-            self.bar.stop()
-            for sequence, identifier in self._root_bindings:
-                self.window.unbind(sequence, identifier)
-        except (tk.TclError, AttributeError):
-            # The root may already be disposing its Tcl commands.
-            pass
-        self._root_bindings.clear()

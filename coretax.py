@@ -884,9 +884,7 @@ def _resolve_masa_api_first(args):
     return None
 
 
-def _main(argv=None):
-    cli = parser()
-    args = cli.parse_args(argv)
+def _normalize_cli_arguments(cli, args):
     if args.pilot_l3b_direct_api:
         cli.error('--pilot-l3b-direct-api is retired; the DOM-only L3-B comparison pilot was removed. '
                   'Use --spt-badan-only --detail-source json-first --l3b-api-first for native API-first '
@@ -902,6 +900,9 @@ def _main(argv=None):
     args.spt_badan_only = (args.spt_only == 'badan')
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
+
+
+def _validate_mpn_cli_flags(cli, args):
     if args.mpn_coverage_probe and (not args.mpn_only or not args.mpn_direct_api
                                     or args.mpn_scoped_only or args.mpn_period_probe):
         cli.error('--mpn-coverage-probe requires --mpn-only --mpn-direct-api and an all-years baseline')
@@ -918,6 +919,13 @@ def _main(argv=None):
             or args.pilot_direct_pagination or args.direct_pagination_baseline
             or args.masa_api_first):
         cli.error('--mpn-only requires a fresh owned-browser MPN run by tax period, without SPT options')
+    if args.mpn_direct_api and (
+            args.inventory_only or args.tax_scope is not None or args.from_json
+            or args.resume or args.reuse_browser or args.reset_build_pins):
+        cli.error('--mpn-direct-api requires a fresh live run including MPN with an owned browser')
+
+
+def _validate_cli_mode_flags(cli, args):
     if args.tax_scope is not None and (args.from_json or args.inventory_only):
         cli.error('--spt-only/--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
     if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
@@ -928,10 +936,6 @@ def _main(argv=None):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
-    if args.mpn_direct_api and (
-            args.inventory_only or args.tax_scope is not None or args.from_json
-            or args.resume or args.reuse_browser or args.reset_build_pins):
-        cli.error('--mpn-direct-api requires a fresh live run including MPN with an owned browser')
     if args.l3b_api_first and (
             args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -940,229 +944,278 @@ def _main(argv=None):
             args.detail_source != 'json-first' or args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-badan-only or --mpn-only and with an owned browser')
-    args.masa_api_first = _resolve_masa_api_first(args)
-    if args.reset_build_pins:
-        # An explicit operator reset, never an implicit one: the overlay is the
-        # only record of an auto-admitted build, so dropping it must be visible.
-        from coretax_build_pins import clear_local_pins
-        clear_local_pins()
-        print('Local build-pin overlay removed; capture falls back to DOM until the next measurement.')
-        return 0
-    diagnostics.record('operation.started', operation='offline' if args.from_json else 'resume' if args.resume else 'export')
-    if args.from_json:
+
+
+def _run_from_json(cli, args):
+    try:
+        run = coretax_run_json.load_run_json(args.from_json)
+    except (OSError, ValueError) as error:
+        cli.error(str(error))
+    validate_scope(run['npwp'], run['year'])
+    folder = args.output or args.from_json.parent
+    path = save_output(run, folder, json_source=args.from_json.parent)
+    print(f'Resume rebuilt and verified: {path.resolve()}')
+    print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
+    return 0 if run.get('complete') else 2
+
+
+def _load_resume_run(cli, args):
+    from coretax_resume import load_resume_inventory
+    folder = args.resume.absolute()
+    try:
+        run, detail_source = load_resume_inventory(folder,
+            detail_source=args.detail_source if args.detail_source_explicit else None)
+    except (OSError, ValueError) as error:
+        cli.error(str(error))
+    return run, detail_source, folder
+
+
+def _read_resume_prior_aggregate(cli, folder):
+    prior = folder / 'run.json'
+    prior_run = {}
+    aggregate_unreadable = False
+    if prior.exists():
         try:
-            run = coretax_run_json.load_run_json(args.from_json)
-        except (OSError, ValueError) as error:
+            prior_run = coretax_run_json.load_run_json(prior)
+        except coretax_run_json.RunJsonTooLarge as error:
             cli.error(str(error))
-        validate_scope(run['npwp'], run['year'])
-        folder = args.output or args.from_json.parent
-        path = save_output(run, folder, json_source=args.from_json.parent)
-        print(f'Resume rebuilt and verified: {path.resolve()}')
-        print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
-        return 0 if run.get('complete') else 2
-    if args.resume:
-        from coretax_resume import load_resume_inventory
-        folder = args.resume.absolute()
-        try:
-            run, args.detail_source = load_resume_inventory(folder,
-                detail_source=args.detail_source if args.detail_source_explicit else None)
-        except (OSError, ValueError) as error:
-            cli.error(str(error))
-        if args.npwp is not None and args.npwp != run['npwp'] or args.year is not None and str(args.year) != str(run['year']):
-            cli.error('Resume scope must match the checkpoint exactly')
-        npwp, year = validate_scope(run['npwp'], run['year'])
-        # A persisted single-type scope can only be continued with the same
-        # explicit scope. The hash-bound selection manifest carries the scope
-        # atomically with the selected IDs; run.json mirrors it once the aggregate
-        # write lands. Reading both closes the crash window between those writes,
-        # so a flag-less resume cannot widen a scoped subset into MPN collection.
-        # Never broaden, switch type, or narrow at resume.
-        requested_scope = args.tax_scope
-        selection_scope = run.get('cli_detail_scope')
-        # An explicitly present but unknown/unsupported manifest scope is invalid
-        # evidence, not an unscoped run. An absent key is the legacy/desktop shape.
-        if (isinstance(selection_scope, str) and selection_scope
-                and selection_scope not in CLI_TAX_SCOPES):
-            cli.error(f'Unknown persisted CLI scope {selection_scope!r}; resume refused')
-        prior = folder / 'run.json'
-        prior_run = {}
-        aggregate_unreadable = False
-        if prior.exists():
-            try:
-                prior_run = coretax_run_json.load_run_json(prior)
-            except coretax_run_json.RunJsonTooLarge as error:
-                cli.error(str(error))
-            except (OSError, ValueError):
+        except (OSError, ValueError):
+            prior_run = {}
+            aggregate_unreadable = True
+        else:
+            if not isinstance(prior_run, dict):
                 prior_run = {}
                 aggregate_unreadable = True
-            else:
-                if not isinstance(prior_run, dict):
-                    prior_run = {}
-                    aggregate_unreadable = True
-        run_json_scope = prior_run.get('cli_detail_scope') if isinstance(prior_run, dict) else None
-        selection_known = selection_scope in CLI_TAX_SCOPES
-        # Legacy selection.json has no scope key, so run.json is the only evidence
-        # distinguishing a scoped legacy checkpoint (e.g. old Badan) from an unscoped
-        # desktop selection. If that existing aggregate is unreadable/malformed and the
-        # hash-bound manifest does not itself prove the scope, fail closed before MPN.
-        if aggregate_unreadable and not selection_known:
-            cli.error('Cannot read the existing run.json resume aggregate; refusing to widen scope; '
-                      'ensure the file is accessible and valid, or start a new output folder')
-        scope_sources = []
-        if selection_known:
-            scope_sources.append(selection_scope)
-        if run_json_scope in CLI_TAX_SCOPES:
-            scope_sources.append(run_json_scope)
-        if len(set(scope_sources)) > 1:
-            cli.error('Saved selection and run.json scope disagree; resume refused')
-        persisted_scope = scope_sources[0] if scope_sources else None
-        if requested_scope is None:
-            if persisted_scope is not None:
-                cli.error(f'This CLI run is {persisted_scope}; resume with the matching --spt-only type '
-                          f'(or --spt-badan-only for badan)')
-        else:
-            if persisted_scope is not None and requested_scope != persisted_scope:
-                cli.error(f'This CLI run is {persisted_scope}; cannot resume as {requested_scope}; '
-                          f'do not widen, switch or narrow the saved scope')
-            tax_name = CLI_TAX_SCOPES[requested_scope]
-            if (not run.get('selection') or not run['records']
-                    or any(record.get('meta', {}).get('Jenis Pajak') != tax_name
-                           for record in run['records'])):
-                cli.error(f'{requested_scope} resume needs an exact saved {tax_name} selection; do not widen the scope')
-            run['cli_detail_scope'] = requested_scope
-            run['scope_description'] += f' CLI menangkap detail {tax_name} saja; MPN tidak diambil.'
+    return prior_run, aggregate_unreadable
+
+
+def _resume_persisted_scope(cli, run, folder):
+    selection_scope = run.get('cli_detail_scope')
+    # An explicitly present but unknown/unsupported manifest scope is invalid
+    # evidence, not an unscoped run. An absent key is the legacy/desktop shape.
+    if (isinstance(selection_scope, str) and selection_scope
+            and selection_scope not in CLI_TAX_SCOPES):
+        cli.error(f'Unknown persisted CLI scope {selection_scope!r}; resume refused')
+    prior_run, aggregate_unreadable = _read_resume_prior_aggregate(cli, folder)
+    run_json_scope = prior_run.get('cli_detail_scope') if isinstance(prior_run, dict) else None
+    selection_known = selection_scope in CLI_TAX_SCOPES
+    # Legacy selection.json has no scope key, so run.json is the only evidence
+    # distinguishing a scoped legacy checkpoint (e.g. old Badan) from an unscoped
+    # desktop selection. If that existing aggregate is unreadable/malformed and the
+    # hash-bound manifest does not itself prove the scope, fail closed before MPN.
+    if aggregate_unreadable and not selection_known:
+        cli.error('Cannot read the existing run.json resume aggregate; refusing to widen scope; '
+                  'ensure the file is accessible and valid, or start a new output folder')
+    scope_sources = []
+    if selection_known:
+        scope_sources.append(selection_scope)
+    if run_json_scope in CLI_TAX_SCOPES:
+        scope_sources.append(run_json_scope)
+    if len(set(scope_sources)) > 1:
+        cli.error('Saved selection and run.json scope disagree; resume refused')
+    return scope_sources[0] if scope_sources else None
+
+
+def _validate_resume_scope(cli, args, run, folder):
+    if args.npwp is not None and args.npwp != run['npwp'] or args.year is not None and str(args.year) != str(run['year']):
+        cli.error('Resume scope must match the checkpoint exactly')
+    npwp, year = validate_scope(run['npwp'], run['year'])
+    # A persisted single-type scope can only be continued with the same
+    # explicit scope. The hash-bound selection manifest carries the scope
+    # atomically with the selected IDs; run.json mirrors it once the aggregate
+    # write lands. Reading both closes the crash window between those writes,
+    # so a flag-less resume cannot widen a scoped subset into MPN collection.
+    # Never broaden, switch type, or narrow at resume.
+    requested_scope = args.tax_scope
+    persisted_scope = _resume_persisted_scope(cli, run, folder)
+    if requested_scope is None:
+        if persisted_scope is not None:
+            cli.error(f'This CLI run is {persisted_scope}; resume with the matching --spt-only type '
+                      f'(or --spt-badan-only for badan)')
     else:
-        if args.non_interactive and (args.npwp is None or args.year is None):
-            cli.error('--non-interactive requires --npwp and --year, or --resume')
-        npwp = args.npwp if args.npwp is not None else input('NPWP (16 digits, no separators): ')
-        entered_year = args.year if args.year is not None else input('Tax year (e.g. 2025): ')
-        npwp, year = validate_scope(npwp, entered_year)
-        stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        folder = (args.output or BASE / 'output' / f'{npwp}_{year}_{stamp}').resolve()
-        run = None
-        if args.mpn_only:
-            try:
-                folder.mkdir(parents=True, exist_ok=False)
-            except FileExistsError:
-                cli.error('--mpn-only requires a new output directory')
-    print(f'Scope: NPWP {npwp} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
-    print('READ-ONLY: no submission, cancellation, PDF-generation or email actions.')
+        if persisted_scope is not None and requested_scope != persisted_scope:
+            cli.error(f'This CLI run is {persisted_scope}; cannot resume as {requested_scope}; '
+                      f'do not widen, switch or narrow the saved scope')
+        tax_name = CLI_TAX_SCOPES[requested_scope]
+        if (not run.get('selection') or not run['records']
+                or any(record.get('meta', {}).get('Jenis Pajak') != tax_name
+                       for record in run['records'])):
+            cli.error(f'{requested_scope} resume needs an exact saved {tax_name} selection; do not widen the scope')
+        run['cli_detail_scope'] = requested_scope
+        run['scope_description'] += f' CLI menangkap detail {tax_name} saja; MPN tidak diambil.'
+    return npwp, year
+
+
+def _prepare_fresh_run(cli, args):
+    if args.non_interactive and (args.npwp is None or args.year is None):
+        cli.error('--non-interactive requires --npwp and --year, or --resume')
+    npwp = args.npwp if args.npwp is not None else input('NPWP (16 digits, no separators): ')
+    entered_year = args.year if args.year is not None else input('Tax year (e.g. 2025): ')
+    npwp, year = validate_scope(npwp, entered_year)
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    folder = (args.output or BASE / 'output' / f'{npwp}_{year}_{stamp}').resolve()
+    run = None
+    if args.mpn_only:
+        try:
+            folder.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            cli.error('--mpn-only requires a new output directory')
+    return npwp, year, folder, run
+
+
+def _validate_reused_browser(cli, args):
     if args.reuse_browser:
         try:
-            reused_profile = validate_cdp_profile(args.reuse_browser, args.profile)
+            return validate_cdp_profile(args.reuse_browser, args.profile)
         except ValueError as error:
             cli.error(str(error))
+    return None
+
+
+def _mpn_options(args):
+    mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
+    if args.mpn_scoped_only:
+        mpn_options['scoped_only'] = True
+    return mpn_options
+
+
+def _start_cli_browser(args, register, reused_profile):
+    with _cli_startup_phase('cli_driver_startup'):
+        manager = system_ca_manager(sync_playwright())
+        # Initialization may acquire the transport before raising or Stop.
+        # The contained callback also tolerates an uninitialized manager.
+        register(manager.__exit__, None, None, None)
+        playwright = manager.__enter__()
+    with _cli_startup_phase('cli_browser_startup', browser=args.browser,
+                            cli_browser_mode='reused' if args.reuse_browser else 'owned'):
+        if args.reuse_browser:
+            browser = playwright.chromium.connect_over_cdp(args.reuse_browser, timeout=20000)
+            context = validate_cdp_browser(browser, reused_profile)
+        else:
+            owned_context = playwright.chromium.launch_persistent_context(str(args.profile.resolve()), channel=args.browser,
+                headless=False, no_viewport=True, service_workers='block',
+                chromium_sandbox=True,
+                locale='id-ID', timezone_id='Asia/Jakarta',
+                args=['--no-first-run', '--no-default-browser-check',
+                      '--disable-blink-features=AutomationControlled'])
+            register(owned_context.close)
+            owned_context._spt_financial_route_policy = 'service_workers_blocked'
+            context = owned_context
+    with _cli_startup_phase('cli_page_startup'):
+        work_page = context.new_page()
+        register(_close_cli_page, work_page)
+        work_page.set_viewport_size({'width': 1600, 'height': 1000})
+    return work_page
+
+
+def _bind_mpn_run(work_page, npwp, year):
+    scope = bind_mpn_taxpayer(work_page, npwp, year)
+    return {**scope, 'records': [], 'complete': True,
+            'cli_detail_scope': 'mpn-only',
+            'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan. SPT tidak diambil.',
+            'started_at': datetime.now().astimezone().isoformat()}
+
+
+def _collect_mpn_only_run(args, work_page, run, folder):
+    collect_mpn(work_page, run, folder, max_pages=args.max_pages,
+                detail_source=args.detail_source, **_mpn_options(args))
+    if args.mpn_period_probe and run['complete']:
+        from coretax_mpn_period_probe import run_period_probe
+        run_period_probe(work_page, run, folder, max_pages=args.max_pages)
+    if args.mpn_coverage_probe and run['complete']:
+        from coretax_mpn_period_probe import run_coverage_probe
+        run_coverage_probe(work_page, run, folder, max_pages=args.max_pages)
+
+
+def _collect_fresh_run(args, work_page, npwp, year, folder):
+    pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
+    if args.direct_pagination_baseline:
+        pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
+    return collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
+                             **pilot_options)
+
+
+def _select_fresh_scope(args, run, folder):
+    if args.tax_scope is None:
+        return run
+    # Full submitted-list metadata is needed to identify the
+    # type. Only the selected IDs can reach View; the persisted
+    # scope key binds resume and prevents widening.
+    return _select_cli_tax_scope(
+        run, folder, scope_key=args.tax_scope,
+        detail_source=args.detail_source)
+
+
+def _capture_return_details(args, work_page, run, folder):
+    run['started_at'] = run.get('started_at') or datetime.now().astimezone().isoformat()
+    run['complete'] = False
+    if args.inventory_only:
+        run['errors'].append({'object': 'Scope', 'message': 'Inventory-only run. Return-detail content not captured.'})
+    else:
+        if args.tax_scope is None:
+            require_mpn(run, args.detail_source)
+        def progress(current_run, ordinal):
+            if ordinal % 5 == 0:
+                current_run['complete'] = False
+                save_output(current_run, folder)
+        detail_options = {}
+        if args.l3b_api_first:
+            detail_options['l3b_api_first'] = True
+        if args.masa_api_first:
+            detail_options['masa_api_first'] = args.masa_api_first
+        collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
+                        on_progress=progress, detail_source=args.detail_source,
+                        **detail_options)
+        if args.tax_scope is None:
+            collect_mpn(work_page, run, folder, max_pages=args.max_pages,
+                        detail_source=args.detail_source, **_mpn_options(args))
+    return run
+
+
+def _run_cli_capture(args, npwp, year, folder, run, reused_profile):
     start = time.monotonic()
-    owned_context = None
-    work_page = None
     output_path = None
     try:
         with _cli_cleanup() as register:
-            with _cli_startup_phase('cli_driver_startup'):
-                manager = system_ca_manager(sync_playwright())
-                # Initialization may acquire the transport before raising or Stop.
-                # The contained callback also tolerates an uninitialized manager.
-                register(manager.__exit__, None, None, None)
-                playwright = manager.__enter__()
-            with _cli_startup_phase('cli_browser_startup', browser=args.browser,
-                                    cli_browser_mode='reused' if args.reuse_browser else 'owned'):
-                if args.reuse_browser:
-                    browser = playwright.chromium.connect_over_cdp(args.reuse_browser, timeout=20000)
-                    context = validate_cdp_browser(browser, reused_profile)
-                else:
-                    owned_context = playwright.chromium.launch_persistent_context(str(args.profile.resolve()), channel=args.browser,
-                        headless=False, no_viewport=True, service_workers='block',
-                        chromium_sandbox=True,
-                        locale='id-ID', timezone_id='Asia/Jakarta',
-                        args=['--no-first-run', '--no-default-browser-check',
-                              '--disable-blink-features=AutomationControlled'])
-                    register(owned_context.close)
-                    owned_context._spt_financial_route_policy = 'service_workers_blocked'
-                    context = owned_context
-            with _cli_startup_phase('cli_page_startup'):
-                work_page = context.new_page()
-                register(_close_cli_page, work_page)
-                work_page.set_viewport_size({'width': 1600, 'height': 1000})
+            work_page = _start_cli_browser(args, register, reused_profile)
             with _cli_startup_phase('authentication'):
                 authenticate(work_page, args.non_interactive)
             if args.mpn_only:
-                scope = bind_mpn_taxpayer(work_page, npwp, year)
-                run = {**scope, 'records': [], 'complete': True,
-                       'cli_detail_scope': 'mpn-only',
-                       'scope_description': 'Hanya pembayaran MPN pada tahun pajak pilihan. SPT tidak diambil.',
-                       'started_at': datetime.now().astimezone().isoformat()}
-                mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
-                if args.mpn_scoped_only:
-                    mpn_options['scoped_only'] = True
-                collect_mpn(work_page, run, folder, max_pages=args.max_pages,
-                            detail_source=args.detail_source, **mpn_options)
-                if args.mpn_period_probe and run['complete']:
-                    from coretax_mpn_period_probe import run_period_probe
-                    run_period_probe(work_page, run, folder, max_pages=args.max_pages)
-                if args.mpn_coverage_probe and run['complete']:
-                    from coretax_mpn_period_probe import run_coverage_probe
-                    run_coverage_probe(work_page, run, folder, max_pages=args.max_pages)
+                run = _bind_mpn_run(work_page, npwp, year)
+                _collect_mpn_only_run(args, work_page, run, folder)
             elif run is None:
-                pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
-                if args.direct_pagination_baseline:
-                    pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
-                run = collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
-                                        **pilot_options)
-                if args.tax_scope is not None:
-                    # Full submitted-list metadata is needed to identify the
-                    # type. Only the selected IDs can reach View; the persisted
-                    # scope key binds resume and prevents widening.
-                    run = _select_cli_tax_scope(
-                        run, folder, scope_key=args.tax_scope,
-                        detail_source=args.detail_source)
+                # Keep the acquired inventory assigned before scoped selection:
+                # selection failure/Stop must still reach _failed_cli_run.
+                run = _collect_fresh_run(args, work_page, npwp, year, folder)
+                run = _select_fresh_scope(args, run, folder)
             if not args.mpn_only:
-                run['started_at'] = run.get('started_at') or datetime.now().astimezone().isoformat()
-                run['complete'] = False
-                if args.inventory_only:
-                    run['errors'].append({'object': 'Scope', 'message': 'Inventory-only run. Return-detail content not captured.'})
-                else:
-                    if args.tax_scope is None:
-                        require_mpn(run, args.detail_source)
-                    def progress(current_run, ordinal):
-                        if ordinal % 5 == 0:
-                            current_run['complete'] = False
-                            save_output(current_run, folder)
-                    detail_options = {}
-                    if args.l3b_api_first:
-                        detail_options['l3b_api_first'] = True
-                    if args.masa_api_first:
-                        detail_options['masa_api_first'] = args.masa_api_first
-                    collect_details(work_page, run, folder, max_pages=args.max_pages, detail_limit=args.detail_limit,
-                                    on_progress=progress, detail_source=args.detail_source,
-                                    **detail_options)
-                    if args.tax_scope is None:
-                        mpn_options = {'direct_api': True} if args.mpn_direct_api else {}
-                        if args.mpn_scoped_only:
-                            mpn_options['scoped_only'] = True
-                        collect_mpn(work_page, run, folder, max_pages=args.max_pages,
-                                    detail_source=args.detail_source, **mpn_options)
+                run = _capture_return_details(args, work_page, run, folder)
             run['finished_at'] = datetime.now().astimezone().isoformat()
             run['duration_seconds'] = round(time.monotonic() - start, 2)
             output_path = save_output(run, folder)
     except CoretaxLanguageMismatch as error:
         diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
-        return _failed_cli_run(run, folder, language_mismatch=True)
+        return _failed_cli_run(run, folder, language_mismatch=True), None, None
     except PortalAccessBlocked as error:
         diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
-        return _failed_cli_run(run, folder, portal_blocked=True)
+        return _failed_cli_run(run, folder, portal_blocked=True), None, None
     except KeyboardInterrupt as error:
         diagnostics.record('operation.cancelled', error=error, status='CANCELLED')
-        return _failed_cli_run(run, folder, interrupted=True)
+        return _failed_cli_run(run, folder, interrupted=True), None, None
     except coretax_run_json.RunJsonTooLarge as error:
         # Do not retry the aggregate write: its size is deterministic. Prior
         # durable checkpoints and any staged publication are already intact.
         diagnostics.record('operation.failed', error=error, level='ERROR',
                            status='ERROR', reason='run_json_too_large')
         print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
-        return 1
+        return 1, None, None
     except Exception as error:
         diagnostics.record('operation.failed', error=error, level='ERROR', status='ERROR')
-        return _failed_cli_run(run, folder)
+        return _failed_cli_run(run, folder), None, None
+    return None, run, output_path
+
+
+def _print_cli_summary(args, run, output_path, folder):
     count = sum(r.get('capture_complete', False) for r in run['records'])
     if args.mpn_only:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {run['mpn']['headers']} MPN parents, "
@@ -1174,8 +1227,38 @@ def _main(argv=None):
           + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
     print(f'Checkpoints: {folder}')
     print(f"Duration: {run['duration_seconds']} seconds")
-    return 0 if run['complete'] else 2
 
+
+def _main(argv=None):
+    cli = parser()
+    args = cli.parse_args(argv)
+    _normalize_cli_arguments(cli, args)
+    _validate_mpn_cli_flags(cli, args)
+    _validate_cli_mode_flags(cli, args)
+    args.masa_api_first = _resolve_masa_api_first(args)
+    if args.reset_build_pins:
+        # An explicit operator reset, never an implicit one: the overlay is the
+        # only record of an auto-admitted build, so dropping it must be visible.
+        from coretax_build_pins import clear_local_pins
+        clear_local_pins()
+        print('Local build-pin overlay removed; capture falls back to DOM until the next measurement.')
+        return 0
+    diagnostics.record('operation.started', operation='offline' if args.from_json else 'resume' if args.resume else 'export')
+    if args.from_json:
+        return _run_from_json(cli, args)
+    if args.resume:
+        run, args.detail_source, folder = _load_resume_run(cli, args)
+        npwp, year = _validate_resume_scope(cli, args, run, folder)
+    else:
+        npwp, year, folder, run = _prepare_fresh_run(cli, args)
+    print(f'Scope: NPWP {npwp} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
+    print('READ-ONLY: no submission, cancellation, PDF-generation or email actions.')
+    reused_profile = _validate_reused_browser(cli, args)
+    exit_code, run, output_path = _run_cli_capture(args, npwp, year, folder, run, reused_profile)
+    if exit_code is not None:
+        return exit_code
+    _print_cli_summary(args, run, output_path, folder)
+    return 0 if run['complete'] else 2
 
 def main(argv=None):
     with diagnostics.session(diagnostics.default_root(), 'cli'):
