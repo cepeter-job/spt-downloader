@@ -1,7 +1,7 @@
 """A reusable native shell. Actions and job authority remain in App/controller."""
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, Mapping
+from typing import Callable
 from .ui_copy import copy_text, format_text, STAGE_LABELS
 from .ui_state import ExportState
 from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
@@ -74,15 +74,8 @@ class _MainViewRenderMixin:
                     metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
         metrics.extend(_attachment_metrics(state.attachment))
         self.metric_text.set('\n'.join(metrics))
-        is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
-        if is_form:
-            self.form.grid(row=0, column=0, sticky='ew')
-            self.progress_panel.grid_remove()
-        else:
-            self.form.grid_remove()
-            self.progress_panel.grid(row=0, column=0, sticky='ew')
         if state.terminal_status:
-            self.result_panel.grid(row=1, column=0, sticky='ew', pady=(self.px(12), 0))
+            self.result_panel.grid(row=2, column=0, sticky='ew', pady=(self.px(12), 0))
         else:
             self.result_panel.grid_remove()
         self.percent.set(copy_text('view.placeholder.unknown') if state.percent is None else f'{state.percent}%')
@@ -110,26 +103,15 @@ class _MainViewRenderMixin:
         self.request_reflow()
 
     def set_busy(self, active: bool, *, stopping: bool = False) -> None:
-        for widget in (self.start_button, self.settings_button, self.tools_button, self.npwp_entry, self.year_entry):
+        for widget in (self.start_button, self.settings_button, *self._tool_buttons):
             widget.state(['disabled' if active else '!disabled'])
         self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
-
-    def show_errors(self, errors: Mapping[str, str]) -> None:
-        for name, value, entry, (_, _, label) in zip(('npwp', 'year'),
-                (self.npwp_error, self.year_error), (self.npwp_entry, self.year_entry), self._field_wrappers):
-            value.set(copy_text(errors[name]) if name in errors else '')
-            entry.state(['invalid' if name in errors else '!invalid'])
-            if name in errors:
-                label.grid()
-            else:
-                label.grid_remove()
-        self.request_reflow()
 
     @staticmethod
     def _priority_area(state: ExportState) -> str:
         if state.terminal_status is not None:
             return 'result'
-        return 'form' if state.view_state in ('idle', 'form_invalid') else 'progress'
+        return 'actions' if state.view_state in ('idle', 'form_invalid') else 'progress'
 
 
 class _MainViewReflowMixin:
@@ -163,7 +145,7 @@ class _MainViewReflowMixin:
             label.configure(wraplength=width)
 
     def _reveal_priority(self):
-        """Show the actual input, progress, or outcome when a compact viewport is short."""
+        """Show the primary action, progress, or outcome when a compact viewport is short."""
         self._reveal_after = None
         priority, self._pending_reveal = self._pending_reveal, None
         if self._disposed or priority is None or self.canvas.winfo_height() <= 1:
@@ -173,7 +155,7 @@ class _MainViewReflowMixin:
         elif priority == 'progress':
             start, end = self.progress_title_label, self.bar
         else:
-            start, end = self.npwp_label, self.npwp_entry
+            start = end = self.start_button
         if not start.winfo_ismapped() or not end.winfo_ismapped():
             return
         # Reflowed children have now settled; use the final scroll region.
@@ -181,17 +163,6 @@ class _MainViewReflowMixin:
         above = self.canvas.winfo_rooty()
         below = above + self.canvas.winfo_height()
         first, last = start.winfo_rooty(), end.winfo_rooty() + end.winfo_height()
-        offset = self.canvas.canvasy(0)
-        # If the compact summary title and the primary action fit together
-        # at scroll position zero, keep both visible instead of clipping
-        # the summary heading merely to add unnecessary bottom whitespace.
-        if (priority in ('form', 'progress') and self.scope_title.winfo_ismapped()
-                and self.window.winfo_width() / self.scale < 960
-                and self.scope_title.winfo_rooty() + offset >= above
-                and last + offset <= below):
-            if offset > 0:
-                self.canvas.yview_moveto(0)
-            return
         if first >= above and last <= below:
             return
         height = max(0, last - first)
@@ -215,91 +186,75 @@ class _MainViewReflowMixin:
         self._layout_size = (self.winfo_width(), self.winfo_height(),
                              self.canvas.winfo_width(), self.canvas.winfo_height())
         policy = layout_policy(self.window.winfo_width() / self.scale, 0)
-        # Keep the usable viewport large enough for a field label and entry
-        # even when Windows restores the minimum-size application window.
         tiny = policy.compact and self.window.winfo_height() / self.scale < 480
         padding = self.px(8 if tiny else (16 if policy.compact else 24))
-        # Keep the compact summary and inputs visible with the larger contact
-        # footer, retaining the existing horizontal wrapping measurements.
         vertical_padding = self.px(8 if tiny else (12 if policy.compact else 24))
         self.configure(padding=(padding, vertical_padding))
         available = self.canvas.winfo_width()
         self.canvas.itemconfigure(self._canvas_window, width=available)
-        gap, summary_width = self.px(10 if policy.compact else policy.gap_dip), self.px(policy.summary_width_dip)
-        main_width = available if policy.compact else max(1, available - summary_width - gap)
-        content_width = max(self.px(160), main_width - self.px(24 if policy.compact else 32))
-        policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
+        gap = self.px(10 if policy.compact else policy.gap_dip)
+        action_width = self.px(264)
+        if policy.compact:
+            content_width = max(self.px(160), available - self.px(32))
+            action_content_width = content_width
+            self.workspace.columnconfigure(0, weight=1, minsize=0)
+            self.workspace.columnconfigure(1, weight=0, minsize=0)
+        else:
+            info_width = max(self.px(160), available - action_width - gap)
+            content_width = max(self.px(160), info_width - self.px(32))
+            action_content_width = max(self.px(160), action_width - self.px(32))
+            self.workspace.columnconfigure(0, weight=0, minsize=action_width)
+            self.workspace.columnconfigure(1, weight=1, minsize=0)
+        content_policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
         geometry = (self.winfo_width(), self.winfo_height())
         if (self._last_geometry is not None
-                and (self._last_compact != policy.compact
+                and (self._last_compact != content_policy.compact
                      or geometry[1] < self._last_geometry[1] - self.px(12))):
             self._pending_reveal = self._priority_area(self._state)
-        self._last_compact, self._last_geometry = policy.compact, geometry
-        self.form.configure(padding=self.px(12 if policy.compact else 16))
-        self.progress_panel.configure(padding=self.px(12 if policy.compact else 16))
-        # Grid updates move mapped panels directly. Hiding them first remaps
-        # every native child during otherwise unchanged status/layout updates.
-        self.workspace.columnconfigure(0, weight=1)
-        self.workspace.columnconfigure(1, weight=0, minsize=0 if policy.compact else summary_width)
-        self.scope_panel.grid_propagate(policy.compact)
-        self.scope_panel.configure(padding=self.px(8 if policy.compact else 16))
-        self.scope_title.grid_configure(pady=(0, self.px(4 if policy.compact else 12)))
-        for entry in (self.npwp_entry, self.year_entry):
-            entry.grid_configure(pady=(0, self.px(4)) if policy.compact
-                                 else (self.px(4), self.px(8)))
-        for column in range(3):
-            self.scope_panel.columnconfigure(column, weight=1 if policy.compact else (1 if column == 0 else 0))
-        for ordinal, holder in enumerate(self._scope_holders):
-            holder.grid(row=1 if policy.compact else ordinal + 1,
-                        column=ordinal if policy.compact else 0, sticky='ew',
-                        padx=(0, self.px(8)) if policy.compact and ordinal < 2 else (0, 0),
-                        pady=(0, 0) if policy.compact else (0, self.px(8)))
+        self._last_compact, self._last_geometry = content_policy.compact, geometry
+        panel_padding = self.px(12 if content_policy.compact else 16)
+        self.actions_panel.configure(padding=panel_padding)
+        self.scope_panel.configure(padding=self.px(8 if content_policy.compact and policy.compact else 16))
+        self.progress_panel.configure(padding=panel_padding)
+        self.result_panel.configure(padding=panel_padding)
         if policy.compact:
-            self.scope_panel.grid(row=0, column=0, sticky='ew', pady=(0, gap))
-            self.content_slot.grid(row=1, column=0, sticky='ew')
+            self.actions_panel.grid(row=0, column=0, sticky='ew', pady=(0, gap))
+            self.info_panel.grid(row=1, column=0, sticky='ew')
         else:
-            self.scope_panel.configure(width=summary_width, height=1)
-            self.content_slot.grid(row=0, column=0, sticky='ew', padx=(0, gap))
-            self.scope_panel.grid(row=0, column=1, sticky='nsew')
+            self.actions_panel.grid(row=0, column=0, sticky='nsew', padx=(0, gap))
+            self.info_panel.grid(row=0, column=1, sticky='nsew')
+        compact_summary = policy.compact and content_policy.compact
+        self.scope_title.grid_configure(pady=(0, self.px(4 if compact_summary else 12)))
+        for column in range(3):
+            self.scope_panel.columnconfigure(column, weight=1 if compact_summary else (1 if column == 0 else 0))
+        for ordinal, holder in enumerate(self._scope_holders):
+            holder.grid(row=1 if compact_summary else ordinal + 1,
+                        column=ordinal if compact_summary else 0, sticky='ew',
+                        padx=(0, self.px(8)) if compact_summary and ordinal < 2 else (0, 0),
+                        pady=(0, 0) if compact_summary else (0, self.px(8)))
         for column in range(4):
-            self.stage_strip.columnconfigure(column, weight=1 if column < policy.stage_columns else 0)
-        stage_width = max(80, (self.winfo_width() - 2 * padding) // policy.stage_columns - self.px(8))
+            self.stage_strip.columnconfigure(column, weight=1 if column < content_policy.stage_columns else 0)
+        stage_width = max(80, (self.winfo_width() - 2 * padding) // content_policy.stage_columns - self.px(8))
         for ordinal, label in enumerate(self.stage_labels):
-            label.grid(row=ordinal // policy.stage_columns, column=ordinal % policy.stage_columns, sticky='ew', padx=(0, self.px(8)))
+            label.grid(row=ordinal // content_policy.stage_columns, column=ordinal % content_policy.stage_columns,
+                       sticky='ew', padx=(0, self.px(8)))
             self._wrap(label, stage_width)
-        self.fields.columnconfigure(0, weight=3)
-        self.fields.columnconfigure(1, weight=0 if policy.form_stacked else 1)
-        self.npwp_field.grid(row=0, column=0, sticky='ew', padx=(0, 0 if policy.form_stacked else self.px(16)))
-        self.year_field.grid(row=1 if policy.form_stacked else 0, column=0 if policy.form_stacked else 1,
-                             sticky='ew', pady=(self.px(12) if policy.form_stacked else 0, 0))
-        for holder, helper, error in self._field_wrappers:
-            width = holder.winfo_width() if holder.winfo_width() > 1 else content_width
-            self._wrap(helper, width)
-            self._wrap(error, width)
-        for label in (self.form_title, self.form_help, self.progress_title_label, self.progress_help_label,
-                       self.metrics_label, self.status_label, self.setup_hint, self.result_title_label, self.result_status_label):
+        self._wrap(self.tools_hint, action_content_width)
+        for label in (self.progress_title_label, self.progress_help_label,
+                       self.metrics_label, self.status_label, self.setup_hint,
+                       self.result_title_label, self.result_status_label):
             self._wrap(label, content_width)
         for label in self._scope_labels:
-            width = ((available - self.px(20) - self.px(16)) // 3 if policy.compact
-                     else summary_width - self.px(32))
+            width = ((available - self.px(20) - self.px(16)) // 3 if compact_summary
+                     else max(80, content_width - self.px(32)))
             self._wrap(label, width)
         outer = self.winfo_width() - 2 * padding
         self._wrap(self.heading, outer - self.settings_button.winfo_reqwidth() - self.px(12))
         self._wrap(self.subtitle, outer)
         self._wrap(self.results_label, outer)
         self._wrap(self.bugreport_label, outer)
-        action_gap = self.px(6)
-        last_action = len(self._actions) - 1
-        action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
-        for ordinal, button in enumerate(self._actions):
-            wrap = action_width > outer and ordinal >= 2
-            button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
-                        padx=(0, action_gap if ordinal < last_action else 0),
-                        pady=(self.px(4) if wrap else 0, 0))
         self._update_scrollregion()
         if self._pending_reveal is not None and self._reveal_after is None:
-            # Tk may still be arranging the newly re-gridded compact summary
-            # during the next idle; reveal against its settled measurements.
             self._reveal_after = self.after(60, self._reveal_priority)
 
     def _update_scrollregion(self, event=None):
@@ -352,9 +307,11 @@ class _MainViewLifecycleMixin:
 
 
 class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMixin, ttk.Frame):
-    def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
+    def __init__(self, master, *, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
-                 on_open_result: Callable[[], object], on_tools: Callable[[], object]):
+                 on_open_result: Callable[[], object], on_faktur: Callable[[], object],
+                 on_mpn: Callable[[], object], on_kkp: Callable[[], object],
+                 on_kkp_ews: Callable[[], object], on_audit_program: Callable[[], object]):
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -364,17 +321,14 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self._reflow_idle = False
         self._layout_size = None
         self._reveal_after = None
-        self._pending_reveal = 'form'
+        self._pending_reveal = 'actions'
         self._last_geometry = None
         self._last_compact = None
         self._indeterminate = False
         self._state = ExportState()
         self._root_bindings = []
-        self.npwp = tk.StringVar(self)
-        self.year = tk.StringVar(self, value=year_default)
         self.status = tk.StringVar(self, value=copy_text('status.initial'))
         self.percent = tk.StringVar(self, value=copy_text('view.progress.zero'))
-        self.npwp_error, self.year_error = tk.StringVar(self), tk.StringVar(self)
         self.scope_npwp, self.scope_year, self.scope_selected = (tk.StringVar(self, value=copy_text('view.placeholder.unknown')) for _ in range(3))
         self.process_title, self.process_help = tk.StringVar(self), tk.StringVar(self)
         self.metric_text = tk.StringVar(self)
@@ -406,9 +360,36 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self.canvas.configure(yscrollcommand=scrollbar.set)
         self.workspace = ttk.Frame(self.canvas, style='SPT.Shell.TFrame')
         self._canvas_window = self.canvas.create_window(0, 0, window=self.workspace, anchor='nw')
-        self.content_slot = ttk.Frame(self.workspace, style='SPT.Shell.TFrame')
-        self.content_slot.columnconfigure(0, weight=1)
-        self.scope_panel = ttk.Frame(self.workspace, style='SPT.Card.TFrame', padding=self.px(16))
+        self.actions_panel = ttk.Frame(self.workspace, style='SPT.Card.TFrame', padding=self.px(16))
+        self.actions_panel.columnconfigure(0, weight=1)
+        style = ttk.Style(self)
+        style.configure('Action.SPT.TButton', padding=self.px(8))
+        style.configure('Action.SPT.Primary.TButton', padding=self.px(8))
+        self.start_button = ttk.Button(self.actions_panel, text=copy_text('action.start'), command=on_start,
+                                       underline=0, width=0, style='Action.SPT.Primary.TButton')
+        self.start_button.grid(row=0, column=0, sticky='ew')
+        self.tools_title = ttk.Label(self.actions_panel, text=copy_text('tools.title'), style='SPT.Heading.TLabel')
+        self.tools_title.grid(row=1, column=0, sticky='w', pady=(self.px(16), 0))
+        self.tools_hint = ttk.Label(self.actions_panel, text=copy_text('tools.scope'), style='SPT.Caption.TLabel',
+                                    wraplength=self.px(220))
+        self.tools_hint.grid(row=2, column=0, sticky='ew', pady=(self.px(4), self.px(8)))
+        self.faktur_button = ttk.Button(self.actions_panel, text=copy_text('tools.faktur'), command=on_faktur,
+                                        width=0, style='Action.SPT.TButton')
+        self.mpn_button = ttk.Button(self.actions_panel, text=copy_text('tools.mpn'), command=on_mpn,
+                                     width=0, style='Action.SPT.TButton')
+        self.kkp_button = ttk.Button(self.actions_panel, text=copy_text('tools.kkp'), command=on_kkp,
+                                     width=0, style='Action.SPT.TButton')
+        self.kkp_ews_button = ttk.Button(self.actions_panel, text=copy_text('tools.kkp_ews'), command=on_kkp_ews,
+                                         width=0, style='Action.SPT.TButton')
+        self.audit_program_button = ttk.Button(self.actions_panel, text=copy_text('tools.audit_program'),
+                                               command=on_audit_program, width=0, style='Action.SPT.TButton')
+        self._tool_buttons = (self.faktur_button, self.mpn_button, self.kkp_button,
+                              self.kkp_ews_button, self.audit_program_button)
+        for row, button in enumerate(self._tool_buttons, start=3):
+            button.grid(row=row, column=0, sticky='ew', pady=(0 if row == 3 else self.px(6), 0))
+        self.info_panel = ttk.Frame(self.workspace, style='SPT.Shell.TFrame')
+        self.info_panel.columnconfigure(0, weight=1)
+        self.scope_panel = ttk.Frame(self.info_panel, style='SPT.Card.TFrame', padding=self.px(16))
         self.scope_panel.columnconfigure(0, weight=1)
         self.scope_title = ttk.Label(self.scope_panel, text=copy_text('scope.title'), style='SPT.Heading.TLabel')
         self.scope_title.grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, self.px(12)))
@@ -424,25 +405,19 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
             label.grid(row=1, sticky='ew')
             self._scope_labels.append(label)
             self._scope_holders.append(holder)
-        self._build_form()
+        self.scope_panel.grid(row=0, column=0, sticky='ew')
         self._build_status()
-        self.action_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.action_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(12), self.px(8)))
-        # Keep the native button height and use the actual labels for width.
-        style = ttk.Style(self)
-        style.configure('Action.SPT.TButton', padding=self.px(8))
-        style.configure('Action.SPT.Primary.TButton', padding=self.px(8))
-        self.start_button = ttk.Button(self.action_bar, text=copy_text('action.start'), command=on_start,
-                                       underline=0, width=0, style='Action.SPT.Primary.TButton')
+        self.action_bar = ttk.Frame(self.info_panel, style='SPT.Shell.TFrame')
+        self.action_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(12), 0))
+        self.action_bar.columnconfigure(0, weight=1)
         self.stop_button = ttk.Button(self.action_bar, text=copy_text('action.stop'), command=on_stop,
-                                      state='disabled', width=0, style='Action.SPT.TButton')
+                                      state='disabled', width=0, style='SPT.TButton')
+        self.stop_button.grid(row=0, column=1, padx=(0, self.px(8)))
         self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result,
-                                      state='disabled', width=0, style='Action.SPT.TButton')
-        self.tools_button = ttk.Button(self.action_bar, text=copy_text('tools.title'), command=on_tools,
-                                       width=0, style='Action.SPT.TButton')
-        self._actions = (self.start_button, self.stop_button, self.open_button, self.tools_button)
+                                      state='disabled', width=0, style='SPT.TButton')
+        self.open_button.grid(row=0, column=2)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.footer.grid(row=4, column=0, sticky='ew')
+        self.footer.grid(row=4, column=0, sticky='ew', pady=(self.px(12), 0))
         self.footer.columnconfigure(0, weight=1)
         self.results_label = ttk.Label(self.footer, text=copy_text('results.location_hint'), style='SPT.Stage.TLabel', wraplength=self.px(500))
         self.results_label.grid(row=0, column=0, sticky='ew')
@@ -460,37 +435,9 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
     def px(self, value: float) -> int:
         return dip_to_px(value, self.scale)
 
-    def _build_form(self):
-        self.form = ttk.Frame(self.content_slot, style='SPT.Card.TFrame', padding=self.px(16))
-        self.form.columnconfigure(0, weight=1)
-        self.form_title = ttk.Label(self.form, text=copy_text('form.title'), style='SPT.Heading.TLabel', wraplength=self.px(500))
-        self.form_title.grid(row=0, column=0, sticky='ew')
-        self.form_help = ttk.Label(self.form, text=copy_text('form.help'), style='SPT.TLabel', wraplength=self.px(500))
-        self.form_help.grid(row=1, column=0, sticky='ew', pady=(self.px(8), self.px(16)))
-        self.fields = ttk.Frame(self.form, style='SPT.Card.TFrame')
-        self.fields.grid(row=2, column=0, sticky='ew')
-        self.npwp_field = ttk.Frame(self.fields, style='SPT.Card.TFrame')
-        self.year_field = ttk.Frame(self.fields, style='SPT.Card.TFrame')
-        for holder in (self.npwp_field, self.year_field):
-            holder.columnconfigure(0, weight=1)
-        self.npwp_label = ttk.Label(self.npwp_field, text=copy_text('form.npwp.label'), style='SPT.Label.TLabel')
-        self.npwp_label.grid(row=0, sticky='w')
-        ttk.Label(self.year_field, text=copy_text('form.year.label'), style='SPT.Label.TLabel').grid(row=0, sticky='w')
-        self.npwp_entry = ttk.Entry(self.npwp_field, textvariable=self.npwp, width=24, style='SPT.TEntry')
-        self.year_entry = ttk.Entry(self.year_field, textvariable=self.year, width=10, style='SPT.TEntry')
-        self._field_wrappers = []
-        for holder, entry, error, name in ((self.npwp_field, self.npwp_entry, self.npwp_error, 'npwp'),
-                                           (self.year_field, self.year_entry, self.year_error, 'year')):
-            entry.grid(row=1, sticky='ew', pady=(self.px(4), self.px(8)))
-            helper = ttk.Label(holder, text=copy_text(f'form.{name}.help'), style='SPT.Caption.TLabel', wraplength=self.px(260))
-            helper.grid(row=2, sticky='ew')
-            error_label = ttk.Label(holder, textvariable=error, style='SPT.Error.TLabel', wraplength=self.px(260))
-            error_label.grid(row=3, sticky='ew', pady=(self.px(4), 0))
-            self._field_wrappers.append((holder, helper, error_label))
-        self.show_errors({})
-
     def _build_status(self):
-        self.progress_panel = ttk.Frame(self.content_slot, style='SPT.Card.TFrame', padding=self.px(16))
+        self.progress_panel = ttk.Frame(self.info_panel, style='SPT.Card.TFrame', padding=self.px(16))
+        self.progress_panel.grid(row=1, column=0, sticky='ew', pady=(self.px(12), 0))
         self.progress_panel.columnconfigure(0, weight=1)
         self.progress_title_label = ttk.Label(self.progress_panel, textvariable=self.process_title, style='SPT.Heading.TLabel', wraplength=self.px(500))
         self.progress_title_label.grid(row=0, column=0, sticky='ew')
@@ -507,7 +454,7 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
             text=copy_text('setup.hint'),
             style='SPT.Caption.TLabel', wraplength=self.px(500))
         self.setup_hint.grid(row=6, column=0, sticky='ew', pady=(self.px(16), 0))
-        self.result_panel = ttk.Frame(self.content_slot, style='SPT.Card.TFrame', padding=self.px(16))
+        self.result_panel = ttk.Frame(self.info_panel, style='SPT.Card.TFrame', padding=self.px(16))
         self.result_panel.columnconfigure(0, weight=1)
         self.result_title_label = ttk.Label(self.result_panel, textvariable=self.process_title, style='SPT.Heading.TLabel', wraplength=self.px(500))
         self.result_title_label.grid(row=0, sticky='ew')

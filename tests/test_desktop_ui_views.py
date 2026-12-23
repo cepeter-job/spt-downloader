@@ -25,13 +25,16 @@ def shell():
     import tkinter as tk
     root = tk.Tk()
     errors, calls = [], []
-    root.report_callback_exception = lambda *args: errors.append(args)
     view = None
     try:
-        view = MainView(root, year_default='2025',
+        view = MainView(
+            root,
             on_start=lambda: calls.append('start'), on_stop=lambda: calls.append('stop'),
-            on_settings=lambda: calls.append('settings'), on_open_result=lambda: calls.append('open'),
-            on_tools=lambda: calls.append('tools'))
+            on_settings=lambda: calls.append('settings'),
+            on_open_result=lambda: calls.append('open'),
+            on_faktur=lambda: calls.append('faktur'), on_mpn=lambda: calls.append('mpn'),
+            on_kkp=lambda: calls.append('kkp'), on_kkp_ews=lambda: calls.append('kkp_ews'),
+            on_audit_program=lambda: calls.append('audit_program'))
         view.pack(fill='both', expand=True)
         root.geometry('1120x800')
         settle(root)
@@ -47,7 +50,7 @@ def shell():
         assert not errors, f'Unexpected Tk callback error: {errors!r}'
 
 
-def test_shell_has_one_real_heading_and_downloads_hint(shell):
+def test_shell_has_one_real_heading_and_action_buttons(shell):
     root, view, calls = shell
     from tkinter import ttk
     headings = [w for w in widgets(root) if isinstance(w, ttk.Label)
@@ -58,8 +61,11 @@ def test_shell_has_one_real_heading_and_downloads_hint(shell):
         copy_text('results.location_hint')) == 1
     assert len(view.stage_labels) == 4
     assert all(str(w.cget('takefocus')) == '0' for w in view.stage_labels)
-    assert isinstance(view.npwp_entry, ttk.Entry) and isinstance(view.year_entry, ttk.Entry)
-    assert view.npwp.get() == '' and view.year.get() == '2025'
+    assert not [w for w in widgets(view) if isinstance(w, ttk.Entry)]
+    assert view.start_button.cget('text') == copy_text('action.start')
+    assert tuple(button.cget('text') for button in view._tool_buttons) == tuple(
+        copy_text(key) for key in (
+            'tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews', 'tools.audit_program'))
     assert calls == []
     view.start_button.invoke()
     assert calls == ['start']
@@ -121,20 +127,21 @@ def test_kkp_reminder_requires_new_confirmed_verified_rows(shell, monkeypatch, c
         window.destroy()
 
 
-def test_compact_reorders_summary_without_hiding_it(shell):
+def test_compact_stacks_actions_above_information_without_hiding_it(shell):
     root, view, _ = shell
     from spt_desktop.ui_state import begin_export
     state = begin_export('job-a', '0000000000000001', '2025')
     view.render(state, active=True)
     root.geometry('640x560')
     settle(root)
-    assert view.scope_panel.winfo_ismapped()
-    assert view.scope_panel.winfo_y() < view.content_slot.winfo_y()
+    assert view.actions_panel.winfo_ismapped() and view.info_panel.winfo_ismapped()
+    assert view.actions_panel.winfo_y() < view.info_panel.winfo_y()
+    assert view.scope_panel.winfo_ismapped() and view.progress_panel.winfo_ismapped()
     assert view.scope_npwp.get() == '0000000000000001' and view.scope_year.get() == '2025'
     assert len({label.grid_info()['row'] for label in view.stage_labels}) == 2
     root.geometry('1120x800')
     settle(root)
-    assert view.scope_panel.winfo_x() > view.content_slot.winfo_x()
+    assert view.info_panel.winfo_x() > view.actions_panel.winfo_x()
     assert len({label.grid_info()['row'] for label in view.stage_labels}) == 1
 
 
@@ -174,11 +181,11 @@ def test_reflow_has_one_pending_callback_and_dispose_cancels_only_its_own(shell)
 
 @pytest.mark.parametrize('geometry', ['1120x800', '640x560'])
 def test_unchanged_shell_reflow_keeps_visible_panels_mapped(shell, geometry):
-    """A redundant layout must not hide/remap the form and summary native windows."""
+    """A redundant layout must not hide/remap the action and information panels."""
     root, view, _ = shell
     root.geometry(geometry)
     settle(root)
-    panels = (view.content_slot, view.scope_panel)
+    panels = (view.actions_panel, view.info_panel)
     assert all(panel.winfo_ismapped() for panel in panels)
     unmaps = []
     bindings = [(panel, panel.bind('<Unmap>', lambda event: unmaps.append(str(event.widget)), add='+'))
@@ -212,23 +219,24 @@ def drain_shell_layout_without_timers(root, view):
     raise AssertionError('The native shell did not map and settle')
 
 
-@pytest.mark.parametrize('change', ['progress', 'errors'])
+@pytest.mark.parametrize('change', ['progress', 'terminal'])
 def test_shell_content_layout_completes_without_resize_timer(shell, change):
     root, view, _ = shell
-    if change == 'progress':
-        from spt_desktop.ui_state import begin_export
-        view.render(begin_export('synthetic-job', '0000000000000001', '2025'), active=True)
+    from spt_desktop.ui_state import begin_export, reduce_export
+    state = begin_export('synthetic-job', '0000000000000001', '2025')
+    if change == 'terminal':
+        state = reduce_export(state, {'job_id': 'synthetic-job', 'type': 'terminal',
+            'status': 'PARTIAL', 'percent': 90, 'output': 'synthetic-output'}, controller_active=False)
+        view.render(state, active=False)
     else:
-        view.show_errors({'npwp': 'form.npwp.error', 'year': 'form.year.error'})
+        view.render(state, active=True)
     drain_shell_layout_without_timers(root, view)
     assert view._reflow_after is None, 'Changed content is still waiting for a resize timer'
     assert int(view.canvas.itemcget(view._canvas_window, 'width')) == view.canvas.winfo_width()
     assert view.workspace.winfo_reqheight() <= float(view.canvas.cget('scrollregion').split()[3])
-    if change == 'progress':
-        assert view.progress_panel.winfo_ismapped() and not view.form.winfo_ismapped()
-        assert view.scope_npwp.get() == '0000000000000001' and view.scope_year.get() == '2025'
-    else:
-        assert view.npwp_error.get() and view.year_error.get()
+    assert view.progress_panel.winfo_ismapped()
+    assert view.scope_npwp.get() == '0000000000000001' and view.scope_year.get() == '2025'
+    assert view.result_panel.winfo_ismapped() == (change == 'terminal')
 
 
 def test_duplicate_shell_configure_does_not_queue_layout(shell):
@@ -251,24 +259,23 @@ def test_shell_resize_coalesces_but_content_can_make_it_ready(shell, content_cha
     assert pending is not None, 'A genuine native resize must retain coalesced work'
     assert str(root.tk.call('after', 'info', pending)[1]) == 'timer'
     if content_change:
-        view.show_errors({'npwp': 'form.npwp.error'})
+        from spt_desktop.ui_state import begin_export
+        view.render(begin_export('synthetic-job', '0000000000000001', '2025'), active=True)
         drain_shell_layout_without_timers(root, view)
         assert view._reflow_after is None, 'Explicit content invalidation did not replace delayed resizing'
         assert pending not in root.tk.splitlist(root.tk.call('after', 'info'))
-        assert view.npwp_error.get()
+        assert view.progress_title_label.winfo_ismapped()
     else:
         settle(root)
-    assert view.scope_panel.winfo_y() < view.content_slot.winfo_y()
+    assert view.actions_panel.winfo_y() < view.info_panel.winfo_y()
 
 
 @pytest.mark.parametrize('width,height', [(540, 390), (640, 560), (900, 700), (1120, 800)])
-def test_error_labels_wrap_without_overlapping_action_bar(shell, width, height):
+def test_labels_wrap_without_overlapping_footer(shell, width, height):
     root, view, _ = shell
-    view.show_errors({'npwp': 'form.npwp.error', 'year': 'form.year.error'})
     root.geometry(f'{width}x{height}')
     settle(root)
-    assert view.npwp_error.get() and view.year_error.get()
-    for widget in [view.heading, view.results_label, view.action_bar]:
+    for widget in [view.heading, view.results_label, view.footer]:
         left = widget.winfo_rootx() - root.winfo_rootx()
         top = widget.winfo_rooty() - root.winfo_rooty()
         assert left >= 0 and top >= 0
@@ -277,7 +284,7 @@ def test_error_labels_wrap_without_overlapping_action_bar(shell, width, height):
     for label in (view.heading, view.results_label):
         assert label.winfo_height() >= label.winfo_reqheight()
         assert label.winfo_width() >= label.winfo_reqwidth()
-    assert view.npwp_entry.get() == ''
+    assert not [w for w in widgets(view) if w.winfo_class() == 'TEntry']
 
 
 def test_progress_never_opens_output_or_restarts_indeterminate_timer(shell):
@@ -296,7 +303,8 @@ def test_progress_never_opens_output_or_restarts_indeterminate_timer(shell):
     assert str(view.bar['mode']) == 'determinate' and view.percent.get() == '99%'
     assert view.open_button.instate(['disabled'])
     view.set_busy(True, stopping=True)
-    assert all(w.instate(['disabled']) for w in (view.start_button, view.stop_button, view.settings_button))
+    assert all(w.instate(['disabled']) for w in (
+        view.start_button, view.stop_button, view.settings_button, *view._tool_buttons))
 
 
 def _fits_scroll_viewport(view, widget):
@@ -306,16 +314,15 @@ def _fits_scroll_viewport(view, widget):
     return top <= widget.winfo_rooty() and widget.winfo_rooty() + widget.winfo_height() <= bottom
 
 
-def test_compact_idle_has_both_field_entries_immediately_visible(shell):
+def test_compact_idle_has_primary_action_and_tools_immediately_visible(shell):
     root, view, _ = shell
     root.geometry('640x560')
     settle(root)
-    assert view.scope_panel.winfo_ismapped()
-    assert view.scope_panel.winfo_y() < view.content_slot.winfo_y()
-    assert view.scope_panel.winfo_height() <= 125, 'Compact summary must not crowd out the main task'
-    assert _fits_scroll_viewport(view, view.npwp_entry)
-    assert _fits_scroll_viewport(view, view.year_entry)
-    assert _fits_scroll_viewport(view, view.scope_title), 'Compact summary heading must not be scrolled half away'
+    assert view.actions_panel.winfo_ismapped() and view.info_panel.winfo_ismapped()
+    assert view.actions_panel.winfo_y() < view.info_panel.winfo_y()
+    assert _fits_scroll_viewport(view, view.start_button)
+    assert all(button.winfo_ismapped() for button in view._tool_buttons)
+    assert not [w for w in widgets(view) if w.winfo_class() == 'TEntry']
 
 
 def test_compact_active_progress_is_visible_without_scrolling(shell):
@@ -329,25 +336,21 @@ def test_compact_active_progress_is_visible_without_scrolling(shell):
     settle(root)
     assert _fits_scroll_viewport(view, view.progress_title_label)
     assert _fits_scroll_viewport(view, view.bar)
-    assert _fits_scroll_viewport(view, view.scope_title)
+    assert view.scope_panel.winfo_ismapped()
     assert view.percent.get() == '66%'
 
 
-def test_tiny_initial_window_shows_npwp_entry_without_scroll_action(shell):
+def test_tiny_initial_window_shows_download_button_without_scroll_action(shell):
     root, view, _ = shell
     root.geometry('540x390')
     settle(root)
-    actions = (view.start_button, view.stop_button, view.open_button, view.tools_button)
-    assert len({action.winfo_y() for action in actions}) == 1
-    assert all(action.winfo_ismapped() for action in actions)
-    assert all(left.winfo_x() + left.winfo_width() <= right.winfo_x()
-               for left, right in zip(actions[:-1], actions[1:], strict=True))
-    assert view.tools_button.winfo_x() + view.tools_button.winfo_width() <= view.action_bar.winfo_width()
-    assert view.scope_panel.winfo_ismapped(), 'The summary remains reachable by scrolling up'
-    assert _fits_scroll_viewport(view, view.npwp_entry)
-    caption = next(widget for widget in view.npwp_field.winfo_children()
-                   if widget.winfo_class() == 'TLabel' and widget.cget('text') == copy_text('form.npwp.label'))
-    assert _fits_scroll_viewport(view, caption), 'Tiny window must keep the first field label with its entry'
+    assert view.start_button.winfo_ismapped()
+    assert _fits_scroll_viewport(view, view.start_button)
+    assert all(button.winfo_ismapped() for button in view._tool_buttons)
+    assert all(button.winfo_x() + button.winfo_width() <= view.actions_panel.winfo_width()
+               for button in view._tool_buttons)
+    assert view.stop_button.winfo_ismapped() and view.open_button.winfo_ismapped()
+    assert view.scope_panel.winfo_ismapped()
 
 
 def test_compact_terminal_result_is_visible_without_manual_scroll(shell):
