@@ -225,7 +225,8 @@ class _JobLaunchMixin:
                         if discarded:diagnostics.record('worker.stderr_discarded', job_id=job_id, count=discarded, level='DEBUG')
                 for target in (read_events,drain_errors):
                     reader=threading.Thread(target=target,daemon=True)
-                    self._readers.append(reader);reader.start()
+                    self._readers.append(reader)
+                    reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
                 command='stop' if self._cancel.is_set() else 'start'
@@ -381,7 +382,8 @@ class _JobLifecycleMixin:
 
     def _finish(self,exit_code):
         if self._job:
-            self._job.close();self._job=None
+            self._job.close()
+            self._job=None
         # Anak proses dapat mewarisi stdout/stderr. Tutup pohon milik aplikasi
         # sebelum menunggu EOF melalui poll; jangan tutup pipe yang masih
         # dimiliki thread pembaca.
@@ -480,7 +482,8 @@ class _JobLifecycleMixin:
         if (process and process.poll() is None and self._stop_at is not None
                 and time.monotonic()>=self._stop_at and self._job):
             diagnostics.record('worker.forced_stop', job_id=self.job_id, level='WARNING')
-            self._job.close();self._job=None
+            self._job.close()
+            self._job=None
         if not self._preparing:
             if process is not None and process.poll() is not None:self._finish(process.returncode)
             elif process is None and self._terminal is not None:self._finish(None)
@@ -488,9 +491,13 @@ class _JobLifecycleMixin:
 
     def close(self):
         self.stop()
-        if self._job:self._job.close();self._job=None
+        if self._job:
+            self._job.close()
+            self._job=None
         if self._prepare_thread and self._prepare_thread.is_alive():self._prepare_thread.join(timeout=1)
-        if self._job:self._job.close();self._job=None
+        if self._job:
+            self._job.close()
+            self._job=None
 
 
 class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):

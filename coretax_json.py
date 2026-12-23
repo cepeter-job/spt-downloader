@@ -1757,6 +1757,57 @@ def _corporate_disable_non_display(sections, observed_forms):
             section['disabled'] = True
 
 
+def _corporate_packet_identity(ctx, payload, success, selected, primary,
+                               request_bindings, snapshots):
+    request = ctx.get('request_json')
+    key = (ctx['url'], _corporate_request_key(request))
+    binding = request_bindings.get(key)
+    is_primary = primary is not None and key == primary
+    is_country = ctx['url'] == CORPORATE_COUNTRY_REFERENCE_URL
+    reference_kinds = CORPORATE_REFERENCE_REQUESTS.get(ctx['url'])
+    is_auxiliary = ctx['url'] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
+                                  CORPORATE_L4_FOOTER_URL, *CORPORATE_L11A_GRID_URLS)
+    if is_primary or binding is not None or reference_kinds is not None or is_auxiliary:
+        old_hash = snapshots.get(key)
+        if old_hash is not None and old_hash != ctx['sha256']:
+            raise JsonSafetyError('Declared corporate source snapshot changed within one attempt')
+        snapshots[key] = ctx['sha256']
+    return request, key, binding, is_primary, is_country, reference_kinds, is_auxiliary
+
+
+def _corporate_check_query_snapshot(ctx, payload, success, request, selected, query_counts):
+    if (ctx['url'] in (CORPORATE_L3_GRID_URL, *CORPORATE_L11A_GRID_URLS) and success
+            and isinstance(payload, dict) and 'TotalRecords' in payload
+            and isinstance(request, dict)
+            and request.get('ReturnSheetRecordId') == selected['record_id']
+            and type(request.get('First')) is int and request['First'] >= 0
+            and type(request.get('Rows')) is int and request['Rows'] > 0):
+        # First identifies a page; every other query field identifies the
+        # dataset. Contradictions are fatal even without a semantic binding.
+        query = (ctx['url'], _corporate_request_key(
+            {name: value for name, value in request.items() if name != 'First'}))
+        count = _corporate_integer(payload['TotalRecords'])
+        if query in query_counts and query_counts[query] != count:
+            raise JsonSafetyError('Corporate page count snapshot changed within one query')
+        query_counts[query] = count
+
+
+def _corporate_check_catalog_snapshots(ctx, payload, success, reference_kinds, catalog_snapshots):
+    if reference_kinds is None or not success or not isinstance(payload, list):
+        return
+    for catalog in payload:
+        if not isinstance(catalog, dict):
+            continue
+        kind = catalog.get('ReferenceDataType')
+        if type(kind) is not str or kind not in reference_kinds:
+            continue
+        fingerprint = _corporate_catalog_fingerprint(catalog)
+        prior = catalog_snapshots.setdefault(kind, {})
+        if any(url != ctx['url'] and values != {fingerprint} for url, values in prior.items()):
+            raise JsonSafetyError('Corporate catalog snapshot changed across admitted transports')
+        prior.setdefault(ctx['url'], set()).add(fingerprint)
+
+
 def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                            accept_financial_statement=None) -> dict:
     """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
@@ -1765,7 +1816,19 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
     not inferred API aliases. Consume the capture iterator once; unsafe evidence
     anywhere aborts even after an earlier response was safely unsupported.
     """
-    selected = _corporate_selected(record, scope); sections, paths, request_bindings, grids, responses, dependencies, primary = _corporate_bindings(observed_forms); coverage = {'complete': False, 'source_root_count': 0, 'evidence_row_count': 0, 'grids': []}; provenance = {'events': [], 'controls': [], 'draft_flags': {}}; reasons, sequences, snapshots, clocks, lifetimes, l8_lifetimes = [], set(), {}, set(), set(), set(); l7_lifetimes, l10b_lifetimes, l10c_lifetimes, l10d_lifetimes = set(), set(), set(), set(); reference_providers = set(); query_counts, catalog_snapshots = {}, {}; attempt, primary_hash, total_bytes = None, None, 0; primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}; financial_statement = None; grid_packets = {}; supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
+    selected = _corporate_selected(record, scope)
+    sections, paths, request_bindings, grids, responses, dependencies, primary = _corporate_bindings(observed_forms)
+    coverage = {'complete': False, 'source_root_count': 0, 'evidence_row_count': 0, 'grids': []}
+    provenance = {'events': [], 'controls': [], 'draft_flags': {}}
+    reasons, sequences, snapshots, clocks, lifetimes, l8_lifetimes = [], set(), {}, set(), set(), set()
+    l7_lifetimes, l10b_lifetimes, l10c_lifetimes, l10d_lifetimes = set(), set(), set(), set()
+    reference_providers = set()
+    query_counts, catalog_snapshots = {}, {}
+    attempt, primary_hash, total_bytes = None, None, 0
+    primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
+    financial_statement = None
+    grid_packets = {}
+    supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
     _corporate_initial_reasons(reasons, supported_tax, selected, observed_forms, paths, primary)
     for item in bodies:
         envelope, ctx, attempt, event = _corporate_packet(item, selected, scope, attempt, sequences,
@@ -1775,42 +1838,15 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
         total_bytes += ctx['bytes']
         if len(sequences) > 1024 or total_bytes > 128 * 1024 * 1024:
             raise JsonSafetyError('Corporate source response budget exceeded')
-        provenance['events'].append(event); payload = envelope.get('Payload') if isinstance(envelope, dict) else None
+        provenance['events'].append(event)
+        payload = envelope.get('Payload') if isinstance(envelope, dict) else None
         success = (200 <= ctx['status'] < 300 and isinstance(envelope, dict)
                    and envelope.get('IsSuccessful') is True)
-        request = ctx.get('request_json'); key = (ctx['url'], _corporate_request_key(request)); binding = request_bindings.get(key); is_primary = primary is not None and key == primary; is_country = ctx['url'] == CORPORATE_COUNTRY_REFERENCE_URL; reference_kinds = CORPORATE_REFERENCE_REQUESTS.get(ctx['url'])
-        is_auxiliary = ctx['url'] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
-                                      CORPORATE_L4_FOOTER_URL, *CORPORATE_L11A_GRID_URLS)
-        if is_primary or binding is not None or reference_kinds is not None or is_auxiliary:
-            old_hash = snapshots.get(key)
-            if old_hash is not None and old_hash != ctx['sha256']:
-                raise JsonSafetyError('Declared corporate source snapshot changed within one attempt')
-            snapshots[key] = ctx['sha256']
-        if (ctx['url'] in (CORPORATE_L3_GRID_URL, *CORPORATE_L11A_GRID_URLS) and success
-                and isinstance(payload, dict) and 'TotalRecords' in payload
-                and isinstance(request, dict)
-                and request.get('ReturnSheetRecordId') == selected['record_id']
-                and type(request.get('First')) is int and request['First'] >= 0
-                and type(request.get('Rows')) is int and request['Rows'] > 0):
-            # First identifies a page; every other query field identifies the
-            # dataset. Contradictions are fatal even without a semantic binding.
-            query = (ctx['url'], _corporate_request_key(
-                {name: value for name, value in request.items() if name != 'First'}))
-            count = _corporate_integer(payload['TotalRecords'])
-            if query in query_counts and query_counts[query] != count:
-                raise JsonSafetyError('Corporate page count snapshot changed within one query')
-            query_counts[query] = count
-        if reference_kinds is not None and success and isinstance(payload, list):
-            for catalog in payload:
-                if not isinstance(catalog, dict):
-                    continue
-                kind = catalog.get('ReferenceDataType')
-                if type(kind) is not str or kind not in reference_kinds:
-                    continue
-                fingerprint = _corporate_catalog_fingerprint(catalog); prior = catalog_snapshots.setdefault(kind, {})
-                if any(url != ctx['url'] and values != {fingerprint} for url, values in prior.items()):
-                    raise JsonSafetyError('Corporate catalog snapshot changed across admitted transports')
-                prior.setdefault(ctx['url'], set()).add(fingerprint)
+        (request, key, binding, is_primary, is_country,
+         reference_kinds, is_auxiliary) = _corporate_packet_identity(
+            ctx, payload, success, selected, primary, request_bindings, snapshots)
+        _corporate_check_query_snapshot(ctx, payload, success, request, selected, query_counts)
+        _corporate_check_catalog_snapshots(ctx, payload, success, reference_kinds, catalog_snapshots)
         try:
             if isinstance(envelope, dict) and (is_primary or binding is not None):
                 envelope_rows = []
@@ -1834,7 +1870,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                     event['reference_catalog'] = reference_kinds[0]
                 else:
                     event['reference_catalogs'] = list(reference_kinds)
-                packet = {'payload': payload, 'event': event, 'successful': success}; reference_packets[event['sequence']] = packet
+                packet = {'payload': payload, 'event': event, 'successful': success}
+                reference_packets[event['sequence']] = packet
                 if is_country:
                     country_packets[event['sequence']] = packet
             elif is_primary:
@@ -1843,10 +1880,13 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                 if not isinstance(payload, dict):
                     raise _UnsupportedMetadata('unsupported_corporate_primary_payload')
                 if primary_hash is None:
-                    primary_hash = ctx['sha256']; roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance); primary_source = (root, payload, event)
+                    primary_hash = ctx['sha256']
+                    roots, rows, root = _corporate_primary(payload, record, selected, scope, paths, provenance)
+                    primary_source = (root, payload, event)
                     if success and supported_tax and accept_financial_statement is not None:
                         financial_statement = _financial_statement_hint(root, ctx['frame_url'])
-                    coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows; wrapper_rows = []
+                    coverage['source_root_count'], coverage['evidence_row_count'] = roots, rows
+                    wrapper_rows = []
                     for field, value in envelope.items():
                         if field == 'Payload':
                             for name, source in payload.items():
@@ -1887,7 +1927,9 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                     if old is not None and old['sha256'] != ctx['sha256']:
                         raise JsonSafetyError('Repeated corporate bound response changed within one attempt')
                     if old is None:
-                        rows = []; _corporate_rows(payload, ('Payload',), rows); state['seen'][key] = {'sha256': ctx['sha256'], 'rows': rows}
+                        rows = []
+                        _corporate_rows(payload, ('Payload',), rows)
+                        state['seen'][key] = {'sha256': ctx['sha256'], 'rows': rows}
                         if state['endpoint'] == CORPORATE_L4_FOOTER_URL:
                             if primary_source is None or not isinstance(payload, dict) \
                                     or set(payload) != {'IncomeTax', 'IncomeTaxUsd', 'TaxBase', 'TaxBaseUsd'}:

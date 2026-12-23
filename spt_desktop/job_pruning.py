@@ -500,6 +500,16 @@ def _published_target(final, name):
     return target
 
 
+def _valid_seal_shape(data, job):
+    return not (not isinstance(data, dict)
+                or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
+                                 'tree_sha256', 'output', 'files'}
+                or data['schema'] != 1 or data['job_id'] != job.name
+                or type(data['tree_entries']) is not int or not 0 <= data['tree_entries'] <= _LIMIT
+                or not isinstance(data['files'], dict) or not data['files']
+                or len(data['files']) > _LIMIT)
+
+
 def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, source_inventory=None,
             boundary_capture=None):
     """Single authoritative verification path.
@@ -544,13 +554,7 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # Oversized, malformed, or changed while opening: definitive refusal.
         return _REFUSED
     # OSError / TimeoutError propagate to the caller's handler.
-    if (not isinstance(data, dict)
-            or set(data) != {'schema', 'job_id', 'run_sha256', 'tree_entries',
-                             'tree_sha256', 'output', 'files'}
-            or data['schema'] != 1 or data['job_id'] != job.name
-            or type(data['tree_entries']) is not int or not 0 <= data['tree_entries'] <= _LIMIT
-            or not isinstance(data['files'], dict) or not data['files']
-            or len(data['files']) > _LIMIT):
+    if not _valid_seal_shape(data, job):
         return _REFUSED
     run, verified_run = _read_run_metadata(job / 'run.json', deadline=deadline, context='prune_eligibility')
     if not isinstance(run, dict):
@@ -586,7 +590,8 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
     if Path(downloads).absolute() != downloads_folder().absolute():
         return _REFUSED
     try:
-        final = Path(output).absolute(); root = Path(downloads).absolute()
+        final = Path(output).absolute()
+        root = Path(downloads).absolute()
     except (OSError, ValueError):
         return _REFUSED
     if not final.is_relative_to(root) or final == root:
@@ -680,7 +685,8 @@ def _eligible(job, downloads, *, deadline, outputs, guard, preview_bytes=None, s
         # locked_file denies WRITE and DELETE sharing on Windows.  Acquiring
         # every declared file before any job mutation closes the verify/delete
         # TOCTOU window identified by the independent review.
-        guard.include(_checked_ancestors(target.parent)); stream = outputs.enter_context(locked_file(target))
+        guard.include(_checked_ancestors(target.parent))
+        stream = outputs.enter_context(locked_file(target))
         if _hash_held_output(stream, deadline=deadline) != claim:
             return _REFUSED
     # Match the original parsed and authenticated metadata, NOT the current

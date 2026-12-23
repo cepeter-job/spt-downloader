@@ -201,7 +201,8 @@ def save_preferences(root,data):
         raise ValueError('Preferensi browser/origin tidak valid.')
     if type(allowed['headless']) is not bool or not isinstance(allowed['identifier'],str):
         raise ValueError('Preferensi tidak valid.')
-    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    root=Path(root)
+    root.mkdir(parents=True,exist_ok=True)
     temporary=root/'preferences.tmp'
     temporary.write_text(json.dumps(allowed,ensure_ascii=False,indent=2),encoding='utf-8')
     temporary.replace(root/'preferences.json')
@@ -1468,7 +1469,8 @@ class _InteractionMixin:
         return self._consent_job_active(job_id, 'selection')
 
     def _read_interaction(self,event,kind):
-        job_id=event.get('job_id');request_id=event.get('request_id')
+        job_id=event.get('job_id')
+        request_id=event.get('request_id')
         if (not self._consent_job_active(job_id, kind) or event.get('type')!=kind+'_required'
                 or not isinstance(request_id,str) or len(request_id)!=32
                 or any(character not in '0123456789abcdef' for character in request_id)):
@@ -1482,7 +1484,8 @@ class _InteractionMixin:
             payload=self.controller.read_request(event)
             if not isinstance(payload,dict):raise ValueError('Invalid confirmation data')
         except (OSError,ValueError,RuntimeError):
-            self._interaction_error(job_id,'Daftar konfirmasi belum bisa dibuka.');return None
+            self._interaction_error(job_id,'Daftar konfirmasi belum bisa dibuka.')
+            return None
         return (job_id,kind,request_id),payload
 
     def _new_interaction(self,key,title,*,maximizable=False):
@@ -1491,7 +1494,8 @@ class _InteractionMixin:
         # the input grab. Restore the owner before creating the modal.
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
-        dialog=tk.Toplevel(self.root);dialog.title(title)
+        dialog=tk.Toplevel(self.root)
+        dialog.title(title)
         # A normal decorated window exposes native maximize/restore on Windows.
         # The interaction grab and explicit close lifecycle still own modality.
         if not maximizable:
@@ -1562,7 +1566,8 @@ class _InteractionMixin:
 
     def _reply_interaction(self,interaction,payload):
         if not self._interaction_current(interaction):
-            self._close_interaction(interaction);return 'break'
+            self._close_interaction(interaction)
+            return 'break'
         job_id,kind,request_id=interaction['key']
         self._close_interaction(interaction)
         try:
@@ -1782,7 +1787,8 @@ class _SelectionDialogMixin:
         # Resolve native size before mapping the full child tree at a temporary
         # geometry, which otherwise makes Windows arrange every child twice.
         configure_dialog(dialog, self.root, size_dip=(920, 600))
-        scale = effective_scale(self.root); px = lambda value: dip_to_px(value, scale)
+        scale = effective_scale(self.root)
+        px = lambda value: dip_to_px(value, scale)
         (frame, canvas, body_scroll, body, body_window, intro, snapshot, scope,
          search_group, search_label, search, entry, shortcuts, category_names, shortcut_vars, shortcut_controls,
          shortcut_help, table, tree, focused, id_label, focused_field, summary, notice, summary_label, notice_label,
@@ -2104,18 +2110,24 @@ class _OverwriteDialogMixin:
 
 class _SettingsWidgetsMixin:
     def _settings_dialog_widgets(self):
-        dialog=tk.Toplevel(self.root);dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
+        dialog=tk.Toplevel(self.root)
+        dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
-        dialog.transient(self.root);dialog.grab_set()
-        frame=ttk.Frame(dialog,padding=20);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
-        identifier=tk.StringVar(dialog,value=self.preferences['identifier']);password=tk.StringVar(dialog)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame=ttk.Frame(dialog,padding=20)
+        frame.pack(fill='both',expand=True)
+        frame.columnconfigure(1,weight=1)
+        identifier=tk.StringVar(dialog,value=self.preferences['identifier'])
+        password=tk.StringVar(dialog)
         try:
             saved_appportal = read_appportal_username() if self._owns_controller else None
         except OSError:
             saved_appportal = None
         appportal_account = saved_appportal or ''
         appportal_user = tk.StringVar(dialog, value=appportal_account)
-        browser=tk.StringVar(dialog,value=self.preferences['browser']);hidden=tk.BooleanVar(dialog,value=self.preferences['headless'])
+        browser=tk.StringVar(dialog,value=self.preferences['browser'])
+        hidden=tk.BooleanVar(dialog,value=self.preferences['headless'])
         detail_source=tk.StringVar(dialog,value=DETAIL_SOURCE_LABELS[self.preferences['detail_source']])
         keep_jobs=tk.StringVar(dialog,value=str(self.preferences['keep_jobs']))
         self._credential_status=tk.StringVar(dialog,value=copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai'))
@@ -2135,7 +2147,8 @@ class _SettingsWidgetsMixin:
         hidden_button=ttk.Checkbutton(frame,text=copy_text('settings.background.label'),variable=hidden)
         hidden_button.grid(row=7,column=0,sticky='w',pady=8)
         ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
-        buttons=ttk.Frame(frame);buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
+        buttons=ttk.Frame(frame)
+        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
         update_actions = ttk.Frame(frame)
@@ -2165,6 +2178,22 @@ class _SettingsWidgetsMixin:
         return (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
                 detail_source, keep_jobs, controls, hidden_button, buttons, storage_frame,
                 storage_refresh_button)
+
+
+def _settings_finish_close(app, traces, password, dialog, shutdown_request):
+    for variable, token in traces:
+        variable.trace_remove('write', token)
+    password.set('')
+    dialog.grab_release()
+    dialog.destroy()
+    app._settings_dialog = None
+    app._credential_status = None
+    app._storage_vars = None
+    app._settings_close = None
+    app._settings_refresh = None
+    app.settings_button.focus_set()
+    if shutdown_request is not None:
+        shutdown_request()
 
 
 class _SettingsDialogMixin:
@@ -2197,15 +2226,7 @@ class _SettingsDialogMixin:
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))
         def finish_close():
-            for variable,token in traces:variable.trace_remove('write',token)
-            password.set('');dialog.grab_release();dialog.destroy()
-            self._settings_dialog=None;self._credential_status=None
-            self._storage_vars=None
-            self._settings_close=None
-            self._settings_refresh=None
-            self.settings_button.focus_set()
-            if shutdown_request is not None:
-                shutdown_request()
+            _settings_finish_close(self, traces, password, dialog, shutdown_request)
         def close(*, on_closed=None):
             nonlocal decision_dialog, shutdown_request
             if self._manual_prune_busy or self._kkp_catalog_dialog is not None:
@@ -2289,7 +2310,8 @@ class _SettingsDialogMixin:
                     credential_changed = pending_preferences = True
                     credential_action = 'appportal_saved'
                 preferences=selected()
-                save_preferences(self.workspace,preferences);self.preferences=preferences
+                save_preferences(self.workspace,preferences)
+                self.preferences=preferences
                 if self._owns_controller:
                     self.controller.keep_jobs=preferences['keep_jobs']
             except ValueError as error:
@@ -2310,7 +2332,8 @@ class _SettingsDialogMixin:
                 messagebox.showerror(copy_text('settings.dialog.title.pengaturan.belum.disimpan'),message,parent=dialog)
                 return False
             pending_preferences = False
-            password.set('');refresh()
+            password.set('')
+            refresh()
             self._credential_status.set(copy_text('settings.status.pengaturan.disimpan.akun.tersimpan.akan'))
             self.status.set(copy_text('settings.status.pengaturan.disimpan.password.tidak.ditulis'))
             if self._owns_controller:
@@ -2325,11 +2348,14 @@ class _SettingsDialogMixin:
                 appportal_account = ''
                 appportal_user.set('')
                 delete_login(LOGIN_ORIGIN)
-            except OSError:messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog);return
+            except OSError:
+                messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog)
+                return
             credential_account = ''
             credential_changed = pending_preferences = True
             credential_action = 'deleted'
-            password.set('');identifier.set('')
+            password.set('')
+            identifier.set('')
             preferences = dict(self.preferences, identifier='')
             try:
                 save_preferences(self.workspace,preferences)
@@ -2346,8 +2372,10 @@ class _SettingsDialogMixin:
             pending_preferences = False
             refresh()
             self._credential_status.set(copy_text('settings.status.login.satu.yang.disimpan.sudah'))
-        save_button=ttk.Button(buttons,text=copy_text('settings.widget.simpan'),command=save);save_button.pack(side='left',padx=(0,8))
-        remove_button=ttk.Button(buttons,text=copy_text('settings.delete'),command=remove);remove_button.pack(side='left',padx=(0,8))
+        save_button=ttk.Button(buttons,text=copy_text('settings.widget.simpan'),command=save)
+        save_button.pack(side='left',padx=(0,8))
+        remove_button=ttk.Button(buttons,text=copy_text('settings.delete'),command=remove)
+        remove_button.pack(side='left',padx=(0,8))
         prune_button=ttk.Button(buttons,text=copy_text('settings.widget.bersihkan.cache.job'),
             command=lambda: self._prune_old_jobs(dialog,dirty))
         prune_button.pack(side='left',padx=(0,8))
@@ -2359,8 +2387,10 @@ class _SettingsDialogMixin:
         self._settings_refresh=refresh
         for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs):
             traces.append((variable,variable.trace_add('write',refresh)))
-        dialog.protocol('WM_DELETE_WINDOW',close);dialog.bind('<Escape>',lambda e:close())
-        refresh(); controls[0][1].focus_set()
+        dialog.protocol('WM_DELETE_WINDOW',close)
+        dialog.bind('<Escape>',lambda e:close())
+        refresh()
+        controls[0][1].focus_set()
         if self._owns_controller:
             self._refresh_storage()
         return dialog
@@ -2383,7 +2413,8 @@ class App(
         _SettingsWidgetsMixin,
         _SettingsDialogMixin):
     def __init__(self,root,workspace,controller=None):
-        self.root=root;self.workspace=Path(workspace)
+        self.root=root
+        self.workspace=Path(workspace)
         self._previous_callback = root.report_callback_exception
         root.report_callback_exception = self._report_callback
         self.preferences=load_preferences(self.workspace)
@@ -2394,7 +2425,8 @@ class App(
         self.controller=JobController(self.workspace,self.on_event) if controller is None else controller
         if self._owns_controller:
             self.controller.keep_jobs=self.preferences['keep_jobs']
-        self._closing=False;self._result=None
+        self._closing=False
+        self._result=None
         self._tools_dialog = None
         self._tool_scope_dialog = None
         self._kkp_dialog = None

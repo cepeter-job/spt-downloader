@@ -875,6 +875,159 @@ def _mpn_reconcile_complete_gates(value, complete, *, scoped_only, scoped_contex
         raise MpnSafetyError('MPN captured counters differ from its original inventories')
 
 
+def _mpn_request_shape_valid(kind, request, total, role):
+    identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+    return (set(request) == {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
+            and type(request['First']) is int and request['First'] >= 0
+            and type(request['Rows']) is int and request['Rows'] in MPN_PAGE_SIZES
+            and not request['First'] % request['Rows']
+            and (role is not None or request['First'] <= total)
+            and type(request['LanguageId']) is str and request['LanguageId'] in REQUEST_LANGUAGES
+            and type(request['SortOrder']) is int and request['SortOrder'] == -1
+            and request['SortField'] == ('PostingDate' if kind == 'list' else 'TransactionDate'))
+
+
+def _mpn_request_rows_valid(request, rows, total, role):
+    return (isinstance(rows, list)
+            and (role is not None
+                 or len(rows) == min(request['Rows'], max(0, total - request['First']))))
+
+
+def _mpn_held_request_valid(kind, request, rows, total, role):
+    return (_mpn_request_shape_valid(kind, request, total, role)
+            and _mpn_request_rows_valid(request, rows, total, role))
+
+
+def _mpn_validate_header_identity(header, value, run, inventory_scope):
+    if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
+            or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+            or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
+            or not mpn_parent_matches_scope(header, inventory_scope)):
+        raise MpnSafetyError('MPN held parent identity/scope changed')
+
+
+def _mpn_validate_scoped_header(header, identifier, fingerprint, headers, scoped_only,
+                                scoped_context, scoped_list_first):
+    if not scoped_only:
+        return
+    if (type(header.get('PeriodCode')) is not str
+            or header['PeriodCode'] not in scoped_context['plan']['codes']
+            or identifier in headers
+            or identifier in scoped_context['year_fingerprints']
+            and scoped_context['year_fingerprints'][identifier] != fingerprint):
+        raise MpnSafetyError('MPN scoped-only held parent period/identity changed')
+    if not headers and not scoped_list_first and (not scoped_context['year_rows']
+            or identifier != scoped_context['year_rows'][0]['RecordId']):
+        raise MpnSafetyError('MPN scoped-only first held parent differs from observed bootstrap')
+
+
+def _mpn_accept_list_headers(rows, *, value, run, inventory_scope, scoped_only, scoped_context,
+                             scoped_list_first, role, header_hashes, headers, header_locations,
+                             current_list_ids, path, by_item):
+    for header_index, header in enumerate(rows):
+        _mpn_validate_header_identity(header, value, run, inventory_scope)
+        identifier, fingerprint = header['RecordId'], _source_digest(header)
+        _mpn_validate_scoped_header(header, identifier, fingerprint, headers, scoped_only,
+                                    scoped_context, scoped_list_first)
+        if role == 'rounded-tail-v1' and identifier in header_hashes:
+            raise MpnSafetyError('MPN rounded terminal parent is duplicated')
+        if identifier in header_hashes and header_hashes[identifier] != fingerprint:
+            raise MpnSafetyError('MPN held duplicate parent changed')
+        header_hashes[identifier] = fingerprint
+        headers.setdefault(identifier, header)
+        header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
+        current_list_ids.add(identifier)
+
+
+def _mpn_accept_empty_probe(binding, payload, request, *, rounded_tail, original_list_query,
+                            scoped_only, list_filters, query, list_query, list_first, headers,
+                            list_total):
+    if (rounded_tail is None
+            or binding.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
+            or request != {**original_list_query, 'First': rounded_tail}
+            or not list_filters(request)
+            or query != list_query or list_first != len(headers)
+            or binding.get('parent_id') is not None
+            or list_total != rounded_tail):
+        raise MpnSafetyError('MPN held terminal probe binding changed')
+    validate_terminal_probe(payload, request['First'], request['Rows'], list_first)
+    return True, list_first
+
+
+def _mpn_require_direct_bootstrap(kind, request, *, original_list_query, list_first_transport,
+                                  detail_offsets, observed_detail_parent):
+    observed_progress = detail_offsets.get(observed_detail_parent)
+    if (kind == 'list' and (original_list_query is None or request['First'] == 0)
+            or not list_first_transport and (observed_progress is None
+                or observed_progress[0] != observed_progress[1])):
+        raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
+    if kind == 'list' and request != {**original_list_query, 'First': request['First']}:
+        raise MpnSafetyError('MPN direct list query changed from its observed bootstrap')
+
+
+def _mpn_check_direct_detail(request, identity, query, *, value, original_list_query,
+                             detail_offsets, detail_queries, observed_detail_parent,
+                             list_first_transport, direct_list_started, direct_detail_parents):
+    observed_progress = detail_offsets.get(observed_detail_parent)
+    if observed_detail_parent is None and list_first_transport and direct_list_started:
+        if value.get('source_pins') != CURRENT_SOURCE_PINS:
+            raise MpnSafetyError('MPN direct detail query lacks its reviewed provider pair')
+        expected = mpn_list_first_detail_query(request[identity], original_list_query['LanguageId'])
+        if request != {**expected, 'First': request['First']}:
+            raise MpnSafetyError('MPN direct detail query changed from its fixed bootstrap')
+    elif (observed_progress is None or observed_progress[0] != observed_progress[1]
+            or request[identity] == observed_detail_parent
+            or any(query[key] != expected
+                   for key, expected in detail_queries[observed_detail_parent].items()
+                   if key != identity)):
+        raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
+    direct_detail_parents.add(request[identity])
+
+
+def _mpn_check_observed_binding(kind, request, identity, *, direct_started,
+                                observed_detail_parent, detail_offsets, scoped_only,
+                                scoped_context, current_list_ids):
+    if direct_started or (kind == 'list' and observed_detail_parent is not None
+                          and (observed_progress := detail_offsets.get(observed_detail_parent)) is not None
+                          and observed_progress[0] == observed_progress[1]):
+        raise MpnSafetyError('MPN observed grids cannot resume after the direct bootstrap')
+    if kind != 'detail':
+        return observed_detail_parent
+    if observed_detail_parent is not None and observed_detail_parent != request[identity]:
+        raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
+    if scoped_only and (scoped_context is None or not scoped_context['year_rows']
+            or request[identity] != scoped_context['year_rows'][0]['RecordId']
+            or request[identity] not in current_list_ids):
+        raise MpnSafetyError('MPN scoped-only observed detail lacks its bootstrap parent')
+    return request[identity]
+
+
+def _mpn_check_direct_binding(kind, binding, request, identity, query, *, value,
+                              original_list_query, list_first_transport, detail_offsets,
+                              detail_queries, scoped_only, scoped_context,
+                              current_list_ids, observed_detail_parent,
+                              direct_list_started, direct_started, direct_detail_parents):
+    if binding.get('origin') == DIRECT_POST_ORIGIN:
+        _mpn_require_direct_bootstrap(kind, request, original_list_query=original_list_query,
+            list_first_transport=list_first_transport, detail_offsets=detail_offsets,
+            observed_detail_parent=observed_detail_parent)
+        if kind == 'list':
+            direct_list_started = True
+        else:
+            _mpn_check_direct_detail(request, identity, query, value=value,
+                original_list_query=original_list_query, detail_offsets=detail_offsets,
+                detail_queries=detail_queries, observed_detail_parent=observed_detail_parent,
+                list_first_transport=list_first_transport, direct_list_started=direct_list_started,
+                direct_detail_parents=direct_detail_parents)
+        direct_started = True
+    else:
+        observed_detail_parent = _mpn_check_observed_binding(kind, request, identity,
+            direct_started=direct_started, observed_detail_parent=observed_detail_parent,
+            detail_offsets=detail_offsets, scoped_only=scoped_only,
+            scoped_context=scoped_context, current_list_ids=current_list_ids)
+    return direct_list_started, direct_started, observed_detail_parent
+
+
 def _reconcile_held(run, readers, scoped_context=None):
     value = run.get('mpn', {})
     if 'attempt' not in value:
@@ -882,7 +1035,18 @@ def _reconcile_held(run, readers, scoped_context=None):
     bindings = value.get('bindings')
     if not isinstance(bindings, list):
         raise MpnSafetyError('MPN captured page bindings are unavailable')
-    by_path = {item['path']: stream for item, stream in readers}; by_item = {item['path']: item for item, _ in readers}; catalogs, headers, header_hashes, details, detail_hashes = {}, {}, {}, {}, {}; header_locations, occurrences = {}, {}; list_first, list_total, detail_offsets = 0, None, {}; list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}; request_language = None; seen_paths = set(); direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT); inventory_scope = value.get('inventory_scope'); scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES; scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
+    by_path = {item['path']: stream for item, stream in readers}
+    by_item = {item['path']: item for item, _ in readers}
+    catalogs, headers, header_hashes, details, detail_hashes = {}, {}, {}, {}, {}
+    header_locations, occurrences = {}, {}
+    list_first, list_total, detail_offsets = 0, None, {}
+    list_mode, list_query, detail_modes, detail_queries = None, None, {}, {}
+    request_language = None
+    seen_paths = set()
+    direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
+    inventory_scope = value.get('inventory_scope')
+    scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES
+    scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
 
     def list_filters(request):
         if scoped_only:
@@ -891,17 +1055,29 @@ def _reconcile_held(run, readers, scoped_context=None):
                     and request == {**scoped_context['initial'], 'First': request['First']})
         return mpn_parent_filters_match(request, inventory_scope=inventory_scope)
 
-    original_list_query = None; list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT; direct_list_started = False; direct_detail_parents = set(); direct_started = False; observed_detail_parent = None; current_list_ids = set(); rounded_tail = None; terminal_proved = False
+    original_list_query = None
+    list_first_transport = value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+    direct_list_started = False
+    direct_detail_parents = set()
+    direct_started = False
+    observed_detail_parent = None
+    current_list_ids = set()
+    rounded_tail = None
+    terminal_proved = False
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get('path') not in by_path:
             raise MpnSafetyError('MPN captured page binding is invalid')
         path = binding['path']
         if path in seen_paths:
             raise MpnSafetyError('MPN original page binding is duplicated')
-        seen_paths.add(path); stream = by_path[path]; stream.seek(0); raw = stream.read(MAX_BODY + 1)
+        seen_paths.add(path)
+        stream = by_path[path]
+        stream.seek(0)
+        raw = stream.read(MAX_BODY + 1)
         if hashlib.sha256(raw).hexdigest() != by_item[path]['sha256']:
             raise MpnSafetyError('MPN held source bytes changed')
-        body = decode_mpn(raw); kind = binding.get('kind')
+        body = decode_mpn(raw)
+        kind = binding.get('kind')
         if kind not in ('catalog', 'list', 'detail') or not path.endswith('-' + kind + '.json'):
             raise MpnSafetyError('MPN page kind differs from its evidence namespace')
         if terminal_proved:
@@ -918,35 +1094,28 @@ def _reconcile_held(run, readers, scoped_context=None):
         payload, request = body.get('Payload'), binding.get('request')
         if not isinstance(payload, dict) or not isinstance(request, dict):
             raise MpnSafetyError('MPN held page/request is unsupported')
-        total = source_integer(payload.get('TotalRecords')); rows = payload.get('Data'); identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'; role = binding.get('terminal_role')
+        total = source_integer(payload.get('TotalRecords'))
+        rows = payload.get('Data')
+        identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+        role = binding.get('terminal_role')
         if (role not in (None, 'rounded-tail-v1', 'empty-probe-v1')
                 or role is not None and (kind != 'list' or inventory_scope != DEBIT_NONZERO_INVENTORY
                                          or binding.get('total_mode') != 'frontier-v1')):
             raise MpnSafetyError('MPN terminal role is unsupported')
-        if (set(request) != {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
-                or type(request['First']) is not int or request['First'] < 0
-                or type(request['Rows']) is not int or request['Rows'] not in MPN_PAGE_SIZES
-                or request['First'] % request['Rows'] or role is None and request['First'] > total
-                or type(request['LanguageId']) is not str or request['LanguageId'] not in REQUEST_LANGUAGES
-                or type(request['SortOrder']) is not int or request['SortOrder'] != -1
-                or request['SortField'] != ('PostingDate' if kind == 'list' else 'TransactionDate')
-                or not isinstance(rows, list) or role is None
-                and len(rows) != min(request['Rows'], max(0, total - request['First']))):
+        if not _mpn_held_request_valid(kind, request, rows, total, role):
             raise MpnSafetyError('MPN held original query/count is invalid')
         if request_language is None:
             request_language = request['LanguageId']
         elif request['LanguageId'] != request_language:
             raise MpnSafetyError('MPN held original request language changed')
-        mode = binding.get('total_mode', 'fixed-v1'); query = normalized_mpn_query(request)
+        mode = binding.get('total_mode', 'fixed-v1')
+        query = normalized_mpn_query(request)
         if role == 'empty-probe-v1':
-            if (rounded_tail is None or binding.get('origin') != (SCOPED_POST_ORIGIN if scoped_only else TERMINAL_PROBE_ORIGIN)
-                    or request != {**original_list_query, 'First': rounded_tail}
-                    or not list_filters(request)
-                    or query != list_query or list_first != len(headers)
-                    or binding.get('parent_id') is not None
-                    or list_total != rounded_tail):
-                raise MpnSafetyError('MPN held terminal probe binding changed')
-            validate_terminal_probe(payload, request['First'], request['Rows'], list_first); terminal_proved = True; list_total = list_first
+            terminal_proved, list_total = _mpn_accept_empty_probe(
+                binding, payload, request, rounded_tail=rounded_tail,
+                original_list_query=original_list_query, scoped_only=scoped_only,
+                list_filters=list_filters, query=query, list_query=list_query,
+                list_first=list_first, headers=headers, list_total=list_total)
             continue
         if binding.get('origin') == TERMINAL_PROBE_ORIGIN:
             raise MpnSafetyError('MPN terminal probe origin has no proof role')
@@ -960,45 +1129,15 @@ def _reconcile_held(run, readers, scoped_context=None):
                 raise MpnSafetyError('MPN scoped-only native list lacks its reviewed bootstrap')
             direct_list_started = scoped_list_first
         elif direct_api:
-            direct = binding.get('origin') == DIRECT_POST_ORIGIN
-            if direct:
-                observed_progress = detail_offsets.get(observed_detail_parent)
-                if (kind == 'list' and (original_list_query is None or request['First'] == 0)
-                        or not list_first_transport and (observed_progress is None
-                            or observed_progress[0] != observed_progress[1])):
-                    raise MpnSafetyError('MPN direct source lacks its completed observed bootstrap')
-                if kind == 'list' and request != {**original_list_query, 'First': request['First']}:
-                    raise MpnSafetyError('MPN direct list query changed from its observed bootstrap')
-                if kind == 'list':
-                    direct_list_started = True
-                else:
-                    if observed_detail_parent is None and list_first_transport and direct_list_started:
-                        if value.get('source_pins') != CURRENT_SOURCE_PINS:
-                            raise MpnSafetyError('MPN direct detail query lacks its reviewed provider pair')
-                        expected = mpn_list_first_detail_query(request[identity], original_list_query['LanguageId'])
-                        if request != {**expected, 'First': request['First']}:
-                            raise MpnSafetyError('MPN direct detail query changed from its fixed bootstrap')
-                    else:
-                        if (observed_progress is None or observed_progress[0] != observed_progress[1]
-                                or request[identity] == observed_detail_parent
-                                or any(query[key] != expected
-                                       for key, expected in detail_queries[observed_detail_parent].items()
-                                       if key != identity)):
-                            raise MpnSafetyError('MPN direct detail query changed from its observed bootstrap')
-                    direct_detail_parents.add(request[identity])
-                direct_started = True
-            elif direct_started or (kind == 'list' and observed_detail_parent is not None
-                                    and (observed_progress := detail_offsets.get(observed_detail_parent)) is not None
-                                    and observed_progress[0] == observed_progress[1]):
-                raise MpnSafetyError('MPN observed grids cannot resume after the direct bootstrap')
-            elif kind == 'detail':
-                if observed_detail_parent is not None and observed_detail_parent != request[identity]:
-                    raise MpnSafetyError('MPN direct transport has more than one observed detail parent')
-                if scoped_only and (scoped_context is None or not scoped_context['year_rows']
-                        or request[identity] != scoped_context['year_rows'][0]['RecordId']
-                        or request[identity] not in current_list_ids):
-                    raise MpnSafetyError('MPN scoped-only observed detail lacks its bootstrap parent')
-                observed_detail_parent = request[identity]
+            direct_list_started, direct_started, observed_detail_parent = _mpn_check_direct_binding(
+                kind, binding, request, identity, query, value=value,
+                original_list_query=original_list_query,
+                list_first_transport=list_first_transport, detail_offsets=detail_offsets,
+                detail_queries=detail_queries, scoped_only=scoped_only,
+                scoped_context=scoped_context, current_list_ids=current_list_ids,
+                observed_detail_parent=observed_detail_parent,
+                direct_list_started=direct_list_started, direct_started=direct_started,
+                direct_detail_parents=direct_detail_parents)
         if kind == 'list':
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
@@ -1014,32 +1153,19 @@ def _reconcile_held(run, readers, scoped_context=None):
                 rounded_tail = total
             else:
                 validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
-            list_first += len(rows); list_total = total; list_mode, list_query = mode, query; current_list_ids.clear()
-            for header_index, header in enumerate(rows):
-                if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
-                        or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
-                        or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
-                        or not mpn_parent_matches_scope(header, inventory_scope)):
-                    raise MpnSafetyError('MPN held parent identity/scope changed')
-                identifier, fingerprint = header['RecordId'], _source_digest(header)
-                if scoped_only:
-                    if (type(header.get('PeriodCode')) is not str
-                            or header['PeriodCode'] not in scoped_context['plan']['codes']
-                            or identifier in headers
-                            or identifier in scoped_context['year_fingerprints']
-                            and scoped_context['year_fingerprints'][identifier] != fingerprint):
-                        raise MpnSafetyError('MPN scoped-only held parent period/identity changed')
-                    if not headers and not scoped_list_first and (not scoped_context['year_rows']
-                            or identifier != scoped_context['year_rows'][0]['RecordId']):
-                        raise MpnSafetyError('MPN scoped-only first held parent differs from observed bootstrap')
-                if role == 'rounded-tail-v1' and identifier in header_hashes:
-                    raise MpnSafetyError('MPN rounded terminal parent is duplicated')
-                if identifier in header_hashes and header_hashes[identifier] != fingerprint:
-                    raise MpnSafetyError('MPN held duplicate parent changed')
-                header_hashes[identifier] = fingerprint; headers.setdefault(identifier, header); header_locations.setdefault(identifier, (by_item[path]['sha256'], header_index))
-                current_list_ids.add(identifier)
+            list_first += len(rows)
+            list_total = total
+            list_mode, list_query = mode, query
+            current_list_ids.clear()
+            _mpn_accept_list_headers(
+                rows, value=value, run=run, inventory_scope=inventory_scope,
+                scoped_only=scoped_only, scoped_context=scoped_context,
+                scoped_list_first=scoped_list_first, role=role, header_hashes=header_hashes,
+                headers=headers, header_locations=header_locations,
+                current_list_ids=current_list_ids, path=path, by_item=by_item)
         else:
-            parent = request[identity]; previous_first, previous_total = detail_offsets.get(parent, (0, None))
+            parent = request[identity]
+            previous_first, previous_total = detail_offsets.get(parent, (0, None))
             if (binding.get('origin') == DIRECT_POST_ORIGIN
                     and (parent not in current_list_ids
                          or period_code_year(headers[parent].get('PeriodCode')) not in (None, run['year']))):
@@ -1049,7 +1175,10 @@ def _reconcile_held(run, readers, scoped_context=None):
                     or parent in detail_queries and detail_queries[parent] != query
                     or binding.get('parent_id') != parent):
                 raise MpnSafetyError('MPN held detail query/parent changed')
-            validate_page_total(payload, request['First'], request['Rows'], previous_total, mode=mode); detail_offsets[parent] = (previous_first + len(rows), total); detail_modes[parent], detail_queries[parent] = mode, query; values = details.setdefault(parent, [])
+            validate_page_total(payload, request['First'], request['Rows'], previous_total, mode=mode)
+            detail_offsets[parent] = (previous_first + len(rows), total)
+            detail_modes[parent], detail_queries[parent] = mode, query
+            values = details.setdefault(parent, [])
             _mpn_reconcile_detail_rows(rows, parent, path=path, by_item=by_item,
                 header_locations=header_locations, occurrences=occurrences,
                 detail_hashes=detail_hashes, values=values)
