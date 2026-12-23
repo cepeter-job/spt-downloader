@@ -62,8 +62,15 @@ compaction. Do not append5322 after totals or change the sanitized resource.
 
 ## Row compaction benchmark (#410)
 
-Row compaction remains deferred until measured on a hosted runner. The
-`run-row-compaction-benchmark.yml` workflow runs the current Corporate
+Hosted baseline on `9cf1b453` (run `51279410659`, attempt 1, `windows-2022`,
+Python 3.14.8, openpyxl 3.1.5, 3/3 samples per case) measured fragmented
+deletion cost tracking contiguous-run count: alternating-5000 (2,500 runs)
+77.2 s Corporate / 81.0 s Masa, sparse-10000 (1,000 runs, 9,000 rows) 39.2 s /
+71.9 s, contiguous-100 (1 run) 0.001 s / 0.007 s, and the no-delete control
+made no calls. Peak minus baseline RSS stayed at or below 7.6 MiB. Disposition:
+optimization is justified as a separate follow-up, sharing a low-level removal
+primitive first; single-pass relocation only if measured benefit remains.
+The `run-row-compaction-benchmark.yml` workflow runs the current Corporate
 `_compact_layout`/`_remove_rows` and Masa `_compact_rows` paths on synthetic
 sheets for contiguous (100 rows), alternating (1,000 and 5,000), sparse
 (10,000) and no-delete (10,000) cases. Each fixture has header row 1, body
