@@ -10,7 +10,8 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Border, Color, Side
 
 from coretax_template_cells import (load_template_workbook, _write, _grow,
-                                    _raw_evidence, _unmapped_identities, _remove_rows)
+                                    _raw_evidence, _unmapped_identities, _remove_rows,
+                                    _compact_layout as _shared_compact_layout)
 
 FORMS = ['L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L9', 'L10-A', 'L10-C',
          'L11-A', 'L11-B', 'L11-C']
@@ -585,21 +586,8 @@ def _compact_layout(sheet, form, deleted, der_row, averages):
     # travel with their captured rows instead of being guessed at a new index.
     if form == 'l1-d':
         deleted.update(range(1, 5))
-    ordered = sorted(deleted)
-    runs = []
-    for row in ordered:
-        if runs and runs[-1][0] + runs[-1][1] == row:
-            runs[-1][1] += 1
-        else:
-            runs.append([row, 1])
-    for first, count in reversed(runs):
-        _remove_rows(sheet, first, count)
-
-    def moved(row):
-        return row - sum(old < row for old in ordered)
-
-    return moved(der_row), {index: re.sub(r'[0-9]+$', lambda match: str(moved(int(match[0]))), address)
-                            for index, address in averages.items()}
+    return _shared_compact_layout(sheet, deleted, der_row=der_row, averages=averages,
+                                 whole_accounting=False, validate=False)
 
 
 def _label(value):
