@@ -458,6 +458,11 @@ def self_test(report=None):
             _self_test_start(app, automatic_login, mode_control)
             shortcut_report, sorting = _self_test_selection(app, root)
             _self_test_progress(app)
+            # Finalize unreachable Tk variables from the setup helpers on this
+            # GUI thread. The diagnostics sink runs on another thread; if cyclic
+            # GC frees a Tk variable there, cross-thread Tcl finalization can wait
+            # for a main loop while this thread is blocked in log.flush().
+            gc.collect()
             diagnostic_report = diagnostics.self_test(Path(folder) / 'diagnostic-test')
             return _self_test_report(
                 report, folder, root, diagnostic_report,
