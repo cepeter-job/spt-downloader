@@ -75,14 +75,14 @@ stored values. Checkpoints, proof, native eligibility and PARTIAL gates remain
 unchanged. Binding tests can isolate original geometry; independent saved export
 tests must exercise final compaction without suppressing it.
 
-PPh21 L-IA dan Unifikasi DAFTAR-I memakai parser persentase bersama di
-`coretax_template_cells.py`. Blank tetap kosong; hanya angka biasa atau
-digit ASCII dengan koma desimal opsional dalam rentang 0–100 yang boleh
-menjadi pecahan numerik. Periksa maksimum 15 digit koefisien sumber sebelum
-pembagian, kesetaraan desimal setelah konversi float, dan batas minimum
-normal Excel untuk hasil nonzero. Underflow, subnormal, dan presisi tidak
-aman tetap literal dan unresolved; jangan mengubah checkpoint atau grammar
-persentase Badan yang terpisah.
+PPh21 L-IA and Unifikasi DAFTAR-I use the shared percentage parser in
+`coretax_template_cells.py`. Blank stays empty; only ordinary numbers or
+ASCII digits with an optional decimal comma in the 0–100 range may become
+numeric fractions. Check the maximum 15 source-coefficient digits before
+division, decimal equality after float conversion, and the Excel normal
+minimum bound for nonzero results. Underflow, subnormal and unsafe precision
+remain literal and unresolved; do not change checkpoints or the separate
+Badan percentage grammar.
 
 ## Issue #385 consolidated mapping boundary
 

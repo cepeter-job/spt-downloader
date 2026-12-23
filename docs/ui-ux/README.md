@@ -1,104 +1,104 @@
-# Panduan pengembangan UI/UX SPT Downloader
+# SPT Downloader UI/UX development guide
 
-**Keputusan pemilik, 12 Oktober 2026:** gunakan desain **B**, pertahankan **Tkinter/ttk**, dan utamakan proses serta hasil yang mudah dipahami sebelum menambah fitur. Bahasa antarmuka harus terasa seperti petunjuk dari rekan kerja, bukan log mesin atau dokumen teknis.
+**Owner decision, 12 October 2026:** use design **B**, keep **Tkinter/ttk**, and prioritize understandable process and results before adding features. Interface language should feel like guidance from a coworker, not a machine log or technical document.
 
-Untuk fitur yang sudah ada, batas yang masih terbuka dan bukti per commit, gunakan
-[baseline UI/UX 21 Oktober](baseline-2026-10-21.md). Halaman ini memegang arah desain
-dan pemetaan Tkinter; pola interaksi, copy, dan checklist dipelihara di halaman
-masing-masing. Snapshot dan laporan lama tetap menjadi sejarah, bukan persetujuan
-untuk membangun ulang fitur atau memulihkan footer yang telah dihapus.
+For existing features, remaining open boundaries and per-commit evidence, use the
+[21 October UI/UX baseline](baseline-2026-10-21.md). This page holds design direction
+and the Tkinter mapping; interaction patterns, copy and checklists live on their
+own pages. Old snapshots and reports remain history, not approval to rebuild
+features or restore footers that were removed.
 
-## Mulai dari sini
+## Start here
 
-| Kebutuhan | Baca |
+| Need | Read |
 | --- | --- |
-| Menentukan fitur yang sudah ada dan pekerjaan berikutnya | [Baseline aktif 21 Oktober 2026](baseline-2026-10-21.md) |
-| Meninjau hasil dialog dan performa | [Phase 2](../superpowers/reports/2026-10-20-ui-b-phase2-evidence.md) dan [PR #58: angka serta batas ukur](../superpowers/reports/2026-10-21-phase2-performance-evidence.md) |
-| Menelusuri alasan desain tahap 1 | [Spesifikasi B-TK-1 historis](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md); rekonsiliasi dahulu dengan baseline aktif |
-| Menulis judul, tombol, petunjuk, atau pesan gagal | [Bahasa antarmuka](bahasa-antarmuka.md) |
-| Menambahkan layar atau mengubah proses dan hasil | [Pola layar dan status](pola-dan-status.md) |
-| Menyiapkan fitur baru, review PR, dan pengujian | [Checklist dan template fitur](checklist-fitur.md) |
+| Determine existing features and next work | [Active baseline 21 October 2026](baseline-2026-10-21.md) |
+| Review dialog results and performance | [Phase 2](../superpowers/reports/2026-10-20-ui-b-phase2-evidence.md) and [PR #58: numbers and measurement limits](../superpowers/reports/2026-10-21-phase2-performance-evidence.md) |
+| Trace the stage-1 design rationale | [Historical B-TK-1 spec](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md); reconcile with the active baseline first |
+| Write titles, buttons, hints or failure messages | [Interface language](bahasa-antarmuka.md) |
+| Add screens or change process and results | [Screen and status patterns](pola-dan-status.md) |
+| Prepare a new feature, PR review and testing | [Feature checklist and template](checklist-fitur.md) |
 
-Pedoman ini melengkapi [AGENTS.md](../../AGENTS.md), [arsitektur](../arsitektur.md), dan panduan pengembangan repo. Jika mockup bertentangan dengan pemeriksaan keamanan atau kelengkapan data, perbaiki mockup, bukan melemahkan pemeriksaannya. Kode dan tes membuktikan perilaku baseline; perubahan yang sengaja diminta pemilik harus dicatat, bukan dihapus oleh desain lama.
+This guide complements [AGENTS.md](../../AGENTS.md), [architecture](../arsitektur.md), and the repo development guide. If a mockup conflicts with safety or data-completeness checks, fix the mockup, do not weaken the checks. Code and tests prove baseline behavior; changes the owner deliberately requested must be recorded, not erased by old design.
 
-## 1. Bentuk aplikasi yang dipilih
+## 1. Selected application form
 
-B adalah satu layar kerja, bukan wizard yang menambah halaman. Pengguna mengisi NPWP dan tahun pajak, lalu memilih **Mulai unduh**. Bagian proses menggantikan formulir ketika unduhan berjalan. Sesudah inventaris ditemukan, dialog meminta pilihan SPT secara eksplisit sebelum rincian diambil. Dialog penggantian muncul jika diperlukan sebelum publikasi. Tahap, ringkasan NPWP/tahun, dan hasil tetap mudah ditemukan pada jendela utama.
+B is a single work screen, not a wizard that adds pages. The user fills in NPWP and tax year, then selects **Mulai unduh**. The process section replaces the form while the download runs. After the inventory is found, a dialog explicitly asks for SPT selections before details are fetched. A replacement dialog appears if needed before publication. The stage, NPWP/year summary and results stay easy to find on the main window.
 
-Pengaturan tetap dialog terpisah pada implementasi Tkinter. Pemilihan dan penggantian memakai dialog native yang sudah ada. Login, CAPTCHA, dan verifikasi tambahan tetap dilakukan di browser milik aplikasi. Jangan meniru form login portal di dalam aplikasi.
+Settings remains a separate dialog in the Tkinter implementation. Selection and replacement use the existing native dialogs. Login, CAPTCHA and additional verification still happen in the application-owned browser. Do not imitate the portal login form inside the application.
 
-Pada jendela lebar, ringkasan berada di samping. Saat ruang menyempit, pindahkan ringkasan ke atas. Jangan menyembunyikan NPWP/tahun aktif, memperkecil teks agar semua muat, atau menambah navigasi hanya untuk meniru dashboard web. Gunakan gulir vertikal bila perlu.
+On wide windows, the summary sits to the side. When space narrows, move the summary to the top. Do not hide the active NPWP/year, shrink text so everything fits, or add navigation just to imitate a web dashboard. Use vertical scrolling if needed.
 
-**Belum termasuk:** antrean multi-NPWP, unduhan paralel, riwayat, resume GUI, pemilihan lokasi baru, dark mode, dan migrasi toolkit. Fitur tersebut memerlukan kebutuhan dan keputusan terpisah. Pemilihan SPT dan PDF yang sudah didukung bukan fitur baru dalam redesign ini. **Sudah tersedia:** pilihan sumber detail `DOM` / `JSON`. Profil desktop baru atau preferensi sumber yang hilang/tidak sah memakai `json-first`; nilai sah yang tersimpan, termasuk DOM, dipertahankan. Default CLI/library tanpa opsi tetap DOM. Mode ini bukan janji semua format selalu memakai JSON atau lebih cepat.
+**Not included yet:** multi-NPWP queue, parallel downloads, history, GUI resume, new location picker, dark mode and toolkit migration. Those features need separate requirements and decisions. SPT selection and PDFs already supported are not new features in this redesign. **Already available:** `DOM` / `JSON` detail source choice. A new desktop profile or a missing/invalid source preference uses `json-first`; a valid stored value, including DOM, is kept. The CLI/library default without the option stays DOM. This mode is not a promise that every format always uses JSON or is faster.
 
-## 2. Urutan prioritas
+## 2. Priority order
 
-Pertama, pengguna harus tahu apa yang sedang berlangsung, kapan perlu bertindak, apakah hasilnya lengkap, dan apa yang bisa dilakukan setelah gagal. Kedua, rapikan formulir, dialog pemilihan/penggantian, Pengaturan, fokus keyboard, dan jendela kecil. Ketiga, ukur performa dan aksesibilitas pada Windows. Fitur baru dibahas setelah masalah penting pada alur tersebut ditutup.
+First, users must know what is happening, when they need to act, whether results are complete, and what they can do after a failure. Second, tidy the forms, selection/replacement dialogs, Settings, keyboard focus and small windows. Third, measure performance and accessibility on Windows. New features are discussed after important issues in that flow are closed.
 
-Tampilan yang menarik tidak cukup untuk menyebut pekerjaan selesai. Ukuran keberhasilan desain: pengguna dapat menjalankan tugas dan menjelaskan hasilnya dengan benar, tanpa membaca dokumentasi developer.
+An attractive appearance is not enough to call the work done. Design success measure: users can complete the task and explain the result correctly without reading developer documentation.
 
-## 3. Batas teknis yang harus tetap
+## 3. Technical boundaries that must remain
 
-GUI tetap tipis dan hanya memperbarui widget pada thread utama. Browser, Excel
-serta PDF berada di worker; controller mengesahkan status dan lokasi hasil.
-Tata letak atau kata yang lebih ramah tidak boleh melemahkan validasi scope,
-consent, tenggat, Stop, atau kepemilikan proses.
+The GUI stays thin and updates widgets only on the main thread. Browser, Excel
+and PDF work lives in the worker; the controller validates status and result
+locations. Friendlier layout or wording must not weaken scope validation,
+consent, deadlines, Stop or process ownership.
 
-Rujukan rinci dipelihara pada satu pemilik topik:
+Detailed references are maintained by one topic owner:
 
-- [Pola layar/status](pola-dan-status.md): input literal, search vs sort, fokus,
-  keputusan dialog, COMPLETE/PARTIAL, dan Pengaturan dengan origin Satu tetap.
-- [Kontrak backend](../arsitektur.md): identitas/provenance, exit code, sumber
-  angka, workbook masa/model, PDF terverifikasi, resume dan rollback.
-- [AGENTS.md](../../AGENTS.md): batas akses, privasi dan lingkungan eksekusi.
+- [Screen/status patterns](pola-dan-status.md): literal input, search vs sort, focus,
+  dialog decisions, COMPLETE/PARTIAL, and Settings with a fixed Satu origin.
+- [Backend contract](../arsitektur.md): identity/provenance, exit codes, number
+  sources, period/model workbooks, verified PDFs, resume and rollback.
+- [AGENTS.md](../../AGENTS.md): access limits, privacy and execution environment.
 
-Selalu perbaiki mockup yang melanggar kontrak tersebut, bukan mengubah guard
-agar cocok dengan mockup. Angka 99%, event sukses lama, metadata PDF atau
-penutupan dialog tidak boleh ditafsirkan sebagai keberhasilan/consent baru.
+Always fix a mockup that violates these contracts, rather than changing guards
+to fit the mockup. A 99% figure, old success events, PDF metadata or a dialog
+closure must not be interpreted as new success/consent.
 
-## 4. Cara memetakan desain ke Tkinter/ttk
+## 4. How to map the design to Tkinter/ttk
 
-Gunakan `ttk.Entry`, `ttk.Combobox` readonly, `ttk.Checkbutton`, `ttk.Button`, `ttk.Progressbar`, `ttk.Treeview` dengan scrollbar, dan `Toplevel`. Pertahankan titlebar Windows asli. Jangan menggambar seluruh antarmuka di Canvas demi mengejar screenshot. Canvas boleh menjadi viewport bagi frame berisi widget native.
+Use `ttk.Entry`, readonly `ttk.Combobox`, `ttk.Checkbutton`, `ttk.Button`, `ttk.Progressbar`, `ttk.Treeview` with scrollbars, and `Toplevel`. Keep the native Windows title bar. Do not draw the whole interface on a Canvas just to match screenshots. A Canvas may be a viewport for a frame containing native widgets.
 
-Kelompokkan pola berulang, bukan membuat abstraksi untuk setiap label. B-TK-1 memisahkan tanggung jawab state presentasi, katalog teks, style/layout, dan view. Pada irisan 1, `spt_desktop/ui_state.py`, `ui_copy.py`, `ui_theme.py`, dan `ui_views.py` sudah ditambahkan. Modul tersebut belum berarti semua pola/status tahap berikutnya selesai. Pertahankan `App(root, workspace, controller=None)` serta API consent controller. Jangan mengubah allowlist worker hanya untuk menambah teks GUI.
+Group repeated patterns, rather than creating an abstraction for every label. B-TK-1 separates presentation state, text catalog, style/layout and view responsibilities. In slice 1, `spt_desktop/ui_state.py`, `ui_copy.py`, `ui_theme.py`, and `ui_views.py` were added. Those modules do not mean all next-stage patterns/statuses are done. Keep `App(root, workspace, controller=None)` and the controller consent API. Do not change the worker allowlist just to add GUI text.
 
-Katalog teks memakai ID stabil seperti `download.complete.title`, bukan teks itu sendiri sebagai key. Placeholder bernama, misalnya `{processed}`, `{total}`, dan `{verified}`, diperiksa sebelum format. Hindari merangkai potongan kalimat. Nilai tidak diketahui bukan nol. Jika event tidak menyediakan penyebab rinci, gunakan pesan generik yang aman, bukan menebak dari exception.
+The text catalog uses stable IDs such as `download.complete.title`, not the text itself as the key. Named placeholders, for example `{processed}`, `{total}`, and `{verified}`, are checked before formatting. Avoid concatenating sentence fragments. An unknown value is not zero. If an event provides no detailed cause, use a safe generic message rather than guessing from the exception.
 
-Tetap gunakan `after()` dan aliran event yang sudah ada. Jangan menambahkan loop menunggu, tidur, parsing workbook, atau proses browser pada callback. Polling baseline 100 ms dan queue 128 event bukan alasan merender ulang seluruh layar setiap event. Consent memakai pesan privat; daftar record tidak dipindahkan ke stdout. Referensi: [controller baseline](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/controller.py), [Tkinter 3.14](https://docs.python.org/3.14/library/tkinter.html#threading-model).
+Keep using `after()` and the existing event flow. Do not add wait loops, sleeps, workbook parsing or browser processes to callbacks. The baseline 100 ms polling and 128-event queue are not a reason to re-render the whole screen on every event. Consent uses private messages; record lists are not moved to stdout. References: [baseline controller](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/controller.py), [Tkinter 3.14](https://docs.python.org/3.14/library/tkinter.html#threading-model).
 
-## 5. Fondasi visual
+## 5. Visual foundation
 
-| Elemen | Acuan desain B |
+| Element | Design B reference |
 | --- | --- |
-| Tipografi Windows | Segoe UI atau Tk named fonts. Jangan membundel font dari aset desain. |
-| Ukuran rancangan | Judul 24/32, subjudul 18/26, isi 14/22, catatan 12/18; pemetaan point/DIP diuji. |
-| Spasi | 4, 8, 12, 16, 24, 32 DIP. |
-| Kontrol | Sasaran 40–44 DIP, mengikuti tinggi font dan padding native. |
-| Sudut | Kontrol 4, panel 8; tema native lebih penting daripada kesamaan piksel mutlak. |
-| Warna | Aksi `#0F6CBD`, teks `#182230`, sekunder `#526173`, peringatan `#854D0E`, gagal `#B42318`. |
-| Fokus | Terlihat jelas; High Contrast mengikuti warna sistem. |
+| Windows typography | Segoe UI or Tk named fonts. Do not bundle fonts from design assets. |
+| Design sizes | Title 24/32, subtitle 18/26, body 14/22, note 12/18; point/DIP mapping is tested. |
+| Spacing | 4, 8, 12, 16, 24, 32 DIP. |
+| Controls | Target 40–44 DIP, following native font height and padding. |
+| Corners | Controls 4, panels 8; native theme matters more than absolute pixel match. |
+| Colors | Action `#0F6CBD`, text `#182230`, secondary `#526173`, warning `#854D0E`, failure `#B42318`. |
+| Focus | Clearly visible; High Contrast follows system colors. |
 
-Token adalah acuan bersama, bukan hex baru yang disalin bebas. Inter pada pratinjau tidak menjamin metrik sama dengan Segoe UI. Jika label tidak muat, perbaiki layout, bukan mengecilkan huruf atau memotong arti. Teks khusus pemilik tetap utuh dan boleh membungkus.
+Tokens are a shared reference, not new hex values copied freely. Inter in a preview does not guarantee the same metrics as Segoe UI. If a label does not fit, fix the layout rather than shrinking letters or cutting meaning. Owner-specific text stays intact and may wrap.
 
-Target visual: teks biasa minimal 4,5:1, teks besar serta komponen/fokus relevan 3:1, pembesaran teks sampai 200%. Ini acuan desain, bukan sertifikat kepatuhan native. Rujukan: [WCAG 2.2](https://www.w3.org/TR/WCAG22/). Pengujian Windows mencakup keyboard, Narrator/NVDA, High Contrast, DPI antar-monitor, dan urutan fokus. Target geometry serta anggaran kinerja tetap dibedakan dari hasil ukur. PR #58 menyediakan bukti sintetis filter, opening, cancellation dan screenshot; full-size 200%, pembaca layar serta High Contrast belum dinyatakan diterima.
+Visual targets: body text at least 4.5:1, large text and relevant components/focus 3:1, text enlargement up to 200%. These are design references, not a native compliance certificate. Reference: [WCAG 2.2](https://www.w3.org/TR/WCAG22/). Windows testing covers keyboard, Narrator/NVDA, High Contrast, cross-monitor DPI and focus order. Geometry targets and performance budgets remain distinct from measured results. PR #58 provides synthetic evidence for filter, opening, cancellation and screenshots; full-size 200%, screen readers and High Contrast are not yet accepted.
 
-## 6. Sumber desain dan pengelolaan revisi
+## 6. Design source and revision management
 
-[MagicPath B](https://designs.magicpath.ai/v1/warmly-meadow-4315), komponen `460285747178659840` revisi `460301118992445440`, menjadi acuan struktur visual. A/C adalah arsip perbandingan. Prototipe B tersebut belum memuat pemilihan/penggantian terbaru dan masih memiliki kalimat lama tentang semua masa/PDF; gunakan koreksi B-TK-1, bukan menurunkan perilaku produk agar cocok dengannya.
+[MagicPath B](https://designs.magicpath.ai/v1/warmly-meadow-4315), component `460285747178659840` revision `460301118992445440`, is the visual structure reference. A/C are comparison archives. That B prototype does not yet include the latest selection/replacement and still has old sentences about all periods/PDFs; use the B-TK-1 corrections, do not downgrade product behavior to match it.
 
-Figma/Penpot opsional, tidak menjadi syarat melanjutkan pekerjaan. Paket B-copy-2 dan 36 mockup adalah referensi historis yang perlu diselaraskan untuk layar terbaru. SVG bukan pengganti component instances atau binding; keberhasilan build prototipe bukan bukti aplikasi Tkinter sudah diuji.
+Figma/Penpot is optional, not a requirement to continue work. The B-copy-2 package and 36 mockups are historical references that need alignment for the latest screens. SVG is not a replacement for component instances or bindings; a successful prototype build is not proof the Tkinter application is tested.
 
-Teks yang dikunci pemilik, `app.bugreport` dan larangan memulihkan `app.credit` mengikuti [panduan bahasa](bahasa-antarmuka.md#teks-khusus-yang-tidak-diganti). Aturan gaya umum tidak menghapus kata yang telah diminta dan dikontrak tes.
+Owner-locked text, `app.bugreport` and the prohibition on restoring `app.credit` follow the [language guide](bahasa-antarmuka.md#teks-khusus-yang-tidak-diganti). General style rules do not remove words that were requested and test-contracted.
 
-Setiap perubahan mencatat alasan, copy ID/layar terdampak, kondisi pemicu, sumber data, tindakan tombol, pemeriksaan yang dijalankan, dan bukti yang belum tersedia. Perbarui docs/aset bersama implementasi. Saat codebase berubah, pin commit dan periksa kembali App/controller/interaction/worker/output/runtime serta tes consent/teks.
+Every change records the reason, affected copy IDs/screens, trigger conditions, data source, button action, checks run, and evidence not yet available. Update docs/assets with the implementation. When the codebase changes, pin the commit and re-check App/controller/interaction/worker/output/runtime and consent/text tests.
 
-## 7. Syarat sebelum implementasi
+## 7. Requirements before implementation
 
-Mulai dari delta terhadap [baseline aktif](baseline-2026-10-21.md), lalu gunakan
-[checklist fitur dan PR](checklist-fitur.md). Bedakan perubahan perilaku, copy,
-layout dan bukti yang dibutuhkan; jangan meminta implementasi ulang tahap yang
-sudah selesai. Perubahan dokumentasi tidak mengotorisasi merge atau deployment.
+Start from the delta against the [active baseline](baseline-2026-10-21.md), then use
+the [feature and PR checklist](checklist-fitur.md). Distinguish behavior changes, copy,
+layout and required evidence; do not ask for re-implementation of completed stages.
+Documentation changes do not authorize merge or deployment.
 
-Batas eksekusi mengikuti [AGENTS.md](../../AGENTS.md#verification), prosedur setup
-dan tes mengikuti [pengembangan](../pengembangan.md). Pemeriksaan dokumen/source
-bukan bukti baru atas screenshot, aksesibilitas, performa atau akun nyata.
+Execution limits follow [AGENTS.md](../../AGENTS.md#verification); setup and test
+procedures follow [development](../pengembangan.md). Document/source checks are
+not new evidence for screenshots, accessibility, performance or real accounts.

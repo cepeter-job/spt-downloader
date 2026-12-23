@@ -1,68 +1,68 @@
-# Pemeriksaan auto-clean saat startup GUI
+# Auto-clean check at GUI startup
 
-**Status: implemented dan di-merge pada PR #345; perilaku output-hilang
-diperbarui oleh PR #407.**
+**Status: implemented and merged in PR #345; missing-output behavior
+updated by PR #407.**
 
-## Latar historis
+## Historical background
 
-Baseline historis pada `origin/main` (`4567dd5`): satu-satunya pemicu
-auto-clean adalah
-`JobController._finish()` (`spt_desktop/controller.py:325-339`), yaitu setelah
-worker selesai. `App.__init__()` (`spt_desktop/app.py:257-260`) hanya menjadwalkan
-`_refresh_storage()`, yang bersifat read-only. Jika aplikasi dibuka ulang dalam
-keadaan sudah ada job lama yang memenuhi syarat (misalnya worker pernah gagal
-dimulai atau aplikasi ditutup sebelum `worker.finished`), tidak ada pemeriksaan
-auto-clean sampai jobs baru selesai.
+Historical baseline on `origin/main` (`4567dd5`): the only auto-clean trigger
+was
+`JobController._finish()` (`spt_desktop/controller.py:325-339`), that is, after
+a worker finished. `App.__init__()` (`spt_desktop/app.py:257-260`) only scheduled
+`_refresh_storage()`, which is read-only. If the application was reopened while
+eligible old jobs already existed (for example a worker had failed to start or
+the application was closed before `worker.finished`), no auto-clean check ran
+until new jobs finished.
 
-## Perilaku yang diimplementasikan
+## Implemented behavior
 
-Usulan berikut diimplementasikan pada PR #345; perilaku output-hilang
-mengikuti pembaruan PR #407.
+The following proposal was implemented in PR #345; missing-output behavior
+follows the PR #407 update.
 
-1. Setelah jendela GUI dibangun, App menjadwalkan satu pemeriksaan auto-clean
-   asynchronous pada event loop Tk. Pemeriksaan hanya berjalan untuk App yang
-   benar-benar memiliki `JobController` (bukan self-test dengan controller
-   sintetik).
-2. Thread **non-daemon** memanggil `prune_published_jobs(workspace, downloads,
-   keep_jobs, exclude=<job aktif>)`. `keep_jobs == 0` melewati pemeriksaan.
-3. Kegagalan mendapatkan folder Downloads atau kesalahan OSError/ValueError/
-   TypeError/RuntimeError ditelan dengan aman: startup tidak boleh gagal karena
-   housekeeping, dan tidak ada status job yang diubah.
-4. Tidak ada penghapusan PARTIAL/FAILED, tidak ada penghapusan job aktif, dan
-   tidak ada dialog/konfirmasi baru. `prune_published_jobs` tetap melakukan
-   verifikasi seal + batas retensi yang sama: output publikasi yang masih ada
-   diverifikasi byte-per-byte terhadap klaim seal, sedangkan output yang sudah
-   hilang harus lolos verifikasi ketiadaan dan ancestry sebelum penghapusan.
-5. Inventory manual (`inspect_job_storage`) tetap read-only saat startup.
-6. `_dispose()` **tidak** melakukan join pada thread Tk; menutup jendela tetap
-   responsif. Karena thread non-daemon, proses tetap menunggu sampai
-   `prune_published_jobs()` selesai; tidak ada proses yang keluar di tengah
+1. After the GUI window is built, the App schedules one asynchronous
+   auto-clean check on the Tk event loop. The check runs only for an App that
+   actually owns a `JobController` (not self-tests with a synthetic
+   controller).
+2. A **non-daemon** thread calls `prune_published_jobs(workspace, downloads,
+   keep_jobs, exclude=<job aktif>)`. `keep_jobs == 0` skips the check.
+3. Failures to obtain the Downloads folder or OSError/ValueError/
+   TypeError/RuntimeError errors are safely swallowed: startup must not fail
+   because of housekeeping, and no job status is changed.
+4. No PARTIAL/FAILED deletion, no active-job deletion, and no new
+   dialog/confirmation. `prune_published_jobs` still performs the same seal
+   verification and retention limits: publication outputs that still exist
+   are verified byte-per-byte against seal claims, while outputs that are
+   already missing must pass absence and ancestry verification before
+   deletion.
+5. Manual inventory (`inspect_job_storage`) stays read-only at startup.
+6. `_dispose()` does **not** join the Tk thread; closing the window stays
+   responsive. Because the thread is non-daemon, the process still waits until
+   `prune_published_jobs()` finishes; no process exits in the middle of
    `_remove_tree()`.
 
-## Yang tidak berubah
+## What did not change
 
-- Verifikasi publikasi, batas `run.json` bersama 128 MiB
-  (`RUN_JSON_MAX_BYTES` / `_MAX_RUN_BYTES`), batas terpisah 128 KiB seal dan
-  2 KiB terminal marker, `keep_jobs`, dan segel tidak dilonggarkan. Hanya job
-  privat yang dihapus sesuai aturan retensi dan guard; Downloads tidak pernah
-  dihapus.
-- Job bersegel COMPLETE yang kehilangan folder publikasi tetap dapat dihapus
-  setelah skema seal, hash `run.json`, digest pohon sumber, klaim file,
-  keamanan path dan fingerprint seal/`run.json` diverifikasi ulang, termasuk
-  validasi ulang ketiadaan/ancestry segera sebelum penghapusan pertama. Job
-  dengan output yang masih ada wajib cocok byte-per-byte dengan klaim seal;
-  bukti yang ada tetapi tidak lolos verifikasi tetap dilindungi.
-- Event diagnostik `jobs.prune_attempt` dan hitungan `jobs.incomplete_cleanup`
-  dicatat oleh PR #346.
+- Publication verification, the shared 128 MiB `run.json` limit
+  (`RUN_JSON_MAX_BYTES` / `_MAX_RUN_BYTES`), the separate 128 KiB seal and
+  2 KiB terminal-marker limits, `keep_jobs`, and seals are not relaxed. Only
+  private jobs are deleted according to retention rules and guards; Downloads
+  is never deleted.
+- A sealed COMPLETE job that has lost its publication folder can still be
+  deleted after the seal schema, `run.json` hash, source-tree digest, file
+  claims, path safety and seal/`run.json` fingerprint are re-verified,
+  including re-validation of absence/ancestry immediately before the first
+  deletion. Jobs with existing outputs must match the seal claims
+  byte-per-byte; evidence that exists but fails verification stays protected.
+- The `jobs.prune_attempt` diagnostic event and `jobs.incomplete_cleanup`
+  count were added by PR #346.
 
-## Pengujian
+## Testing
 
-Tes GUI sintetik:
-`test_gui_close_does_not_block_on_startup_prune` memastikan `_dispose()`
-kembali cepat saat thread startup non-daemon masih berjalan (`daemon is
-False`), lalu tes melepas worker dan melakukan join secara terpisah. Startup
-dengan controller milik sendiri memanggil `prune_published_jobs` tepat sekali
-dengan `keep_jobs` dan `exclude` yang benar; `keep_jobs == 0` tidak
-memanggilnya; self-test dengan controller injeksi tidak memanggilnya;
-`delete_incomplete_jobs` tidak pernah dipanggil saat startup. Hosted CI tetap
-menjadi otoritas seluruh shard.
+Synthetic GUI tests:
+`test_gui_close_does_not_block_on_startup_prune` ensures `_dispose()` returns
+quickly while the non-daemon startup thread is still running (`daemon is
+False`), then the test detaches the worker and joins separately. Startup with
+an owned controller calls `prune_published_jobs` exactly once with the correct
+`keep_jobs` and `exclude`; `keep_jobs == 0` does not call it; self-tests with an
+injected controller do not call it; `delete_incomplete_jobs` is never called at
+startup. Hosted CI remains the authority for all shards.

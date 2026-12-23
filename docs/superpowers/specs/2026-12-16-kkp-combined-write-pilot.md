@@ -1,49 +1,51 @@
 # Pilot combined write RPC ? KKP
 
-## Batasan
+## Constraints
 
-PR terpisah setelah #461; awalnya write merupakan pilot opt-in.
-Setelah live generate 61/61 dan delete 35/35 terverifikasi,
-combined write menjadi default. Nilai tepat
-`SPT_KKP_COMBINED_WRITE_RPC=0` memilih rollback legacy;
-`1` atau tanpa flag memilih combined. Nilai lain menggunakan default.
-Override hanya untuk worker, bukan bootstrap, persetujuan operator,
-atau izin endpoint tambahan. Read default dari #461 tetap independen.
-Bukti live acceptance: komentar PR #466 7772863034 dan 7774357093.
-Tidak ada write live tambahan untuk promosi default.
+Separate PR after #461; initially write was an opt-in pilot.
+After live generate 61/61 and delete 35/35 were verified,
+combined write became the default. The exact value
+`SPT_KKP_COMBINED_WRITE_RPC=0` selects legacy rollback;
+`1` or no flag selects combined. Other values use the default.
+The override applies only to the worker, not to bootstrap, operator
+approval, or additional endpoint authorization. The read default
+from #461 remains independent.
+Live acceptance evidence: PR #466 comments 7772863034 and 7774357093.
+No additional live writes were performed for the default promotion.
 
-## Kontrak
+## Contract
 
-- Allowlist tetap context, create, delete; POST read tetap
-  mengikuti mode read yang terpisah.
-- Satu RPC dengan original handle, parent route, child URL,
-  component binding, dan child document identity. Periksa
-  lagi tepat sebelum fetch. Maksimal satu fetch per panggilan.
-- Gunakan shared transport, child window primitives, request
-  body/header asli, timer dan response handling yang sama.
-- Token tidak keluar dari browser. Tidak ada automatic fallback,
-  write retry, perubahan consent, atau pengurangan inventory read.
-- Refusal binding dengan bukti pre-dispatch dapat mengembalikan
-  marker create/delete sebelumnya; RPC hilang atau perubahan
-  post-dispatch tidak membuktikan write belum terjadi.
-- Context update tidak boleh diulang setelah hasil ambigu;
-  existing flow harus memeriksa case/context/inventory sebelum
-  create. Marker create/delete bukan marker context.
-- Stop tetap diperiksa sebelum/sesudah synchronous RPC; tidak
-  menjamin membatalkan write yang telah memasuki RPC.
-- Hasil write ambigu tetap memerlukan pemeriksaan Coretax dan
-  consent baru. Reconciliation exact dan acknowledged tetap
-  wajib sebelum menyatakan baris berhasil.
+- The allowlist remains context, create, delete; read POSTs still
+  follow the separate read mode.
+- One RPC with the original handle, parent route, child URL,
+  component binding, and child document identity. Check again
+  immediately before fetch. At most one fetch per call.
+- Use the shared transport, child window primitives, original
+  request body/header, and the same timers and response handling.
+- Tokens do not leave the browser. No automatic fallback,
+  write retry, consent change, or reduction of read inventory.
+- A binding refusal with pre-dispatch evidence may return the
+  previous create/delete marker; a lost RPC or a post-dispatch
+  change does not prove the write did not happen.
+- Context updates must not be repeated after an ambiguous result;
+  the existing flow must check case/context/inventory before
+  create. Create/delete markers are not context markers.
+- Stop is still checked before/after the synchronous RPC; it does
+  not guarantee cancellation of a write that has already entered
+  the RPC.
+- Ambiguous write results still require Coretax inspection and
+  fresh consent. Exact, acknowledged reconciliation remains
+  mandatory before declaring a row successful.
 
 ## Acceptance
 
-Synthetic browser tests: request parity untuk context/create/delete,
-HTTP refusal/error/malformed, token, binding refusal sebelum dan
-sesudah dispatch, lost RPC, Stop, timeout applied/not applied,
-context tidak terlihat, wrong deletion, decline, multi-row success
-dan berhenti sebelum baris berikutnya jika hasil tidak pasti.
-Default/rollback diuji terpisah. Full CI dan review diperlukan.
-Live acceptance harus diotorisasi secara terpisah: fresh preview,
-batch kecil create/delete yang memang dikehendaki, exact artifact,
-periksa combined_write, jumlah write, outcome dan inventory;
-jangan melakukan write tambahan sekadar benchmark.
+Synthetic browser tests: request parity for context/create/delete,
+HTTP refusal/error/malformed, token, binding refusal before and
+after dispatch, lost RPC, Stop, timeout applied/not applied,
+context not visible, wrong deletion, decline, multi-row success,
+and stopping before the next row when the result is uncertain.
+Default/rollback are tested separately. Full CI and review are required.
+Live acceptance must be authorized separately: fresh preview,
+small deliberately intended create/delete batches, exact artifact,
+check combined_write, write count, outcome and inventory;
+do not perform additional writes merely for benchmarking.

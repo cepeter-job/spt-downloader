@@ -1,42 +1,42 @@
-# Menulis bahasa antarmuka
+# Writing interface language
 
-**Baseline aktif, 21 Oktober 2026:** `ecbd9878aa732a379ba94ef848764f9815445003`. Permintaan PR #14 sudah terintegrasi: footer nama pribadi dan ID `app.credit` dihapus. Katalog kini berisi **51 ID**, termasuk `app.bugreport`; lima teks pemilik lainnya tetap. Setiap workbook masa/model berisi form model itu saja; Ringkasan/Daftar SPT/Audit ada di `resume.xlsx`. Resume boleh diganti otomatis setelah verifikasi, sedangkan SPT/PDF yang akan tertimpa tetap membutuhkan persetujuan. Lihat [kontrak baseline](baseline-2026-10-21.md).
+**Active baseline, 21 October 2026:** `ecbd9878aa732a379ba94ef848764f9815445003`. PR #14's request is integrated: the personal-name footer and the `app.credit` ID were removed. The catalog now contains **51 IDs**, including `app.bugreport`; the other five owner texts remain. Each period/model workbook contains only that model's forms; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF that would be overwritten still require consent. See the [baseline contract](baseline-2026-10-21.md).
 
-[Kembali ke panduan](README.md) · [Spesifikasi B-TK-1](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+[Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
 
-Pengaturan menyediakan **Simpan**, **Hapus login**, dan **Tutup**. Simpan mempertahankan dialog dan hanya menyimpan perubahan; login otomatis dilakukan saat **Mulai unduh**. Tombol Cek login/Batalkan cek dan shortcut Alt+C dihapus. `settings.origin.label` tetap ada dalam katalog, tetapi origin Satu ditetapkan aplikasi dan tidak menjadi field bebas.
+Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Mulai unduh**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
 
-## Nada yang digunakan
+## Tone used
 
-Tulis seperti memberi petunjuk kepada rekan kerja yang sedang memakai aplikasi. Langsung ke hal yang perlu diketahui. Gunakan bahasa Indonesia sehari-hari yang tetap pantas untuk pekerjaan: **sudah**, **belum**, **bisa**, **coba**, **simpan**, dan **buka**. Hindari sapaan berulang, jargon mesin, emoji, atau berpura-pura menjadi manusia dengan berkata “saya sedang bekerja”.
+Write as if guiding a coworker who is using the application. Get straight to what they need to know. Use everyday Indonesian that remains appropriate for work: **sudah**, **belum**, **bisa**, **coba**, **simpan**, and **buka**. Avoid repeated greetings, machine jargon, emoji, or pretending to be human by saying “I am working”.
 
-**Pengecualian eksplisit pemilik:** pertahankan judul humor dan kata “Sedot” yang dikunci di bawah. Jangan menghapusnya memakai aturan gaya umum. Humor tidak diperluas ke error, ancaman kehilangan data, atau persetujuan penggantian.
+**Explicit owner exception:** keep the humor titles and the locked word “Sedot” below. Do not remove them under general style rules. Humor is not extended to errors, data-loss threats, or replacement consent.
 
-Natural tidak berarti longgar secara fakta. **Belum lengkap** tetap peringatan. **Password belum bisa dipastikan** bukan password salah. Jangan menyebut data aman, benar secara pajak, lengkap untuk seluruh tahun, atau tersimpan jika pemeriksaan belum membuktikannya.
+Natural does not mean factually loose. **Belum lengkap** remains a warning. **Password belum bisa dipastikan** is not a wrong password. Do not call data safe, tax-correct, complete for the whole year, or saved if checks have not proven it.
 
-Petunjuk langsung, berorientasi tindakan, dan tidak menyalahkan pengguna sejalan dengan [panduan penulisan Windows](https://learn.microsoft.com/en-us/windows/apps/design/style/writing-style). Pilihan kata Indonesia dan pengecualian pemilik adalah keputusan proyek ini.
+Direct, action-oriented guidance that does not blame the user aligns with the [Windows writing guidelines](https://learn.microsoft.com/en-us/windows/apps/design/style/writing-style). Indonesian word choices and owner exceptions are decisions of this project.
 
-## Aturan praktis
+## Practical rules
 
-Satu pesan memuat satu pokok utama. Judul menjawab apa yang terjadi. Isi menjelaskan dampak atau langkah berikutnya, biasanya satu atau dua kalimat. Tombol menyebut tindakan, bukan **Ya**, **Lanjut**, atau **OK** jika akibatnya belum jelas.
+One message carries one main point. The title answers what happened. The body explains the impact or next step, usually one or two sentences. Buttons name the action, not **Ya**, **Lanjut**, or **OK** when the consequence is unclear.
 
-Gunakan sentence case; label/tombol tanpa titik, kalimat utuh memakai titik. Kata “Anda” tidak harus ada di setiap kalimat. Jangan menambahkan “mohon”, “silakan”, “harap”, atau “dengan demikian” hanya agar terdengar sopan. Teks pemilik yang dikunci mempertahankan kapitalisasi dan tanda baca aslinya.
+Use sentence case; labels/buttons have no period, full sentences use a period. The word “Anda” need not appear in every sentence. Do not add “mohon”, “silakan”, “harap”, or “dengan demikian” just to sound polite. Locked owner texts keep their original capitalization and punctuation.
 
-Jangan menjanjikan waktu yang tidak diketahui. **Menyimpan hasil unduhan** lebih tepat daripada **Sebentar lagi selesai**. Tenggat login 5 menit berlaku pada kesempatan login manual, bukan perkiraan durasi pekerjaan. Consent memiliki tenggat 600 detik pada worker; tidak berarti GUI mengetahui countdown exact. Batas terminasi worker 15 detik bukan janji seluruh jendela pasti tutup dalam 15 detik.
+Do not promise unknown times. **Menyimpan hasil unduhan** is more accurate than **Sebentar lagi selesai**. The 5-minute login deadline applies to a manual login occasion, not an estimate of job duration. Consent has a 600-second deadline on the worker; that does not mean the GUI knows an exact countdown. The 15-second worker termination limit is not a promise that the whole window will definitely close within 15 seconds.
 
-Istilah pajak dan nama berkas yang membantu pencarian tetap dipertahankan: NPWP, tahun pajak, masa, pembetulan, `resume.xlsx`, dan **Audit**. Tahun pajak bukan tahun pelaporan. Nilai metadata tabel tetap literal. COMPLETE berlaku untuk pilihan saat ini serta cakupan yang didukung, bukan salinan lengkap seluruh Coretax.
+Tax terms and filenames that help searching are retained: NPWP, tax year, masa, amendment, `resume.xlsx`, and **Audit**. The tax year is not the reporting year. Table metadata values stay literal. COMPLETE applies to the current selection and supported scope, not a complete copy of all of Coretax.
 
-## Tiga lapis teks
+## Three layers of text
 
-**Tampilan utama:** bahasa untuk menyelesaikan pekerjaan. Contoh: “Hasil unduhan belum lengkap. Lihat lembar Audit di resume.xlsx untuk rinciannya.”
+**Main display:** language for getting the work done. Example: “Hasil unduhan belum lengkap. Lihat lembar Audit di resume.xlsx untuk rinciannya.”
 
-**Rincian opsional:** kode status, tahap, atau konteks aman yang diperlukan untuk dukungan. Tidak ada password, token, cookie, isi SPT, atau exception mentah. Kode `PARTIAL` boleh tampil di sini, bukan satu-satunya label hasil. Path/ID yang diperlukan dialog persetujuan tetap hanya pada jendela lokal, bukan log publik.
+**Optional details:** status codes, stages, or safe context needed for support. No passwords, tokens, cookies, SPT contents, or raw exceptions. The `PARTIAL` code may appear here, but not as the only result label. Paths/IDs required by consent dialogs stay only in the local window, not public logs.
 
-**Dokumentasi developer/reviewer:** `job_id`, `request_id`, schema, exit code, cleanup, runtime, dan invariants. Jangan bocorkan kalimat “controller harus selesai” ke layar pengguna. Watermark data contoh dan pemilih skenario MagicPath bukan fungsi aplikasi produksi.
+**Developer/reviewer documentation:** `job_id`, `request_id`, schema, exit code, cleanup, runtime, and invariants. Do not leak the sentence “the controller must finish” to the user screen. Example-data watermarks and the MagicPath scenario selector are not production application functions.
 
-## Teks khusus yang tidak diganti
+## Special texts that are not changed
 
-| ID | Teks exact |
+| ID | Exact text |
 | --- | --- |
 | `app.title` | Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang |
 | `settings.background.label` | jalankan proses sedot di background |
@@ -46,29 +46,29 @@ Istilah pajak dan nama berkas yang membantu pencarian tetap dipertahankan: NPWP,
 | `selection.confirm` | Sedot SPT terpilih |
 | `selection.mpn` | Sedot MPN |
 
-Title harus ada pada caption dan satu `Title.TLabel` yang nyata, bukan hanya disisipkan ke metadata. `results.location_hint` tampil tepat sekali. Checkbox mempertahankan binding `headless`. Sumber: [tes requested text](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_requested_text.py) dan [tes pemilihan](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_selection_gui.py).
+The title must be present in the caption and one real `Title.TLabel`, not only inserted into metadata. `results.location_hint` appears exactly once. The checkbox retains the `headless` binding. Sources: [requested text tests](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_requested_text.py) and [selection tests](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_selection_gui.py).
 
-## Kosakata yang konsisten
+## Consistent vocabulary
 
-| Istilah teknis | Teks pengguna | Catatan |
+| Technical term | User text | Note |
 | --- | --- | --- |
-| Cakupan ekspor | Data yang akan diunduh | Sesudah inventaris, pengguna memilih SPT. |
-| Origin login | Login melalui Coretax → Satu | Origin tetap milik aplikasi; tidak ada URL bebas atau pilihan situs pada Pengaturan saat ini. |
-| Kredensial | Akun dan password; login tersimpan | **Hapus login** menghapus entri aplikasi dengan konfirmasi; **Simpan** menyimpan perubahan. |
-| Headless | Gunakan checkbox pemilik yang dikunci | Tambahkan: “Jika memungkinkan. Browser tetap muncul saat perlu login.” |
-| Workbook | File Excel | Nama dan subfolder asli tidak diubah. |
-| Checkpoint | Data sementara | Tidak menjanjikan otomatis dilanjutkan atau selalu sudah dibuat. |
-| COMPLETE | Selesai | Hanya setelah controller mengesahkan hasil subset. |
-| PARTIAL | Belum lengkap | Bukan “selesai dengan catatan” atau centang hijau. |
-| Verified, hitungan SPT | Lengkap | Pemeriksaan kelengkapan capture, bukan kebenaran pajak. |
-| Belum terverifikasi | Partial | Bukan otomatis gagal atau belum diproses. |
-| Ringkasan pekerjaan | Ringkasan unduhan | NPWP/tahun, jumlah pilihan hanya bila diketahui. |
+| Export scope | Data yang akan diunduh | After inventory, the user selects SPT. |
+| Login origin | Login melalui Coretax → Satu | The origin remains application-owned; there is no free URL or site choice in Settings currently. |
+| Credentials | Akun dan password; login tersimpan | **Hapus login** removes the application entry with confirmation; **Simpan** saves changes. |
+| Headless | Gunakan checkbox pemilik yang dikunci | Add: “Jika memungkinkan. Browser tetap muncul saat perlu login.” |
+| Workbook | File Excel | Original names and subfolders are unchanged. |
+| Checkpoint | Data sementara | Does not promise automatic continuation or that one was always created. |
+| COMPLETE | Selesai | Only after the controller approves the subset result. |
+| PARTIAL | Belum lengkap | Not “selesai dengan catatan” or a green checkmark. |
+| Verified, SPT count | Lengkap | A capture completeness check, not tax correctness. |
+| Unverified | Partial | Not automatically failed or unprocessed. |
+| Job summary | Ringkasan unduhan | NPWP/year, selection count only when known. |
 
-## Katalog teks inti
+## Core text catalog
 
-Tabel ini menyalin nilai ID yang ada, bukan inventaris widget yang semuanya sudah digunakan. Teks pada source di luar katalog dan penggantian labelnya harus direview bersama self-test.
+This table copies existing ID values, not an inventory of widgets all of which are used. Text in source outside the catalog and its label replacements must be reviewed together with self-tests.
 
-| ID | Teks |
+| ID | Text |
 | --- | --- |
 | `form.title` | Masukkan NPWP dan tahun pajak |
 | `form.help` | Setelah daftar muncul, pilih SPT yang ingin diunduh. |
@@ -95,11 +95,11 @@ Tabel ini menyalin nilai ID yang ada, bukan inventaris widget yang semuanya suda
 | `download.cancelled.title` | Unduhan dihentikan |
 | `download.error.title` | Unduhan belum berhasil |
 
-### ID lainnya pada katalog yang sama
+### Other IDs in the same catalog
 
-Baris berikut melengkapi katalog 51 ID, termasuk dialog yang sudah diimplementasikan. Placeholder nama/jumlah harus mengikuti pemeriksaan `copy_text`; jangan mengubah nilai tidak diketahui menjadi nol.
+The following rows complete the 51-ID catalog, including implemented dialogs. Name/count placeholders must follow the `copy_text` checks; do not turn unknown values into zero.
 
-| ID | Teks exact |
+| ID | Exact text |
 | --- | --- |
 | `selection.title` | Pilih SPT yang akan diunduh |
 | `selection.help` | gunakan SHIFT untuk ngeblok SPT, dan CTRL untuk memilih multi SPT<br><br>Pilih SPT yang ingin diunduh. Rincian hanya diambil setelah Anda mengonfirmasi pilihan. |
@@ -123,27 +123,27 @@ Baris berikut melengkapi katalog 51 ID, termasuk dialog yang sudah diimplementas
 | `settings.background.help` | Jika memungkinkan. Browser tetap muncul saat perlu login. |
 | `settings.dirty.title` | Perubahan belum disimpan |
 
-Sumber aktif adalah `spt_desktop/ui_copy.py` pada commit baseline, bukan daftar usulan ID di spesifikasi historis. Perubahan copy ID yang sama harus selaras; jangan membuat ID baru hanya karena susunan kata diperbaiki.
+The active source is `spt_desktop/ui_copy.py` at the baseline commit, not the proposed ID list in historical specs. Changes to the same copy ID must stay aligned; do not create new IDs just because wording is improved.
 
-## Sumber detail, browser, dan bantuan yang sudah tersedia
+## Detail source, browser, and help already available
 
-Caption Pengaturan saat ini: **Sumber detail SPT**, nilai **DOM** / **JSON**, serta **Buka folder log**. Nilai internal mode adalah `dom` / `json-first`, bukan `json-hybrid`. Default desktop baru JSON-hybrid tidak mengubah default CLI/library tanpa opsi (DOM) dan tidak menimpa pilihan sah yang tersimpan. Jangan menampilkan “semua data berasal dari JSON”, menyebut fallback sebagai sukses JSON, atau menjanjikan kecepatan tanpa bukti. Mode capture bukan izin melewati login/CAPTCHA/MFA.
+Current Settings captions: **Sumber detail SPT**, the **DOM** / **JSON** values, and **Buka folder log**. The mode's internal values are `dom` / `json-first`, not `json-hybrid`. The new JSON-hybrid desktop default does not change the CLI/library default without the option (DOM) and does not overwrite a valid saved choice. Do not show “semua data berasal dari JSON”, call a fallback a JSON success, or promise speed without evidence. Capture mode is not permission to bypass login/CAPTCHA/MFA.
 
-Browser ditampilkan sebagai nilai `msedge` / `chrome` pada widget existing; nama manusiawi Microsoft Edge / Google Chrome adalah kandidat penyelarasan, bukan perilaku yang sudah diterapkan. `app.bugreport` hanya teks bantuan yang sudah dikontrak, bukan tombol yang otomatis mengirim email atau log.
+The browser is shown as the `msedge` / `chrome` values on the existing widget; the human-friendly names Microsoft Edge / Google Chrome are alignment candidates, not implemented behavior. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
 
-## Pesan bersyarat, bukan dugaan
+## Conditional messages, not guesses
 
-Jika counter detail valid: “{processed} dari {total} SPT sudah diproses. Kelengkapan {verified} SPT sudah diperiksa.” Jangan memasukkan nilai kosong sebagai `0` atau memakai jumlah unit inventaris sebagai total SPT. Terminal tidak membawa manifest file/PDF: jangan membuat counter PDF dari perkiraan.
+If the detail counter is valid: “{processed} dari {total} SPT sudah diproses. Kelengkapan {verified} SPT sudah diperiksa.” Do not insert empty values as `0` or use inventory unit counts as the SPT total. The terminal carries no file/PDF manifest: do not build PDF counters from estimates.
 
-Untuk hasil parsial, **Buka hasil sementara** hanya tampil bersama judul **Hasil unduhan belum lengkap** dan penjelasan Audit. “Sementara” tidak berarti otomatis diperbarui atau pasti dilengkapi nanti. Tanpa output yang disahkan controller, tombol buka tidak tersedia.
+For partial results, **Buka hasil sementara** appears only together with the title **Hasil unduhan belum lengkap** and the Audit explanation. “Sementara” does not mean automatically updated or guaranteed to be completed later. Without controller-approved output, the open button is unavailable.
 
-Petunjuk hasil: “Simpan seluruh folder hasil beserta subfoldernya. Jangan mengganti nama file agar tautannya tetap berfungsi.” PDF keuangan/auditan Badan ikut hanya jika tersedia melalui tautan yang didukung dan lolos pemeriksaan. BPE/lampiran lain tidak dijanjikan. Hapus kalimat lama yang mengecualikan seluruh PDF; jangan menggantinya dengan janji semua PDF tersedia.
+Result hint: “Simpan seluruh folder hasil beserta subfoldernya. Jangan mengganti nama file agar tautannya tetap berfungsi.” Badan financial/audit PDFs are included only when available through supported links and they pass checks. BPE/other attachments are not promised. Remove the old sentence that excluded all PDFs; do not replace it with a promise that all PDFs are available.
 
-Penggantian: “File di bawah akan diganti seluruhnya dengan hasil pilihan kali ini. SPT lain yang sebelumnya berada dalam file yang sama tidak ikut dipertahankan. File lain yang tidak tercantum tetap ada.” Jangan menyebut merge data atau semua hasil lama pasti tetap ada. Pada folder yang sudah ada dan lolos verifikasi, `resume.xlsx` baru mengindeks hasil baru bersama workbook sah yang dipertahankan. Status unduhan saat ini tetap hanya menyatakan pilihan job ini; jangan menyebut isi seluruh indeks sebagai data yang baru diunduh.
+Replacement: “File di bawah akan diganti seluruhnya dengan hasil pilihan kali ini. SPT lain yang sebelumnya berada dalam file yang sama tidak ikut dipertahankan. File lain yang tidak tercantum tetap ada.” Do not claim data merging or that all old results definitely remain. In an existing folder that passes verification, the new `resume.xlsx` indexes new results together with retained valid workbooks. The current download status still states only this job's selection; do not describe the entire index contents as newly downloaded data.
 
 
-Pada kegagalan dua penyimpanan, jangan mengatakan “Tidak ada perubahan tersimpan” tanpa bukti. Gunakan “Sebagian perubahan mungkin belum tersimpan. Periksa akses penyimpanan Windows, lalu simpan lagi.” Dialog tetap terbuka. Pembatalan memakai “Data sementara yang sudah dibuat tetap disimpan di komputer”, bukan jaminan checkpoint selalu ada.
+On double-save failure, do not say “Tidak ada perubahan tersimpan” without evidence. Use “Sebagian perubahan mungkin belum tersimpan. Periksa akses penyimpanan Windows, lalu simpan lagi.” The dialog stays open. Cancellation uses “Data sementara yang sudah dibuat tetap disimpan di komputer”, not a guarantee that a checkpoint always exists.
 
-## Pemeriksaan naskah
+## Copy review
 
-Baca teks dengan suara biasa. Apakah pengguna tahu harus berbuat apa? Hapus jargon, pengulangan, slogan baru yang tidak membantu, permintaan maaf otomatis, dan janji yang tidak bisa dibuktikan. Pertahankan pengecualian pemilik yang dikunci. Sesudah teks berubah, periksa lebar tombol, wrap, shortcut, fokus, serta compact. Jangan meloloskan pesan yang enak dibaca tetapi salah arti. Tes/self-test yang mengikat label lama diperbarui secara eksplisit bersama implementasi, bukan dihapus untuk meloloskan perubahan.
+Read the text in a normal voice. Does the user know what to do? Remove jargon, repetition, unhelpful new slogans, automatic apologies, and unprovable promises. Keep the locked owner exceptions. After text changes, check button width, wrap, shortcuts, focus, and compact mode. Do not pass a message that reads well but has the wrong meaning. Tests/self-tests that bind old labels are updated explicitly together with the implementation, not deleted to pass the change.

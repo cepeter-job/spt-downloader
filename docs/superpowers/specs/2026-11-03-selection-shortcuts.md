@@ -1,47 +1,47 @@
-# Checkbox pilihan cepat SPT
+# SPT quick-selection checkboxes
 
-Permintaan operator: empat checkbox di atas tabel pemilihan, dengan PPh Potput
-mencakup PPh Pasal 21/26 dan PPh Unifikasi. Operator menyetujui kombinasi
-Pemb. Terakhir dengan PPh Potput dan/atau PPN.
+Operator request: four checkboxes above the selection table, with PPh Potput
+covering PPh Pasal 21/26 and PPh Unifikasi. The operator approves combinations of
+Pemb. Terakhir with PPh Potput and/or PPN.
 
-- Awal dialog tetap kosong. All memilih seluruh baris yang terlihat dan
-  menghapus mode pembetulan/kategori sebelumnya; melepas All mengosongkan pilihan.
-- Pemb. Terakhir tanpa kategori memilih model pembetulan bernomor paling tinggi
-  untuk setiap jenis/masa/tahun sumber, atau Normal bila tidak ada pembetulan.
-  Dengan kategori, aturan itu diterapkan pada gabungan kategori yang dicentang.
-  Melepasnya mengembalikan semua model kategori aktif; tanpa kategori, kosong.
-- PPh Potput dan PPN dapat digabung. Memilih kategori setelah All mempersempit
-  cakupan ke kategori tersebut. Melepas kategori terakhir mengosongkan pilihan.
-- Pemilihan manual tetap tersedia dan menghapus indikator mode pilihan cepat.
-  Sorting hanya mengubah tampilan. Perubahan pencarian mengosongkan pilihan dan
-  semua checkbox, tanpa mengirim consent atau memilih ulang secara otomatis.
-- All/kategori hanya menyentuh baris terlihat. Peringkat pembetulan dihitung dari
-  inventaris lengkap sebelum diiriskan dengan hasil pencarian; menyembunyikan
-  pembetulan terbaru tidak menjadikan Normal/pembetulan lama sebagai terbaru.
+- The dialog starts empty. All selects every visible row and
+  clears the previous amendment/category mode; unchecking All empties the selection.
+- Pemb. Terakhir without a category selects the highest-numbered amendment model
+  for each source type/Masa/year, or Normal if there is no amendment.
+  With categories, that rule is applied to the union of checked categories.
+  Unchecking it restores all active category models; without categories, it empties.
+- PPh Potput and PPN can be combined. Selecting a category after All narrows
+  the scope to that category. Unchecking the last category empties the selection.
+- Manual selection remains available and clears the quick-selection mode indicator.
+  Sorting only changes the display. Search changes clear the selection and
+  all checkboxes, without sending consent or automatically reselecting.
+- All/categories touch only visible rows. Amendment ranking is computed from the
+  complete inventory before intersection with search results; hiding the
+  latest amendment does not make Normal/old amendments the latest.
 
-Identitas kelompok memakai caption jenis penuh case-insensitive dan arti masa
-dari sintaks sumber yang dikenali. Kode satu bulan dan caption bulan/tahun yang
-sama berbagi kunci keputusan; Badan mengenali kode Januari-Desember, caption
-Januari-Desember dan tahun empat digit sebagai satu masa tahunan. Angka bulan
-tanpa tahun memerlukan tahun sumber eksplisit yang sah atau snapshot tahun job
-yang sama. Kontradiksi tahun memerlukan manual untuk kedua kandidat kelompok;
-rentang Masa dan masa tak dikenal tetap manual. Jangan mengelompokkan menurut
-caption tampilan `Tahunan`/nama bulan, tanggal penyampaian atau ID. Semua teks
-sumber tetap literal dan tidak ditulis ulang. Model yang dikenali adalah Normal,
-Pembetulan N, Pembetulan ke-N dan Amendment N, tanpa penebakan substring.
-Nomor dibandingkan berdasarkan panjang/desimal setelah nol awalan untuk
-menghindari konversi integer tak terbatas. Seluruh record dengan peringkat
-tertinggi yang sama tetap dipilih, termasuk duplikat yang berbeda ID. Kelompok
-dengan model tak dikenal atau jenis/masa/tahun tidak layak tetap memerlukan
-pilihan manual, dengan pemberitahuan; All tetap dapat memilihnya.
+Group identity uses the full type caption case-insensitively and Masa meaning
+from recognized source syntax. One-month codes and matching month/year captions
+share a decision key; Badan recognizes January-December codes,
+January-December captions and four-digit years as one annual Masa. Month numbers
+without a year require a valid explicit source year or the same job's year
+snapshot. Year contradictions require manual selection for both group candidates;
+Masa ranges and unknown Masa remain manual. Do not group by the
+display caption `Tahunan`/month name, filing date or ID. All source text
+stays literal and is not rewritten. Recognized models are Normal,
+Pembetulan N, Pembetulan ke-N and Amendment N, without substring guessing.
+Numbers are compared by length/decimal after leading zeros to
+avoid unbounded integer conversion. All records with the same highest
+rank stay selected, including duplicates with different IDs. Groups
+with unknown models or ineligible type/Masa/year still require
+manual selection, with a notice; All can still select them.
 
-Checkbox tidak mengirim IPC. Konfirmasi tetap tombol Sedot SPT terpilih,
-mengirim hanya ID literal terlihat menurut urutan inventaris. Stop, request/job
-stale, empty inventory, publication dan MPN tetap memakai gerbang yang ada.
-Kontrol harus tetap terbaca pada dialog ringkas dan memakai kontrol Tk native.
+Checkboxes send no IPC. Confirmation remains the Sedot SPT terpilih button,
+sending only visible literal IDs in inventory order. Stop, stale request/job,
+empty inventory, publication and MPN still use existing gates.
+Controls must stay readable in the compact dialog and use native Tk controls.
 
-Tes perilaku dan source/frozen self-test hanya berjalan pada GitHub runner.
-Probe sementara memberi bukti baseline RED dan kandidat GREEN, lalu dihapus
-sebelum CI penuh akhir. Workflow produksi, coverage, dependency dan worker
-allowlist tetap utuh. Review sebelum merge meliputi PR pendahulu #173: pemilik
-MPN reference acquisition/custody dan tesnya tidak diubah oleh pilihan cepat ini.
+Behavior tests and source/frozen self-tests run only on GitHub runners.
+Temporary probes provide baseline RED and candidate GREEN evidence, then are removed
+before the final full CI. Production workflows, coverage, dependencies and worker
+allowlist remain intact. Pre-merge review includes predecessor PR #173: the
+MPN reference acquisition/custody owners and their tests are not changed by this quick selection.

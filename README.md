@@ -1,454 +1,271 @@
 # SPT Downloader
 
-Aplikasi lokal untuk mengambil SPT Coretax melalui akses yang diizinkan dan mengekspornya ke Excel. Tersedia antarmuka Windows dan CLI. Pengambilan data hanya memakai navigasi baca, mempertahankan identitas serta nilai sumber, dan mencatat kelengkapan hasil secara eksplisit.
+Local application for retrieving Coretax SPT through authorized access and exporting them to Excel. A Windows interface and CLI are available. Data retrieval uses only read navigation, preserves identity and source values, and explicitly records result completeness.
 
-**Untuk kontributor:** mulai dari [panduan pengembangan](docs/README.md) dan [peta fungsi dalam kode](docs/peta-kode.md). Panduan tersebut mencakup setup `uv`, arsitektur, pengujian di GitHub runner, CI, kebijakan Python produksi, dan penerimaan manual.
+**For contributors:** start with the [development guide](docs/README.md) and [code function map](docs/peta-kode.md). Those guides cover `uv` setup, architecture, testing on GitHub runners, CI, production Python policy, and manual acceptance.
 
-Untuk mengetahui perubahan yang sudah masuk `main`, bukti pengujian terbaru, dan pekerjaan yang masih terbuka, baca [snapshot status proyek 10 Desember 2026](docs/status-2026-12-10.md). Snapshot bukan daftar fitur yang dijanjikan atau penunjuk artifact terbaru.
+For changes already merged into `main`, the latest test evidence, and open work, read the [project status snapshot 10 December 2026](docs/status-2026-12-10.md). The snapshot is not a list of promised features or a pointer to the latest artifact.
 
-## Memakai aplikasi Windows
+## Using the Windows application
 
-**Status fitur:** kode ini mencakup pemilihan SPT, workbook terpisah untuk setiap masa dan Model SPT literal, PDF keuangan/auditan Badan langsung di folder Excel, template form PPh 21/26/PPN/Unifikasi, sorting jenis pajak, dan logging diagnostik lokal. **JSON** menjadi bawaan Pengaturan desktop baru; pilihan **DOM** yang sudah disimpan tetap dihormati. CLI/library tetap memakai DOM bila mode tidak diberikan; gunakan `--detail-source json-first` untuk memilih JSON-hybrid secara eksplisit. JSON primer hanya digunakan untuk format teramati yang dapat diverifikasi; format yang belum didukung memakai fallback DOM yang diaudit, bukan mengabaikan kegagalan identitas atau otorisasi. Cocokkan hasil dan artifact dengan commit/run yang akan dipakai; [catatan integrasi lama](docs/README.md#catatan-teknis-dan-bukti-historis) bukan penunjuk build terbaru. Penerimaan manual/live tetap terpisah dari tes sintetis dan build.
+**Feature status:** this code covers SPT selection, separate workbooks for each Masa and literal SPT model, Badan financial/audit PDFs placed directly in the Excel folder, PPh 21/26/PPN/Unifikasi form templates, tax-type sorting, and local diagnostic logging. **JSON** is the default in new desktop Pengaturan; a saved **DOM** selection is still honored. The CLI/library still uses DOM when no mode is given; use `--detail-source json-first` to explicitly select JSON-hybrid. Primary JSON is used only for verified observable formats; unsupported formats use the audited DOM fallback, rather than ignoring identity or authorization failures. Match results and artifacts to the commit/run to be used; the [old integration notes](docs/README.md#catatan-teknis-dan-bukti-historis) are not a pointer to the latest build. Manual/live acceptance remains separate from synthetic tests and builds.
 
-Unduh artifact produksi `SPTDownloader-Windows-x64-<commit>-python3.14.8-attempt<nomor>` dari run `main` yang berhasil pada [Build Windows app](https://github.com/cepeter-job/spt-downloader/actions/workflows/windows-build.yml). Cocokkan commit, run/attempt, artifact ID, dan profil Python, ekstrak seluruh isinya, lalu jalankan **SPTDownloader.exe**. GUI dan worker memakai CPython 3.14.8 x64/GIL yang sama. Lihat [cara memverifikasi artifact](docs/ci-dan-rilis.md#memverifikasi-artifact).
+Download the production artifact `SPTDownloader-Windows-x64-<commit>-python3.14.8-attempt<nomor>` from a successful `main` run on [Build Windows app](https://github.com/cepeter-job/spt-downloader/actions/workflows/windows-build.yml). Match the commit, run/attempt, artifact ID, and Python profile, extract all contents, then run **SPTDownloader.exe**. The GUI and worker use the same CPython 3.14.8 x64/GIL. See [how to verify artifacts](docs/ci-dan-rilis.md#memverifikasi-artifact).
 
-Distribusi baru menyertakan `build-info.json` dan `distribution-sbom.json` bersama executable, lisensi, petunjuk, laporan self-test, dan checksum. Maintainer dapat mempromosikan artifact `main` yang terverifikasi menjadi release tersimpan melalui [prosedur promosi dan rollback](docs/promosi-dan-rollback.md); keberadaan prosedur bukan bukti sebuah release sudah diterbitkan.
+New distributions include `build-info.json` and `distribution-sbom.json` alongside the executable, license, instructions, self-test report, and checksums. Maintainers can promote a verified `main` artifact to a saved release through the [promotion and rollback procedure](docs/promosi-dan-rollback.md); the existence of the procedure is not proof that a release has been published.
 
-Aplikasi ditujukan untuk Windows 10/11 x64. Membuka GUI tidak memerlukan administrator atau Python pada PATH. Lokasi portable yang dapat dipakai adalah `%LOCALAPPDATA%\Programs\SPTDownloader`. Executable belum memiliki tanda tangan Authenticode dari penerbit; checksum dan provenance build memiliki fungsi berbeda dari tanda tangan penerbit.
+The application targets Windows 10/11 x64. Opening the GUI does not require administrator privileges or Python on PATH. A usable portable location is `%LOCALAPPDATA%\Programs\SPTDownloader`. The executable does not yet have an Authenticode publisher signature; checksums and build provenance serve a different function from a publisher signature.
 
-1. Buka **Pengaturan** bila perlu. Pilih browser `msedge` atau `chrome`, **Sumber detail SPT**, dan preferensi background. Login selalu melalui Coretax → Satu; tidak ada pilihan origin. Masukkan akun/password pada dialog Windows untuk login tersimpan, atau biarkan akun kosong untuk login manual.
-2. Masukkan **NPWP tepat 16 digit ASCII** dan **tahun pajak empat digit**. Spasi, pemisah, dan perubahan otomatis atas input tidak diterima. Klik **Mulai unduh**. Hanya satu aplikasi/job yang boleh menggunakan profil khusus ini pada saat yang sama.
-3. Persiapan pertama memeriksa runtime yang sesuai atau menyiapkan CPython produksi terisolasi di `%LOCALAPPDATA%\SPTDownloader`, kemudian memasang dependensi dengan `uv` dan pemeriksaan hash. Persiapan membutuhkan akses unduhan paket/runtime; pengambilan SPT membutuhkan koneksi intranet berizin dan Edge/Chrome terpasang. Kegagalan setup dapat dicoba kembali.
-4. Selesaikan CAPTCHA, MFA, atau login yang tidak dikenali pada browser aplikasi yang terlihat. Login otomatis hanya berlaku untuk form yang sudah diperiksa dan kredensial yang cocok dengan origin. Bila pemindahan sesi ke headless ditolak, browser tetap terlihat.
-5. Setelah daftar SPT muncul, cari menurut jenis pajak, masa, pembetulan, atau ID. Gunakan **All**, **Pemb. Terakhir**, **SPT PPh 21**, **SPT Unifikasi**, atau **PPN** untuk menyiapkan pilihan. PPh 21 mencakup PPh Pasal 21/26; Unifikasi terpisah. Pemb. Terakhir memilih pembetulan tertinggi per jenis dan masa/tahun, atau Normal jika tidak ada pembetulan. Periksa pilihan lalu klik **Sedot SPT terpilih** untuk mengambil rincian ID yang dikonfirmasi. Menutup dialog pemilihan membatalkan pekerjaan.
-6. `resume.xlsx` diperbarui otomatis tanpa konfirmasi setelah scope dan file lama lolos pemeriksaan. Jika **file SPT/PDF terpilih** sudah ada, periksa **folder yang ditampilkan dan daftar file yang akan diganti**. **Jangan ganti**, Escape, atau menutup dialog mempertahankan seluruh hasil lama dan membatalkan publikasi, termasuk pembaruan resume. **Ganti file tersebut** menyetujui penggantian pada folder itu. File masa lain yang tidak dipilih tetap tersimpan; `resume.xlsx` mengindeks seluruh workbook dalam folder yang scope-nya telah diverifikasi.
-7. Tunggu status terminal. **100% berarti COMPLETE untuk pilihan yang dikonfirmasi, setelah verifikasi workbook, publikasi, dan pembersihan proses milik aplikasi.** Klik **Buka folder hasil** (atau **Buka hasil sementara** untuk PARTIAL) hanya jika lokasi hasil telah disahkan controller.
+1. Open **Pengaturan** if needed. Choose the `msedge` or `chrome` browser, **Sumber detail SPT**, and the background preference. Login always goes through Coretax → Satu; there is no origin choice. Enter the account/password in the Windows dialog for saved login, or leave the account empty for manual login.
+2. Enter the **exactly 16 ASCII-digit NPWP** and **four-digit tax year**. Spaces, separators, and automatic changes to input are not accepted. Click **Mulai unduh**. Only one application/job may use this dedicated profile at a time.
+3. First preparation checks for a suitable runtime or sets up an isolated production CPython in `%LOCALAPPDATA%\SPTDownloader`, then installs dependencies with `uv` and hash verification. Preparation needs package/runtime download access; SPT retrieval needs an authorized intranet connection and installed Edge/Chrome. Setup failures can be retried.
+4. Complete CAPTCHA, MFA, or an unrecognized login in the application's visible browser. Automatic login applies only to already-inspected forms and credentials matching the origin. If the session transfer to headless is rejected, the browser stays visible.
+5. After the SPT list appears, search by tax type, Masa, amendment, or ID. Use **All**, **Pemb. Terakhir**, **SPT PPh 21**, **SPT Unifikasi**, or **PPN** to prepare the selection. PPh 21 covers PPh Pasal 21/26; Unifikasi is separate. Pemb. Terakhir selects the highest amendment per type and Masa/year, or Normal if there is no amendment. Review the selection then click **Sedot SPT terpilih** to retrieve the confirmed ID details. Closing the selection dialog cancels the job.
+6. `resume.xlsx` is updated automatically without confirmation after the scope and old files pass checks. If **selected SPT/PDF files** already exist, check the **displayed folder and the list of files that will be replaced**. **Jangan ganti**, Escape, or closing the dialog preserves all old results and cancels publication, including the resume update. **Ganti file tersebut** approves replacement in that folder. Other unselected Masa files remain stored; `resume.xlsx` indexes every workbook in the folder whose scope was verified.
+7. Wait for the terminal status. **100% means COMPLETE for the confirmed selection, after workbook verification, publication, and cleanup of application-owned processes.** Click **Buka folder hasil** (or **Buka hasil sementara** for PARTIAL) only if the result location has been authorized by the controller.
 
-**Stop** meminta pembatalan pekerjaan; checkpoint yang tersedia tetap disimpan sebagai data belum lengkap. Aplikasi menutup proses worker/browser yang dimilikinya; worker yang tidak berhenti diterminasi setelah 15 detik. Menutup jendela utama saat pekerjaan berjalan meminta konfirmasi. Permintaan atau jawaban lama tidak melanjutkan pekerjaan yang sudah dihentikan. File SPT/PDF hasil terdahulu tidak diganti tanpa persetujuan; pembaruan resume otomatis tetap melewati pemeriksaan scope dan race.
+**Stop** requests job cancellation; available checkpoints are still saved as incomplete data. The application closes its owned worker/browser processes; a worker that does not stop is terminated after 15 seconds. Closing the main window while a job is running asks for confirmation. Stale requests or responses do not continue stopped jobs. Previous result SPT/PDF files are not replaced without approval; automatic resume updates still go through scope and race checks.
 
-Penulisan checkpoint saat Stop menggunakan file sementara yang di-flush sebelum penggantian atomik. Bila disk penuh atau penggantian gagal, checkpoint lama tetap dipertahankan dan hasil job tetap CANCELLED. Profil login sementara yang kepemilikannya dapat diverifikasi dibersihkan setelah proses milik aplikasi berakhir atau pada persiapan berikutnya. Profil aktif, profil utama, folder lama tanpa penanda, dan path yang berubah tetap dipertahankan; lihat [pemeliharaan data privat](docs/pemeliharaan-privat.md).
+Checkpoint writes on Stop use a temporary file that is flushed before atomic replacement. If the disk is full or replacement fails, the old checkpoint is retained and the job result stays CANCELLED. Temporary login profiles whose ownership can be verified are cleaned up after application-owned processes end or at the next preparation. Active profiles, the main profile, old folders without a marker, and changed paths are retained; see [private data maintenance](docs/pemeliharaan-privat.md).
 
 ### Tools
 
-Klik **Tools** di sebelah **Buka folder hasil** untuk membuka jendela pilihan di tengah layar. MPN dan Detail Faktur memakai input masing-masing, tanpa mengubah NPWP dan tahun pajak pada formulir SPT utama.
+Click **Tools** next to **Buka folder hasil** to open a selection window in the center of the screen. MPN and Detail Faktur use their own inputs, without changing the NPWP and tax year on the main SPT form.
 
-- **Unduh MPN** meminta NPWP dan tahun pajak di dialog tersendiri, lalu mengambil pembayaran Accounting dengan cakupan tahun pajak pilihan. Aplikasi memakai login Coretax dan meminta konfirmasi sebelum mengganti workbook MPN lama.
-- **Unduh detail faktur** meminta NPWP dan tahun pajak di dialog tersendiri, lalu menjalankan pencarian Appportal Januari–Desember untuk **Penjual** dan **Pembeli** dengan filter **Semua** dan **Semua Status**. Setiap hasil berisi CSV **Faktur Penjualan** atau **Faktur Pembelian** dan CSV **Detil Objek Faktur**. Lihat `Audit_Faktur.csv` untuk hasil setiap masa dan peran, termasuk hasil kosong atau belum lengkap.
+- **Unduh MPN** asks for NPWP and tax year in a separate dialog, then retrieves Accounting payments covering the selected tax year. The application uses the Coretax login and asks for confirmation before replacing an old MPN workbook.
+- **Unduh detail faktur** asks for NPWP and tax year in a separate dialog, then runs an Appportal January–December search for **Penjual** and **Pembeli** with the **Semua** and **Semua Status** filters. Each result contains a **Faktur Penjualan** or **Faktur Pembelian** CSV and a **Detil Objek Faktur** CSV. See `Audit_Faktur.csv` for the results for each Masa and role, including empty or incomplete results.
 
-Isi **Username Appportal** pada **Pengaturan**. Login otomatis Appportal memakai password Coretax/Satu yang tersimpan di Windows Credential Manager. Browser aplikasi tetap tersedia untuk login manual atau menyelesaikan challenge.
+Fill in **Username Appportal** in **Pengaturan**. Appportal automatic login uses the Coretax/Satu password stored in Windows Credential Manager. The application browser remains available for manual login or completing challenges.
 
-- **Download KKP EWS** meminta tautan kasus dari **My Cases** di EWS. Selesaikan login Satu Kemenkeu jika diminta, lalu buka hasil dari aplikasi. NPWP 16 digit dan nama WP dibaca dari halaman kasus EWS. Tahun pajak memakai tahun awal Periode kasus. Jika label Periode kasus tidak ada, semua baris daftar KKP terverifikasi harus memiliki tahun pajak yang valid dan sama. Tidak perlu memilih folder. Seperti Detail Faktur, KKP EWS memakai folder bersama berdasarkan NPWP dan tahun. Hasil berada di `KKP EWS/` langsung di bawah folder tahun. Untuk hasil PARTIAL, masukkan kembali tautan kasus yang sama. Aplikasi memverifikasi file lama, menambahkan file yang belum ada, dan memperbarui monitor.xls. Hasil COMPLETE tetap dilindungi dari penggantian. File asli `.xlsm` berada di folder objek pajak sesuai katalog KKP Generator (Badan, PPh 21/26, Unifikasi, PPN/PPnBM) dan dinamai sesuai Masa Pajak (`<Masa Pajak>.xlsm`), sementara riwayat nama asli EWS (`file name`), `Jenis Pajak`, dan `Masa Pajak` dicatat di `monitor.xls`. Secara default penanda Windows Mark of the Web (`Zone.Identifier`) tetap dipertahankan; centang opsi `trust file KKP macro agar bisa dipakai langsung` di dialog tautan EWS bila ingin menghapus blokir file `.xlsm` terverifikasi secara otomatis setelah diunduh. Mode browser mengikuti Pengaturan; login manual dapat membuka browser terlihat sementara. Jika ada unduhan yang belum berhasil, statusnya `PARTIAL`.
+- **Download KKP EWS** asks for a case link from **My Cases** in EWS. Complete the Satu Kemenkeu login if prompted, then open the results from the application. The 16-digit NPWP and WP name are read from the EWS case page. The tax year uses the start year of the case Periode. If the case Periode label is absent, all verified KKP list rows must have a valid and identical tax year. No folder selection is needed. Like Detail Faktur, KKP EWS uses a shared folder based on NPWP and year. Results are in `KKP EWS/` directly under the year folder. For PARTIAL results, submit the same case link again. The application verifies old files, adds missing files, and updates monitor.xls. COMPLETE results remain protected from replacement. The original `.xlsm` files are in the tax-object folder according to the KKP Generator catalog (Badan, PPh 21/26, Unifikasi, PPN/PPnBM) and are named by Masa Pajak (`<Masa Pajak>.xlsm`), while the original EWS name history (`file name`), `Jenis Pajak`, and `Masa Pajak` are recorded in `monitor.xls`. By default the Windows Mark of the Web marker (`Zone.Identifier`) is retained; check the `trust file KKP macro agar bisa dipakai langsung` option in the EWS link dialog if you want verified `.xlsm` files automatically unblocked after download. Browser mode follows Pengaturan; manual login may temporarily open a visible browser. If any download did not succeed, the status is `PARTIAL`.
 
-Hasil faktur berada di `Detail Faktur\` langsung di bawah folder tahun bersama untuk NPWP yang sama. Jika belum tersedia, aplikasi membuat folder `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Unduhan ulang ditolak jika tujuan sudah ada. Jika nama belum terverifikasi, folder bertanda **Nama WP Belum Terverifikasi** hanya berisi audit dan hasil tetap `PARTIAL`. Kolom **Keterangan** menunjukkan tahap pencarian atau unduhan yang terhenti.
+Faktur results are in `Detail Faktur\` directly under the shared year folder for the same NPWP. If it does not exist yet, the application creates the folder `Downloads\<NPWP> - <Nama WP>\<Tahun>\`. Re-download is refused if the destination already exists. If the name is not yet verified, the folder marked **Nama WP Belum Terverifikasi** contains only an audit and the result stays `PARTIAL`. The **Keterangan** column shows the search or download phase that stopped.
 
-Setelah unduhan, `Faktur Gabungan.xlsx` memuat tab **Faktur Pembelian** dan **Faktur Penjualan**. Masing-masing mencocokkan `TAX_INVOICE_NUMBER` dan `NO_FAKTUR` secara persis untuk tahun dan masa yang sama. Setiap baris detail yang cocok membawa kolom faktur dan nama kedua CSV sumber. Baris tanpa pasangan atau dengan nomor ambigu tetap terlihat melalui kolom **Status pencocokan**. Kolom nominal yang didukung memakai angka Excel dengan tampilan akuntansi tanpa desimal. Tanggal detail dan tanggal faktur pembelian memakai tanggal Excel jika format sumbernya valid. Nomor faktur, NPWP, tanggal faktur penjualan, dan nilai dengan format atau presisi yang tidak didukung tetap berupa teks.
+After download, `Faktur Gabungan.xlsx` contains the **Faktur Pembelian** and **Faktur Penjualan** tabs. Each matches `TAX_INVOICE_NUMBER` and `NO_FAKTUR` exactly for the same year and Masa. Every matched detail row carries the Faktur columns and the names of both source CSVs. Rows without a match or with ambiguous numbers remain visible through the **Status pencocokan** column. Supported amount columns use Excel numbers with accounting display and no decimals. Detail dates and purchase-invoice dates use Excel dates when the source format is valid. Invoice numbers, NPWP, sales-invoice dates, and values with unsupported format or precision remain text.
 
-Pada hasil `COMPLETE`, aplikasi membaca kembali Excel dan memverifikasi barisnya sebelum menerbitkan workbook dan `Audit_Faktur.csv` saja ke folder hasil. Hasil `PARTIAL` tetap menyertakan CSV faktur dan detail yang berhasil diunduh sesuai pemeriksaan identitas hasil.
+For `COMPLETE` results, the application reads the Excel back and verifies its rows before publishing only the workbook and `Audit_Faktur.csv` to the result folder. `PARTIAL` results still include the Faktur and detail CSVs that were successfully downloaded according to result identity checks.
 
-Jika unduhan terhenti, buka kembali **Unduh detail faktur** dengan NPWP dan tahun yang sama. Dengan akun Appportal tersimpan yang sama dan browser di background, aplikasi otomatis melanjutkan masa dan peran yang kedua CSV-nya lolos pemeriksaan checkpoint. Audit menandai pasangan yang dipakai ulang. Aplikasi mencari ulang kombinasi lainnya, termasuk hasil kosong sebelumnya. Jika checkpoint yang sah tidak tersedia atau login dilakukan manual, aplikasi mencari semua kombinasi dari Appportal. Penerbitan COMPLETE dengan akun yang terverifikasi menonaktifkan checkpoint untuk akun dan scope itu.
+If the download stops, reopen **Unduh detail faktur** with the same NPWP and year. With the same saved Appportal account and the browser in the background, the application automatically resumes the Masa and role whose two CSVs passed checkpoint checks. Audit marks reused pairs. The application searches the other combinations again, including previously empty results. If no valid checkpoint is available or login was manual, the application searches all combinations from Appportal. COMPLETE publication with a verified account disables the checkpoint for that account and scope.
 
-**Jalankan browser di background** juga berlaku untuk Detail Faktur. Jika login manual diperlukan, jendela browser hanya dipakai untuk login dan aplikasi memverifikasi sesi background sebelum memulai pencarian. **Hapus login** menghapus kedua username dan password bersama dari penyimpanan aplikasi.
+**Jalankan browser di background** also applies to Detail Faktur. If manual login is required, the browser window is used only for login and the application verifies the background session before starting the search. **Hapus login** removes both the username and password together from the application store.
 
-### Log diagnostik untuk bugfixing
+### Diagnostic logs for bug fixing
 
-Buka **Pengaturan → Buka folder log** untuk melihat diagnostik lokal berotasi. Log mencatat tahap, durasi, status, dan lokasi error tanpa menyalin data SPT/kredensial atau raw stdout/stderr. Lihat [cara menggunakan log, level DEBUG, retensi, dan batas privasi](docs/diagnostik.md). Logging bukan bukti COMPLETE dan tidak mengunggah data otomatis.
+Open **Pengaturan → Buka folder log** to view rotated local diagnostics. Logs record phase, duration, status, and error locations without copying SPT/credential data or raw stdout/stderr. See [how to use logs, DEBUG level, retention, and privacy limits](docs/diagnostik.md). Logging is not proof of COMPLETE and does not upload data automatically.
 
-### Login tersimpan
+### Saved login
 
-Simpan akun dan password pada **Pengaturan**, tutup dialog, lalu pilih **Mulai unduh** dengan NPWP dan tahun yang diizinkan. Login otomatis berjalan sebagai bagian unduhan melalui Coretax → Satu. Tidak ada tombol atau operasi Cek login terpisah. Akun kosong memakai login manual; CAPTCHA/MFA dan form yang tidak dikenali diselesaikan pada browser terlihat.
+Save the account and password in **Pengaturan**, close the dialog, then choose **Mulai unduh** with an authorized NPWP and year. Automatic login runs as part of the download through Coretax → Satu. There is no separate button or operation to check login. An empty account uses manual login; CAPTCHA/MFA and unrecognized forms are completed in the visible browser.
 
-Password disimpan hanya di Windows Credential Manager, terikat pada origin Satu yang diizinkan. Password kosong mempertahankan entri lama; penghapusan lewat **Hapus login** meminta konfirmasi. File preferensi tidak menyimpan password, token, atau cookie. Untuk akun tersimpan, setiap unduhan memakai profil sementara baru dan mencocokkan akun sebelum mengisi form; sesi SSO yang identitasnya belum terkait akun tidak cukup untuk memulai unduhan otomatis.
+Passwords are stored only in Windows Credential Manager, bound to the authorized Satu origin. An empty password retains the old entry; deletion via **Hapus login** asks for confirmation. Preference files do not store passwords, tokens, or cookies. For saved accounts, every download uses a new temporary profile and matches the account before filling the form; an SSO session whose identity is not yet linked to an account is not enough to start an automatic download.
 
-Saat menutup Pengaturan atau aplikasi dengan perubahan yang belum disimpan, pilih **Simpan**, **Abaikan**, atau **Kembali**. Escape/X pada keputusan sama dengan Kembali. Kegagalan simpan mempertahankan dialog. Jika login sudah disimpan/dihapus tetapi preferensi gagal ditulis, pesan menjelaskan hasil sebagian itu; Abaikan tidak membatalkan perubahan login yang sudah berhasil.
+When closing Pengaturan or the application with unsaved changes, choose **Simpan**, **Abaikan**, or **Kembali**. Escape/X on the decision is equivalent to Kembali. A save failure keeps the dialog open. If the login was saved/deleted but preferences failed to write, a message explains that partial result; Abaikan does not undo login changes that already succeeded.
 
-### Bahasa sesi Coretax
+### Coretax session language
 
-Pengambilan SPT memerlukan tampilan Bahasa Indonesia (ID) dan format angka Indonesia yang dapat diverifikasi. Jika sesi tidak sesuai, buka Coretax, ubah pengaturan bahasa/angka, lalu ulangi unduhan. Aplikasi tidak mengubah pengaturan akun secara otomatis. Lihat [checklist bahasa sesi](docs/penerimaan-manual.md#bahasa-sesi-coretax).
+SPT retrieval requires an Indonesian (ID) display and a verifiable Indonesian number format. If the session does not match, open Coretax, change the language/number settings, then repeat the download. The application does not change account settings automatically. See the [session language checklist](docs/penerimaan-manual.md#bahasa-sesi-coretax).
 
-### Setelah login manual
+### After manual login
 
-Rute `https://coretax.intranet.pajak.go.id/home/id-ID/` hanya menjadi petunjuk navigasi. Aplikasi membuka alamat pencarian wajib pajak yang dikenal satu kali, lalu menunggu kontrol `ObjectPermitNumber` terlihat. Homepage saja tidak membuktikan autentikasi siap. Batas lima menit adalah tenggat maksimum; pekerjaan berlanjut segera setelah kontrol pencarian terverifikasi. Mekanisme yang sama dipakai sesudah pengiriman password pada alur unduhan tanpa mencoba password untuk kedua kali.
+The route `https://coretax.intranet.pajak.go.id/home/id-ID/` is only a navigation hint. The application opens the known taxpayer search address once, then waits for the `ObjectPermitNumber` control to appear. The homepage alone does not prove authentication is ready. The five-minute limit is a maximum deadline; work continues as soon as the search control is verified. The same mechanism is used after password submission in the download flow without trying the password a second time.
 
-## Migrasi folder hasil historis (offline)
+## Historical result-folder migration (offline)
 
-Gunakan tool dari checkout pengembangan, bukan saat aplikasi atau CLI sedang
-melakukan scraping/publikasi. Migrasi ini menyalin hasil dari root duplikat
-dengan NPWP dan tahun yang sama ke satu root resmi yang dibuktikan
-oleh resume.xlsx SPT. Nama folder saja bukan bukti bahwa isi workbook benar.
-Run historis dipertahankan utuh agar tautan relatif dan data pemulihan lama
-tidak rusak. Tidak ada flattening, penghapusan sumber, atau rename otomatis.
+Use the tool from a development checkout, not while the application or CLI is
+scraping/publishing. This migration copies results from duplicate roots with
+the same NPWP and year into a single official root proven by the SPT
+resume.xlsx. A folder name alone is not proof that the workbook contents are
+correct. Historical runs are kept intact so relative links and old recovery
+data are not broken. There is no flattening, source deletion, or automatic
+rename.
 
-Dry-run (read-only; opsi receipt membuat satu manifest privat baru di luar
-Downloads dan direktori jobs):
+Dry-run (read-only; the receipt option creates a new private manifest outside
+Downloads and the jobs directory):
 
 ```powershell
 python -m scripts.migrate_historical_output dry-run --downloads "$HOME\Downloads" --npwp <NPWP16> --year 2025 --target-name "<NPWP16> - <Nama resmi WP>" --receipt "$HOME\migration-plan.json"
 ```
 
-Periksa manifest dan SHA256 plan secara lokal. Manifest berisi path privat dan
-inventaris checksum; jangan unggah atau commit manifest. Konflik nama
-case-insensitive, file/folder berbeda, receipt scope tidak valid, junction,
-atau direktori staging publikasi yang belum selesai ditolak. Unit identik
-tidak disalin ulang; isi folder yang berbeda tidak digabung secara rekursif.
-Jika menggunakan dasar tahun submit, nyatakan `--basis submission`.
+Review the manifest and plan SHA256 locally. The manifest contains private
+paths and a checksum inventory; do not upload or commit the manifest.
+Case-insensitive name conflicts, different files/folders, invalid receipt
+scope, junctions, or unfinished publication staging directories are refused.
+Identical units are not copied again; the contents of different folders are
+not merged recursively. If using the submission-year basis, state
+`--basis submission`.
 
-Setelah semua job dihentikan dan operator menyetujui SHA256 plan tersebut:
+After all jobs are stopped and the operator approves that plan SHA256:
 
 ```powershell
 python -m scripts.migrate_historical_output apply --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
 ```
 
-Setiap unit disalin ke staging baru pada volume Downloads, di-flush,
-diverifikasi ulang, lalu dipindahkan tanpa replace (aktivasi hanya Windows).
-Jika terhenti, gunakan receipt dan hash yang sama:
+Each unit is copied to a new staging area on the Downloads volume, flushed,
+re-verified, then moved without overwriting (Windows-only activation). If
+interrupted, use the same receipt and hash:
 
 ```powershell
 python -m scripts.migrate_historical_output recover --receipt "$HOME\migration-plan.json" --approve-sha256 <SHA256-plan>
 ```
 
-Recovery memverifikasi baseline, seluruh sumber dan unit yang telah terpasang;
-unit identik dilewati, perubahan tak terduga menghentikan proses. Folder
-staging yang tertinggal dipertahankan untuk pemeriksaan. Migrasi bersifat
-copy-only per unit, bukan transaksi atomik seluruh pohon, dan tidak mengubah
-checkpoint AppData. Verifikasi sumber dan hasil sebelum mempertimbangkan
-pengarsipan alias atau perubahan struktur lebih lanjut. Migrasi ini tidak
-menyelesaikan promosi nama sementara ketika belum ada root resmi terverifikasi,
-dan tidak menghapus duplikasi fisik sumber secara otomatis.
+Recovery verifies the baseline, all sources and already-installed units;
+identical units are skipped, unexpected changes stop the process. Leftover
+staging folders are retained for inspection. The migration is copy-only per
+unit, not an atomic whole-tree transaction, and does not change AppData
+checkpoints. Verify sources and results before considering alias archiving or
+further structural changes. This migration does not resolve temporary-name
+promotion when no verified official root exists yet, and does not delete
+physical source duplicates automatically.
 
-## Lokasi hasil dan kerahasiaan
+## Result locations and confidentiality
 
-Downloads ditentukan melalui Windows Known Folder API, termasuk lokasi yang dipindahkan, OneDrive, jaringan, atau nama non-ASCII.
+Downloads is determined through the Windows Known Folder API, including relocated locations, OneDrive, network locations, or non-ASCII names.
 
-| Isi | Lokasi |
+| Contents | Location |
 | --- | --- |
-| Set Excel yang dipublikasikan desktop | `<Downloads aktual>\NPWP - NAMA WP\TAHUN PAJAK\` |
-| Checkpoint dan data pemulihan desktop | `%LOCALAPPDATA%\SPTDownloader\jobs\<job-id>\` |
-| Profil browser khusus desktop | `%LOCALAPPDATA%\SPTDownloader\profile\` |
-| Runtime, paket, dan preferensi desktop | `%LOCALAPPDATA%\SPTDownloader\` |
+| Desktop-published Excel set | `<Downloads aktual>\NPWP - NAMA WP\TAHUN PAJAK\` |
+| Desktop checkpoints and recovery data | `%LOCALAPPDATA%\SPTDownloader\jobs\<job-id>\` |
+| Desktop dedicated browser profile | `%LOCALAPPDATA%\SPTDownloader\profile\` |
+| Desktop runtime, packages, and preferences | `%LOCALAPPDATA%\SPTDownloader\` |
 
-Identitas folder desktop adalah NPWP 16 digit yang cocok persis, lalu tahun pajak; nama WP adalah label tampilan. SPT, Detail Faktur, dan KKP EWS memakai resolver yang sama. Jika ada satu folder NPWP, gunakan kembali folder itu tanpa mengganti nama. Jika ada beberapa folder, hanya satu folder dengan nama yang dibuktikan oleh resume.xlsx SPT yang valid dapat dipilih; scope yang bertentangan atau ambigu ditolak. Resume historis dapat digunakan sebagai bukti scope tanpa mengubah hasil lama. Promosi nama sementara dari Faktur dan penggabungan folder lama memerlukan migrasi terverifikasi tersendiri. Nama sumber tetap literal di Excel.
+The desktop folder identity is the exact-matching 16-digit NPWP, then the tax year; the WP name is a display label. SPT, Detail Faktur, and KKP EWS use the same resolver. If there is one NPWP folder, reuse that folder without renaming it. If there are multiple folders, only one folder whose name is proven by a valid SPT resume.xlsx can be selected; conflicting or ambiguous scope is refused. Historical Resume can be used as scope evidence without changing old results. Temporary-name promotion from Faktur and merging of old folders require a separate verified migration. Source names remain literal in Excel.
 
-Windows memperlakukan `CON`, `PRN`, `AUX`, `NUL`, nama `COM`/`LPT` tertentu, dan bentuk dengan ekstensi sebagai perangkat, bukan berkas. CLI dan desktop menolak **komponen path final** yang tepat cocok dengan nama perangkat tersebut. Nama pajak seperti `CON` tetap sah bila berada di dalam folder berawalan NPWP (`<NPWP> - CON`); workbook tetap menggunakan prefiks `SPT_`. Nama sumber di metadata/Excel tidak diubah, dan penolakan tidak mengizinkan penggantian otomatis.
+Windows treats `CON`, `PRN`, `AUX`, `NUL`, certain `COM`/`LPT` names, and forms with an extension as devices, not files. The CLI and desktop refuse the **final path component** if it exactly matches one of those device names. Tax names such as `CON` remain valid when inside an NPWP-prefixed folder (`<NPWP> - CON`); workbooks still use the `SPT_` prefix. Source names in metadata/Excel are not changed, and refusal does not authorize automatic replacement.
 
-Saat penggantian disetujui, desktop memakai folder ekspor sebelumnya yang ditampilkan pada dialog. Aplikasi memeriksa ulang folder dan file tersebut sebelum menggantinya; perubahan sejak konfirmasi menghentikan publikasi.
+When replacement is approved, the desktop uses the previous export folder shown in the dialog. The application rechecks that folder and files before replacing them; changes since confirmation stop publication.
 
-Workbook, checkpoint, dan profil merupakan data rahasia lokal. Workbook tidak terenkripsi. Jangan unggah berkas tersebut, cookie, kredensial, atau tangkapan layar berisi data wajib pajak ke issue, PR, log publik, atau percakapan.
+Workbooks, checkpoints, and profiles are local confidential data. Workbooks are not encrypted. Do not upload those files, cookies, credentials, or screenshots containing taxpayer data to issues, PRs, public logs, or conversations.
 
-## Cakupan pengambilan
+## Retrieval scope
 
-Dasar seleksi bawaan adalah **masa/tahun pajak**, bukan tahun penyampaian. SPT Desember 2025 yang disampaikan Januari 2026 termasuk ekspor tahun pajak 2025. CLI menyediakan `--year-basis submission` bila seleksi memang harus berdasarkan tanggal penyampaian.
+The default selection basis is the **tax Masa/year**, not the filing year. December 2025 SPT filed in January 2026 belong to tax-year 2025 exports. The CLI provides `--year-basis submission` if selection must be based on the filing date.
 
-Aplikasi membuka `/returnsheets/id-ID/taxpayer-search`, memilih NPWP yang cocok persis, menemukan daftar status yang tersedia bagi wajib pajak tersebut, lalu membaca seluruh halaman. Respons JSON yang diamati berasal dari navigasi UI itu sendiri. `TotalRecords` direkonsiliasi dengan baris yang dibaca; aplikasi tidak mengambil token autentikasi atau menjalankan request penulisan API tersendiri.
+The application opens `/returnsheets/id-ID/taxpayer-search`, selects the exact-matching NPWP, finds the status list available for that taxpayer, then reads all pages. The observed JSON responses come from the UI navigation itself. `TotalRecords` is reconciled with the read rows; the application does not retrieve authentication tokens or run separate API write requests.
 
-Inventaris mencakup jenis SPT, masa, dan pembetulan yang ditemukan dalam scope. Desktop kemudian mengambil rincian hanya untuk pilihan pengguna dan mencatat jumlah serta ID yang dipilih. Pilihan kosong atau ID yang tidak sah tidak otomatis menjadi pilihan semua SPT. `RecordId` yang sama pada beberapa daftar status diekspor sekali dengan asal kemunculannya dicatat. ID pembetulan berbeda tetap menjadi entri terpisah. Format tahun yang tidak dapat dibuktikan menjadi error, bukan alasan untuk membuang SPT secara diam-diam.
+The inventory covers SPT types, Masa, and amendments found in scope. The desktop then retrieves details only for the user's selection and records the count and selected IDs. An empty selection or invalid IDs do not automatically become an all-SPT selection. The same `RecordId` in several status lists is exported once with its occurrence origin recorded. Different amendment IDs remain separate entries. An unprovable year format becomes an error, not a reason to silently discard SPT.
 
-Setiap detail dibuka hanya melalui kontrol **View** yang dikenali. URL detail harus cocok dengan wajib pajak dan identitas SPT. Tab yang tersedia, field baca, tabel, dan paginasi yang didukung diambil; tab dinonaktifkan tidak dijelajahi. Tautan PDF laporan keuangan/auditan yang sudah terlihat sebagai href biasa pada Induk Badan terverifikasi dapat diunduh melalui GET pada origin HTTPS yang disetujui. Redirect, kontrol pembentukan dokumen, HTML, byte/ukuran/hash yang tidak valid, serta scope tidak cocok tetap ditolak atau dilaporkan PARTIAL. Hanya PDF yang dideklarasikan COMPLETE dan diverifikasi ikut dipublikasikan dengan tautan relatif pada Audit resume; metadata bukan bukti bahwa byte PDF sudah diunduh. PDF/BPE/lampiran lain, pembuatan PDF jarak jauh, dan dialog rincian per baris tetap di luar cakupan.
+Each detail is opened only through a recognized **View** control. The detail URL must match the taxpayer and SPT identity. Available tabs, read fields, tables, and supported pagination are retrieved; disabled tabs are not explored. Financial/audit report PDF links already visible as ordinary hrefs on a verified Induk Badan can be downloaded via GET on an approved HTTPS origin. Redirects, document-generation controls, HTML, invalid bytes/size/hash, and mismatched scope remain refused or reported PARTIAL. Only PDFs declared COMPLETE and verified are published with relative links on the resume Audit; metadata is not proof that the PDF bytes were downloaded. Other PDF/BPE/attachments, remote PDF generation, and per-row detail dialogs remain out of scope.
 
-**COMPLETE** berarti cakupan halaman yang didukung telah direkonsiliasi; pada desktop, hasil ini berlaku untuk subset SPT yang dikonfirmasi. Status ini tidak menyatakan bahwa seluruh tahun, dokumen, atau objek database Coretax sudah diunduh. Layout yang tidak didukung, halaman gagal, batas pengujian, atau pembatalan tetap membatasi status hasil sesuai tahapnya. Baca **Ringkasan → Status** dan lembar **Audit** pada `resume.xlsx`.
+**COMPLETE** means the supported page coverage has been reconciled; on the desktop, this result applies to the confirmed SPT subset. This status does not state that all years, documents, or Coretax database objects have been downloaded. Unsupported layouts, failed pages, test limits, or cancellations still limit the result status according to their phase. Read **Ringkasan → Status** and the **Audit** sheet in `resume.xlsx`.
 
-## Susunan workbook
+## Workbook layout
 
-Setiap job live penuh CLI mengambil MPN setelah detail SPT, termasuk saat
-inventaris SPT Dilaporkan yang sah kosong. Di desktop, pilih **Tools → Unduh MPN**.
-Tahun mengikuti **masa/tahun pajak induk**, sehingga pembayaran tahun berikutnya
-tetap dapat masuk. Pengambilan memilih **Debit** pada **Menampilkan Debit/Kredit**
-serta **No** pada **Tampilkan Transaksi yang Dibatalkan** dan **Menampilkan
-transaksi dengan nilai 0**. Inventaris hanya mencakup induk Debit yang tidak
-dibatalkan dan bernilai nonnol. Mode DOM
-memakai tampilan detail hanya jika identitas dan seluruh nilai presisinya cocok;
-satu detail induk memakai JSON asli seluruhnya bila DOM tidak lengkap atau ambigu.
-Mode JSON memakai respons XHR asli `list`/`listdetail` dari navigasi baca UI.
+Every full CLI live job retrieves MPN after the SPT details, including when the valid SPT Dilaporkan inventory is empty. On the desktop, choose **Tools → Unduh MPN**. The year follows the **parent tax Masa/year**, so payments from the following year can still be included. Retrieval selects **Debit** under **Menampilkan Debit/Kredit** and **No** under **Tampilkan Transaksi yang Dibatalkan** and **Menampilkan transaksi dengan nilai 0**. The inventory includes only non-cancelled, nonzero-value Debit parents. DOM mode uses the detail view only if the identity and all its precision values match; a parent detail uses the full original JSON when the DOM is incomplete or ambiguous. JSON mode uses the original `list`/`listdetail` XHR responses from the UI's read navigation.
 
-Audit MPN mencatat cakupan Debit dan pengecualian nilai nol, jumlah induk/detail, pembayaran terpilih, sumber DOM/JSON,
-detail dikecualikan, unresolved, duplikat dan status komponen. Batas atau kegagalan
-MPN membuat pekerjaan MPN atau job live penuh CLI **PARTIAL**. `--inventory-only`
-dan ekspor offline capture lama tidak menambahkan cakupan MPN. Checkpoint dan
-respons Accounting asli tetap privat di folder job; JSON MPN mentah tidak disalin
-ke folder hasil. File MPN yang sudah ada masuk daftar persetujuan penggantian.
+The MPN Audit records Debit coverage and zero-value exclusions, parent/detail counts, selected payments, DOM/JSON sources, excluded details, unresolved items, duplicates and component status. An MPN limit or failure makes the MPN job or full CLI live job **PARTIAL**. `--inventory-only` and offline exports of old captures do not add MPN coverage. Checkpoints and original Accounting responses stay private in the job folder; raw MPN JSON is not copied to the result folder. Existing MPN files enter the replacement approval list.
 
-Resume baru mengikuti template operator: Ringkasan, Daftar SPT dan Audit, dengan
-label Total Pilihan SPT, jumlah capture COMPLETE, grafik dinamis dan tautan MPN.
-Layout administratif lama tetap dapat diverifikasi saat hasil lama dipertahankan.
+The new Resume follows the operator template: Ringkasan, Daftar SPT and Audit, with the Total Pilihan SPT label, COMPLETE capture count, dynamic chart and MPN links. The old administrative layout remains verifiable when old results are retained.
 
-| Berkas | Isi |
+| File | Contents |
 | --- | --- |
-| `resume.xlsx` | Ringkasan proses saat ini, Daftar SPT, dan Audit; indeks menaut ke workbook serta lembar detail yang tepat. Pada desktop, ringkasan menyatakan pilihan pengguna. |
-| `MPN_<tahun>.xlsx` | Pembayaran Accounting dari induk Debit bernilai nonnol dengan `Amount` detail negatif dan tahun pada masa pajak induk sesuai tahun job. Sheet MPN dan Audit terpisah dari hitungan SPT. |
-| `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, dan seterusnya memiliki file terpisah; setiap file berisi seluruh form teramati milik model itu. |
-| `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Pasal 21/26, satu sheet per form/tab teramati. |
-| `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPh Unifikasi, satu sheet per form/tab teramati. |
-| `SPT Masa PPN/SPT_PPN_<masa>_<model>.xlsx` | Satu file per masa literal dan model PPN, satu sheet per form/tab teramati. |
-| `SPT_<jenis>_<masa-tahun>_<model>.xlsx` | Pemisahan masa/model yang sama untuk jenis pajak lainnya yang benar-benar tertangkap. |
+| `resume.xlsx` | Current-process Ringkasan, Daftar SPT, and Audit; the index links to the workbook and the correct detail sheets. On the desktop, the summary states the user's selection. |
+| `MPN_<tahun>.xlsx` | Accounting payments from nonzero-value Debit parents with negative detail `Amount` and a year in the parent tax Masa matching the job year. The MPN and Audit sheets are separate from the SPT count. |
+| `SPT_Badan_<masa-tahun>_<model>.xlsx` | Normal, Pembetulan 1, Pembetulan 2, and so on have separate files; each file contains all observed forms for that model. |
+| `SPT Masa 21/SPT_21_<masa>_<model>.xlsx` | One file per literal Masa and PPh Pasal 21/26 model, one sheet per observed form/tab. |
+| `SPT Masa Unifikasi/SPT_Unifikasi_<masa>_<model>.xlsx` | One file per literal Masa and PPh Unifikasi model, one sheet per observed form/tab. |
+| `SPT Masa PPN/SPT_PPN_<masa>_<model>.xlsx` | One file per literal Masa and PPN model, one sheet per observed form/tab. |
+| `SPT_<jenis>_<masa-tahun>_<model>.xlsx` | The same Masa/model separation for other tax types that are actually captured. |
 
-**PDF laporan keuangan yang baru diunduh tersimpan langsung di folder hasil yang sama dengan Excel**, tanpa subfolder `attachments`. Nama `LK_<record-key>_<document-key>.pdf` tetap unik per SPT dan dokumen; tautan relatif pada Audit/proof mengarah ke file itu. Capture/proof lama tidak ditulis ulang atau dipindahkan. Untuk beralih dari hasil dengan PDF bersubfolder ke unduhan baru yang datar, desktop memeriksa hasil historis lalu memakai folder tahun kanonis. Jika layout lama sudah berada di folder tahun kanonis, publikasi ditolak sampai konflik diselesaikan.
+**Newly downloaded financial report PDFs are saved directly in the same result folder as Excel**, without an `attachments` subfolder. The name `LK_<record-key>_<document-key>.pdf` stays unique per SPT and document; relative links in Audit/proof point to that file. Old captures/proofs are not rewritten or moved. To switch from results with subfoldered PDFs to flat new downloads, the desktop checks historical results then uses the canonical year folder. If the old layout is already in the canonical year folder, publication is refused until the conflict is resolved.
 
-**Normal dan setiap nomor pembetulan memiliki file sendiri.** Masa/model berasal dari sumber, disanitasi hanya untuk keamanan nama file; nilai literal dan nol awal tetap disimpan dalam proof. Contoh: `SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx` dan `SPT Masa PPN/SPT_PPN_Januari 2025_Pembetulan 1.xlsx`. Aturan ini menggantikan penggabungan model pada spesifikasi lama.
+**Normal and every amendment number have their own file.** Masa/model come from the source, sanitized only for filename safety; literal values and leading zeroes are still kept in the proof. Examples: `SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx` and `SPT Masa PPN/SPT_PPN_Januari 2025_Pembetulan 1.xlsx`. This rule replaces the model merging in the old specification.
 
-Workbook SPT jenis/masa/model **hanya berisi lembar form**; Ringkasan, Daftar SPT, dan Audit hanya berada di `resume.xlsx`. Banner judul/NPWP/tahun/tautan umum serta header/footer cetak tidak ditambahkan pada lembar form. Field sumber, teks konteks, path bagian, dan header kolom tabel tetap disimpan. Tidak ada workbook masa/jenis yang dibuat bila datanya tidak terambil. **Pertahankan seluruh hierarki folder dan jangan mengganti nama workbook** agar tautan relatif tetap berfungsi. Folder hasil dapat dipindahkan bersama. Form yang memakai template mempertahankan layout, style dan merge bawaan yang disetujui. Renderer generik memakai tabel berfilter/freeze panes. NPWP/ID tetap teks; slot moneter terverifikasi dapat memakai angka Excel sesuai aturan di bawah.
+SPT type/Masa/model workbooks **contain only form sheets**; Ringkasan, Daftar SPT, and Audit are only in `resume.xlsx`. Title/NPWP/year/general-link banners and print headers/footers are not added to form sheets. Source fields, context text, section paths, and table column headers are retained. No Masa/type workbook is created if its data was not retrieved. **Preserve the entire folder hierarchy and do not rename workbooks** so relative links keep working. Result folders can be moved together. Templated forms keep the approved default layout, styles and merges. The generic renderer uses filtered tables/freeze panes. NPWP/ID remain text; verified monetary slots may use Excel numbers according to the rules below.
 
-Checkpoint mempertahankan nilai sumber. Di Excel, NPWP/ID, nol awal dan teks yang menyerupai formula tetap literal. Slot moneter pada template yang didukung dapat dikonversi menjadi angka Excel hanya dengan format id-ID dan batas presisi yang terverifikasi; teks malformed atau berpresisi tidak aman tidak ditebak atau dibulatkan. Hitungan ringkasan tetap numerik. Rincian renderer dan pengecualian tampilan ada pada [kontrak Excel](docs/arsitektur.md#kontrak-excel-dan-transaksi-publikasi). Sel yang melebihi 32.767 karakter, karakter XML yang tidak didukung, atau angka numerik yang akan kehilangan presisi menghentikan ekspor secara eksplisit. Teks konteks halaman yang panjang dipecah antar-sel tanpa pemotongan. Hanya URL HTTP/HTTPS menjadi tautan aktif.
+Checkpoints preserve source values. In Excel, NPWP/ID, leading zeroes and formula-like text remain literal. Monetary slots in supported templates can be converted to Excel numbers only with the id-ID format and verified precision limits; malformed or unsafe-precision text is not guessed or rounded. Summary counts stay numeric. Renderer details and display exceptions are in the [Excel contract](docs/arsitektur.md#kontrak-excel-dan-transaksi-publikasi). Cells exceeding 32.767 characters, unsupported XML characters, or numeric values that would lose precision explicitly stop export. Long page-context text is split across cells without truncation. Only HTTP/HTTPS URLs become active links.
 
-Seluruh set ditulis ke staging dan diperiksa sebelum publikasi. Workbook SPT baru menyimpan deklarasi scope/identitas/form/PDF dalam properti dokumen XLSX nonvisual `identifier`; workbook lama masih diperiksa melalui header/index/Audit fisiknya, secara independen dari `run.json`. Resume tetap membuktikan scope melalui sheet administratif. Proof pada output baru wajib cocok dengan capture terpilih dan sheet fisiknya; proof yang hilang, berubah, atau tidak sah ditolak. Pemeriksaan hasil lama mendukung format legacy tetapi tetap menolak scope lain. Metadata bukan tanda tangan digital maupun pengganti verifikasi byte/hash PDF. Benturan nama berkas tanpa membedakan kapital dan berkas tak dikenal ditolak. Kegagalan penggantian mencoba rollback serta mempertahankan data pemulihan. Proses mati atau listrik padam di tengah penggantian beberapa berkas tidak memiliki jaminan transaksi atomik. Gunakan folder baru saat mengubah scope atau memulihkan publikasi yang terblokir.
+The entire set is written to staging and checked before publication. New SPT workbooks store scope/identity/form/PDF declarations in the nonvisual XLSX document property `identifier`; old workbooks are still checked through their physical header/index/Audit, independently of `run.json`. Resume still proves scope through administrative sheets. Proofs in new output must match the selected capture and its physical sheets; missing, changed, or invalid proofs are refused. Old-result checks support legacy formats but still refuse other scopes. Metadata is neither a digital signature nor a replacement for PDF byte/hash verification. Case-insensitive filename collisions and unknown files are refused. Replacement failures attempt rollback and retain recovery data. A process crash or power loss during multi-file replacement has no atomic-transaction guarantee. Use a new folder when changing scope or recovering a blocked publication.
 
-Penggantian desktop bekerja **per file SPT/PDF yang disetujui**. Workbook masa/model yang tercantum pada dialog diganti seluruhnya dengan hasil pilihan saat ini. File model atau masa lain yang tidak dipilih tetap utuh. `resume.xlsx` diperbarui otomatis hanya setelah pemeriksaan scope/fingerprint/race lolos, bukan izin untuk menimpa SPT/PDF lain. Pada publikasi desktop ke folder existing yang lolos verifikasi, resume baru mengindeks workbook sah yang dipertahankan bersama hasil baru. Indeks folder gabungan bukan bukti file lama diunduh ulang: status COMPLETE pekerjaan tetap untuk SPT yang dipilih pada proses ini.
+Desktop replacement works **per approved SPT/PDF file**. Masa/model workbooks listed in the dialog are replaced entirely with the current selection's results. Other unselected model or Masa files remain intact. `resume.xlsx` is updated automatically only after scope/fingerprint/race checks pass, not as permission to overwrite other SPT/PDF files. On desktop publication to an existing folder that passes verification, the new Resume indexes the retained valid workbooks together with the new results. The combined folder index is not proof that old files were downloaded again: the job's COMPLETE status remains for the SPT selected in this process.
 
-Hasil desktop baru di Downloads hanya berisi Excel dan PDF. JSON sumber tetap disimpan di job privat untuk verifikasi/resume, tidak disalin ke folder hasil. Jika JSON lama berada di folder run historis, bukti tersebut tetap utuh saat publikasi kanonis baru. Jika JSON lama berada di folder tahun kanonis, publikasi ditolak sampai konflik diselesaikan secara terverifikasi; hasil baru tetap di job privat.
+New desktop results in Downloads contain only Excel and PDF. Source JSON is still stored in the private job for verification/resume, not copied to the result folder. If old JSON is in a historical run folder, that evidence stays intact during new canonical publication. If old JSON is in the canonical year folder, publication is refused until the conflict is resolved in a verified way; new results stay in the private job.
 
-Desktop memvalidasi scope, tautan resume, dan seluruh PDF COMPLETE hasil gabungan historis sebelum publikasi format terpisah di folder tahun kanonis. Konflik layout atau identitas periode di folder kanonis memblokir publikasi; tidak ada folder timestamp baru yang dibuat. File lama tidak dihapus atau diganti saat migrasi ini. Untuk membuat ulang capture lama melalui CLI, pilih **folder output baru** melalui `--from-json ... --output ...`. Susunan lama tidak ditimpa atau dihapus secara otomatis ketika set nama berkasnya berbeda. Path output relatif maupun absolut didukung; pindahkan seluruh folder hasil bersama agar tautannya tetap utuh.
+The desktop validates scope, resume links, and all COMPLETE PDFs from combined historical results before separate-format publication in the canonical year folder. Layout or period-identity conflicts in the canonical folder block publication; no new timestamp folder is created. Old files are not deleted or replaced during this migration. To recreate an old capture through the CLI, choose a **new output folder** via `--from-json ... --output ...`. The old layout is not automatically overwritten or deleted when its filename set differs. Both relative and absolute output paths are supported; move the entire result folder together so its links stay intact.
 
-## Memakai CLI di Windows
+## Using the CLI on Windows
 
-CLI tetap memakai argumen dan checkpoint untuk menentukan cakupan serta folder output. CLI tidak memakai dialog pemilihan atau persetujuan penggantian milik desktop; pengambilan biasa tetap memproses inventaris dalam cakupan argumennya, kecuali dibatasi oleh opsi di bawah.
+The CLI still uses arguments and checkpoints to determine scope and the output folder. The CLI does not use the desktop's selection or replacement-approval dialogs; ordinary retrieval still processes the inventory within its argument scope, unless limited by the options below.
 
-Pasang `uv` sesuai [kebijakan toolchain](docs/python-314.md), lalu jalankan **setup.cmd** dari checkout ini. Setelah setup berhasil, jalankan **run.cmd** untuk mengisi NPWP dan tahun secara interaktif. Login dilakukan langsung di browser terpisah; selesaikan password, CAPTCHA, atau MFA di sana, lalu tekan Enter pada terminal bila diminta.
+Install `uv` according to the [toolchain policy](docs/python-314.md), then run **setup.cmd** from this checkout. After setup succeeds, run **run.cmd** to enter NPWP and year interactively. Login is done directly in a separate browser; complete password, CAPTCHA, or MFA there, then press Enter in the terminal if prompted.
 
-`run.cmd` **selalu membuka browser milik CLI sendiri** dan tidak lagi memeriksa port 9235 atau memakai sesi login yang kebetulan aktif. Penggunaan ulang lewat CDP adalah opsi lanjutan yang harus diminta secara eksplisit dengan `--reuse-browser` serta `--profile` yang cocok. Jangan mengekspos endpoint debugging ke jaringan atau memakai profil pribadi.
+`run.cmd` **always opens the CLI's own browser** and no longer checks port 9235 or uses a login session that happens to be active. Reuse via CDP is an advanced option that must be explicitly requested with `--reuse-browser` and a matching `--profile`. Do not expose the debugging endpoint to the network or use a personal profile.
 
-Contoh berikut untuk **Command Prompt**. Ganti `NPWP_16_DIGIT_ANDA` dengan NPWP yang memang berwenang Anda akses; placeholder sengaja bukan NPWP valid. Tentukan folder baru di luar checkout untuk data lokal.
+The following example is for **Command Prompt**. Replace `NPWP_16_DIGIT_ANDA` with an NPWP you are actually authorized to access; the placeholder is intentionally not a valid NPWP. Specify a new folder outside the checkout for local data.
 
 ```bat
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --output "%LOCALAPPDATA%\SPTDownloader-CLI\run-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
-### Pagination daftar SPT di aplikasi Windows
+### SPT list pagination in the Windows application
 
-Mode **JSON** dapat mempercepat pengambilan ulang daftar SPT Dilaporkan untuk
-NPWP dan tahun yang sama. Aplikasi memakai bukti pembandingan dari cache job
-privat. Jika bukti belum ada atau daftar berubah, browser mengambil daftar
-dan membandingkan partisi yang punya lebih dari satu halaman untuk
-pengambilan berikutnya. Mode **DOM** memakai jalur browser.
+**JSON** mode can speed up re-retrieval of the SPT Dilaporkan list for the same NPWP and year. The application uses comparison evidence from the private job cache. If evidence does not exist yet or the list changes, the browser retrieves the list and compares partitions that have more than one page for the next retrieval. **DOM** mode uses the browser path.
 
-### Pilot pagination langsung SPT Dilaporkan
+### Direct pagination pilot for SPT Dilaporkan
 
-Tambahkan `--inventory-only --pilot-direct-pagination` pada pengambilan CLI
-baru dengan profil browser khusus. Pilot membandingkan jumlah, RecordId,
-dan urutan tiap halaman API dengan pengambilan browser yang sudah
-direkonsiliasi. Lihat `audit[].direct_pagination_pilot` dalam
-`inventory.json`. Hasil `matched` berarti semua halaman partisi cocok.
-Jika pembandingan gagal, hasil browser yang sudah diverifikasi tetap dipakai,
-termasuk fallback DOM yang berlaku. Pilot tidak mempercepat pengambilan ini.
+Add `--inventory-only --pilot-direct-pagination` to a new CLI retrieval with a dedicated browser profile. The pilot compares the count, RecordId, and order of each API page with the already-reconciled browser retrieval. See `audit[].direct_pagination_pilot` in `inventory.json`. A `matched` result means all partition pages match. If comparison fails, the verified browser result is still used, including the applicable DOM fallback. The pilot does not speed up this retrieval.
 
-Untuk mempercepat pengambilan berikutnya dengan lingkup yang sama, gunakan
-`--direct-pagination-baseline "C:\lokasi-privat\inventory.json"` dengan
-`inventory.json` yang direkonsiliasi dan berstatus `matched` dari pilot.
-Halaman pertama tetap diverifikasi di browser. Halaman berikutnya dipakai
-langsung hanya jika respons dan urutannya sama persis dengan bukti tersebut.
-Perubahan data atau kegagalan validasi mengembalikan partisi ke pagination
-browser. Opsi ini dapat dipakai dengan pengambilan detail atau
-`--inventory-only`. Lihat `audit[].direct_pagination` untuk hasilnya;
-`reason` berisi kategori tetap untuk menjelaskan fallback tanpa data sensitif.
+To speed up the next retrieval with the same scope, use `--direct-pagination-baseline "C:\lokasi-privat\inventory.json"` with a reconciled `inventory.json` whose pilot status is `matched`. The first page is still verified in the browser. Later pages are used directly only if the response and order exactly match that evidence. Data changes or validation failures return the partition to browser pagination. This option can be used with detail retrieval or `--inventory-only`. See `audit[].direct_pagination` for the result; `reason` contains fixed categories explaining the fallback without sensitive data.
 
-### API MPN
+### MPN API
 
-Untuk mengambil **MPN saja** tanpa mengunduh daftar dan detail SPT, gunakan
-`--mpn-only`. Tambahkan `--mpn-direct-api` untuk menguji transport API:
+To retrieve **MPN only** without downloading the SPT list and details, use `--mpn-only`. Add `--mpn-direct-api` to test the API transport:
 
 ```powershell
 .\.venv\Scripts\python.exe coretax.py --mpn-only --mpn-direct-api --profile "$env:LOCALAPPDATA\SPTDownloader-CLI\profile-mpn"
 ```
 
-Masukkan NPWP dan tahun pajak saat diminta. Gunakan folder output baru dan
-profil browser khusus. Tanpa `--mpn-direct-api`, mode ini memakai jalur browser
-MPN biasa. Hasil berisi `MPN_<tahun>.xlsx`, `resume.xlsx` dan checkpoint privat,
-tanpa workbook SPT. Mode ini hanya memakai Masa Pajak induk; pengambilan
-ulang harus dimulai sebagai job baru, bukan `--resume`.
-`--from-json` tetap tersedia untuk membangun ulang workbook secara offline
-dengan bukti asli yang tersimpan.
+Enter NPWP and tax year when prompted. Use a new output folder and dedicated browser profile. Without `--mpn-direct-api`, this mode uses the ordinary MPN browser path. Results contain `MPN_<tahun>.xlsx`, `resume.xlsx` and private checkpoints, with no SPT workbook. This mode uses only the parent Masa Pajak; re-retrieval must start as a new job, not `--resume`. `--from-json` remains available to rebuild workbooks offline with the stored original evidence.
 
-Untuk mencoba pembacaan API MPN, tambahkan `--mpn-direct-api` pada proses CLI
-live baru yang mencakup MPN dan memakai profil browser khusus. CLI memverifikasi
-Cari dan satu Detail Transaksi melalui Buku Besar WP, lalu membaca halaman
-lanjutan dan detail berikutnya melalui API Accounting. Ketiga filter Buku
-Besar WP tetap berlaku dan lingkup tahun mengikuti Masa Pajak induk. Hasil tetap PARTIAL jika respons atau sumber Accounting belum lolos
-verifikasi. Mode ini memerlukan provider Accounting yang sudah ditinjau dan
-tidak berlaku untuk resume, ekspor offline, atau inventaris saja.
+To try the MPN API read, add `--mpn-direct-api` to a new live CLI process that includes MPN and uses a dedicated browser profile. The CLI verifies Cari and one Detail Transaksi through Buku Besar WP, then reads later pages and further details through the Accounting API. The three Buku Besar WP filters remain in effect and the year scope follows the parent Masa Pajak. The result stays PARTIAL if the Accounting response or source has not passed verification. This mode requires a reviewed Accounting provider and does not apply to resume, offline export, or inventory-only.
 
-### Eksperimen API-first L3-B
+### L3-B API-first experiment
 
-Gunakan `--spt-badan-only --detail-source json-first --l3b-api-first`
-untuk capture CLI baru dengan browser milik aplikasi. Mode opt-in ini
-memverifikasi halaman pertama L3-B dan footer DOM terhadap respons asli,
-kemudian mengambil halaman berikutnya langsung melalui API tanpa klik
-paginator. Request harus berasal dari dokumen, identitas, dan query yang
-terverifikasi; hanya offset First yang boleh berubah. Respons asli tetap
-disimpan oleh observer untuk proyeksi native dan replay checkpoint.
+Use `--spt-badan-only --detail-source json-first --l3b-api-first` for a new CLI capture with the application-owned browser. This opt-in mode verifies the first L3-B page and DOM footer against the original response, then retrieves later pages directly through the API without clicking the paginator. Requests must come from a verified document, identity, and query; only the First offset may change. Original responses are still stored by the observer for native projection and checkpoint replay.
 
-Jika profil browser menyimpan ukuran atau posisi halaman sebelumnya,
-aplikasi memeriksa query awal dan kontrol paginator pada tabel yang sama.
-Aplikasi memilih ukuran 10 melalui kontrol UI, lalu menekan First bila
-masih diperlukan, dengan batas reset 30 detik dalam anggaran akuisisi.
-Setiap tindakan wajib menghasilkan respons baru yang terikat pada dokumen
-dan identitas SPT. Paket awal berukuran lain tetap disimpan sebagai bukti
-inisialisasi; jumlah dan seluruh nilai baris pada posisinya harus cocok
-dengan paket native. Paket tersebut tidak dihitung sebagai baris tambahan.
-Kegagalan reset atau rekonsiliasi menolak jalur native. Log
-corporate.l3b_native_pagination mencatat ukuran, offset, dan total;
-corporate.l3b_native_acquisition mencatat kategori l3b_native_gate.
+If the browser profile stores a previous page size or position, the application checks the initial query and paginator controls on the same table. The application selects size 10 through the UI control, then presses First if still needed, with a 30-second reset limit within the acquisition budget. Every action must produce a new response bound to the document and SPT identity. Initial packets of other sizes are still kept as initialization evidence; the count and all row values at their positions must match the native packet. Those packets are not counted as additional rows. Reset or reconciliation failure refuses the native path. The corporate.l3b_native_pagination log records size, offset, and total; corporate.l3b_native_acquisition records the l3b_native_gate category.
 
-Kontrak native corporate-l3-v1 masih menggunakan 10 baris per halaman,
-maksimal 500 halaman atau batas --max-pages yang lebih rendah, anggaran
-akuisisi 180 detik, transport maksimal 8 detik per request, dan batas
-body 4 MiB. Baseline DOM 500 baris tidak memperluas kontrak native ini.
-Seluruh SPT masih harus lulus pemeriksaan coverage, proyeksi, registry,
-dan lampiran. Jika bukti tidak cukup, json-first menggunakan hasil DOM
-seluruh SPT, bukan mencampur tabel JSON dan DOM. Pelanggaran identitas,
-privasi, penolakan otorisasi, atau Stop tidak mengizinkan fallback.
+The corporate-l3-v1 native contract still uses 10 rows per page, a maximum of 500 pages or a lower --max-pages limit, a 180-second acquisition budget, at most 8 seconds transport per request, and a 4 MiB body limit. The 500-row DOM baseline does not extend this native contract. The entire SPT must still pass coverage, projection, registry, and attachment checks. If evidence is insufficient, json-first uses the whole-SPT DOM result, not a mix of JSON and DOM tables. Identity, privacy, authorization-refusal, or Stop violations do not permit fallback.
 
-Periksa detail_source.used dan corporate.l3b_native_acquisition pada
-checkpoint/log privat. Mode default dan GUI tidak berubah. Flag ini
-tidak tersedia untuk resume, offline, inventory-only, atau json-only.
+Check detail_source.used and corporate.l3b_native_acquisition in the private checkpoint/log. The default mode and GUI are unchanged. This flag is not available for resume, offline, inventory-only, or json-only.
 
-Catatan pensiun: flag `--pilot-l3b-direct-api` untuk pilot perbandingan
-DOM-only L3-B sudah dihentikan. Parser masih mengenalinya, tetapi menolaknya
-dengan pesan migrasi sebelum browser dimulai. Pilot tersebut mengambil tabel
-L3-B segar melalui DOM lalu membandingkannya dengan request baca langsung;
-`--l3b-api-first` adalah jalur akuisisi native API-first untuk `json-first`,
-bukan alias diam-diam. Gunakan
-`--spt-badan-only --detail-source json-first --l3b-api-first` untuk akuisisi
-native.
-Untuk L9 pada mode eksperimen yang sama, query baca setiap GroupType
-diinisialisasi independen ke First=0, tanpa mengubah konfigurasi paginator
-atau penyimpanan browser. Hanya ukuran 10 atau 50 yang sudah teramati pada
-query asli kelompok itu digunakan; semua parameter lain dipertahankan.
-Halaman lama yang valid diambil ulang setelah reset dan harus identik
-hingga byte asli. Respons kosong di luar total tetap disimpan sebagai
-dependency inisialisasi (bukan halaman cakupan), harus mendahului halaman
-nol yang baru, dan jumlahnya harus sama dengan total kelompok. Tidak ada
-penambahan endpoint atau pengurangan validasi identitas, otorisasi,
-katalog, coverage, proyeksi, dan replay. Anggaran L9 120 detik untuk
-semua kelompok, maksimal 8 detik per request dan batas respons 4 MiB.
-L9 mode default tidak berubah.
+Retirement note: the `--pilot-l3b-direct-api` flag for the DOM-only L3-B comparison pilot has been removed. The parser still recognizes it but refuses it with a migration message before the browser starts. That pilot retrieved a fresh L3-B table through the DOM and then compared it with direct read requests; `--l3b-api-first` is the native API-first acquisition path for `json-first`, not a silent alias. Use `--spt-badan-only --detail-source json-first --l3b-api-first` for native acquisition.
+For L9 in the same experimental mode, each GroupType read query is initialized independently to First=0, without changing paginator configuration or browser storage. Only sizes 10 or 50 already observed in that group's original query are used; all other parameters are retained. Valid old pages are retrieved again after reset and must be identical to the original bytes. Empty responses beyond the total are still stored as initialization dependencies (not coverage pages), must precede the new zero page, and their count must equal the group total. There are no added endpoints or reduced identity, authorization, catalog, coverage, projection, and replay validations. The L9 budget is 120 seconds for all groups, at most 8 seconds per request and a 4 MiB response limit. The L9 default mode is unchanged.
 
-L10-A menerima ukuran halaman asli 10 atau 50 yang terverifikasi,
-dengan ukuran konsisten, offset berurutan dari nol, jumlah baris dan
-total yang tepat. Semua query dan respons asli tetap terikat pada
-dokumen, katalog, dan registry; validasi akhir dan replay menggunakan
-kontrak yang sama. Tidak ada perubahan parameter request aktif L10-A.
+L10-A accepts verified original page sizes 10 or 50, with consistent size, sequential offsets from zero, and exact row counts and totals. All original queries and responses remain bound to the document, catalog, and registry; final validation and replay use the same contract. There are no active L10-A request parameter changes.
 
-L11-A juga menggunakan ukuran halaman asli 10 atau 50, konsisten per
-endpoint, dan memverifikasi cakupan mulai offset nol serta duplikat asli.
-Saat fallback DOM Corporate, total setiap kelompok L9 dari respons asli
-yang terverifikasi wajib cocok dengan jumlah baris isi dan total DOM.
-Jika berbeda, program mencoba satu reset paginator yang terinspeksi
-(First atau alternatif ukuran halaman 10/50) dan membaca ulang tabel.
-Grup kosong dengan total API nol boleh tanpa total paginator DOM jika
-baris isi benar-benar kosong dan tabel lengkap; total yang bertentangan
-tetap ditolak. Error Playwright saat recovery mempertahankan bukti PARTIAL.
-Jika belum cocok, hasil PARTIAL; bukti lama tidak ditimpa atau dicampur
-dengan data DOM. Checkpoint DOM lama yang bertentangan dengan bukti L9
-ditolak saat resume. Konsol CLI API-first menampilkan kemajuan L3-B
-pada halaman pertama, setiap 25 halaman, dan halaman terakhir; log
-menyimpan jumlah halaman dan persentase bilangan bulat yang aman.
+L11-A also uses original page sizes 10 or 50, consistent per endpoint, and verifies coverage starting at offset zero plus original duplicates. During a Corporate DOM fallback, the total of each L9 group from the verified original response must match the content row count and DOM total. If they differ, the program attempts one inspected paginator reset (First or an alternative 10/50 page size) and rereads the table. Empty groups with an API total of zero may omit the DOM paginator total if the content rows are truly empty and the table is complete; conflicting totals are still refused. Playwright errors during recovery preserve PARTIAL evidence. If it still does not match, the result is PARTIAL; old evidence is not overwritten or mixed with DOM data. Old DOM checkpoints that conflict with L9 evidence are refused on resume. The API-first CLI console shows L3-B progress on the first page, every 25 pages, and the last page; the log stores page counts and safe integer percentages.
 
-Pada mode eksperimen yang sama, L10-A, L4, dan empat grid online L11-A
-menggunakan request awal yang benar-benar terobservasi dan mengambil
-hanya halaman kanonik yang belum tersedia melalui API baca dalam
-dokumen yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang.
-Query L4 juga harus membawa PeriodYear dari masa pajak terpilih dan
-ukuran halaman asli 10/25/50/100/250/500; ukuran lain tetap ditolak.
-Mode ini tidak mengubah ukuran halaman atau posisi paginator, tidak
-mencampur JSON dan DOM, serta tetap memakai kontrak proyeksi asli.
-Seed yang tidak sesuai kontrak, termasuk offset di luar total, tidak
-mengotorisasi request langsung; penolakan yang dapat dipulihkan tetap
-menggunakan fallback seluruh SPT. Total sumber yang berubah dalam satu
-query adalah kontradiksi fatal, bukan fallback. Empat grid online L11-A
-berbagi anggaran 120 detik; jika habis, fallback berlaku untuk seluruh SPT.
-Default DOM dan jalur pasif tanpa flag tidak berubah.
+In the same experimental mode, L10-A, L4, and the four online L11-A grids use genuinely observed initial requests and retrieve only canonical pages not yet available through read APIs in the same document. Complete initial pages are not resent. The L4 query must also carry PeriodYear from the selected tax Masa and original page size 10/25/50/100/250/500; other sizes are still refused. This mode does not change page size or paginator position, does not mix JSON and DOM, and still uses the original projection contract. Seeds that do not match the contract, including offsets beyond the total, do not authorize direct requests; recoverable refusals still use whole-SPT fallback. A source total that changes within one query is a fatal contradiction, not a fallback. The four online L11-A grids share a 120-second budget; if it is exhausted, fallback applies to the whole SPT. The DOM default and the passive path without flags are unchanged.
 
-Baseline live native #469 pada commit 74586a3: 340,51 detik end-to-end,
-525 original responses, L3-B 4.654, L9 184, L10-A 31, L11-A 285 record.
-Bandingkan run berikutnya dengan scope dan konfigurasi yang sama,
-termasuk jumlah request, waktu akuisisi per form, projection, export,
-serta hasil verifikasi seluruh SPT. Jangan klaim penghematan hanya
-berdasarkan jumlah request.
+Live native baseline #469 at commit 74586a3: 340,51 seconds end-to-end, 525 original responses, L3-B 4.654, L9 184, L10-A 31, L11-A 285 records. Compare later runs with the same scope and configuration, including request count, acquisition time per form, projection, export, and whole-SPT verification results. Do not claim savings based only on request count.
 
-Kecepatan dan keberhasilan native perlu dibuktikan pada live acceptance.
+Native speed and success still need to be proven in live acceptance.
 
-### Pagination langsung grid Masa dan PPh 21/26
+### Direct pagination for Masa and PPh 21/26 grids
 
-Pengambilan CLI baru dengan `--detail-source json-first` dan browser milik
-aplikasi (tanpa `--spt-badan-only`, `--mpn-only`, `--inventory-only`,
-`--resume`, `--from-json`, `--reuse-browser`, atau `--reset-build-pins`) kini
-mengaktifkan pagination langsung ketiga keluarga grid secara default. Job
-Desktop GUI `json-first` baru memakai default yang sama; mode DOM desktop tetap
-pasif. Gunakan `--masa-api-first [ppn|unifikasi|pph21|all]` untuk memilih
-keluarga tertentu, atau `--no-masa-api-first` untuk kembali ke jalur pasif
-`json-first` di CLI.
+A new CLI retrieval with `--detail-source json-first` and the application-owned browser (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`, `--from-json`, `--reuse-browser`, or `--reset-build-pins`) now enables direct pagination for all three grid families by default. New Desktop GUI `json-first` jobs use the same default; desktop DOM mode stays passive. Use `--masa-api-first [ppn|unifikasi|pph21|all]` to select a specific family, or `--no-masa-api-first` to return to the passive `json-first` path in the CLI.
 
-Untuk setiap grid berhalaman yang ditinjau (enam grid `loadndvat` PPN, lima grid
-`loadwtr` PPh Unifikasi, dan tujuh grid lampiran `loadarticle2126` PPh 21/26),
-observer tetap membuka tab di browser, memverifikasi header, grup, dan identitas
-SPT, lalu mencocokkan total pada `.p-paginator-current` terhadap paket awal
-sebelum mengambil hanya offset yang belum tersedia melalui API baca pada dokumen
-yang sama. Halaman awal yang sudah lengkap tidak dikirim ulang. Tabel tata letak
-Induk PPN, pohon `income-taxes` Induk Unifikasi, footer `lc-grid/footer`, prefill
-Induk PPh 21/26 (`onManualClick=false`), dan `Branch ID Summary` tidak berubah.
+For each reviewed paged grid (the six PPN `loadndvat` grids, five PPh Unifikasi `loadwtr` grids, and seven PPh 21/26 `loadarticle2126` attachment grids), the observer still opens the tab in the browser, verifies headers, groups, and SPT identity, then matches the total in `.p-paginator-current` against the initial packet before retrieving only unavailable offsets through read APIs in the same document. Complete initial pages are not resent. The PPN Induk layout table, Unifikasi Induk `income-taxes` tree, `lc-grid/footer` footer, PPh 21/26 Induk prefill (`onManualClick=false`), and `Branch ID Summary` are unchanged.
 
-Prasyarat: browser milik aplikasi harus memakai locale `id-ID` dan zona waktu
-`Asia/Jakarta`; guard menolak grid lain sebelum request tambahan. Setiap grid
-mendapat anggaran 120 detik dengan batas atas 240 detik per tab (maksimal 8 detik
-per request, batas body 4 MiB, ukuran halaman asli 10/25/50/100/250/500, dan
-batas `min(max_pages, 1000)`). Anggaran yang habis dilaporkan sebagai gate
-`budget` dan memakai fallback DOM seluruh SPT. Semua respons langsung wajib
-cocok byte-per-byte dengan paket asli observer dan tetap melewati `_pages()`,
-proyeksi native, serta replay checkpoint. Penolakan bukti biasa menggunakan
-fallback DOM seluruh SPT; pelanggaran identitas, otorisasi, perubahan total
-dalam satu query, perbedaan byte asli, atau Stop tetap fatal. Parser total
-`.p-paginator-current` kini menerima pemisah ribuan lokal (`1.234`/`1,234`) di
-jalur pasif maupun langsung; hanya penolakan lama yang berubah menjadi
-diterima. Kolom `No.` grid komponen PPN memakai indeks `Data` lokal halaman
-(`1..len(Data)`), sedangkan Unifikasi memakai ordinal global; karena ukuran
-halaman API langsung dapat lebih besar dari grid DOM 10 baris, nomor `No.` PPN
-dapat berbeda dari penomoran DOM pasif meskipun kolom pajak, urutan baris, dan
-jumlah baris sama. Default DOM, `--no-masa-api-first` di CLI, dan mode DOM
-Desktop GUI tidak berubah. Benchmark scope penuh 48 SPT yang cocok menunjukkan
-waktu operasi sekitar 25% lebih cepat dengan hasil 48/48 terverifikasi.
+Prerequisites: the application-owned browser must use locale `id-ID` and timezone `Asia/Jakarta`; the guard refuses other grids before additional requests. Each grid gets a 120-second budget with a 240-second per-tab upper limit (at most 8 seconds per request, 4 MiB body limit, original page size 10/25/50/100/250/500, and `min(max_pages, 1000)` limit). An exhausted budget is reported as a `budget` gate and uses whole-SPT DOM fallback. All direct responses must match the observer's original packet byte-for-byte and still pass `_pages()`, native projection, and checkpoint replay. Ordinary evidence refusals use whole-SPT DOM fallback; identity, authorization, total-change-within-one-query, original-byte-difference, or Stop violations remain fatal. The `.p-paginator-current` total parser now accepts local thousands separators (`1.234`/`1,234`) on both passive and direct paths; only old rejections changed to accepted. The PPN component grid `No.` column uses the page-local `Data` index (`1..len(Data)`), while Unifikasi uses a global ordinal; because the direct API page size can be larger than the 10-row DOM grid, PPN `No.` numbers can differ from passive DOM numbering even when the tax columns, row order, and row count are the same. The DOM default, `--no-masa-api-first` in the CLI, and Desktop GUI DOM mode are unchanged. A matched full-scope benchmark of 48 SPT showed about 25% faster operation with 48/48 verified results.
 
-### Diagnosis kegagalan startup CLI
+### CLI startup failure diagnosis
 
-Jika CLI berhenti dengan exit code 1 sebelum inventory, periksa event phase.failed
-pada log diagnostik CLI. Phase cli_driver_startup, cli_browser_startup,
-cli_page_startup, cli_navigation, cli_search_probe, cli_authentication, dan
-cli_search_readiness membedakan tahap yang gagal. Status HTTP, kategori route,
-indikator kontrol pencarian, dan kategori transport_failure hanya dicatat jika
-tersedia; unknown berarti penyebab belum terklasifikasi. Tidak ada URL privat,
-pesan exception mentah, kredensial, token, atau payload yang dicatat. Diagnosis
-ini tidak mengubah keputusan keamanan. Setelah login manual, CLI menunggu
-redirect pencarian secara pasif hingga 15 detik, tanpa navigasi dari origin
-eksternal. Jika browser tetap di route Coretax lain, paling banyak satu
-navigasi pencarian diizinkan. Konflik redirect yang dikenali menunggu route
-akhir tanpa mengulang navigasi. Seluruh tahap setelah Enter berbagi batas
-45 detik, termasuk navigasi, redirect dan verifikasi kontrol pencarian.
-Route locale yang salah dan error transport lain tetap ditolak.
-cli_post_signin_action mencatat already_search, navigate, atau
-redirect_collision tanpa URL atau nilai privat.
+If the CLI stops with exit code 1 before inventory, check the phase.failed event in the CLI diagnostic log. The cli_driver_startup, cli_browser_startup, cli_page_startup, cli_navigation, cli_search_probe, cli_authentication, and cli_search_readiness phases identify the failed stage. HTTP status, route category, search-control indicators, and transport_failure category are recorded only if available; unknown means the cause is not yet classified. No private URLs, raw exception messages, credentials, tokens, or payloads are recorded. This diagnosis does not change security decisions. After manual login, the CLI passively waits for the search redirect for up to 15 seconds, without navigation from an external origin. If the browser stays on another Coretax route, at most one search navigation is allowed. Recognized redirect conflicts wait for the final route without repeating navigation. All phases after Enter share a 45-second limit, including navigation, redirects, and search-control verification. Wrong-locale routes and other transport errors remain refused. cli_post_signin_action records already_search, navigate, or redirect_collision without URLs or private values.
 
-### Live test CLI khusus SPT Badan
+### SPT Badan-only CLI live test
 
-Gunakan `--spt-badan-only --detail-source dom` untuk membatasi **detail
-yang dibuka** hanya pada baris daftar SPT dengan `Jenis Pajak` persis
-`PPh Badan`. Contoh:
+Use `--spt-badan-only --detail-source dom` to limit the **opened details** to SPT list rows whose `Jenis Pajak` is exactly `PPh Badan`. Example:
 
 ```bat
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-badan-only --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
-Untuk jenis selain Badan, ganti `--spt-badan-only` dengan `--spt-only
-pph21`, `--spt-only unifikasi`, atau `--spt-only ppn` (`--spt-only badan`
-setara dengan alias lama). Setiap scope hanya mengambil detail jenis
-tersebut, melewati MPN, dan menyimpan ID terpilih yang dapat dilanjutkan
-dengan `--resume`.
+For types other than Badan, replace `--spt-badan-only` with `--spt-only pph21`, `--spt-only unifikasi`, or `--spt-only ppn` (`--spt-only badan` is equivalent to the old alias). Each scope retrieves only that type's details, skips MPN, and stores selected IDs that can be continued with `--resume`.
 
-Untuk menguji **JSON secara ketat** tanpa fallback DOM, gunakan
-`--detail-source json-only` bersama `--spt-badan-only`. Mode ini **khusus
-CLI SPT Badan**; GUI tidak menampilkan opsi baru. Jika cakupan sumber JSON
-belum lengkap/terverifikasi, hasil tetap **PARTIAL (exit code 2)** dan
-checkpoint JSON dipertahankan, bukan mengganti data dengan nilai DOM.
-Metadata daftar SPT, observasi binding form UI, dan pengunduhan PDF keuangan
-tetap memakai alur read-only yang ada; `json-only` membatasi **sumber
-nilai form/tabel detail SPT**, bukan seluruh interaksi browser.
+To test **strict JSON** without DOM fallback, use `--detail-source json-only` together with `--spt-badan-only`. This mode is **SPT Badan CLI only**; the GUI does not show the new option. If JSON source coverage is incomplete/unverified, the result stays **PARTIAL (exit code 2)** and the JSON checkpoint is retained, rather than replacing data with DOM values. SPT list metadata, UI form-binding observation, and financial PDF download still use the existing read-only flow; `json-only` limits the **source of SPT detail form/table values**, not the entire browser interaction.
 
-Contoh PowerShell dari root checkout (variabel berisi nilai lokal yang sesuai):
+PowerShell example from the checkout root (variables contain the appropriate local values):
 
 ```powershell
 & ".\.venv\Scripts\python.exe" ".\coretax.py" `
@@ -461,95 +278,75 @@ Contoh PowerShell dari root checkout (variabel berisi nilai lokal yang sesuai):
   --profile $profile
 ```
 
-Lanjutkan hasil tersebut memakai `--resume $output --spt-badan-only`; mode
-`json-only` diambil dari `selection.json`. Selalu gunakan folder output baru
-untuk membandingkan JSON-only, JSON-first, dan DOM.
+Continue that result with `--resume $output --spt-badan-only`; the `json-only` mode is taken from `selection.json`. Always use a new output folder to compare JSON-only, JSON-first, and DOM.
 
-CLI tetap harus membaca **metadata seluruh daftar SPT Dilaporkan** untuk
-menentukan jenis dokumen yang benar. Hanya record PPh Badan yang dibuka,
-tanpa mengambil detail SPT Masa atau MPN. Pilihan record yang tepat
-disimpan dalam `selection.json` dengan digest inventaris dan mode sumber yang dipilih
-sebelum tindakan View pertama. Jika tidak ada PPh Badan dalam inventaris,
-CLI menolak alih-alih mengambil jenis lain. Hasil COMPLETE hanya
-menandakan seluruh **cakupan jenis SPT yang dipilih** (pada contoh ini
-PPh Badan) berhasil, bukan kelengkapan jenis SPT lain maupun MPN;
-`resume.xlsx` tetap memuat audit
-inventaris luas sebagai konteks.
+The CLI must still read **metadata of the entire SPT Dilaporkan list** to determine the correct document type. Only PPh Badan records are opened, without retrieving SPT Masa details or MPN. The exact record selection is stored in `selection.json` with the inventory digest and selected source mode before the first View action. If there is no PPh Badan in the inventory, the CLI refuses rather than retrieving another type. A COMPLETE result only indicates that the entire **selected SPT type scope** (in this example PPh Badan) succeeded, not completeness of other SPT types or MPN; `resume.xlsx` still contains the broad inventory audit as context.
 
-Untuk melanjutkan job ini, gunakan `--resume FOLDER_HASIL
---spt-badan-only` (atau `--spt-only jenis-yang-sama`) dan profil browser
-yang sama. Scope tersimpan secara atomik di `selection.json` bersama ID
-terpilih dan juga dicatat di `run.json`; resume tanpa flag scope, atau
-dengan jenis yang berbeda, ditolak sebelum browser dibuka. Resume yang
-cocok hanya melanjutkan subset jenis tersebut dan tetap tidak mengambil
-MPN. Jangan mengubah `inventory.json`, `selection.json`, atau `run.json`
-secara manual. Gunakan folder hasil baru untuk live test pembanding.
+To continue this job, use `--resume FOLDER_HASIL
+--spt-badan-only` (or `--spt-only jenis-yang-sama`) and the same browser profile. The scope is stored atomically in `selection.json` with the selected IDs and is also recorded in `run.json`; a resume without a scope flag, or with a different type, is refused before the browser opens. A matching resume continues only that type subset and still does not retrieve MPN. Do not manually edit `inventory.json`, `selection.json`, or `run.json`. Use a new result folder for the comparison live test.
 
-### Penggunaan ulang browser CDP (khusus pengguna ahli)
+### CDP browser reuse (expert users only)
 
-**Normal:** gunakan `run.cmd` tanpa `--reuse-browser`; CLI meluncurkan profil terpisah yang dikelola aplikasi. Tidak ada pemeriksaan port debugging otomatis.
+**Normal:** use `run.cmd` without `--reuse-browser`; the CLI launches a separate application-managed profile. There is no automatic debugging-port check.
 
-**Opsi lanjutan:** di Command Prompt terpisah, jalankan Microsoft Edge dengan direktori profil khusus dan **port acak**. Contoh berikut memakai lokasi instalasi Edge standar (sesuaikan bila berbeda):
+**Advanced option:** in a separate Command Prompt, run Microsoft Edge with a dedicated profile directory and **random port**. The following example uses the standard Edge install location (adjust if different):
 
 ```bat
 start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --user-data-dir="%LOCALAPPDATA%\SPTDownloader-CLI\cdp-profile" --remote-debugging-port=0 --enable-automation --no-first-run
 ```
 
-Setelah browser berjalan, lihat baris **pertama** dari `DevToolsActivePort` untuk nomor port, lalu gantikan `PORT_DARI_FILE` di perintah ekspor dengan angka itu. Baris kedua merupakan identitas debugging browser dan tidak perlu dikirim ke issue atau log.
+After the browser is running, look at the **first** line of `DevToolsActivePort` for the port number, then replace `PORT_DARI_FILE` in the export command with that number. The second line is the browser debugging identity and does not need to be sent to issues or logs.
 
 ```bat
 type "%LOCALAPPDATA%\SPTDownloader-CLI\cdp-profile\DevToolsActivePort"
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --output "%LOCALAPPDATA%\SPTDownloader-CLI\run-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\cdp-profile" --reuse-browser http://127.0.0.1:PORT_DARI_FILE
 ```
 
-Opsi ini hanya menerima origin **HTTP loopback dengan port eksplisit**, berkas `DevToolsActivePort` asli yang cocok, command line Chromium dengan `--remote-debugging-port=0` dan `--user-data-dir` persis sama, serta satu default context. Jika salah satu bukti tidak tersedia, reuse ditolak dan CLI **tidak** beralih ke context lain. Port tetap tidak boleh diakses oleh perangkat lain. Pemeriksaan ini mengurangi risiko salah memilih sesi, **bukan** bukti kriptografis bila proses lokal dengan hak pengguna yang sama sudah berbahaya.
+This option accepts only an **HTTP loopback origin with an explicit port**, a matching original `DevToolsActivePort` file, a Chromium command line with `--remote-debugging-port=0` and the exact same `--user-data-dir`, and one default context. If any evidence is unavailable, reuse is refused and the CLI does **not** switch to another context. The port must still not be accessible by other devices. This check reduces the risk of selecting the wrong session; it is **not** cryptographic proof if a local process with the same user rights is already malicious.
 
-Untuk melanjutkan checkpoint CLI yang sama:
+To continue the same CLI checkpoint:
 
 ```bat
 .venv\Scripts\python.exe coretax.py --resume "%LOCALAPPDATA%\SPTDownloader-CLI\run-sebelumnya" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\cdp-profile" --reuse-browser http://127.0.0.1:PORT_DARI_FILE
 ```
 
-Tutup browser CDP secara manual setelah ekspor. Pilihan ini tidak digunakan oleh aplikasi desktop.
+Close the CDP browser manually after export. This option is not used by the desktop application.
 
-### Checkpoint dan pemulihan CLI
+### CLI checkpoint and recovery
 
-`--resume` melanjutkan pengambilan data dari `inventory.json` dan checkpoint detail yang cocok. Untuk job desktop baru, `selection.json` mengikat hash inventaris, scope, urutan ID terpilih, dan mode DOM/JSON-hybrid sebelum detail pertama dibuka. CLI memulihkan pilihan serta mode tersebut; `--detail-source` yang bertentangan ditolak. Inventaris yang berubah dan job desktop lama tanpa manifest ditolak agar pilihan tidak meluas. Job CLI lama tanpa penanda desktop tetap didukung. Opsi tersebut berbeda dengan nama workbook `resume.xlsx`. Detail lengkap yang valid dilewati, detail yang belum lengkap dicoba kembali.
+`--resume` continues data retrieval from `inventory.json` and matching detail checkpoints. For new desktop jobs, `selection.json` binds the inventory hash, scope, selected ID order, and DOM/JSON-hybrid mode before the first detail is opened. The CLI restores that selection and mode; a conflicting `--detail-source` is refused. Changed inventories and old desktop jobs without a manifest are refused so the selection does not expand. Old CLI jobs without the desktop marker are still supported. That option is different from the workbook name `resume.xlsx`. Valid complete details are skipped, incomplete details are retried.
 
 ```bat
 .venv\Scripts\python.exe coretax.py --resume "%LOCALAPPDATA%\SPTDownloader-CLI\run-sebelumnya" --reuse-browser http://127.0.0.1:9235
 ```
 
-`--from-json` membentuk ulang seluruh set Excel secara offline tanpa membuka browser. Gunakan folder baru agar hasil lama tetap mudah diperiksa:
+`--from-json` rebuilds the entire Excel set offline without opening a browser. Use a new folder so old results remain easy to inspect:
 
 ```bat
 .venv\Scripts\python.exe coretax.py --from-json "%LOCALAPPDATA%\SPTDownloader-CLI\run-sebelumnya\run.json" --output "%LOCALAPPDATA%\SPTDownloader-CLI\hasil-pemulihan-baru"
 ```
 
-`--inventory-only` mengambil daftar saja sehingga statusnya PARTIAL untuk cakupan detail penuh. `--detail-limit N` membatasi jumlah detail untuk pengujian; sisa SPT yang belum diambil membuat run tetap PARTIAL. `--max-pages` memiliki batas bawaan 1000 per daftar/tabel; batas yang menghalangi kelengkapan dilaporkan sebagai PARTIAL. Jangan mengedit checkpoint secara manual.
+`--inventory-only` retrieves only the list, so the status is PARTIAL for full detail coverage. `--detail-limit N` limits the number of details for testing; the remaining unretrieved SPT keep the run PARTIAL. `--max-pages` has a default limit of 1000 per list/table; a limit that blocks completeness is reported as PARTIAL. Do not manually edit checkpoints.
 
-### Publikasi desktop yang terputus
+### Interrupted desktop publication
 
-Sebelum file lama pertama dipindahkan, desktop menyimpan backup yang di-flush, journal privat, dan notice `publication-recovery-*.json` di job asal. Bila proses mati, hentikan aplikasi lalu ikuti [pemulihan publikasi](docs/pemulihan-publikasi.md). Pemulihan memeriksa scope, identitas direktori, dan byte seluruh file sebelum mengubah hasil; file yang diedit setelah crash atau path yang dialihkan menyebabkan penolakan sambil mempertahankan bahan pemulihan. Penggantian beberapa file tetap bukan transaksi atomik terhadap listrik padam atau kegagalan media penyimpanan.
+Before the first old file is moved, the desktop saves a flushed backup, a private journal, and a `publication-recovery-*.json` notice in the originating job. If the process dies, stop the application then follow the [publication recovery](docs/pemulihan-publikasi.md). Recovery checks scope, directory identity, and all file bytes before changing results; files edited after a crash or redirected paths cause refusal while preserving recovery materials. Multi-file replacement is still not an atomic transaction against power loss or storage-media failure.
 
-| Exit code CLI | Arti |
+| CLI exit code | Meaning |
 | --- | --- |
-| `0` | COMPLETE untuk cakupan yang didukung. |
+| `0` | COMPLETE for the supported scope. |
 | `2` | PARTIAL. |
-| `1` | Terblokir/gagal. |
-| `130` | Diinterupsi. |
+| `1` | Blocked/failed. |
+| `130` | Interrupted. |
 
-Kode protokol worker desktop berbeda untuk beberapa status; rujuk [arsitektur](docs/arsitektur.md#status-dan-stop) saat mengubah controller.
+Desktop worker protocol codes differ for some statuses; refer to the [architecture](docs/arsitektur.md#status-dan-stop) when changing the controller.
 
-## Development dan verifikasi
+## Development and verification
 
-Mulai dari [indeks kontributor](docs/README.md) untuk setup, pengujian, arsitektur,
-UI/UX, CI dan toolchain. Panduan itu membedakan instruksi aktif dari arsip keputusan.
-Perubahan CLI dan desktop ditinjau melalui PR menuju `main`.
+Start from the [contributor index](docs/README.md) for setup, testing, architecture, UI/UX, CI and toolchain. Those guides distinguish active instructions from decision archives. CLI and desktop changes are reviewed through PRs toward `main`.
 
-Tes otomatis dan self-test memakai data sintetis, tanpa akun atau data wajib pajak.
-Hasilnya tidak menggantikan [penerimaan manual berizin](docs/penerimaan-manual.md).
+Automated tests and self-tests use synthetic data, with no account or taxpayer data. Their results do not replace [authorized manual acceptance](docs/penerimaan-manual.md).
 
-## Lisensi
+## License
 
-Lisensi yang ada dipertahankan: **GNU General Public License versi 3**. Lihat [LICENSE](LICENSE).
+The existing license is retained: **GNU General Public License version 3**. See [LICENSE](LICENSE).

@@ -1,92 +1,92 @@
-# Pemecahan masalah
+# Troubleshooting
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Mulai dari tahap dan status yang terlihat. Pertahankan checkpoint serta hasil lama. Error atau PARTIAL memberi informasi bahwa cakupan belum dapat disertifikasi; jangan mengubah status/JSON secara manual untuk melanjutkan.
+Start from the visible phase and status. Preserve checkpoints and old results. An error or PARTIAL indicates that coverage cannot yet be certified; do not manually change status/JSON to continue.
 
-## Setup dan runtime
+## Setup and runtime
 
-| Gejala | Pemeriksaan dan tindakan |
+| Symptom | Checks and actions |
 | --- | --- |
-| `uv` tidak ditemukan atau versinya ditolak | Jalankan `uv --version`, cocokkan dengan [kebijakan Python](python-314.md), lalu pasang/update dari distribusi resmi yang diverifikasi. Jangan memakai executable acak dari PATH. |
-| Python terpasang tetapi aplikasi tetap menyiapkan runtime | Worker memakai interpreter managed di workspace aplikasi. Periksa patch version, x64, CPython, GIL, dan lokasi base; Python sistem tidak menggantikan runtime ini. |
-| Hanya Python sistem/versi lama yang tersedia | Gunakan managed Python pada [pin produksi](python-314.md#versi-yang-didukung); jangan menurunkan pin agar interpreter lama diterima. |
-| Unduhan runtime/paket gagal | Periksa koneksi, proxy, sertifikat tepercaya, ruang disk, dan izin LocalAppData. Coba ulang setelah penyebab terselesaikan. Jangan menonaktifkan TLS atau meneruskan stderr mentah yang dapat memuat kredensial proxy. |
-| Hash lock tidak cocok | Pastikan checkout/lock/toolchain benar. Hentikan instalasi dan periksa asal paket; jangan menghapus hash atau menambahkan pengecualian untuk meloloskan setup. |
-| Tk tidak tersedia saat build | Jalankan `python -m tkinter` pada interpreter yang benar di Windows. Perbaiki distribusi runtime/Tk; jangan melewati self-test packaging. |
-| Setup berhenti tetapi tidak ada tanda siap | Ini perilaku yang diharapkan setelah pembatalan/kegagalan. Coba persiapan lagi; jangan membuat file penanda readiness secara manual. |
+| `uv` not found or its version is rejected | Run `uv --version`, match it against the [Python policy](python-314.md), then install/update from a verified official distribution. Do not use a random executable from PATH. |
+| Python is installed but the application still prepares the runtime | The worker uses the managed interpreter in the application workspace. Check the patch version, x64, CPython, GIL, and base location; the system Python does not replace this runtime. |
+| Only system Python/an old version is available | Use the managed Python at the [production pin](python-314.md#versi-yang-didukung); do not lower the pin so an old interpreter is accepted. |
+| Runtime/package download fails | Check the connection, proxy, trusted certificates, disk space, and LocalAppData permissions. Retry after the cause is resolved. Do not disable TLS or pass through raw stderr that may contain proxy credentials. |
+| Lock hash does not match | Make sure the checkout/lock/toolchain is correct. Stop installation and check the package origin; do not remove hashes or add exceptions to make setup pass. |
+| Tk unavailable during build | Run `python -m tkinter` with the correct interpreter on Windows. Fix the runtime/Tk distribution; do not skip the packaging self-test. |
+| Setup stops but there is no ready marker | This is expected behavior after a cancellation/failure. Try preparation again; do not create readiness marker files manually. |
 
-Jangan menghapus seluruh `%LOCALAPPDATA%\SPTDownloader` sebagai langkah pertama: direktori itu juga berisi profil dan checkpoint privat. Identifikasi subdirektori runtime/cache yang bermasalah dan simpan data pemulihan sebelum tindakan pemeliharaan yang memang diperlukan.
+Do not delete the entire `%LOCALAPPDATA%\SPTDownloader` as a first step: that directory also contains private profiles and checkpoints. Identify the problematic runtime/cache subdirectory and save recovery data before any maintenance action that is truly necessary.
 
-## Browser dan autentikasi
+## Browser and authentication
 
-| Gejala | Pemeriksaan dan tindakan |
+| Symptom | Checks and actions |
 | --- | --- |
-| Edge/Chrome tidak ditemukan | Pasang browser yang dipilih melalui saluran organisasi/resmi, lalu ulangi. Tes fixture memakai Edge terpasang; memasang Chromium generik tidak otomatis memenuhi `channel='msedge'`. |
-| Profil sedang dipakai | Tutup jendela automation khusus aplikasi atau tunggu job sebelumnya selesai. Jangan mematikan browser pribadi atau menyalin cookie profil pribadi. |
-| Login unduhan belum siap | Periksa jaringan dan browser aplikasi. Selesaikan CAPTCHA/MFA atau form yang tidak dikenali secara manual; timeout tidak membuktikan password salah. Akun kosong pada Pengaturan memilih mode manual. |
-| Login manual berhenti di homepage | Aplikasi perlu kontrol pencarian `ObjectPermitNumber`, bukan homepage saja. Periksa akses intranet dan apakah rute pencarian benar-benar dapat dimuat. |
-| CAPTCHA/MFA atau form baru | Selesaikan challenge pada browser terlihat. Perubahan form perlu inspeksi dan fixture baru sebelum login otomatis diperluas. |
-| `--reuse-browser` ditolak | Gunakan hanya origin loopback HTTP/HTTPS tanpa path, query, fragment, atau kredensial. Jangan mengekspos port debugging ke jaringan. |
-| Login berhasil pada browser tetapi headless ditolak | Browser dapat tetap terlihat ketika pemindahan sesi tidak diterima. Jangan memaksa pemindahan cookie ke origin atau profil lain. |
+| Edge/Chrome not found | Install the selected browser through the official/organizational channel, then retry. The fixture tests use installed Edge; installing generic Chromium does not automatically satisfy `channel='msedge'`. |
+| Profile is in use | Close the application-specific automation window or wait for the previous job to finish. Do not kill the personal browser or copy personal profile cookies. |
+| Download login not ready | Check the network and the application browser. Manually complete CAPTCHA/MFA or unrecognized forms; a timeout does not prove the password is wrong. An empty account in Pengaturan selects manual mode. |
+| Manual login stops on the homepage | The application needs the `ObjectPermitNumber` search control, not just the homepage. Check intranet access and whether the search route actually loads. |
+| CAPTCHA/MFA or a new form | Complete the challenge in the visible browser. Form changes require inspection and new fixtures before automatic login is extended. |
+| `--reuse-browser` rejected | Use only an HTTP/HTTPS loopback origin without path, query, fragment, or credentials. Do not expose the debugging port to the network. |
+| Login succeeds in the browser but headless is rejected | The browser can stay visible when the session transfer is not accepted. Do not force cookie transfer to another origin or profile. |
 
-## Dialog pemilihan dan penggantian hasil
+## Selection and result-replacement dialogs
 
-Permintaan keputusan memulihkan jendela utama yang diminimalkan sebelum membuka
-dialog modal. Jendela yang sudah dimaksimalkan tetap dimaksimalkan. Dialog tetap
-memerlukan pilihan eksplisit; pemunculannya tidak memilih SPT atau menyetujui
-penggantian file.
+Decision requests restore a minimized main window before opening a modal
+dialog. An already maximized window stays maximized. The dialog still requires
+an explicit choice; its appearance does not select SPT or approve file
+replacement.
 
-Pada build lama, jendela utama yang tampak tidak dapat diklik atau dimaksimalkan
-dapat sedang menunggu dialog modal tersembunyi. Gunakan Alt+Tab untuk menemukan
-**Pilih SPT yang akan diunduh** atau dialog penggantian hasil. Jika batas waktu
-keputusan sudah habis, run berakhir ERROR tanpa persetujuan otomatis. Pertahankan
-checkpoint dan mulai run baru melalui aplikasi; jangan mengirim ulang keputusan
-ke job yang sudah berakhir.
+On old builds, a visible main window that cannot be clicked or maximized may be
+waiting on a hidden modal dialog. Use Alt+Tab to find the **Pilih SPT yang akan
+diunduh** or the result-replacement dialog. If the decision timeout expires, the
+run ends ERROR without automatic approval. Preserve checkpoints and start a new
+run through the application; do not resend decisions to a job that has already
+ended.
 
-## Capture, scope, dan output
+## Capture, scope, and output
 
-Pada CLI, error atau Ctrl+C menutup resource milik perintah lalu hanya mencoba
-checkpoint `run.json` PARTIAL yang tervalidasi secara atomik. Handler tidak
-mengekspor ulang workbook. Jika validasi/penyimpanan checkpoint gagal, file lama
-dipertahankan; kode keluar tetap 1 untuk error atau 130 untuk Stop. Periksa
-diagnostik dan checkpoint privat, lalu gunakan `--resume` setelah penyebabnya
-diselesaikan. Workbook yang sudah ada dapat mencerminkan ekspor sebelumnya;
-keberadaannya bukan bukti run terputus telah COMPLETE.
+On the CLI, an error or Ctrl+C closes command-owned resources and then only
+attempts an atomically validated PARTIAL `run.json` checkpoint. The handler does
+not export the workbook again. If checkpoint validation/saving fails, the old
+files are retained; the exit code stays 1 for an error or 130 for Stop. Check
+the private diagnostics and checkpoint, then use `--resume` after the cause is
+resolved. An existing workbook may reflect an earlier export; its presence is
+not proof that the interrupted run was COMPLETE.
 
-| Gejala | Pemeriksaan dan tindakan |
+| Symptom | Checks and actions |
 | --- | --- |
-| NPWP tidak ditemukan atau ambigu | Periksa 16 digit persis dan kewenangan akun. Jangan memilih kecocokan sebagian atau menghapus nol awal. |
-| Pencarian NPWP timeout atau portal menampilkan penolakan | Periksa `search.result` pada [diagnostik pencarian](diagnostik.md#diagnostik-pencarian-wajib-pajak): request/respons/kegagalan teramati, status HTTP dan keadaan tabel. Respons 403/429 dalam jendela pencarian belum membuktikan sumber penolakan atau deteksi bot. Ikuti pesan portal dan selesaikan challenge secara manual pada akses yang berizin; header masking tidak menjadi perbaikan yang terverifikasi. |
-| Tahun tidak dapat ditentukan | Lihat metadata pada checkpoint privat. Pola sumber baru harus dipahami dan diuji; jangan mengecualikan record diam-diam. |
-| Jumlah sumber berubah atau tidak cocok | Mulai inventaris baru di folder baru dan periksa Audit. Resume memakai inventaris yang sama, sehingga bukan pengganti rekonsiliasi daftar yang berubah. |
-| Checkpoint berbeda scope/provenance | Pilih checkpoint yang benar atau buat run baru. Jangan mengedit ID/scope checkpoint atau menggabungkan data antar-wajib-pajak. |
-| View/layout detail tidak dikenal | Pertahankan PARTIAL/BLOCKED. Periksa struktur yang berizin secara privat, lalu buat fixture sintetis dan selector baca yang jelas. |
-| PARTIAL setelah inventory-only/detail-limit/batas halaman | Periksa batas yang sengaja dipakai. COMPLETE membutuhkan seluruh cakupan yang didukung; menaikkan angka progres tidak mengubah kelengkapan data. |
-| SPT Badan lama pada tahap detail | Bandingkan `list_restore`, `detail`, `table`, dan `pdf` pada log worker. Tabel besar tetap dibaca sampai jumlah baris cocok dengan sumber. Ukuran halaman yang sudah maksimum tidak perlu dipilih ulang; ini menghindari request berulang, bukan jaminan durasi server. Lihat [pengukuran per tabel](diagnostik.md#pengukuran-per-tabel-dom). |
-| PDF laporan keuangan tidak terunduh | Periksa Audit dan status lampiran. Label gabungan `a. 1. Laporan Keuangan/Laporan Keuangan yang Telah Diaudit*` dikenali, termasuk tautan nama file pada tabel yang terikat jelas ke label tersebut. Selain href PDF biasa, [kontrol Unduh FinancialStatement yang didukung](pdf-keuangan-post.md) dapat memakai satu POST terverifikasi. Build/kontrol yang belum dikenali, identitas berubah, label ambigu, atau respons tidak valid tetap PARTIAL. Jangan menebak endpoint atau memakai tombol pembuatan dokumen sebagai fallback. |
-| Nilai tidak dapat diwakili Excel | Pertahankan sumber JSON. Periksa lokasi field yang dilaporkan; jangan memotong teks, membulatkan angka, atau menghapus karakter sumber diam-diam. |
-| Workbook terkunci atau rollback terblokir | Tutup workbook yang relevan di Excel, simpan direktori staging/backup, lalu ekspor ulang dari capture ke folder baru. Jangan menghapus recovery yang dilaporkan. |
-| Output lama berbeda NPWP/tahun/basis/set file | Gunakan folder baru. Header Excel lama diperiksa walaupun `run.json` lebih baru. |
-| Downloads tidak dapat ditulisi atau path ditolak | Periksa Known Folder, izin, koneksi lokasi jaringan, dan junction/symlink. Jangan mengalihkan diam-diam ke direktori lain. |
-| Tautan Excel tidak bekerja | Pastikan seluruh set workbook berada bersama dan namanya tidak diubah. Periksa file/lembar target yang tercantum; jangan hanya menyalin `resume.xlsx`. |
+| NPWP not found or ambiguous | Check the exact 16 digits and account authorization. Do not choose a partial match or remove leading zeroes. |
+| NPWP search times out or the portal shows a refusal | Check `search.result` in the [search diagnostics](diagnostik.md#diagnostik-pencarian-wajib-pajak): observed request/response/failure, HTTP status and table state. A 403/429 response during the search window does not yet prove the source of the refusal or bot detection. Follow the portal message and complete the challenge manually under authorized access; header masking is not a verified fix. |
+| Year cannot be determined | Look at the metadata in the private checkpoint. New source patterns must be understood and tested; do not silently exclude records. |
+| Source count changed or does not match | Start a new inventory in a new folder and check Audit. Resume uses the same inventory, so it is not a replacement for reconciling a changed list. |
+| Checkpoint has a different scope/provenance | Choose the correct checkpoint or create a new run. Do not edit checkpoint IDs/scope or merge data across taxpayers. |
+| Unrecognized detail view/layout | Keep PARTIAL/BLOCKED. Inspect the authorized structure privately, then create synthetic fixtures and clear read selectors. |
+| PARTIAL after inventory-only/detail-limit/page limit | Check the deliberately used limits. COMPLETE requires the entire supported scope; raising progress numbers does not change data completeness. |
+| Old SPT Badan at the detail stage | Compare `list_restore`, `detail`, `table`, and `pdf` in the worker log. Large tables are still read until the row count matches the source. An already-maximum page size does not need to be reselected; this avoids repeated requests, not a guarantee of server duration. See [per-table measurements](diagnostik.md#pengukuran-per-tabel-dom). |
+| Financial report PDF not downloaded | Check Audit and the attachment status. The combined label `a. 1. Laporan Keuangan/Laporan Keuangan yang Telah Diaudit*` is recognized, including filename links in the table clearly bound to that label. Besides ordinary PDF hrefs, the [supported Unduh FinancialStatement control](pdf-keuangan-post.md) may use one verified POST. Unrecognized builds/controls, changed identity, ambiguous labels, or invalid responses stay PARTIAL. Do not guess endpoints or use document-generation buttons as a fallback. |
+| Value cannot be represented in Excel | Preserve the JSON source. Check the reported field location; do not truncate text, round numbers, or silently remove source characters. |
+| Workbook locked or rollback blocked | Close the relevant workbook in Excel, save the staging/backup directory, then re-export from the capture to a new folder. Do not delete the reported recovery data. |
+| Old output differs in NPWP/year/basis/file set | Use a new folder. Old Excel headers are checked even when `run.json` is newer. |
+| Downloads cannot be written or path is rejected | Check Known Folder, permissions, network-location connectivity, and junction/symlink. Do not silently redirect to another directory. |
+| Excel links do not work | Make sure the entire workbook set is together and its names are unchanged. Check the listed target files/sheets; do not copy only `resume.xlsx`. |
 
-## Tes dan CI
+## Tests and CI
 
-Jika langkah instalasi Windows gagal dengan **`Failed to create Python minor version link directory`** dan **`os error 267`** setelah cache berhasil dipulihkan, periksa laporan `ci_python_cache.py` pada langkah bootstrap. Perbaikan hanya berlaku untuk alias minor di cache runner; jangan menghapus direktori aplikasi pengguna, menurunkan pin Python, atau mematikan verifikasi hash. Tes restore cache di job produksi harus lulus sebelum kegagalan ini dinyatakan selesai. Lihat [kebijakan cache CI](ci-dan-rilis.md#cache-dan-cpu).
+If the Windows installation step fails with **`Failed to create Python minor version link directory`** and **`os error 267`** after the cache was successfully restored, check the `ci_python_cache.py` report in the bootstrap step. The fix applies only to minor aliases in the runner cache; do not delete user application directories, lower the Python pin, or disable hash verification. The cache-restore test in the production job must pass before this failure is declared resolved. See the [CI cache policy](ci-dan-rilis.md#cache-dan-cpu).
 
-Tes GUI yang gagal karena display tidak tersedia, Edge hilang, atau API Windows dijalankan pada Linux adalah masalah lingkungan yang perlu dibedakan dari kegagalan perilaku. Gunakan [workload yang sesuai](pengembangan.md#pengujian-lokal); keberhasilan portable belum menutup gate Windows.
+GUI tests that fail because the display is unavailable, Edge is missing, or Windows APIs are run on Linux are environment issues that must be distinguished from behavioral failures. Use the [appropriate workload](pengembangan.md#pengujian-lokal); portable success does not yet close the Windows gate.
 
-Jika tes baru hanya muncul pada workload Windows, itu default konservatif pemilih tes. Klasifikasikan sebagai portable setelah memeriksa seluruh fixture/dependensinya. Jangan menambahkan skip luas supaya matrix hijau.
+If a new test only appears on the Windows workload, that is the test selector's conservative default. Classify it as portable only after checking all its fixtures/dependencies. Do not add broad skips just to make the matrix green.
 
-Cache miss sah dan harus tetap menghasilkan instalasi dari lock. Bila cache dicurigai, bandingkan job dengan kunci yang benar dan instalasi baru; jangan memasukkan `.venv` atau profil browser ke cache. Audit advisory yang gagal terhubung tetap belum terverifikasi dan harus diulang setelah layanan tersedia.
+A cache miss is valid and must still produce an install from the lock. If the cache is suspect, compare jobs with the correct key and a fresh install; do not put `.venv` or browser profiles into the cache. An advisory audit that fails to connect stays unverified and must be repeated after the service is available.
 
-Untuk produksi Python 3.14.8, catat versi GUI dan worker yang benar-benar dipakai, error import/wheel/Tk/PyInstaller, serta workload pertama yang gagal. Perbaiki kompatibilitas secara terarah; jangan memakai `continue-on-error` untuk melewatkan tes.
+For Python 3.14.8 production, record the actual GUI and worker versions used, import/wheel/Tk/PyInstaller errors, and the first failing workload. Fix compatibility in a targeted way; do not use `continue-on-error` to skip tests.
 
-## Melaporkan bug tanpa data rahasia
+## Reporting bugs without confidential data
 
-Ikuti satu prosedur [mengambil log yang relevan](diagnostik.md#mengambil-log-yang-relevan):
-catat build, tahap, tindakan dan reproduksi sintetis; pilih hanya log yang perlu dan
-tinjau isinya sebelum dibagikan. Jangan mengirim folder LocalAppData, checkpoint,
-workbook, profil atau screenshot portal nyata ke laporan publik. Inspeksi data
-nyata memerlukan izin dan jalur privat tersendiri.
+Follow the single [collect relevant logs](diagnostik.md#mengambil-log-yang-relevan) procedure:
+record the build, phase, actions and synthetic reproduction; select only the logs
+needed and review their contents before sharing. Do not send LocalAppData folders,
+checkpoints, workbooks, profiles or real portal screenshots to public reports.
+Real-data inspection requires separate authorization and a private path.

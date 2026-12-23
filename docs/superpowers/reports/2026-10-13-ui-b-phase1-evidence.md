@@ -1,69 +1,69 @@
-# B-TK-P1 — Bukti implementasi tahap 1
+# B-TK-P1 — Phase 1 implementation evidence
 
-**Tanggal:** 13 Oktober 2026. **PR:** [#12](https://github.com/cepeter-job/spt-downloader/pull/12), branch `feat/ui-b-phase1`.
+**Date:** 13 October 2026. **PR:** [#12](https://github.com/cepeter-job/spt-downloader/pull/12), branch `feat/ui-b-phase1`.
 
-**Status (13 Oktober 2026):** T1–T5 untuk irisan pertama telah diverifikasi, termasuk screenshot native Windows sintetis, tes fokus keyboard dan readback artifact untuk commit produk `7aa2f095`. PR tetap draft, belum merged atau deployed. Ini bukan penerimaan manual Coretax maupun klaim seluruh redesign B/AC01–AC28 selesai.
+**Status (13 October 2026):** T1–T5 for the first slice were verified, including synthetic native Windows screenshots, keyboard focus tests, and artifact readback for product commit `7aa2f095`. The PR remains a draft, not merged or deployed. This is neither manual Coretax acceptance nor a claim that the entire B/AC01–AC28 redesign is complete.
 
-[Rencana yang disetujui](../plans/2026-10-13-magicpath-b-tkinter-phase1.md) · [Spesifikasi B-TK-1](../specs/2026-10-13-magicpath-b-tkinter-design.md) · [Panduan UI/UX](../../ui-ux/README.md).
+[Approved plan](../plans/2026-10-13-magicpath-b-tkinter-phase1.md) · [B-TK-1 spec](../specs/2026-10-13-magicpath-b-tkinter-design.md) · [UI/UX guide](../../ui-ux/README.md).
 
-## 1. Perubahan yang sudah berjalan pada runner
+## 1. Changes already run on the runner
 
-| Tugas | Implementasi | Bukti |
+| Task | Implementation | Evidence |
 | --- | --- | --- |
-| T1 | `ui_copy.py`: katalog 44 ID, enam teks pemilik literal, placeholder hitungan bernama dengan validasi ketat. | 16 kasus tes baru; teks aktual juga dibaca dari widget pada self-test. |
-| T2 | `ui_state.py`: state murni terikat job, counter inventaris/rincian terpisah, persentase bukan sertifikasi, respons consent hanya dicatat setelah diterima controller. | 48 kasus tes baru. |
-| T3 | `ui_theme.py` dan `ui_views.py`: ttk nyata, named fonts, pengukuran work area, ringkasan di atas pada compact, gulir, reflow terbatas, timer milik view dibersihkan. | 14 kasus tes baru; empat ukuran jendela diuji. Bukan bukti screenshot atau matriks DPI menyeluruh. |
-| T4 | `App` memakai shell baru; validasi inline; klik/Enter/Alt+M memakai satu guard; Stop idempotent; event asing ditolak; self-test memakai controller sintetis terinjeksi. | 20 kasus integrasi baru dan migrasi fixture existing; seluruh suite Windows lulus. |
-| T5 | Full Windows/portable, source/frozen, artifact, review sumber, delapan screenshot native sintetis regular/compact/minimum, serta regresi fokus keyboard. | Selesai untuk cakupan visual tahap 1. Bukti tambahan dan batasnya pada bagian 8. |
+| T1 | `ui_copy.py`: catalog of 44 IDs, six literal owner texts, named count placeholders with strict validation. | 16 new test cases; actual text is also read from widgets in the self-test. |
+| T2 | `ui_state.py`: pure job-bound state, separate inventory/detail counters, percentage is not certification, consent responses recorded only after accepted by the controller. | 48 new test cases. |
+| T3 | `ui_theme.py` and `ui_views.py`: real ttk, named fonts, work-area measurement, summary on top in compact, scrolling, bounded reflow, view-owned timers cleaned up. | 14 new test cases; four window sizes tested. Not screenshot evidence or a full DPI matrix. |
+| T4 | `App` uses the new shell; inline validation; click/Enter/Alt+M share one guard; idempotent Stop; foreign events rejected; self-test uses an injected synthetic controller. | 20 new integration cases and existing-fixture migration; the full Windows suite passed. |
+| T5 | Full Windows/portable, source/frozen, artifact, source review, eight synthetic native regular/compact/minimum screenshots, and keyboard focus regressions. | Complete for the phase 1 visual scope. Additional evidence and its limits are in section 8. |
 
-Baseline produk `be67f5153a07ce100048d67191a02ca1d0fca1db`; parent dokumentasi `00da93ce90bcf42221f824df849cfda9c979f6c7`. Head produk yang diuji dan direview adalah **`e25f8bd163b1c9c3c84f4aee136698644e410192`**. Commit laporan ini datang sesudah head tersebut dan hanya menyentuh dokumentasi; hasil runtime di bawah tidak diberi label sebagai eksekusi commit laporan.
+Product baseline `be67f5153a07ce100048d67191a02ca1d0fca1db`; documentation parent `00da93ce90bcf42221f824df849cfda9c979f6c7`. The product head tested and reviewed is **`e25f8bd163b1c9c3c84f4aee136698644e410192`**. This report's commit came after that head and only touches documentation; the runtime results below are not labeled as an execution of the report commit.
 
-Controller, private interaction channel, worker, capture, Excel/PDF, Credential Manager, allowlist resource, pin Python, dependensi, build validator, LICENSE, dan workflow tidak diubah. PR ini membawa dua commit dokumentasi dari PR #11 yang belum merged.
+The controller, private interaction channel, worker, capture, Excel/PDF, Credential Manager, resource allowlist, Python pin, dependencies, build validator, LICENSE, and workflows are unchanged. This PR carries two documentation commits from PR #11 that were not yet merged.
 
-## 2. Regresi yang ditutup saat resume
+## 2. Regression closed during resume
 
-Sesudah kegagalan pemantauan ekspor, `_poll_failed` masih bernilai True ketika pengguna memulai cek login baru. Kegagalan pada job kedua kemudian tidak meminta cleanup lagi.
+After an export-monitoring failure, `_poll_failed` was still True when the user started a new login check. The failure on the second job then no longer requested cleanup.
 
-Regresi `test_new_login_check_gets_its_own_poll_failure_cleanup` dipublikasikan lebih dahulu pada `c4aac4257db0264444d371180166fa3bc1986d22`. [Run RED 38383189959](https://github.com/cepeter-job/spt-downloader/actions/runs/38383189959) menunjukkan **1 gagal, 712 lulus**: dua job memerlukan dua permintaan cleanup, tetapi hanya satu tercatat. Perbaikan `e25f8bd` mereset guard setelah `start_login_check` berhasil, seperti jalur start ekspor. Tidak mengubah controller, consent, atau menghapus assertion.
+The regression `test_new_login_check_gets_its_own_poll_failure_cleanup` was published first at `c4aac4257db0264444d371180166fa3bc1986d22`. [RED run 38383189959](https://github.com/cepeter-job/spt-downloader/actions/runs/38383189959) shows **1 failed, 712 passed**: two jobs required two cleanup requests, but only one was recorded. Fix `e25f8bd` resets the guard after `start_login_check` succeeds, like the export-start path. It does not change the controller, consent, or remove assertions.
 
-Full suite setelah perbaikan: **713 lulus**. Cleanup tidak diklaim selesai hanya karena error pemantauan; UI tetap menunggu otoritas controller.
+Full suite after the fix: **713 passed**. Cleanup is not claimed complete merely because of a monitoring error; the UI still waits for controller authority.
 
-## 3. Jejak RED → GREEN
+## 3. RED → GREEN trail
 
-| Tugas | RED teramati | GREEN teramati |
+| Task | Observed RED | Observed GREEN |
 | --- | --- | --- |
-| T1 | `b3570fc`, [38376180100](https://github.com/cepeter-job/spt-downloader/actions/runs/38376180100): 16 gagal, 611 lulus. | `a1b3852`, [38376704144](https://github.com/cepeter-job/spt-downloader/actions/runs/38376704144): 627 lulus. |
-| T2 | `e86485f`, [38377473576](https://github.com/cepeter-job/spt-downloader/actions/runs/38377473576): 48 gagal, 627 lulus. | `ad188a7`, [38378361277](https://github.com/cepeter-job/spt-downloader/actions/runs/38378361277): 675 lulus. |
-| T3 | `20fb36f`, [38379018801](https://github.com/cepeter-job/spt-downloader/actions/runs/38379018801): modul tema/view belum ada. Kandidat pertama juga mengekspos nilai wraplength ttk kosong. | `c1be368`, [38380628556](https://github.com/cepeter-job/spt-downloader/actions/runs/38380628556): 689 lulus setelah nilai default wraplength ditangani. |
-| T4 | `30bdba2`, [38381866708](https://github.com/cepeter-job/spt-downloader/actions/runs/38381866708): 25 gagal, 683 lulus. Kandidat berikutnya mengekspos teardown fixture lama; regresi cleanup dua job kemudian dibuktikan terpisah. | `e25f8bd`, [38385813293](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293): 713 lulus. |
+| T1 | `b3570fc`, [38376180100](https://github.com/cepeter-job/spt-downloader/actions/runs/38376180100): 16 failed, 611 passed. | `a1b3852`, [38376704144](https://github.com/cepeter-job/spt-downloader/actions/runs/38376704144): 627 passed. |
+| T2 | `e86485f`, [38377473576](https://github.com/cepeter-job/spt-downloader/actions/runs/38377473576): 48 failed, 627 passed. | `ad188a7`, [38378361277](https://github.com/cepeter-job/spt-downloader/actions/runs/38378361277): 675 passed. |
+| T3 | `20fb36f`, [38379018801](https://github.com/cepeter-job/spt-downloader/actions/runs/38379018801): theme/view modules did not exist yet. The first candidate also exposed empty ttk wraplength values. | `c1be368`, [38380628556](https://github.com/cepeter-job/spt-downloader/actions/runs/38380628556): 689 passed after wraplength default values were handled. |
+| T4 | `30bdba2`, [38381866708](https://github.com/cepeter-job/spt-downloader/actions/runs/38381866708): 25 failed, 683 passed. The next candidate exposed old fixture teardown; the two-job cleanup regression was later proven separately. | `e25f8bd`, [38385813293](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293): 713 passed. |
 
-Perbaikan teardown fixture membuang timer milik view melalui `app._dispose()` sebelum timer milik root tes; tidak menghapus pemeriksaan callback error atau mengurangi kontrak lifecycle. Seluruh pytest, fixture Tk/browser, source/frozen self-test, dan build berjalan pada GitHub runner, bukan vm148 atau container ChatGPT.
+The fixture teardown fix disposes view-owned timers via `app._dispose()` before the test-root timers; it does not remove error-callback checks or reduce lifecycle contracts. All pytest, Tk/browser fixtures, source/frozen self-tests, and builds run on GitHub runners, not vm148 or the ChatGPT container.
 
-## 4. Bukti runner pertama (arsip historis)
+## 4. First runner evidence (historical archive)
 
-> Bagian 4–5 mempertahankan bukti product head `e25f8bd` dari sebelum perbaikan visual T5. **Bukti runner dan artifact paling baru berada pada bagian 8.** Jangan memakai angka 713 sebagai hasil terakhir.
+> Sections 4–5 retain evidence for product head `e25f8bd` from before the T5 visual fix. **The latest runner and artifact evidence is in section 8.** Do not use the 713 figure as the final result.
 
-| Pemeriksaan | Hasil yang dibaca |
+| Check | Read result |
 | --- | --- |
 | Run/attempt/head | [38385813293](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293), attempt 1, `e25f8bd163b1c9c3c84f4aee136698644e410192`, conclusion `success`. |
-| Checkout PR merge | `a98c9070316c0b1011170c9e35a3a62515484008`. Ini berbeda dari head branch; manifest mengikat checkout ini. |
-| Windows, job `115257267061` | **713 passed in 161.43s**. Tidak ada tes Windows yang dipotong menjadi subset. |
-| Portable, job `115257267097` | **367 passed, 346 deselected in 8.03s**. 346 hanya dikecualikan dari jalur Linux tambahan; tetap ada pada full Windows. |
-| Package, job `115258481246` | Source GUI self-test, frozen build/self-test, verifikasi inventory, upload, exact-ID readback, dan checksum gate lulus. |
+| PR merge checkout | `a98c9070316c0b1011170c9e35a3a62515484008`. This differs from the branch head; the manifest binds this checkout. |
+| Windows, job `115257267061` | **713 passed in 161.43s**. No Windows tests were cut to a subset. |
+| Portable, job `115257267097` | **367 passed, 346 deselected in 8.03s**. The 346 are only excluded from the additional Linux path; they remain in full Windows. |
+| Package, job `115258481246` | Source GUI self-test, frozen build/self-test, inventory verification, upload, exact-ID readback, and checksum gate passed. |
 
-Manifest Windows dan portable diunduh sebagai artifact exact-ID `11805272890` dan `11806246005`. Kedua collector menghasilkan 713 node yang sama; Windows memilih seluruh 713. Subset portable persis mengikuti allowlist dan pengecualian baseline. Ada **98 kasus dalam lima modul tes UI baru**, ditambah **empat kasus geometry baru pada modul existing**: kenaikan suite dari 611 menjadi 713 bukan 102 kasus dalam modul baru saja.
+The Windows and portable manifests were downloaded as exact-ID artifacts `11805272890` and `11806246005`. Both collectors produced the same 713 nodes; Windows selected all 713. The portable subset exactly follows the allowlist and baseline exclusions. There are **98 cases in five new UI test modules**, plus **four new geometry cases in existing modules**: the suite increase from 611 to 713 is not 102 cases in new modules alone.
 
-Audit dependency dan routing lulus. Job attestation dan cleanup branch tidak dijalankan pada event PR ini; tidak ada klaim attestation baru dari run ini. Tidak ada perubahan workflow untuk melewati pemeriksaan.
+Dependency and routing audits passed. The attestation and branch-cleanup jobs did not run on this PR event; there is no new attestation claim from this run. There are no workflow changes to bypass checks.
 
-## 5. Artifact dan pemeriksaan byte
+## 5. Artifacts and byte checks
 
-Artifact [Windows `11806441407`](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293/artifacts/11806441407) berukuran **30.970.801 byte** dan bernama `SPTDownloader-Windows-x64-a98c9070316c0b1011170c9e35a3a62515484008-python3.14.8`. Koordinat run/head pada API cocok. SHA-256 arsip sama dengan digest API:
+The [Windows `11806441407`](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293/artifacts/11806441407) artifact is **30.970.801 bytes** and is named `SPTDownloader-Windows-x64-a98c9070316c0b1011170c9e35a3a62515484008-python3.14.8`. The run/head coordinates in the API match. The archive SHA-256 equals the API digest:
 
 ```text
 b7427f15837555260a93388057c7868d78c670ca8deae14a7730851181117af7
 ```
 
-Arsip benar-benar diunduh ulang. Isinya tepat lima file: `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, dan `SHA256SUMS.txt`. Keempat entri manifest cocok dengan byte payload; tidak ada file tambahan atau nama duplikat. Digest transport keempat artifact run juga cocok.
+The archive was actually downloaded again. It contains exactly five files: `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, and `SHA256SUMS.txt`. All four manifest entries match the payload bytes; there are no extra files or duplicate names. The transport digests of the four run artifacts also match.
 
 | Payload | SHA-256 |
 | --- | --- |
@@ -72,54 +72,54 @@ Arsip benar-benar diunduh ulang. Isinya tepat lima file: `SPTDownloader.exe`, `L
 | README.txt | `e4dff164ae669eea8f52ae57f4b09d74235b4b2f998657ff1f4f19d50bf3dc92` |
 | build-selftest.json | `dd44227464a8bcbc8fc8c4a0aceab19157e19b067069f58b870a3c96f6ec6bfb` |
 
-Report frozen yang dibaca menunjukkan CPython **3.14.8**, 64-bit, GIL aktif, profil production, Tcl/Tk **9.0.4**, worker Python 3.14.8, dan daftar resource worker persis sama dengan source. `ok`, `frozen`, `uv_bundled` bernilai True; `credentials_accessed` dan `live_scrape` bernilai False. Judul humor, checkbox background, petunjuk Downloads, kedua label personal-use, serta tombol `Mulai unduh`/`Hentikan unduhan`/`Buka folder hasil` cocok.
+The read frozen report shows CPython **3.14.8**, 64-bit, GIL enabled, production profile, Tcl/Tk **9.0.4**, Python 3.14.8 worker, and a worker resource list identical to source. `ok`, `frozen`, `uv_bundled` are True; `credentials_accessed` and `live_scrape` are False. The humorous title, background checkbox, Downloads hint, both personal-use labels, and the `Mulai unduh`/`Hentikan unduhan`/`Buka folder hasil` buttons match.
 
-Bukti source adalah langkah self-test source yang lulus di runner dan assertion report source dalam full suite. **Report source tersendiri tidak diekspor oleh workflow**, sehingga tidak diklaim telah diunduh. Report yang dibaca kembali dari ZIP adalah report frozen. EXE yang diunduh tidak dijalankan di luar runner. Inspeksi lokal hanya membaca metadata/hash dan AST sumber, tanpa import produk.
+Source evidence is the passing source self-test step on the runner and the source-report assertions in the full suite. **No separate source report is exported by the workflow**, so none is claimed downloaded. The report read back from the ZIP is the frozen report. The downloaded EXE was not run outside the runner. Local inspection only reads metadata/hash and source AST, without product imports.
 
-## 6. Pemetaan penerimaan irisan 1
+## 6. Acceptance mapping for slice 1
 
-| Kriteria | Bukti otomatis pada run akhir | Batas bukti |
+| Criterion | Automated evidence on the final run | Evidence limit |
 | --- | --- | --- |
-| AC01 — shell/teks khusus | `test_shell_has_one_real_heading_and_downloads_hint`, `test_self_test_uses_job_bound_progress_and_real_captions`, tes branding/requested-text, report frozen. | Bukan inspeksi visual screenshot native atau pembaca layar. |
-| AC02 — NPWP/tahun literal | `test_invalid_fields_do_not_start_and_focus_first_error`, equivalence validator pada tes state, error field/geometry. | Data sintetis; tidak ada akses wajib pajak. |
-| AC03 — guard start | `test_click_enter_and_alt_m_share_one_start_guard`, field disabled, snapshot job tidak berubah oleh StringVar belakangan. | Tidak mengubah otoritas controller. |
-| AC04 — setup/login | `test_setup_login_required_and_counts_use_correct_presentation`, indeterminate timer tidak digandakan, login browser tidak disahkan melalui tombol GUI. | Tidak menguji portal aktual atau seluruh redesign Pengaturan. |
-| AC05 — counter/99% | `test_99_percent_cannot_open_a_result`, counter inventaris/detail terpisah, missing/bool/negatif/tidak konsisten tidak menjadi angka pasti. | Tidak menambah progres PDF yang belum disediakan event. |
+| AC01 — shell/special text | `test_shell_has_one_real_heading_and_downloads_hint`, `test_self_test_uses_job_bound_progress_and_real_captions`, branding/requested-text tests, frozen report. | Not visual inspection of native screenshots or a screen reader. |
+| AC02 — literal NPWP/year | `test_invalid_fields_do_not_start_and_focus_first_error`, equivalence validator in state tests, field/geometry errors. | Synthetic data; no taxpayer access. |
+| AC03 — start guard | `test_click_enter_and_alt_m_share_one_start_guard`, disabled fields, job snapshot unchanged by later StringVar. | Does not change controller authority. |
+| AC04 — setup/login | `test_setup_login_required_and_counts_use_correct_presentation`, indeterminate timer not duplicated, browser login not authorized through a GUI button. | Does not test the actual portal or the entire Settings redesign. |
+| AC05 — counter/99% | `test_99_percent_cannot_open_a_result`, separate inventory/detail counters, missing/bool/negative/inconsistent values do not become definite numbers. | Does not add PDF progress for which no event is provided. |
 
-Ukuran 540×390, 640×560, 900×700, dan 1120×800 diuji sebagai geometry pada runner. Empat ukuran itu **bukan** empat DPI atau bukti tampilan identik di semua monitor. Tes 100 render memeriksa widget reuse/fokus, bukan benchmark 100 pekerjaan atau klaim batas RAM.
+Sizes 540×390, 640×560, 900×700, and 1120×800 were tested as geometry on the runner. Those four sizes are **not** four DPIs or proof of identical display on all monitors. The 100-render test checks widget reuse/focus, not a 100-job benchmark or a RAM-limit claim.
 
-## 7. Review, bagian terbuka, dan serah-terima
+## 7. Review, open items, and handoff
 
-Review sumber independen dilakukan oleh agen Codex dengan konteks baru, read-only, untuk rentang `00da93ce..e25f8bd`. Hasilnya tidak menemukan masalah Critical/Important/Minor pada kode; identitas job, counter, Stop/consent stale, fixture, teks, timer, dan pemisahan backend diperiksa. Ini **bukan review manusia** atau bukti runtime; hasil runner/artifact diverifikasi terpisah oleh pelaksana setelah review.
+The independent source review was done by a Codex agent with fresh context, read-only, for range `00da93ce..e25f8bd`. Its result found no Critical/Important/Minor code issues; job identity, counters, stale Stop/consent, fixtures, text, timers, and backend separation were checked. This is **not a human review** or runtime evidence; runner/artifact results were verified separately by the executor after the review.
 
-| Bagian | Status |
+| Area | Status |
 | --- | --- |
-| T1–T4 dan gerbang otomatis T5 | Selesai pada head produk yang dipin di atas. |
-| Inspeksi screenshot shell regular/compact Windows | **Selesai untuk 8 keadaan sintetis**, ukuran client 1120×800, 640×560, dan 540×390 (lihat bagian 8). |
-| High Contrast, Narrator/NVDA, DPI antar-monitor, benchmark aplikasi | Belum dilakukan; tetap kebutuhan tahap berikutnya, bukan disimpulkan dari tes geometry. |
-| Redesign dialog pemilihan/penggantian, dirty settings, seluruh hasil/login; penerimaan Coretax/Excel manual | Di luar irisan pertama atau menunggu penerimaan terpisah; fungsi baseline dan regresinya dipertahankan. |
-| Merge, rilis, deployment, dan tahap 2 | Tidak dijalankan atau disetujui otomatis oleh pekerjaan ini. |
+| T1–T4 and T5 automated gates | Complete on the pinned product head above. |
+| Regular/compact Windows shell screenshot inspection | **Complete for 8 synthetic states**, client sizes 1120×800, 640×560, and 540×390 (see section 8). |
+| High Contrast, Narrator/NVDA, cross-monitor DPI, application benchmark | Not done; remains a next-phase need, not inferred from geometry tests. |
+| Selection/overwrite dialog redesign, dirty settings, all results/login; manual Coretax/Excel acceptance | Outside the first slice or awaiting separate acceptance; baseline functions and their regressions are retained. |
+| Merge, release, deployment, and phase 2 | Not executed or automatically approved by this work. |
 
-PR tetap draft karena keputusan merge/deployment dan penerimaan manual masih terpisah. Bukti visual T5 sintetis sudah diperoleh; catatan baseline dan proposal lama tidak diperlakukan sebagai status produk terkini.
+The PR remains a draft because merge/deployment decisions and manual acceptance are still separate. Synthetic T5 visual evidence has been obtained; old baseline notes and proposals are not treated as current product status.
 
-## 8. Penutupan T5: review visual native dan regresi fokus (13 Oktober 2026)
+## 8. T5 closure: native visual review and focus regressions (13 October 2026)
 
-**Produk yang dinyatakan lulus pengujian T5:** `7aa2f0958aa113f4bae9afea75e8da8382dc9a53` pada [GitHub Actions run 38402368800](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800), checkout PR merge `52a4ac7f0a7f02a4ba7e7209004de28b0699b0a6`. Run tersebut selesai **success**: **719/719 tes Windows lulus** (168,64 detik), 367 tes portable lulus (352 tidak dipilih di jalur Linux tambahan, tetapi tercakup pada Windows), audit dependensi dan packaging lulus. Kedua inventory artefak terbaca dengan 719 node sama, seluruh 719 dipilih pada Windows, dan kedua regresi fokus compact termasuk di dalamnya.
+**Product declared to pass T5 testing:** `7aa2f0958aa113f4bae9afea75e8da8382dc9a53` at [GitHub Actions run 38402368800](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800), PR merge checkout `52a4ac7f0a7f02a4ba7e7209004de28b0699b0a6`. That run finished **success**: **719/719 Windows tests passed** (168,64 seconds), 367 portable tests passed (352 not selected on the additional Linux path, but covered on Windows), dependency audit and packaging passed. Both artifact inventories read with the same 719 nodes, all 719 selected on Windows, and the two compact focus regressions are included.
 
-**Artifact produk terbaru:** [11815323374](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800/artifacts/11815323374), ZIP SHA-256 `efb09ca02652b5fdc20702c2761a393f7eed89a6b45e119af9a6eead71944ee7`. Artifact benar-benar diunduh, memuat tepat `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `SHA256SUMS.txt`; empat checksum payload cocok. Report frozen berisi CPython 3.14.8 (GIL), Tcl/Tk 9.0.4, `credentials_accessed=false`, `live_scrape=false`, serta tiga teks khusus pemilik yang tepat. Screenshot bukan bagian executable dan tidak dimasukkan ke payload distribusi.
+**Latest product artifact:** [11815323374](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800/artifacts/11815323374), ZIP SHA-256 `efb09ca02652b5fdc20702c2761a393f7eed89a6b45e119af9a6eead71944ee7`. The artifact was actually downloaded, contains exactly `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `SHA256SUMS.txt`; four payload checksums match. The frozen report contains CPython 3.14.8 (GIL), Tcl/Tk 9.0.4, `credentials_accessed=false`, `live_scrape=false`, and the three exact owner-specific texts. Screenshots are not part of the executable and are not included in the distribution payload.
 
-### Sumber dan keadaan visual
+### Visual source and states
 
-Review memakai **delapan screenshot dari Windows 2022 asli**, bukan gambar mockup, dengan CPython 3.14.8 dan controller sintetis tanpa browser, login, pajak nyata atau Excel/PDF. Capture Windows memakai `PrintWindow`, display virtual 1440×900. Client window 1120×800 (regular), 640×560 (compact), 540×390 (minimum), termasuk native titlebar. Sumber: [PR diagnostik terpisah #15](https://github.com/cepeter-job/spt-downloader/pull/15), [run 38397827128](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128), [artifact 11812836577](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128/artifacts/11812836577), ZIP SHA-256 `a07b796ea198562958221702a3689245246184a040b11a2ffd4e38d4ef1a347c`. Capture menggunakan tree UI `b9fddc0`; commit `7aa2f095` berikutnya hanya memperbaiki perpindahan fokus setelah terminal tanpa mengubah struktur/layout gambar. Delapan file berisi `regular-idle`, `regular-details`, `regular-complete`, `compact-idle`, `compact-invalid`, `compact-details`, `compact-partial`, `tiny-idle`. SHA tiap PNG dan ukuran layar dicocokkan dengan manifest. Arsip ZIP dan contact sheet juga disimpan di Library pengguna untuk menghindari bergantung hanya pada retensi artifact Actions.
+The review used **eight screenshots from real Windows 2022**, not mockup images, with CPython 3.14.8 and a synthetic controller, without browser, login, real tax, or Excel/PDF. Windows capture used `PrintWindow`, virtual display 1440×900. Client window 1120×800 (regular), 640×560 (compact), 540×390 (minimum), including the native titlebar. Source: [separate diagnostic PR #15](https://github.com/cepeter-job/spt-downloader/pull/15), [run 38397827128](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128), [artifact 11812836577](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128/artifacts/11812836577), ZIP SHA-256 `a07b796ea198562958221702a3689245246184a040b11a2ffd4e38d4ef1a347c`. The capture uses UI tree `b9fddc0`; later commit `7aa2f095` only fixes focus movement after terminal without changing image structure/layout. The eight files contain `regular-idle`, `regular-details`, `regular-complete`, `compact-idle`, `compact-invalid`, `compact-details`, `compact-partial`, `tiny-idle`. Each PNG SHA and screen size was matched to the manifest. The ZIP archive and contact sheet are also stored in the user's Library to avoid relying only on Actions artifact retention.
 
-Hasil inspeksi: judul, empat tahap, form/input, status, tombol dan petunjuk Downloads terlihat pada layar yang relevan. Ringkasan regular tetap di kanan; compact menjadi tiga kolom di atas tugas. Progress 66% dan aksi PARTIAL tampak tanpa scroll manual. Pada 540×390, ruang tidak cukup untuk seluruh form, tetapi label NPWP dan Entry langsung terlihat, sementara konten lain tersedia melalui scroll. Warna bilah progres mengikuti tema Windows (hijau pada runner), tidak dipaksa menjadi biru seperti CSS MagicPath.
+Inspection result: title, four stages, form/inputs, status, buttons, and Downloads hint are visible on the relevant screens. The regular summary stays on the right; in compact it becomes three columns above the tasks. 66% progress and the PARTIAL action appear without manual scrolling. At 540×390 there is not enough room for the whole form, but the NPWP and Entry labels are immediately visible, while other content is available via scrolling. The progress bar color follows the Windows theme (green on the runner), not forced blue like the MagicPath CSS.
 
 ### Defect → RED → GREEN
 
-| Defect yang ditangkap T5 | Bukti RED sebelum perbaikan | Bukti akhirnya |
+| Defect caught by T5 | RED evidence before fix | Final evidence |
 | --- | --- | --- |
-| Ringkasan compact terlalu tinggi, input/progres keluar viewport | [Run 38394513552](https://github.com/cepeter-job/spt-downloader/actions/runs/38394513552): empat tes compact baru gagal, 713 existing lulus. | Ringkasan 3 kolom dan reveal tindakan; screenshot menunjukkan form/progres. |
-| Judul ringkasan terpotong; label NPWP terpotong di jendela minimum | [Run 38396755580](https://github.com/cepeter-job/spt-downloader/actions/runs/38396755580): dua tes gagal, 715 lulus. | Padding dan scroll disesuaikan; screenshot setelah `b9fddc0` membuktikan keterbacaan. |
-| Fokus keyboard tetap berada pada NPWP yang tersembunyi setelah terminal | [Run 38399422347](https://github.com/cepeter-job/spt-downloader/actions/runs/38399422347): dua tes gagal, 717 lulus. | `App.on_event` memfokuskan tindakan Buka hasil ketika tersedia atau Mulai unduh jika tidak; run 38402368800 menunjukkan 719 lulus. |
+| Compact summary too tall, inputs/progress outside viewport | [Run 38394513552](https://github.com/cepeter-job/spt-downloader/actions/runs/38394513552): four new compact tests failed, 713 existing passed. | Three-column summary and action reveal; screenshots show form/progress. |
+| Summary heading clipped; NPWP label clipped in minimum window | [Run 38396755580](https://github.com/cepeter-job/spt-downloader/actions/runs/38396755580): two tests failed, 715 passed. | Padding and scroll adjusted; screenshots after `b9fddc0` prove readability. |
+| Keyboard focus stayed on the hidden NPWP after terminal | [Run 38399422347](https://github.com/cepeter-job/spt-downloader/actions/runs/38399422347): two tests failed, 717 passed. | `App.on_event` focuses the open-result action when available or Mulai unduh if not; run 38402368800 shows 719 passed. |
 
-**Status T5:** review visual sintetis/native, regresi keyboard yang ditemukan, full suite, source/frozen, dan hash artifact **selesai untuk cakupan irisan 1**. Tidak diartikan sebagai persetujuan pemilik atas UI akhir, uji High Contrast, Narrator/NVDA, 200% text scaling, DPI multi-monitor, benchmark RAM/performa, atau penerimaan Coretax/Excel secara manual. PR #12 tetap tidak di-merge; keputusan merge, deployment dan tahap 2 menunggu instruksi terpisah. Screenshot diagnostik PR #15 tidak ikut ke branch produk; tidak ada perubahan user-owned CI agar tes berlalu.
+**T5 status:** synthetic/native visual review, found keyboard regressions, full suite, source/frozen, and artifact hashes are **complete for the slice 1 scope**. This is not interpreted as owner approval of the final UI, High Contrast testing, Narrator/NVDA, 200% text scaling, multi-monitor DPI, RAM/performance benchmarks, or manual Coretax/Excel acceptance. PR #12 remains unmerged; merge, deployment, and phase 2 decisions await separate instruction. PR #15 diagnostic screenshots do not go to the product branch; there are no user-owned CI changes to make tests pass.

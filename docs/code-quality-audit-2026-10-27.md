@@ -1,48 +1,48 @@
-# Catatan audit kualitas kode dan test graveyard
+# Code quality audit notes and test graveyard
 
-Dibuat: 2026-10-27
+Created: 2026-10-27
 Branch: `chore/code-quality-gate-improvements`
 Base: `origin/main` (`3e46baec`)
 
-## Ringkasan sinkronisasi
-- Workspace lokal disinkronkan ke commit terbaru `origin/main` (`3e46baec`).
-- Branch kerja dibuat dari `origin/main`.
+## Synchronization summary
+- Local workspace synced to the latest `origin/main` commit (`3e46baec`).
+- Working branch created from `origin/main`.
 
-## Temuan regression test graveyard
-- 10 file test berisi skip/xfail.
-- Sebagian besar adalah `@pytest.mark.skipif(sys.platform != 'win32', ...)`
-  atau `pytest.skip(...)` karena runtime tidak tersedia.
-- Tidak ada test yang di-skip tanpa alasan.
+## Test graveyard regression findings
+- 10 test files contain skip/xfail.
+- Most are `@pytest.mark.skipif(sys.platform != 'win32', ...)`
+  or `pytest.skip(...)` because the runtime is unavailable.
+- No test is skipped without a reason.
 
-## Temuan kualitas kode
-- `ruff` F821/F822/F823: lolos.
-- Ekspansi seleksi ruff ke B/SIM/C4/UP/RET/RUF/PERF menghasilkan **254 pelanggaran** di 31 kode.
-- Autofix menyentuh 77 file (~496 baris) — terlalu berisiko untuk satu PR.
-- Aturan dipertahankan minimal: F821/F822/F823 + E9/W6.
+## Code quality findings
+- `ruff` F821/F822/F823: passed.
+- Expanding the ruff selection to B/SIM/C4/UP/RET/RUF/PERF produced **254 violations** across 31 codes.
+- Autofix touched 77 files (~496 lines) — too risky for one PR.
+- Rules kept minimal: F821/F822/F823 + E9/W6.
 
-## Rencana tindak lanjut (disarankan)
-1. PR ini: tambahkan `pyproject.toml` dan pertahankan gate ruff minimum. ✅ (PR #131)
-2. PR `fix/broad-exception-handling`: batasi handler struktural dan pertahankan sanitizer tipe/frame `error=exc` yang tidak membaca pesan exception; checkpoint DOM/inventory memakai kategori kegagalan tetap. Driver probe dan lookup diagnostik tetap defensif. Verifikasi regresi dan hook opt-in wajib selesai sebelum merge.
-3. PR `chore/ruff-bugbear`: perbaiki B007/B008/B023 (12 masalah, semua bug potensial).
-3. PR `chore/ruff-simplifications`: perbaiki SIM102/SIM105/SIM117/SIM300.
-4. PR `chore/ruff-pyupgrade`: ganti `datetime.timezone.utc` -> `UTC`, format string, dsb.
+## Follow-up plan (recommended)
+1. This PR: add `pyproject.toml` and keep the minimum ruff gate. ✅ (PR #131)
+2. PR `fix/broad-exception-handling`: narrow structural handlers and keep the type/frame sanitizer `error=exc` that does not read exception messages; DOM/inventory checkpoints use fixed failure categories. Probe drivers and diagnostic lookups remain defensive. Regression verification and the opt-in hook must be completed before merge.
+3. PR `chore/ruff-bugbear`: fix B007/B008/B023 (12 issues, all potential bugs).
+3. PR `chore/ruff-simplifications`: fix SIM102/SIM105/SIM117/SIM300.
+4. PR `chore/ruff-pyupgrade`: replace `datetime.timezone.utc` -> `UTC`, string formatting, etc.
 5. PR `chore/ruff-comprehensions`: C401/C408/C414/C416/C420.
 6. PR `chore/ruff-return`: RET501/502/503/505.
 7. PR `chore/ruff-ruf`: RUF005/RUF012/RUF015/RUF021/RUF100.
-8. Pertimbangkan menambahkan `mypy` setelah gate di atas bersih.
-9. Pertimbangkan pre-commit hooks setelah gate stabil. ✅ Selesai (.pre-commit-config.yaml ditambahkan; ruff check + trailing-whitespace + check-added-large-files; opsional).
+8. Consider adding `mypy` after the gates above are clean.
+9. Consider pre-commit hooks after the gate is stable. ✅ Done (`.pre-commit-config.yaml` added; ruff check + trailing-whitespace + check-added-large-files; optional).
 
-## Tindak lanjut kepemilikan konfigurasi (2026-10-29)
+## Configuration ownership follow-up (2026-10-29)
 
-Issue #130 item 2 dan #134: hapus hanya duplikasi `[tool.coverage.*]` dari
-`pyproject.toml`. `.coveragerc` tetap menjadi sumber coverage yang dipilih CI
-melalui `--rcfile=.coveragerc`, termasuk kewajiban `RUNNER_TEMP` untuk berkas
-data. Default pytest tetap di `pyproject.toml`; pilihan aturan lint tetap di
-`ruff.toml`. Threshold, omit, lock dan perintah CI tidak berubah. Migrasi Ruff
-dan kebijakan versi metadata paket merupakan pekerjaan terpisah. Bukti parity
-runner dan full CI dicatat pada PR perubahan; angka audit historis di atas
-bukan hasil hitung ulang baseline ini.
+Issue #130 item 2 and #134: remove only the duplicated `[tool.coverage.*]`
+entries from `pyproject.toml`. `.coveragerc` remains the coverage source that
+CI selects via `--rcfile=.coveragerc`, including the `RUNNER_TEMP` requirement
+for the data file. pytest defaults stay in `pyproject.toml`; lint rule selection
+stays in `ruff.toml`. Thresholds, omits, locks and CI commands are unchanged.
+The Ruff migration and package metadata version policy are separate work.
+Runner parity and full CI evidence are recorded on the changing PR; the
+historical audit numbers above are not a recomputation of this baseline.
 
-## File hasil audit
+## Audit result files
 - `C:\Users\kpp096\AppData\Local\hermes\cache\scratch\code_quality_report.md`
 - `C:\Users\kpp096\AppData\Local\hermes\cache\scratch\ruff_autofix_diff.patch`

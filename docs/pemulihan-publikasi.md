@@ -1,47 +1,47 @@
-# Pemulihan publikasi desktop yang terputus
+# Recovery of an interrupted desktop publication
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Gunakan prosedur ini bila proses desktop mati saat mengganti hasil yang sebelumnya
-disetujui. Journal baru disimpan sebelum file lama dipindahkan. Folder job asal
-memiliki satu `publication-recovery-*.json` yang menunjuk `manifest.json` di
-`jobs/.spt-publish-*`; backup dan journal tetap privat. Jangan menaruhnya di
-Downloads, mengedit path/hash, atau mengunggahnya ke issue.
+Use this procedure when the desktop process dies while replacing previously
+approved results. A new journal is saved before old files are moved. The original
+job folder contains one `publication-recovery-*.json` that points to
+`manifest.json` under `jobs/.spt-publish-*`; backups and journals stay private.
+Do not place them in Downloads, edit paths/hashes, or upload them to an issue.
 
-Pemulihan ini memerlukan Windows. Identitas dan hash file yang akan dibersihkan
-diverifikasi melalui handle yang tetap terbuka sampai permintaan penghapusan
-native; perubahan, hardlink dan file terkunci ditolak. Platform lain ditolak
-sebelum hasil dipindahkan, tanpa fallback penghapusan berdasarkan nama path.
+This recovery requires Windows. The identity and hash of files to be cleaned up
+are verified through a handle that stays open until the native deletion request;
+changes, hardlinks and locked files are refused. Other platforms are refused
+before results are moved, with no deletion fallback based on path name.
 
-## Langkah operator
+## Operator steps
 
-1. Hentikan aplikasi dan pastikan job/browser miliknya sudah berakhir. Tutup Excel yang membuka hasil tersebut. Jangan menjalankan pemulihan bersama ekspor baru.
-2. Simpan salinan privat seluruh job, notice, folder recovery dan hasil yang terpengaruh sesuai kebijakan instansi. Jangan memindahkan lokasi asli: journal mengikat identitas direktori dan lokasi Downloads aktual.
-3. Dari checkout versi yang cocok dan environment CLI yang telah disiapkan, jalankan perintah di bawah dengan job ID sebenarnya.
-4. Periksa keluaran. Journal `pending` mengembalikan byte hasil terdahulu; `restored` memeriksa ulang hasil pemulihan; `committed` memverifikasi publikasi yang sudah selesai sebelum interupsi cleanup. Exit 0 hanya menyatakan pemeriksaan pemulihan lokal berhasil, bukan bahwa capture SPT COMPLETE.
-5. Periksa workbook, scope, jumlah dan tautan secara privat. Pertahankan backup/journal sampai pemilik data menyetujui pembersihan melalui [prosedur pemeliharaan](pemeliharaan-privat.md).
+1. Stop the application and make sure its jobs/browsers have ended. Close Excel if it has the results open. Do not run recovery together with a new export.
+2. Keep a private copy of the entire job, notices, recovery folder and affected results according to agency policy. Do not move the original location: the journal binds the directory identity and the actual Downloads location.
+3. From a checkout of the matching version and a prepared CLI environment, run the command below with the real job ID.
+4. Check the output. A `pending` journal restores the previous result bytes; `restored` re-checks the recovered result; `committed` verifies the publication that completed before the cleanup interruption. Exit 0 only states that the local recovery check succeeded, not that the SPT capture is COMPLETE.
+5. Privately check the workbook, scope, counts and links. Retain backups/journals until the data owner approves cleanup through the [maintenance procedure](pemeliharaan-privat.md).
 
-Contoh **Command Prompt**, tanpa membuka browser atau mengambil kredensial:
+**Command Prompt** example, without opening a browser or collecting credentials:
 
 ```bat
 .venv\Scripts\python.exe -m spt_desktop.publication_recovery --job "%LOCALAPPDATA%\SPTDownloader\jobs\JOB_ID_ASLI"
 ```
 
-## Bila pemulihan ditolak
+## When recovery is refused
 
-Perubahan file setelah crash, backup yang berubah, junction/symlink, identitas
-direktori yang berganti, file terkunci, beberapa notice untuk satu job, dan journal
-lama/tidak lengkap memerlukan pemeriksaan privat. Pemulihan tidak menimpa file
-yang tidak dikenali untuk memaksa keberhasilan. Salinan rekonstruksi yang terputus
-tetap berupa `.spt-restore-*.partial`; percobaan berikutnya memakai file baru dan
-tetap mempertahankan salinan yang belum lengkap untuk pemeriksaan. Pertahankan semua versi; jangan
-menghapus `.recovery`, `.spt-publish-*`, `run.json` atau manifest secara otomatis.
-Capture yang masih dapat dibaca bisa dibentuk ulang ke **folder baru** dengan
-`coretax.py --from-json ... --output ...`, seperti contoh di README. Rebuild
-offline tidak memberi izin untuk mengganti versi hasil yang berubah setelah crash.
+File changes after the crash, altered backups, junction/symlink, changed
+directory identity, locked files, multiple notices for one job, and old/incomplete
+journals require private inspection. Recovery does not overwrite unrecognized
+files to force success. Interrupted reconstruction copies remain
+`.spt-restore-*.partial`; the next attempt uses new files and keeps the
+incomplete copies for inspection. Retain all versions; do not automatically
+delete `.recovery`, `.spt-publish-*`, `run.json` or the manifest. A still-readable
+capture can be rebuilt into a **new folder** with
+`coretax.py --from-json ... --output ...`, as shown in the README example.
+Offline rebuild gives no permission to replace result versions that changed
+after the crash.
 
-Uji regresi mematikan proses nyata setelah pemindahan file lama, pemasangan file
-SPT, dan pemasangan index. Pemeriksaan tersebut memakai data sintetis pada Windows
-runner. Ia tidak membuktikan pemulihan dari media rusak, kebijakan sinkronisasi
-endpoint, kehilangan listrik pada seluruh lapisan storage, atau validitas data
-pajak di portal.
+Regression tests kill the real process after old-file moves, SPT file placement
+and index placement. Those checks use synthetic data on the Windows runner.
+They do not prove recovery from damaged media, endpoint sync policies, power
+loss across all storage layers, or the validity of tax data on the portal.

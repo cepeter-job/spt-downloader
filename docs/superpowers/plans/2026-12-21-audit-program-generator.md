@@ -1,28 +1,28 @@
-# Rencana implementasi Audit Program Generator
+# Audit Program Generator implementation plan
 
-**Basis Git** `0b3bccacd37d82e259b1f57a24f1318896e646c8`
+**Git basis** `0b3bccacd37d82e259b1f57a24f1318896e646c8`
 
-[Laporan pemeriksaan Coretax](../reports/2026-12-21-audit-program-coretax.md)
+[Coretax inspection report](../reports/2026-12-21-audit-program-coretax.md)
 
-## Pilihan implementasi
+## Implementation choice
 
-Integrasi API Coretax memungkinkan pembacaan pilihan dinamis dan penyimpanan langsung setelah ditinjau. [Kontrak Audit Program](../../contracts/audit-program.md) mengizinkan satu panggilan **Simpan** sempit melalui `POST /casemanagement/api/generichandler/save`, ditambah jalur baca formulir dan perutean yang ditinjau. Pemeriksaan read-only menangkap bentuk `generichandler/view`, `caserouting/view`, katalog referensi dan kode `PERIOD`. Uji simpan dengan payload identik mengembalikan sukses dan baca ulang dengan jumlah koleksi yang sama; persistensi perubahan nyata belum terbukti terpisah. `spt_desktop/audit_program_api.py` memvalidasi payload lengkap, membaca rekaman dan mengirim satu panggilan tanpa retry. `spt_desktop/audit_program_payload.py` menimpa field draf yang ditinjau pada `Data` lengkap yang dimuat. `spt_desktop/audit_program_browser.py` mengikat halaman kasus dan iframe formulir yang tepat.
+Coretax API integration enables reading dynamic options and direct saving after review. The [Audit Program contract](../../contracts/audit-program.md) allows one narrow **Simpan** call via `POST /casemanagement/api/generichandler/save`, plus reviewed form-read and routing paths. Read-only inspection captures the `generichandler/view` and `caserouting/view` forms, reference catalogs, and `PERIOD` codes. A save test with an identical payload returned success and a readback with the same collection count; persistence of real changes has not been separately proven. `spt_desktop/audit_program_api.py` validates the complete payload, reads records, and sends one call without retry. `spt_desktop/audit_program_payload.py` overwrites the reviewed draft fields on the loaded complete `Data`. `spt_desktop/audit_program_browser.py` binds the case page and the correct form iframe.
 
-PR ini membuat editor draf lokal dengan pilihan yang diamati di Coretax dan tombol **Buka Kasus di Coretax** untuk operator. Operator mengisi, memeriksa dan menekan **Simpan** di formulir resmi ketika siap. **Simpan** pada jendela desktop hanya menyimpan berkas JSON lokal pilihan operator.
+This PR creates a local draft editor with options observed in Coretax and a **Buka Kasus di Coretax** button for the operator. The operator fills in, checks, and presses **Simpan** on the official form when ready. **Simpan** in the desktop window only saves a local JSON file chosen by the operator.
 
-## Status integrasi
+## Integration status
 
-Modul API, pembentuk payload dan pengikat iframe sudah ditambahkan untuk jalur baca yang ditinjau dan panggilan **Simpan** sempit. Jendela desktop belum memasang aksi Simpan langsung karena alur konfirmasi dan pengujian penerimaan live masih perlu ditinjau. Tes sintetis baru harus dijalankan melalui GitHub runner dan dikaitkan dengan head PR.
+The API module, payload builder, and iframe binder have been added for the reviewed read path and the narrow **Simpan** call. The desktop window does not yet attach a direct Simpan action because the confirmation flow and live acceptance testing still need review. New synthetic tests must run through GitHub runners and be bound to the PR head.
 
-## Implementasi
+## Implementation
 
-1. Tulis kontrak dan tes sintetis untuk model draf. `spt_desktop/audit_program.py` memiliki katalog dan versi draf, validasi URL kasus Coretax yang tepat, validasi periode dan baris, serta `load_draft(path)` dan `save_draft(path, draft)`. Simpan versi dokumen, tujuan, awal/akhir, pilihan kertas kerja, pos, uraian dan catatan secara literal. Gunakan berkas sementara di folder tujuan dan replace setelah penulisan selesai. Tolak berkas tidak dikenal atau rusak sebelum mengganti editor.
-2. Tulis tes pilihan dan penyimpanan jendela. `spt_desktop/audit_program_window.py` menggunakan Tk/stdlib, tema desktop dan satu top-level nontransient. Buka dari Tools melalui `App.show_audit_program()`. Bagi editor menjadi Kasus dan Kertas Kerja, Pos dan Uraian, dan Catatan. Operator memilih kertas kerja, kemudian menambahkan, mengubah atau menghapus baris lokal sesuai jenis SPT dan pos. Versi yang ditampilkan adalah metadata draf. Tidak ada pemetaan otomatis ke panel Perubahan atau pengisian identitas wajib pajak.
-3. Pasang copy di `resources/ui/id-ID.xml` dan verifikasi daftar Tools serta properti jendela dalam `spt_gui.self_test`. Tombol buka kasus memakai peramban sistem setelah validasi URL. Tidak ada worker, login aplikasi, panggilan API, perekaman payload atau dispatch penulisan Coretax dalam PR ini.
-4. Perbarui panduan desktop dan indeks dokumentasi. Jalankan tes sintetik sumber, self-test GUI sumber/beku dan paket Windows melalui GitHub. Kaitkan hasil dengan SHA PR. Uji perilaku menggunakan berkas sementara dan data sintetis, termasuk penyimpanan ulang, periode terbalik, URL luar cakupan, pembukaan draf rusak, dan penutupan jendela tanpa pekerja portal.
+1. Write the contract and synthetic tests for the draft model. `spt_desktop/audit_program.py` holds the catalog and draft version, validates the exact Coretax case URL, validates periods and rows, and provides `load_draft(path)` and `save_draft(path, draft)`. Preserve the document version, purpose, start/end, working-paper selections, positions, descriptions, and notes literally. Use a temporary file in the destination folder and replace after writing completes. Reject unknown or corrupt files before replacing the editor.
+2. Write window selection and save tests. `spt_desktop/audit_program_window.py` uses Tk/stdlib, the desktop theme, and one nontransient top-level. Open it from Tools via `App.show_audit_program()`. Divide the editor into Case and Working Papers, Position and Description, and Notes. The operator selects working papers, then adds, changes, or deletes local rows according to the SPT type and position. The displayed version is draft metadata. There is no automatic mapping to the Changes panel or filling of taxpayer identity.
+3. Add the UI copy to `resources/ui/id-ID.xml` and verify the Tools list and window properties in `spt_gui.self_test`. The open-case button uses the system browser after URL validation. There is no worker, application login, API call, payload recording, or Coretax write dispatch in this PR.
+4. Update the desktop guide and documentation index. Run source synthetic tests, source/frozen GUI self-tests, and the Windows package through GitHub. Bind results to the PR SHA. Test behavior using temporary files and synthetic data, including re-saving, reversed periods, out-of-scope URLs, opening a corrupt draft, and closing the window without portal workers.
 
-## Kriteria penerimaan
+## Acceptance criteria
 
-- Tools membuka satu jendela biasa yang dapat dimaksimalkan dan mengangkat jendela yang sudah ada saat dipilih lagi.
-- Pilihan kertas kerja, pos dan uraian tetap terlihat sebelum Simpan. Simpan dan Buka Draf Lokal mempertahankan nilai dan urutan. Pembatalan dialog file atau kegagalan pembacaan tidak menghilangkan isian aktif.
-- Pesan sukses Simpan menyatakan draf lokal tersimpan. Tindakan Coretax tetap dilakukan operator di peramban yang berwenang.
+- Tools opens one normal, maximizable window and raises the existing window when selected again.
+- Working-paper, position, and description selections remain visible before Simpan. Simpan and Buka Draf Lokal preserve values and order. Canceling the file dialog or a read failure does not clear active entries.
+- The Simpan success message states the local draft was saved. Coretax actions remain performed by the operator in the authorized browser.

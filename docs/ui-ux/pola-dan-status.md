@@ -1,142 +1,129 @@
-# Pola layar, interaksi, dan status
+# Screen, interaction, and status patterns
 
-[Kembali ke panduan](README.md) · [Spesifikasi B-TK-1](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+[Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
 
-**Baseline aktif:** `ecbd9878aa732a379ba94ef848764f9815445003`, 21 Oktober 2026; [matriks existing vs pekerjaan terbuka](baseline-2026-10-21.md). PR #12, #53 dan #58 sudah merged. Shell, dialog Phase 2, konteks folder wajib dan pengurangan delay filter sudah tersedia. Konfirmasi Pengaturan dirty dan batching daftar besar tetap usulan. Tabel judul/status adalah pola presentasi; caption aktual tetap diperiksa di App/view sebelum direvisi.
+**Active baseline:** `ecbd9878aa732a379ba94ef848764f9815445003`, 21 October 2026; [existing matrix vs open work](baseline-2026-10-21.md). PR #12, #53 and #58 are merged. The shell, Phase 2 dialogs, mandatory folder context, and filter delay reduction are available. Dirty Settings confirmation and large-list batching remain proposals. The title/status tables are presentation patterns; actual captions are still checked in App/view before revision.
 
-## Login tersimpan tanpa pilihan origin
+## Saved login without origin choice
 
-Pengaturan hanya meminta akun/password, browser, dan opsi unduh. Navigasi tetap dimulai dari Coretax, lalu aplikasi menunggu form Satu yang dikenali; origin login tidak dipilih pengguna. Kunci Windows Credential Manager untuk login otomatis selalu origin Satu yang persis diizinkan. Preferensi origin Coretax lama diabaikan tanpa membaca, memindahkan, atau menghapus credential lamanya. Jika entri Satu belum tersedia, isi ulang akun/password melalui Pengaturan lalu Simpan.
+Settings only asks for account/password, browser, and download options. Navigation still starts from Coretax, then the app waits for a recognized Satu form; the login origin is not chosen by the user. The Windows Credential Manager key for automatic login is always the exact allowed Satu origin. Old Coretax origin preferences are ignored without reading, moving, or deleting their old credentials. If the Satu entry is not yet available, refill account/password through Settings and then Simpan.
 
-**Mulai unduh** meneruskan identifier yang dipilih ke worker, menunggu form yang dikenali, dan mencocokkan identifier credential sebelum mengisi form. Untuk akun tersimpan, worker memakai profil sementara baru agar tidak mengunduh dengan sesi akun lama yang identitasnya tidak diketahui. Profil dibersihkan setelah browser ditutup. SSO tanpa pengiriman credential belum membuktikan akun yang dipilih; gunakan mode manual bila identitas sesi tidak dapat dikaitkan.
+**Mulai unduh** passes the selected identifier to the worker, waits for a recognized form, and matches the credential identifier before filling the form. For saved accounts, the worker uses a new temporary profile so it does not download with an old account session whose identity is unknown. The profile is cleaned up after the browser closes. SSO without credential submission does not prove the selected account; use manual mode if the session identity cannot be associated.
 
-Akun kosong memilih mode manual tanpa membaca credential tersimpan. Mengosongkan akun lalu Simpan tidak menghapus password; penghapusan tetap melalui tombol khusus dengan konfirmasi. Mode manual dapat memakai profil manual yang sudah ada. Akun baru yang tidak kosong tetap memerlukan password baru. Password tidak diteruskan lewat argv atau disimpan dalam preferensi/log.
+An empty account selects manual mode without reading saved credentials. Clearing the account and then Simpan does not delete the password; deletion still goes through a dedicated button with confirmation. Manual mode can use an existing manual profile. A new, non-empty account still requires a new password. Passwords are not passed via argv or stored in preferences/logs.
 
-Form/challenge tidak aman tetap manual, CAPTCHA/MFA tidak dilewati, dan tidak ada percobaan submit otomatis berulang. Login unduhan diuji dengan fixture browser sintetis; bukti tersebut terpisah dari penerimaan akun intranet nyata.
+Insecure forms/challenges stay manual, CAPTCHA/MFA are not bypassed, and there are no repeated automatic submit attempts. Download login is tested with synthetic browser fixtures; that evidence is separate from real intranet account acceptance.
 
-## Form unduhan
+## Download form
 
-Label terlihat terus; placeholder tidak menggantikan label. Pengaturan bukan langkah wajib untuk login manual. NPWP/tahun ditampilkan lagi selama proses. Validasi existing berjalan pada submit/start dan menaruh error dekat field; jangan mengklaim validasi saat blur sudah ada. Validasi tambahan tidak boleh memarahi pengguna ketika baru mengetik satu angka.
+Labels stay visible; placeholders do not replace labels. Settings is not a required step for manual login. NPWP/year are shown again during the process. Existing validation runs on submit/start and places errors near the field; do not claim blur validation exists. Additional validation must not scold the user when they have only typed one digit.
 
-Error berada di field; fokus ke kesalahan pertama dan teks tetap dipertahankan. Tidak menghapus titik/spasi, memperbaiki tahun dua digit, atau menghilangkan nol awal secara otomatis. Klik/Enter/shortcut melewati guard start yang sama; satu pekerjaan aktif.
+Errors are on the field; focus moves to the first error and the text is retained. Do not remove dots/spaces, fix two-digit years, or strip leading zeros automatically. Click/Enter/shortcut go through the same start guard; one active job.
 
-Teks utama **Mulai unduh** mengikuti Alt+M; Hentikan tetap Alt+S. Pengaturan Alt+P. Jangan menggarisbawahi huruf yang salah; tampilkan shortcut dalam bantuan. Enter global tidak boleh menyetujui dialog penggantian tanpa fokus/aksi yang tepat.
+The main text **Mulai unduh** uses Alt+M; Stop stays Alt+S. Settings Alt+P. Do not underline the wrong letter; show shortcuts in help. Global Enter must not confirm the replacement dialog without proper focus/action.
 
-## Tahap proses
+## Process stages
 
-Empat penanda B-TK-1: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Persiapan masuk tahap pertama; pemilihan berada pada tahap kedua; persetujuan penggantian pada tahap keempat. Penanda bukan tombol navigasi. Idle belum mempunyai tahap yang berjalan.
+The four B-TK-1 markers: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Preparation enters the first stage; selection is in the second stage; replacement approval in the fourth stage. Markers are not navigation buttons. Idle has no running stage yet.
 
-| Bukti/kondisi | Judul utama | Isi/tindakan penting |
+| Evidence/condition | Main title | Important content/action |
 | --- | --- | --- |
-| Persiapan | Menyiapkan aplikasi | Indeterminate, tanpa ETA; internet diperlukan bila menyiapkan komponen. |
-| Progress `authentication` | Memeriksa akses ke Coretax | Stage saja bukan bukti login siap. |
-| `login_required` | Lanjutkan login di browser | Login/CAPTCHA/verifikasi di browser; berlanjut setelah akses diperiksa. |
-| `inventory` | Membaca daftar SPT | Jumlah masih berubah; unit inventaris bukan total SPT terpilih. |
-| `selection_required` | Pilih SPT yang akan diunduh | Dialog sekali untuk request aktif, pilihan awal kosong. |
-| `details` | Mengambil rincian SPT | Counter milik subset yang disetujui; tidak mengarang progres PDF. |
-| `export` | File Excel sudah dibuat | Event muncul setelah workbook dibuat/diverifikasi. Belum boleh membuka hasil. |
-| `publish` | Menyimpan hasil unduhan | Menunggu publikasi dan cleanup; 99% bukan selesai. |
-| `overwrite_required` | Ganti hasil sebelumnya? | Folder/file lengkap; keputusan aman default. |
-| Stop diminta | Menghentikan unduhan… | Stop berikutnya dikunci; tunggu terminal, bukan CANCELLED buatan view. |
-| `COMPLETE` | File Excel sudah siap | Hasil untuk SPT yang dipilih dan cakupan yang didukung. |
-| COMPLETE + bukti daftar sah kosong | Tidak ada SPT yang ditemukan | Bukan filter tanpa hasil atau koneksi gagal. |
-| `PARTIAL` | Hasil unduhan belum lengkap | Peringatan dan Audit; buka hanya output sah. |
-| `CANCELLED` | Unduhan dihentikan | Data sementara yang sudah dibuat tetap ada; mulai lagi bukan resume. |
-| `BLOCKED` / `ERROR` | Unduhan belum bisa dilanjutkan / Unduhan belum berhasil | Pesan aman; sebab spesifik hanya bila tersedia, bukan tebakan. |
+| Preparation | Preparing the application | Indeterminate, no ETA; internet required if preparing components. |
+| `authentication` progress | Checking access to Coretax | Stage alone is not proof that login is ready. |
+| `login_required` | Continue login in the browser | Login/CAPTCHA/verification in the browser; continues after access is checked. |
+| `inventory` | Reading the SPT list | Counts are still changing; inventory units are not the total selected SPT. |
+| `selection_required` | Select SPT to download | One dialog for the active request, initial selection empty. |
+| `details` | Fetching SPT details | Counters belong to the approved subset; do not fabricate PDF progress. |
+| `export` | Excel file already created | Event appears after the workbook is created/verified. Must not open results yet. |
+| `publish` | Saving download results | Waiting for publication and cleanup; 99% is not complete. |
+| `overwrite_required` | Replace previous results? | Full folder/file; safe default decision. |
+| Stop requested | Stopping download… | The next Stop is locked; wait for terminal, not a view-made CANCELLED. |
+| `COMPLETE` | Excel file ready | Results for the selected SPT and supported scope. |
+| COMPLETE + valid empty-list evidence | No SPT found | Not an empty-result filter or failed connection. |
+| `PARTIAL` | Download results incomplete | Warning and Audit; open only valid output. |
+| `CANCELLED` | Download stopped | Temporary data already created remains; starting again is not a resume. |
+| `BLOCKED` / `ERROR` | Download cannot continue yet / Download did not succeed | Safe message; specific cause only when available, not a guess. |
 
-Sumber: [controller](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/controller.py), [events](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/events.py), dan [worker](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/worker.py). View tidak membuat event sukses sendiri.
+Source: [controller](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/controller.py), [events](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/events.py), and [worker](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/worker.py). The view does not create its own success events.
 
-`verified` pada detail menyatakan capture lengkap di kelompok yang diproses, bukan kebenaran pajak. `processed - verified` bukan jumlah seluruh kegagalan. Counter tidak tersedia bukan nol; saat stage berganti, jangan memakai denominator inventaris sebagai denominator detail.
+`verified` on details states that capture is complete in the processed group, not tax correctness. `processed - verified` is not the total number of failures. An unavailable counter is not zero; when the stage changes, do not use the inventory denominator as the detail denominator.
 
-Progress berbobot tahap tetap berbeda dari jumlah SPT terpilih, waktu tersisa, atau persen dokumen lengkap. Sesudah reply pemilihan diterima controller, hitungan detail sudah dimulai dari `0/N` dengan `verified=0` untuk N yang disetujui; jangan memulainya dari ukuran inventaris atau menjadikan 0/N sebagai bukti kegagalan. Label **Proses keseluruhan**; rincian menjelaskan maknanya. Jangan membuat angka naik saat menunggu consent atau mengubah persen demi animasi. Terminal tidak membawa seluruh counter/manifest: simpan bukti terakhir job yang sama dan sembunyikan metrik yang tidak tersedia.
+Stage-weighted progress remains different from the selected SPT count, remaining time, or percent of a complete document. After the controller receives the selection reply, the detail count already starts at `0/N` with `verified=0` for the approved N; do not start it from inventory size or treat 0/N as failure evidence. The label is **Proses keseluruhan**; details explain its meaning. Do not make numbers rise while waiting for consent or change percents for animation. Terminal does not carry all counters/manifests: keep the last evidence for the same job and hide unavailable metrics.
 
-## Pemilihan SPT
+## SPT selection
 
-Lima checkbox di atas tabel menyiapkan pilihan: **All** memilih seluruh baris
-terlihat; **Pemb. Terakhir** memilih nomor pembetulan tertinggi per jenis dan
-masa/tahun sumber, atau Normal jika belum ada pembetulan. **SPT PPh 21** mencakup
-PPh Pasal 21/26; **SPT Unifikasi** mencakup PPh Unifikasi; **PPN** mencakup PPN. Ketiga kategori dapat
-digabung dengan Pemb. Terakhir. All mengganti preset sebelumnya; memilih kategori
-setelah All mempersempit pilihan. Melepas kategori terakhir mengosongkan pilihan.
-Melepas Pemb. Terakhir mengembalikan seluruh model kategori aktif, atau kosong
-tanpa kategori. Pemilihan manual menghapus indikator preset; sorting tetap
-mempertahankannya. Pencarian menghapus preset dan pilihan. Peringkat pembetulan
-memakai inventaris lengkap sebelum filter sehingga model lama yang terlihat
-tidak menggantikan pembetulan terbaru yang tersembunyi. Kode dan caption lengkap
-untuk masa yang sama dibandingkan bersama tanpa mengubah sumber; `Tahunan` dan
-nama bulan pendek bukan identitas kelompok. Masa/model/tahun ambigu memerlukan
-pilihan manual. Checkbox tidak mengonfirmasi atau memulai pengambilan rincian.
+Five checkboxes above the table set the selection: **All** selects all visible rows; **Pemb. Terakhir** selects the highest correction number per source type and Masa/year, or Normal if there is no correction yet. **SPT PPh 21** covers PPh Pasal 21/26; **SPT Unifikasi** covers PPh Unifikasi; **PPN** covers PPN. The three categories can be combined with Pemb. Terakhir. All replaces previous presets; selecting a category after All narrows the selection. Unchecking the last category clears the selection. Unchecking Pemb. Terakhir restores all active category models, or empty if there are no categories. Manual selection removes the preset indicator; sorting still keeps it. Search clears presets and selection. Correction ranking uses the full inventory before filtering so an old visible model does not replace a hidden latest correction. Full codes and captions for the same Masa are compared together without changing the source; `Tahunan` and short month names are not group identities. Ambiguous Masa/model/year requires manual selection. Checkboxes do not confirm or start fetching details.
 
-Gunakan dialog native dengan pencarian dan Treeview multi-select: Jenis pajak, Masa pajak, Normal/pembetulan, ID SPT. Kolom Masa pajak menampilkan **Tahunan** untuk jenis PPh Badan dan nama bulan Indonesia untuk masa bulanan yang dikenali: angka 1–12/01–12, kode `MM` + `MM` + tahun dengan bulan awal/akhir sama, atau caption bulan dan tahun. Rentang atau format yang ambigu tetap tampil literal. Metadata, checkpoint, ekspor, ID dan kunci urutan tetap memakai nilai sumber asli; pencarian menerima label tampilan maupun teks sumber. Source ID bukan IID widget; gunakan IID lokal yang dipetakan kembali ke ID teramati.
+Use the native dialog with search and a multi-select Treeview: Jenis pajak, Masa pajak, Normal/pembetulan, ID SPT. The Masa pajak column shows **Tahunan** for the PPh Badan type and Indonesian month names for recognized monthly Masa: numbers 1–12/01–12, the `MM` + `MM` + year code with the same start/end month, or a month-and-year caption. Ambiguous ranges or formats remain shown literally. Metadata, checkpoints, export, IDs, and sort keys still use original source values; search accepts both display labels and source text. The source ID is not a widget IID; use local IIDs mapped back to observed IDs.
 
-Saat dialog dibuka, urutan tampilan default adalah **PPh Badan → PPh Pasal 21/26 → PPh Unifikasi → PPN**, lalu jenis lain. Caption dikenali utuh secara case-insensitive; teks sumber tidak diubah. Dalam setiap jenis, tahun menaik, masa Januari–Desember, lalu Normal → Pembetulan 1 → Pembetulan 2 dan seterusnya mengikuti aturan sorting yang ada. Jenis lain diurutkan berdasarkan caption; kunci yang setara tetap mengikuti urutan inventaris.
+When the dialog opens, the default display order is **PPh Badan → PPh Pasal 21/26 → PPh Unifikasi → PPN**, then other types. Captions are recognized as whole strings case-insensitively; source text is unchanged. Within each type, ascending year, Masa January–December, then Normal → Pembetulan 1 → Pembetulan 2 and so on following the existing sorting rules. Other types are sorted by caption; equal keys still follow inventory order.
 
-Tidak perlu klik header untuk memakai urutan default. Klik header **Jenis pajak** tetap memakai A–Z, kemudian Z–A; filter/clear mempertahankan urutan aktif. Daftar awal tidak memilih SPT otomatis. Perubahan filter tetap mengosongkan pilihan, dan konfirmasi mengirim ID terpilih menurut urutan inventaris asli—bukan urutan visual atau urutan ekspor.
+No header click is needed to use the default order. Clicking the **Jenis pajak** header still uses A–Z, then Z–A; filter/clear keeps the active order. The initial list does not select SPT automatically. Filter changes still clear the selection, and confirmation sends selected IDs in the original inventory order—not visual order or export order.
 
-Awal tidak terpilih; **Sedot SPT terpilih** nonaktif sampai pilihan sah ada. Filter memakai query casefold/trim, bukan mengubah NPWP. Mengubah filter mengosongkan pilihan; jangan mengirim hidden selection. Tampilkan jumlah dipilih, terlihat, dan inventaris. Bedakan pencarian tanpa hasil dari inventaris kosong.
+Initially none selected; **Sedot SPT terpilih** is disabled until a valid selection exists. Filter uses casefold/trim query, not changing NPWP. Changing filter clears the selection; do not send a hidden selection. Show selected, visible, and inventory counts. Distinguish a search with no results from an empty inventory.
 
-ID baris yang disorot ditampilkan lengkap dalam field readonly; fokus baris bukan persetujuan memilih. Alt+J memakai aksi sorting jenis yang sama dengan header dan mempertahankan pilihan/fokus. Enter di pencarian/tabel atau double-click baris tidak boleh menyetujui; konfirmasi memerlukan aksi pada tombol yang sah.
+The highlighted row ID is shown in full in a readonly field; row focus is not selection approval. Alt+J uses the same type-sort action as the header and keeps selection/focus. Enter in search/table or double-clicking a row must not confirm; confirmation requires an action on a valid button.
 
-Confirm memakai `controller.respond('selection', request_id, {'selected_ids': [...]})`. Payload hanya subset yang terlihat dan dikonfirmasi. X/Escape/Hentikan membatalkan job tanpa memilih semua. Fokus awal pada pencarian; Ctrl/Shift dan keyboard Treeview tetap tersedia.
+Confirm uses `controller.respond('selection', request_id, {'selected_ids': [...]})`. The payload is only the visible, confirmed subset. X/Escape/Stop cancels the job without selecting all. Initial focus is on search; Ctrl/Shift and Treeview keyboard remain available.
 
-Request terikat `job_id`/operasi/`request_id`, hanya satu pending dan satu jawaban. Stop/terminal menginvalidasi dialog sebelum callback lain dapat berjalan. Callback lama tidak boleh menyetujui atau menghentikan job baru. Tenggat worker 600 detik, tanpa auto-consent. `respond=False` tidak berarti keputusan diterima. Sumber: [App](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/app.py), [interaction](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/interaction.py).
+The request is bound to `job_id`/operation/`request_id`, with only one pending and one answer. Stop/terminal invalidates the dialog before another callback can run. Old callbacks must not approve or stop a new job. Worker deadline 600 seconds, no auto-consent. `respond=False` does not mean the decision was accepted. Source: [App](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/app.py), [interaction](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/interaction.py).
 
-**Usulan, belum implemented:** batching render/filter untuk daftar besar. Baseline memasukkan ulang seluruh hasil filter melalui loop sinkron di `selection_dialog.filter_records`; tidak ada worker render/chunk-generation. Jika batching diterapkan kelak, jangan memotong data; kunci submit selama generasi belum selesai dan tolak hasil stale berdasarkan token job/request. Batas dan pengukuran performa mengikuti spesifikasi, bukan klaim baseline sudah diuji untuk semua ukuran daftar.
+**Proposal, not yet implemented:** render/filter batching for large lists. The baseline re-inserts all filter results through a synchronous loop in `selection_dialog.filter_records`; there is no render/chunk-generation worker. If batching is implemented later, do not truncate data; lock submit while generation is incomplete and reject stale results based on job/request tokens. Performance limits and measurements follow the specification, not a claim that the baseline is tested for all list sizes.
 
-## Penggantian file
+## File replacement
 
-Penggantian `resume.xlsx` saja berlangsung otomatis setelah verifikasi scope dan race. Jika SPT/PDF terpilih akan diganti, tampilkan folder persis dari request dan semua path yang akan diganti, termasuk PDF bila ada. Jangan hanya menampilkan basename atau memilih sendiri folder terakhir. Scroll dua arah tersedia. **Jangan ganti** fokus awal; X/Escape sama dengan jawaban `overwrite=False`. **Ganti file tersebut** mengirim `True`. Alt+S tetap Stop langsung.
+Replacing only `resume.xlsx` happens automatically after scope and race verification. If selected SPT/PDF will be replaced, show the exact folder from the request and all paths that will be replaced, including PDFs if any. Do not show only basenames or pick the last folder yourself. Two-direction scrolling is available. **Jangan ganti** is the initial focus; X/Escape equals the answer `overwrite=False`. **Ganti file tersebut** sends `True`. Alt+S remains immediate Stop.
 
-Jelaskan bahwa file diganti seluruhnya, bukan merge baris. SPT lain dalam file yang diganti tidak otomatis dipertahankan. File masa/model lain yang tidak diganti tetap ada. Untuk folder existing yang lolos verifikasi, `coretax.write_folder_resume` membuat indeks gabungan hasil baru dan workbook lama yang dipertahankan; bukan hanya daftar pilihan baru. COMPLETE job tetap berlaku untuk pilihan proses saat ini. Jika penggantian ditolak, resume lama juga tidak dipublikasikan ulang. Setelah setuju, tunggu terminal dan verifikasi backend; jangan langsung menampilkan sukses.
+Explain that the file is replaced entirely, not row-merged. Other SPT in the replaced file are not automatically retained. Other Masa/model files that are not replaced remain. For an existing folder that passes verification, `coretax.write_folder_resume` creates a combined index of new results and retained old workbooks; not only the new selection list. The job COMPLETE still applies to the current process selection. If replacement is declined, the old resume is also not republished. After approval, wait for terminal and backend verification; do not immediately show success.
 
-**Sudah diimplementasikan:** GUI menolak `folder` yang hilang, bukan string, kosong, atau hanya whitespace sebelum membuat dialog persetujuan. Nilai folder valid tetap ditampilkan persis, termasuk whitespace literal; path panjang dapat diperiksa lewat field readonly dan scrollbar. Jumlah file tidak mengubah izin penggantian per file. Request stale tidak boleh menghentikan job baru. Pemeriksaan identitas folder/file, hash, rollback, dan custody PDF tetap milik backend. Lihat `overwrite_dialog` dan tes `test_desktop_dialog_layout.py`; bukan lagi usulan Phase 2.
+**Already implemented:** the GUI rejects a missing, non-string, empty, or whitespace-only `folder` before creating the approval dialog. Valid folder values are still shown exactly, including literal whitespace; long paths can be checked via the readonly field and scrollbar. File count does not change per-file replacement permission. Stale requests must not stop a new job. Folder/file identity checks, hashes, rollback, and PDF custody remain the backend's responsibility. See `overwrite_dialog` and the `test_desktop_dialog_layout.py` tests; no longer a Phase 2 proposal.
 
-## Panel hasil
+## Results panel
 
-Buka folder hanya memakai path yang disahkan controller. COMPLETE memerlukan terminal sah, exit code sesuai, output valid, dan cleanup selesai. COMPLETE berlaku untuk subset terpilih, bukan seluruh tahun. Hasil parsial boleh dibuka bila lokasi hasil sah, dengan status belum lengkap yang tetap terlihat. Tanpa output sah, tombol buka tidak tersedia.
+Open folder only uses paths authorized by the controller. COMPLETE requires a valid terminal, matching exit code, valid output, and completed cleanup. COMPLETE applies to the selected subset, not the whole year. Partial results may be opened if the result location is valid, with the incomplete status still visible. Without valid output, the open button is unavailable.
 
-Petunjuk hasil: “Simpan seluruh folder hasil beserta subfoldernya. Jangan mengganti nama file agar tautannya tetap berfungsi.” Struktur Excel adalah per jenis pajak, masa/tahun sumber, dan **Model SPT literal**. Semua form dalam sebuah workbook berasal dari model itu saja. Nilai sumber serta tautan relatif tetap; Normal dan pembetulan yang berbeda tidak digabung di satu workbook. File gabungan lama diverifikasi sebelum memilih folder baru, bukan ditulis ulang/dihapus diam-diam.
+Result hint: “Simpan seluruh folder hasil beserta subfoldernya. Jangan mengganti nama file agar tautannya tetap berfungsi.” The Excel structure is by tax type, source Masa/year, and **literal Model SPT**. All forms in one workbook come from that model only. Source values and relative links remain; different Normal and corrections are not merged in one workbook. Old combined files are verified before choosing a new folder, not silently rewritten or deleted.
 
-PDF laporan keuangan/auditan Badan dapat ikut disimpan jika tersedia lewat tautan baca yang didukung dan lolos pemeriksaan. BPE/lampiran lain tetap tidak dijanjikan. Metadata bukan bukti byte PDF tersimpan. Jangan menampilkan jumlah PDF atau daftar file aktual tanpa data presentasi yang sah. Kalimat lama yang menolak semua PDF tidak lagi digunakan.
+Financial/audit report PDFs for Badan may also be saved if available through a supported read link and they pass checks. BPE/other attachments are still not promised. Metadata is not proof that PDF bytes were saved. Do not show PDF counts or actual file lists without valid presentation data. The old sentence rejecting all PDFs is no longer used.
 
-**resume.xlsx** bukan kemampuan resume GUI. Data sementara yang tersedia tetap dipertahankan saat pembatalan, tetapi gagal sejak awal belum tentu membuat checkpoint. Memulai lagi adalah pekerjaan baru.
+**resume.xlsx** is not a GUI resume capability. Available temporary data is retained on cancellation, but an early failure does not necessarily create a checkpoint. Starting again is a new job.
 
-Folder hilang: jelaskan mungkin dipindahkan/dihapus. Folder ada tetapi gagal dibuka: jelaskan kegagalan membuka. Jangan membuat status COMPLETE baru atau menebak lokasi pengganti.
+Missing folder: explain it may have been moved/deleted. Folder exists but fails to open: explain the open failure. Do not create a new COMPLETE status or guess a replacement location.
 
-## Pengaturan dan login tersimpan
+## Settings and saved login
 
-Urutan widget existing: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. Sumber detail menyediakan **DOM** dan **JSON**; profil desktop baru/mode hilang atau tidak sah memakai `json-first`, preferensi `dom` atau `json-first` yang sah dipertahankan. CLI/library tetap default DOM tanpa opsi eksplisit. **Buka folder log** sudah tersedia; tindakan membuka folder tidak mengirim isinya ke pihak lain. Origin Satu ditetapkan aplikasi, bukan combobox atau URL bebas. Helper menjelaskan login otomatis dan mode akun kosong/manual. Microsoft Edge/Google Chrome dipetakan ke `msedge`/`chrome`.
+Existing widget order: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. The detail source provides **DOM** and **JSON**; a new desktop profile or a missing/invalid mode uses `json-first`, and valid `dom` or `json-first` preferences are retained. CLI/library stays DOM default without an explicit option. **Buka folder log** is already available; the open-folder action does not send its contents to another party. The Satu origin is set by the application, not a free combobox or URL. Helpers explain automatic login and empty/manual account mode. Microsoft Edge/Google Chrome are mapped to `msedge`/`chrome`.
 
-Password kosong mempertahankan entri sesuai kontrak; perubahan akun yang perlu password baru dijelaskan dekat field. Hapus login hanya menghapus entri aplikasi pada origin Satu tetap (`LOGIN_ORIGIN`), bukan pilihan situs pengguna, akun portal, entri legacy Coretax, atau seluruh Credential Manager. Jangan menjanjikan transaksi atomik Credential Manager dan file preferensi.
+An empty password keeps the entry per contract; account changes that need a new password are explained near the field. Delete login only removes the application entry at the fixed Satu origin (`LOGIN_ORIGIN`), not the user's site choices, portal account, legacy Coretax entries, or the whole Credential Manager. Do not promise atomic transactions between Credential Manager and the preferences file.
 
-Simpan mempertahankan dialog dan tidak memulai worker atau membuktikan login berhasil. Tutup Pengaturan lalu pilih Mulai unduh untuk memakai akun tersimpan. Tidak ada tombol Cek login/Batalkan cek atau shortcut Alt+C. Dirty dihitung dari nilai dibanding preferensi tersimpan ditambah password baru; mengembalikan nilai semula tidak meninggalkan dirty palsu. Simpan, ubah akun/password, dan Hapus login mempertahankan hasil ekspor terakhir.
+Simpan keeps the dialog open and does not start the worker or prove login succeeded. Close Settings then choose Mulai unduh to use a saved account. There is no Cek login/Batalkan cek button or Alt+C shortcut. Dirty is computed from values compared to saved preferences plus the new password; restoring the original values leaves no false dirty state. Simpan, changing account/password, and Hapus login keep the last export result.
 
-## Dialog dan fokus
+## Dialogs and focus
 
-| Pemicu | Judul | Pilihan dan Escape/X |
+| Trigger | Title | Choices and Escape/X |
 | --- | --- | --- |
-| Tutup saat unduhan aktif | Hentikan unduhan dan tutup aplikasi? | Kembali; Hentikan dan tutup. Escape/X = Kembali. |
-| Hapus login | Hapus login yang disimpan? | Batal; Hapus login. Escape/X = Batal. |
-| Tutup Pengaturan atau aplikasi dengan perubahan | Perubahan belum disimpan | Simpan; Abaikan; Kembali. Fokus awal Kembali; Escape/X = Kembali. |
-| Pemilihan SPT | Pilih SPT yang akan diunduh | Sedot SPT terpilih; Hentikan unduhan. Escape/X = Stop. |
-| Penggantian | Ganti hasil sebelumnya? | Jangan ganti; Ganti file tersebut. Escape/X = false. |
+| Close while download active | Hentikan unduhan dan tutup aplikasi? | Kembali; Hentikan dan tutup. Escape/X = Kembali. |
+| Delete login | Hapus login yang disimpan? | Batal; Hapus login. Escape/X = Batal. |
+| Close Settings or app with changes | Perubahan belum disimpan | Simpan; Abaikan; Kembali. Fokus awal Kembali; Escape/X = Kembali. |
+| SPT selection | Pilih SPT yang akan diunduh | Sedot SPT terpilih; Hentikan unduhan. Escape/X = Stop. |
+| Replacement | Ganti hasil sebelumnya? | Jangan ganti; Ganti file tersebut. Escape/X = false. |
 
-Pilihan aman fokus awal pada keputusan destruktif. Tidak ada Return global yang menyetujui overwrite. Tombol Stop langsung membatalkan tanpa konfirmasi tambahan. Dialog mengembalikan fokus ke pemicu yang masih valid; progress tidak mencuri fokus. Setelah terminal ekspor, App mengarahkan fokus ke Buka hasil jika tersedia atau Mulai unduh, bukan Entry yang bisa tergulir keluar viewport. Bersihkan grab, traces, dan after sebelum destroy/job berikutnya.
+Safe focus starts on the destructive decision. There is no global Return that approves overwrite. The Stop button cancels immediately without additional confirmation. Dialogs return focus to a still-valid trigger; progress does not steal focus. After terminal export, App moves focus to Open result if available, or Start download, not an Entry that can scroll out of the viewport. Clear grab, traces, and after callbacks before destroy/next job.
 
-Perubahan browser, akun, sumber detail, pilihan background, atau password baru memerlukan keputusan **Simpan / Abaikan / Kembali** saat Pengaturan maupun aplikasi ditutup. Kembali, Escape, dan X mempertahankan edit serta membatalkan penutupan aplikasi. Simpan hanya menutup setelah penyimpanan berhasil; kegagalan mempertahankan dialog.
+Changes to browser, account, detail source, background preference, or new password require a **Simpan / Abaikan / Kembali** decision when Settings or the application closes. Back, Escape, and X keep edits and cancel application close. Save closes only after saving succeeds; failure keeps the dialog open.
 
-Windows Credential Manager dan preferensi merupakan dua penyimpanan terpisah. Setelah password berhasil disimpan, field password segera dikosongkan; retry preferensi tidak menulis ulang password. Setelah login berhasil dihapus, kegagalan preferensi dilaporkan sebagai penghapusan yang sudah terjadi dan preferensi yang masih perlu disimpan. Abaikan membuang edit yang belum tersimpan, tetapi tidak membatalkan perubahan Credential Manager yang sudah berhasil; dialog menyebut batas ini. Akun yang telah dihapus tidak boleh dipilih lagi tanpa password baru.
+Windows Credential Manager and preferences are two separate stores. After a password is saved successfully, the password field is cleared immediately; retrying preferences does not rewrite the password. After login is deleted successfully, a preference failure is reported as a deletion that already happened plus preferences still needing save. Abaikan discards unsaved edits but does not undo Credential Manager changes that already succeeded; the dialog states this limit. A deleted account cannot be selected again without a new password.
 
-## Aksesibilitas dan performa
+## Accessibility and performance
 
-Label terlihat dan fokus biru belum membuktikan aksesibilitas native. Uji name/role/value/focus melalui UI Automation, Narrator/NVDA, terutama tabel pilihan, input, modal, dan hasil. Kekurangan kontrol kritis dicatat sebagai blocker, bukan alasan mengganti toolkit diam-diam.
+Visible labels and blue focus do not yet prove native accessibility. Test name/role/value/focus through UI Automation, Narrator/NVDA, especially selection tables, inputs, modals, and results. Critical control gaps are recorded as blockers, not as a reason to silently replace the toolkit.
 
-Uji DPI 100/125/150/200%, pembesaran teks, multi-monitor, High Contrast, Tab/Shift+Tab, Enter/Space/Escape, dan shortcut. Reflow harus mempertahankan informasi scope; jangan meluluskan clipping dengan minimum jendela melebihi work area. Ukuran normal/compact penuh pada 200% belum terverifikasi pada layar yang cukup besar; screenshot 200% yang tersedia menguji ukuran ter-clamp dan minimum. Jangan menamai hasil ini kepatuhan DPI menyeluruh.
+Test DPI 100/125/150/200%, text scaling, multi-monitor, High Contrast, Tab/Shift+Tab, Enter/Space/Escape, and shortcuts. Reflow must preserve scope information; do not approve clipping by using a minimum window larger than the work area. Full normal/compact size at 200% is not yet verified on sufficiently large screens; the available 200% screenshots test clamped and minimum sizes. Do not label this result as full DPI compliance.
 
-PR #58 menggunakan callback idle milik dialog untuk mapping awal/perubahan konten, mengabaikan notifikasi Configure redundan berdasar ukuran viewport aktual, dan tetap menggabungkan resize nyata melalui callback 75 ms. Tidak ada thread Tk baru, batching row atau batas jumlah record baru. Seluruh callback harus dibatalkan saat Stop/terminal/close; jangan membatalkan timer root yang bukan milik dialog.
+PR #58 uses the dialog's own idle callback for initial/content-change mapping, ignores redundant Configure notifications based on the actual viewport size, and still coalesces real resize through the 75 ms callback. No new Tk thread, row batching, or new record-count limit. All callbacks must be cancelled on Stop/terminal/close; do not cancel root timers that do not belong to the dialog.
 
-Pada pasangan sintetis Windows yang dilaporkan, median filter 1/100/1.000 SPT menjadi 4,86/9,55/15,73 ms; median opening masih 137–185 ms dan semua 40 sampelnya di atas 100 ms. Sorting tidak seluruhnya lebih cepat. Cancellation maksimum 73,33 ms berlaku untuk sampel tersebut, bukan jaminan semua mesin. Lihat [metodologi dan bukti PR #58](../superpowers/reports/2026-10-21-phase2-performance-evidence.md); pengukuran ini bukan throughput Coretax/Excel/PDF.
+In the reported synthetic Windows pairs, median filter times for 1/100/1,000 SPT were 4.86/9.55/15.73 ms; median opening remained 137–185 ms and all 40 samples were above 100 ms. Sorting was not consistently faster. The 73.33 ms maximum cancellation applies to that sample, not to all machines. See [PR #58 methodology and evidence](../superpowers/reports/2026-10-21-phase2-performance-evidence.md); these measurements are not Coretax/Excel/PDF throughput.
 
-Ukur GUI terpisah dari worker/browser; batasi event, status history, row-batch, serta callback tertunda. Pertahankan polling baseline dan update widget inkremental. Seluruh pytest, product import, Tk/browser fixture, source/frozen self-test, build, dan EXE hanya di GitHub runner sesuai [AGENTS.md](../../AGENTS.md). Pemeriksaan dokumen lokal bukan bukti runtime atau aksesibilitas.
+Measure GUI separately from worker/browser; limit events, status history, row batches, and pending callbacks. Keep baseline polling and incremental widget updates. All pytest, product import, Tk/browser fixture, source/frozen self-test, build, and EXE work runs only on GitHub runners per [AGENTS.md](../../AGENTS.md). Local document checks are not runtime or accessibility evidence.
 
-Kontrak workbook terkonsolidasi: Ringkasan, Daftar SPT, dan Audit hanya berada di `resume.xlsx`. Workbook SPT terpisah per masa/tahun dan Model SPT literal, berisi worksheet form/tab untuk model itu saja, tanpa banner/header/footer administratif atau sheet administratif tersembunyi. Hyperlink dari resume menuju form tetap relatif.
+Consolidated workbook contract: Ringkasan, Daftar SPT, and Audit exist only in `resume.xlsx`. SPT workbooks are separate per Masa/year and literal Model SPT, containing form/tab worksheets for that model only, without administrative banners/headers/footers or hidden administrative sheets. Hyperlinks from resume to forms remain relative.

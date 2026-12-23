@@ -1,110 +1,110 @@
-# Rencana implementasi pemilihan SPT dan workbook per masa
+# Implementation plan for SPT selection and per-masa workbooks
 
-> **Untuk agen pengembang:** gunakan `superpowers:subagent-driven-development` atau `superpowers:executing-plans` untuk menjalankan tugas berurutan. Checklist mencatat status, bukan menggantikan bukti pengujian.
+> **For developer agents:** use `superpowers:subagent-driven-development` or `superpowers:executing-plans` to execute tasks in order. The checklist records status; it does not replace test evidence.
 
-**Tujuan lengkap rancangan:** menerapkan sepuluh revisi downloader yang diminta, mencakup ekspor sesuai scope, pemilihan/overwrite dengan persetujuan eksplisit, PDF yang aman, serta perilaku Windows yang dapat diverifikasi.
+**Full design goal:** implement the ten requested downloader revisions, covering scope-compliant exports, selection/overwrite with explicit consent, safe PDFs, and verifiable Windows behavior.
 
-**Arsitektur:** perluas exporter, capture browser, dan worker desktop yang sudah ada. Helper layout murni dipakai bersama oleh ekspor dan verifier. Permintaan interaktif terikat pada job; pertahankan pemeriksaan origin/provenance dan pembatalan. Pustaka browser/Excel tidak diimpor ke proses GUI.
+**Architecture:** extend the existing exporter, browser capture, and desktop worker. Pure layout helpers are shared by export and verifier. Interactive requests are bound to the job; preserve origin/provenance checks and cancellation. Browser/Excel libraries are not imported into the GUI process.
 
-**Toolchain:** baseline desain awal `main e99464a` memakai produksi 3.11.17/GIL dan kandidat 3.14.8; bukti historis dua profil di bawah tetap dipertahankan. Pada head terverifikasi `3cc500e49764b4daa4ad11fcfbcdf8891ee62377`, produksi GUI/worker sudah CPython 3.14.8 x64/GIL. Pin aktual mengikuti `PYTHON_PROFILES` dan lock berhash; tidak ada dependensi produksi baru untuk Tugas 3–4.
+**Toolchain:** the initial design baseline `main e99464a` used production 3.11.17/GIL and candidate 3.14.8; the historical two-profile evidence below is retained. At verified head `3cc500e49764b4daa4ad11fcfbcdf8891ee62377`, GUI/worker production is CPython 3.14.8 x64/GIL. Actual pins follow `PYTHON_PROFILES` and hashed locks; no new production dependencies for Tasks 3–4.
 
-**Spesifikasi:** [desain pemilihan SPT dan workbook](../specs/2026-10-12-period-selection-layout-design.md).
+**Spec:** [SPT selection and workbook design](../specs/2026-10-12-period-selection-layout-design.md).
 
-**Batas publikasi terbaru:** PR #6 mencakup Tugas 1–2. Tugas 3–4 dan follow-up PDF terverifikasi pada head produk `89a3830d65bae04660f90d75992f06c78003088f` di draft PR #8; PR belum digabung. Setelah publikasi lima dokumen awal, Tugas 5 dibuka kembali untuk temuan base/konteks dokumen PDF yang belum tercakup. Pengguna mengizinkan regresi/perbaikan PDF di PR #8; RED 5 kegagalan diperbaiki menjadi GREEN 608 tes. Laporan penerimaan dikoreksi terhadap bukti baru. Tidak ada izin merge atau publikasi pilot; penerimaan portal live belum terbukti. Lihat [matriks penerimaan dan artifact](../reports/2026-10-13-feature-acceptance.md).
+**Latest publication boundary:** PR #6 covers Tasks 1–2. Tasks 3–4 and the PDF follow-up are verified at product head `89a3830d65bae04660f90d75992f06c78003088f` in draft PR #8; the PR is not yet merged. After publication of the initial five documents, Task 5 was reopened for uncovered PDF document base/context findings. The user authorized PDF regression/fixes in PR #8; RED with 5 failures was fixed to GREEN 608 tests. The acceptance report was corrected against the new evidence. There is no merge or pilot publication permission; live portal acceptance is not yet proved. See the [acceptance and artifact matrix](../reports/2026-10-13-feature-acceptance.md).
 
-## Batas umum
+## General constraints
 
-- Pertahankan NPWP/ID, nilai sumber, dan baris duplikat secara persis; gunakan tes sintetis saja.
-- Folder: `SPT Masa 21`, `SPT Masa Unifikasi`, `SPT Masa PPN`; satu workbook per masa sumber, dengan sheet Normal/Pembetulan terpisah.
-- Form Badan memiliki sheet masing-masing. Implementasi PDF hanya mengizinkan laporan keuangan/auditan yang sudah tersedia dan diperiksa sebagai aksi baca; byte, hash, scope dan deklarasi publikasinya diverifikasi.
-- Tiga teks Tugas 4 sudah diterapkan dan di-attest source/frozen: `jalankan proses sedot di background`; `Hasil Sedot berada di folder Downloads Windows`; `Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang`. Teks Downloads menggantikan hint lama; header nyata diperiksa terpisah dari caption OS.
-- Jangan melonggarkan autentikasi, menebak aksi remote, meng-commit data privat, melakukan overwrite otomatis, atau menjalankan browser pada thread UI.
-- Persyaratan awal rencana meminta persetujuan terpisah sebelum commit/push. Ikuti scope publikasi yang benar-benar diizinkan pengguna pada sesi terkait.
+- Preserve NPWP/IDs, source values, and duplicate rows exactly; use synthetic tests only.
+- Folders: `SPT Masa 21`, `SPT Masa Unifikasi`, `SPT Masa PPN`; one workbook per source masa, with separate Normal/Amendment sheets.
+- Badan forms each have their own sheet. PDF implementation only allows financial/audit reports that are already available and inspected as a read action; their bytes, hash, scope, and publication declaration are verified.
+- The three Task 4 texts are implemented and source/frozen-attested: `jalankan proses sedot di background`; `Hasil Sedot berada di folder Downloads Windows`; `Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang`. The Downloads text replaces the old hint; the real header is checked separately from the OS caption.
+- Do not loosen authentication, guess remote actions, commit private data, perform automatic overwrite, or run the browser on the UI thread.
+- The plan's initial requirement asked for separate approval before commit/push. Follow the publication scope the user actually authorized in the related session.
 
-## Fokus review
+## Review focus
 
-- Dua masa atau jenis pajak yang tersanitasi menjadi path Windows sama harus ditolak sebelum penulisan.
-- Caption form/pembetulan yang panjang tetap menghasilkan nama Excel unik dan tautan resume yang tepat. Path bagian lengkap membedakan form dengan nama akhir sama.
-- Angka analisis harus dibandingkan dengan sumber sebelum pembulatan dapat menghilangkan bukti digit yang berbeda.
-- Jawaban pemilihan tidak sah, duplikat, usang, atau lintas job tidak boleh mengambil record yang tidak dipilih.
-- Tujuan yang terkunci, diganti, atau dialihkan symlink selama persetujuan/publikasi harus mempertahankan hasil lama dan data pemulihan.
-- HTML, redirect origin asing, sesi kedaluwarsa, dan unduhan PDF yang dibatalkan tidak boleh ditampilkan sebagai PDF sah atau COMPLETE.
+- Two masa or tax types that sanitize to the same Windows path must be rejected before writing.
+- Long form/Amendment captions still produce unique Excel names and correct resume links. The complete section path distinguishes forms with the same final name.
+- Analysis figures must be compared with the source before rounding can remove evidence of differing digits.
+- Invalid, duplicate, stale, or cross-job selection replies must not retrieve unselected records.
+- A destination that is locked, replaced, or symlink-redirected during consent/publication must preserve the old result and recovery data.
+- HTML, foreign-origin redirects, expired sessions, and cancelled PDF downloads must not be presented as valid PDFs or COMPLETE.
 
-### Tugas 1: Layout workbook dan form untuk analisis
+### Task 1: Workbook and form layout for analysis
 
-**Berkas:** `coretax_exporter.py`, `coretax.py`, `tests/test_split_output.py`, `tests/test_exporter.py`, serta `tests/test_period_layout.py`.
+**Files:** `coretax_exporter.py`, `coretax.py`, `tests/test_split_output.py`, `tests/test_exporter.py`, and `tests/test_period_layout.py`.
 
-**Antarmuka:** `workbook_groups(run) -> dict[str, list[dict]]` menentukan path XLSX relatif. `record_sheet_titles(ordinal, record) -> list[str]` menentukan sheet per form; `detail_sheet_title(ordinal, record)` mengembalikan target pertama. Pertahankan `export_split_workbooks(run, folder) -> dict[str, Path]`. Verifier memakai helper yang sama dan tetap membaca ulang file yang dihasilkan.
+**Interfaces:** `workbook_groups(run) -> dict[str, list[dict]]` determines relative XLSX paths. `record_sheet_titles(ordinal, record) -> list[str]` determines sheets per form; `detail_sheet_title(ordinal, record)` returns the first target. Keep `export_split_workbooks(run, folder) -> dict[str, Path]`. The verifier uses the same helpers and still re-reads the generated files.
 
-- [x] Buat dan jalankan tes RED untuk file Januari/Februari/PPN, pembetulan dalam masa sama, sheet Induk/L1-D, benturan Windows, teks/duplikat, tabel, serta tautan.
-- [x] Terapkan helper dan perbarui exporter, verifikasi, serta scope staging bersarang. Data field/tabel tidak digabung dalam sel; kolom numerik opsional memerlukan format dan presisi yang didukung.
-- [x] Jalankan tes exporter/output; kontrak scope dan rollback tetap dipertahankan. Temuan review lanjutan harus ditutup dengan regresi sebelum merge.
+- [x] Create and run RED tests for January/February/PPN files, amendments within the same masa, Induk/L1-D sheets, Windows collisions, text/duplicates, tables, and links.
+- [x] Implement helpers and update the exporter, verification, and nested staging scope. Field/table data is not merged into cells; optional numeric columns require supported format and precision.
+- [x] Run exporter/output tests; scope and rollback contracts are preserved. Follow-up review findings must be closed with regression tests before merge.
 
-### Tugas 2: Capture sesuai pilihan dan dialog overwrite
+### Task 2: Selection-driven capture and overwrite dialog
 
-**Berkas:** modul `spt_desktop/interaction.py`, `app.py`, `controller.py`, `worker.py`, `output.py`, `output_windows.py`, `runtime.py`; serta tes pemilihan, GUI, lifecycle, output, dan worker.
+**Files:** modules `spt_desktop/interaction.py`, `app.py`, `controller.py`, `worker.py`, `output.py`, `output_windows.py`, `runtime.py`; plus selection, GUI, lifecycle, output, and worker tests.
 
-**Antarmuka:** event `selection_required` dan `overwrite_required` membawa `job_id`/`request_id`; data daftar dan jawaban berada dalam JSON privat milik job. GUI memakai `read_request(event)` dan `respond(kind, request_id, payload)`. `publish_workbooks(..., overwrite=False, expected_outputs=...)` mengikat persetujuan pada folder/file yang sudah diperiksa; default tetap menolak penggantian.
+**Interfaces:** events `selection_required` and `overwrite_required` carry `job_id`/`request_id`; list data and replies live in the job's private JSON. The GUI uses `read_request(event)` and `respond(kind, request_id, payload)`. `publish_workbooks(..., overwrite=False, expected_outputs=...)` binds consent to inspected folders/files; the default still refuses replacement.
 
-- [x] Buat/jalankan tes RED untuk detail sesuai pilihan, pilihan kosong, ID salah/duplikat, jawaban lintas job, Stop saat menunggu, penolakan/persetujuan overwrite, serta file di luar pilihan yang tetap utuh.
-- [x] Terapkan request/reply terbatas dan dialog Tk pada thread utama; ambil rincian hanya untuk ID yang dikonfirmasi dan catat scope. Tampilkan folder/file penggantian, periksa ulang tujuan dan workbook lama, serta pertahankan salinan pemulihan saat publikasi gagal.
-- [x] Tuntaskan suite lifecycle, worker, selection, dan output, termasuk regresi verifikasi workbook pada Python `-O`, serta self-test source/frozen pada commit implementasi; catat run dan artifact yang tepat.
+- [x] Create/run RED tests for selection-driven details, empty selection, wrong/duplicate IDs, cross-job replies, Stop while waiting, overwrite refusal/consent, and files outside the selection staying intact.
+- [x] Implement bounded request/reply and Tk dialogs on the main thread; fetch details only for confirmed IDs and record scope. Show replacement folders/files, re-check destination and old workbooks, and keep a recovery copy when publication fails.
+- [x] Complete lifecycle, worker, selection, and output suites, including workbook verification regression under Python `-O`, plus source/frozen self-tests at the implementation commit; record the exact run and artifacts.
 
-**Bukti RED pada runner Windows:**
+**RED evidence on the Windows runner:**
 
-| Run | Head PR | Kegagalan yang direproduksi |
+| Run | PR head | Reproduced failure |
 | --- | --- | --- |
-| [38229426598](https://github.com/cepeter-job/spt-downloader/actions/runs/38229426598) | `9b49bb1f1d45ba3eda8f381d0aeaabb70cd5b1a7` | Dialog pemilihan/penggantian belum tersedia. |
-| [38234647737](https://github.com/cepeter-job/spt-downloader/actions/runs/38234647737) | `4079ace06d3efbfc916f30a17df00bc9f36d1df4` | Regresi tambahan pemilihan, lifecycle, dan overwrite sebelum integrasi. |
-| [38236203384](https://github.com/cepeter-job/spt-downloader/actions/runs/38236203384) | `28d2b0db9fc3f593f12287a3b424684efa806552` | Empat kegagalan mutasi output saat publikasi. |
-| [38238540703](https://github.com/cepeter-job/spt-downloader/actions/runs/38238540703) | `3c8f57da41e7d70e9dc150a32040486130c0be05` | 26 kegagalan publikasi awal Windows akibat mode berbagi direktori. |
+| [38229426598](https://github.com/cepeter-job/spt-downloader/actions/runs/38229426598) | `9b49bb1f1d45ba3eda8f381d0aeaabb70cd5b1a7` | Selection/replacement dialog not yet available. |
+| [38234647737](https://github.com/cepeter-job/spt-downloader/actions/runs/38234647737) | `4079ace06d3efbfc916f30a17df00bc9f36d1df4` | Additional selection, lifecycle, and overwrite regressions before integration. |
+| [38236203384](https://github.com/cepeter-job/spt-downloader/actions/runs/38236203384) | `28d2b0db9fc3f593f12287a3b424684efa806552` | Four output-mutation failures during publication. |
+| [38238540703](https://github.com/cepeter-job/spt-downloader/actions/runs/38238540703) | `3c8f57da41e7d70e9dc150a32040486130c0be05` | 26 early Windows publication failures due to directory sharing mode. |
 
-**Bukti GREEN Tugas 2:** [38239213602](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602). CI menguji commit merge `6b188802eb1a859dba654c1601a487110ba3a8e7`, dengan tree `091ebdad6d2626483a8d9bc1a9ab9605610074c6` yang identik dengan head PR `92e4af8e275c6ba4228374f4fadc48b1e22628a6`.
+**Task 2 GREEN evidence:** [38239213602](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602). CI tested merge commit `6b188802eb1a859dba654c1601a487110ba3a8e7`, with tree `091ebdad6d2626483a8d9bc1a9ab9605610074c6` identical to PR head `92e4af8e275c6ba4228374f4fadc48b1e22628a6`.
 
-| Profil | Suite Windows | Suite portable |
+| Profile | Windows suite | Portable suite |
 | --- | --- | --- |
-| Produksi — CPython 3.11.17 | 492 lulus (112,23 detik) | 339 lulus; 153 deselected |
-| Kandidat — CPython 3.14.8 | 491 lulus, 1 dilewati (107,35 detik) | 339 lulus; 153 deselected |
+| Production — CPython 3.11.17 | 492 passed (112,23 seconds) | 339 passed; 153 deselected |
+| Candidate — CPython 3.14.8 | 491 passed, 1 skipped (107,35 seconds) | 339 passed; 153 deselected |
 
-Satu tes cache tar native yang dipakai bersama dilewati pada kandidat dan dijalankan pada produksi. Persiapan worker baru, pemakaian ulang runtime, self-test source/frozen, packaging, dan pembacaan kembali artifact berdasarkan ID persis lulus pada kedua profil.
+One shared native tar cache test is skipped on the candidate and run on production. New worker preparation, runtime reuse, source/frozen self-tests, packaging, and exact-ID artifact readback passed on both profiles.
 
-| Profil | Artifact ID | Nama artifact |
+| Profile | Artifact ID | Artifact name |
 | --- | --- | --- |
-| Produksi — CPython 3.11.17 | [11742506238](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11742506238) | `SPTDownloader-Windows-x64-6b188802eb1a859dba654c1601a487110ba3a8e7-python3.11.17` |
-| Kandidat — CPython 3.14.8 | [11741819154](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11741819154) | `SPTDownloader-Windows-x64-6b188802eb1a859dba654c1601a487110ba3a8e7-python3.14.8` |
+| Production — CPython 3.11.17 | [11742506238](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11742506238) | `SPTDownloader-Windows-x64-6b188802eb1a859dba654c1601a487110ba3a8e7-python3.11.17` |
+| Candidate — CPython 3.14.8 | [11741819154](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11741819154) | `SPTDownloader-Windows-x64-6b188802eb1a859dba654c1601a487110ba3a8e7-python3.14.8` |
 
-Kedua artifact juga diunduh ulang dan diperiksa secara independen: digest ZIP dari GitHub, seluruh checksum payload, tepat lima berkas distribusi, serta pemeriksaan frozen, resource, dan README cocok. [Laporan audit 11742525416](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11742525416) dibaca kembali: 45 dependensi, 0 kerentanan, 0 dilewati. Run di atas berlaku untuk commit implementasi yang disebutkan. Status commit penutupan dokumentasi dan head terbaru dicatat pada [pemeriksaan PR #6](https://github.com/cepeter-job/spt-downloader/pull/6/checks).
+Both artifacts were also re-downloaded and independently checked: GitHub ZIP digest, all payload checksums, exactly five distribution files, and matching frozen, resource, and README checks. [Audit report 11742525416](https://github.com/cepeter-job/spt-downloader/actions/runs/38239213602/artifacts/11742525416) was read back: 45 dependencies, 0 vulnerabilities, 0 skipped. The run above applies to the stated implementation commits. Documentation closing-commit status and latest head are recorded in the [PR #6 checks](https://github.com/cepeter-job/spt-downloader/pull/6/checks).
 
-Desktop tidak memilih semua SPT secara otomatis. Menutup pemilihan atau menekan Stop membatalkan pekerjaan; jawaban usang/duplikat/lintas job tidak mengesahkan pilihan. Dialog penggantian menunjukkan folder ekspor sebelumnya dan file yang berbenturan; persetujuan mengganti file Excel tersebut, sedangkan workbook masa lain tetap utuh. `resume.xlsx` baru mengindeks pilihan saat ini. CLI mempertahankan alur argumen/checkpoint yang terpisah dari dialog desktop.
+The desktop does not select all SPT automatically. Closing selection or pressing Stop cancels the job; stale/duplicate/cross-job replies do not validate a selection. The overwrite dialog shows the previous export folder and conflicting files; consent replaces those Excel files, while other-masa workbooks stay intact. The new `resume.xlsx` indexes the current selection. The CLI keeps an argument/checkpoint flow separate from the desktop dialog.
 
-### Tugas 3: Capture PDF laporan keuangan yang sudah tersedia
+### Task 3: Capture of already-available financial report PDFs
 
-**Berkas:** rencana `coretax_attachments.py`, `coretax_browser.py`, rendering tautan exporter, manifest worker, allowlist `WORKER_FILES`, dan `tests/test_financial_attachments.py`.
+**Files:** planned `coretax_attachments.py`, `coretax_browser.py`, exporter link rendering, worker manifest, `WORKER_FILES` allowlist, and `tests/test_financial_attachments.py`.
 
-**Antarmuka:** `download_financial_attachments(page, record, folder, check_cancel=None) -> list[dict]` menyimpan PDF tervalidasi dan metadata label/path relatif/status/byte/hash. Integrasi dilakukan sebelum halaman detail Badan yang diperiksa ditutup. Publisher menyertakan hanya PDF yang dideklarasikan dan tervalidasi bersama XLSX.
+**Interfaces:** `download_financial_attachments(page, record, folder, check_cancel=None) -> list[dict]` stores validated PDFs and label/relative path/status/byte/hash metadata. Integration happens before the inspected Badan detail page is closed. The publisher includes only declared, validated PDFs alongside the XLSX.
 
-- [x] Buat/jalankan tes browser/HTTP sintetis untuk href teramati, kontrol tak tersedia, origin/redirect/HTML asing, batas ukuran, pembatalan, dan path output.
-- [x] Terapkan unduhan GET dari tautan yang sudah ada; jangan menebak URL atau mengeklik pembuatan/submit dokumen. Pertahankan PARTIAL untuk kontrol belum didukung atau kegagalan.
-- [x] Verifikasi byte/hash PDF dan tautan relatif; perbarui allowlist resource dan tes build. Exact GREEN `a6d76eb7fca24be80c438efd2b1e456bceacf9b5`, run `38338852350`, 563 tes Windows; suite terbaru kembali menjalankan seluruh kontrak PDF. Bukti lengkap ada pada laporan penerimaan.
+- [x] Create/run synthetic browser/HTTP tests for observed hrefs, unavailable controls, foreign origin/redirect/HTML, size limits, cancellation, and output paths.
+- [x] Implement GET downloads from existing links; do not guess URLs or click document generation/submission. Keep PARTIAL for unsupported controls or failures.
+- [x] Verify PDF bytes/hash and relative links; update resource allowlist and build tests. Exact GREEN `a6d76eb7fca24be80c438efd2b1e456bceacf9b5`, run `38338852350`, 563 Windows tests; the latest suite again runs all PDF contracts. Full evidence is in the acceptance report.
 
-Follow-up base/konteks PDF: test-only `925d29c184e5690e3dc50db940906443ffc9d244`, run `38359524325`, mereproduksi lima kegagalan sebelum perbaikan. Perbaikan satu modul direview dan dipublikasikan pada `89a3830d65bae04660f90d75992f06c78003088f`; run `38360875900` lulus 608 tes Windows dan 367 portable/241 deselected. Capture memakai href native browser sambil mempertahankan guard mentah, pemeriksaan selected-record sebelum GET, dan binding lokasi pada JS pre-fetch.
+PDF base/context follow-up: test-only `925d29c184e5690e3dc50db940906443ffc9d244`, run `38359524325`, reproduced five failures before the fix. The one-module fix was reviewed and published at `89a3830d65bae04660f90d75992f06c78003088f`; run `38360875900` passed 608 Windows tests and 367 portable/241 deselected. Capture uses native browser hrefs while preserving raw guards, selected-record checks before GET, and location binding on JS pre-fetch.
 
-### Tugas 4: Pengenalan autentikasi dan teks UI
+### Task 4: Authentication recognition and UI text
 
-**Berkas:** `spt_desktop/auth.py`, `app.py`, `spt_gui.py`, `build_desktop.py`, serta tes autentikasi/branding/GUI.
+**Files:** `spt_desktop/auth.py`, `app.py`, `spt_gui.py`, `build_desktop.py`; plus authentication/branding/GUI tests.
 
-**Antarmuka:** pertahankan `_login_fields`, binding kontrol, origin tepat, dan kepemilikan kredensial. Diagnostik alasan yang disanitasi serta penantian kondisi hanya ditambah bila didukung bukti; tidak ada data kredensial dalam diagnostik.
+**Interfaces:** preserve `_login_fields`, control bindings, exact origin, and credential ownership. Sanitized reason diagnostics and condition waits are added only when supported by evidence; no credential data in diagnostics.
 
-- [x] Buat/jalankan fixture RED untuk kesiapan form asinkron dan caption/field yang dikenal, sambil tetap menolak challenge, field tambahan, serta aksi tak aman.
-- [x] Terapkan perbaikan pengenalan yang sempit dan teks yang disetujui; perbarui assertion self-test source/frozen. Empat kontrak tambahan header nyata/hint/mutasi terbukti RED pada `02a0d5e016900010e11efb7bf14d79f4eacba91d`, run `38352112259`.
-- [x] Jalankan suite autentikasi/binding/pembatalan dan GUI. Head `3cc500e49764b4daa4ad11fcfbcdf8891ee62377`, run `38353364106`, lulus 600 tes Windows/367 portable; source/frozen dan artifact `11791354479` terverifikasi. Pengenalan portal live tetap belum terverifikasi sampai benar-benar diperiksa.
+- [x] Create/run RED fixtures for async form readiness and known captions/fields, while still rejecting challenges, extra fields, and unsafe actions.
+- [x] Implement the narrow recognition fix and approved text; update source/frozen self-test assertions. Four additional real-header/hint/mutation contracts proved RED at `02a0d5e016900010e11efb7bf14d79f4eacba91d`, run `38352112259`.
+- [x] Run authentication/binding/cancellation and GUI suites. Head `3cc500e49764b4daa4ad11fcfbcdf8891ee62377`, run `38353364106`, passed 600 Windows tests/367 portable; source/frozen and artifact `11791354479` verified. Live portal recognition remains unverified until actually inspected.
 
-### Tugas 5: Penerimaan fitur lengkap, review, dan artifact
+### Task 5: Full feature acceptance, review, and artifacts
 
-**Berkas:** kontrak output `AGENTS.md`, `README.md`, ekspektasi tes, artifact di luar repo, serta laporan penerimaan.
+**Files:** output contracts `AGENTS.md`, `README.md`, test expectations, artifacts outside the repo, and the acceptance report.
 
-- [x] Petakan seluruh sepuluh persyaratan ke node inventaris suite yang dijalankan; dokumentasi diperbarui sebagai draft lokal sesuai kontrak yang disetujui.
-- [x] Jalankan seluruh pytest pada GitHub runner dengan basetemp di luar repo; kontrak menulis/membuka ulang XLSX sintetis serta memeriksa tautan/jumlah file. Tidak ada pytest/product import/Tk/browser/build/EXE lokal untuk verifikasi ini.
-- [x] Review awal 12 modul produksi dilakukan, namun melewatkan catatan P2 base/konteks. Temuan tersebut direproduksi dengan delapan regresi, diperbaiki setelah RED, dan perbaikan direview `deleg_f9e2a38f` sebelum GREEN. Dugaan dot-segment yang berbeda tetap NotBug. ACL server/keaslian isi PDF bukan jaminan downloader.
-- [x] Bangun executable Windows pada runner, jalankan self-test source/frozen, verifikasi artifact ID `11794902211`, lima berkas/empat checksum manifest/17 resource eksplisit, lalu laporkan batas penerimaan live pada laporan penerimaan. Head/merge tree terbaru sama: `6f4e913372904b9142d40e84bf017df0063c79fa`.
-- [x] Review dokumentasi independen PASS (`deleg_8c9b98c1`), diff disajikan, dan pengguna menyetujui commit/push lima dokumen Task 5 saja. Jangan merge/auto-merge. Izin ini tidak mencakup publikasi pilot JSON-first; implementasi pilot sebagai alternatif DOM tetap mengikuti urutan setelah penutupan Tugas 5.
+- [x] Map all ten requirements to inventory nodes of the executed suite; documentation updated as a local draft per the approved contract.
+- [x] Run all pytest on the GitHub runner with basetemp outside the repo; the contract writes/reopens synthetic XLSX and checks links/file counts. No local pytest/product import/Tk/browser/build/EXE for this verification.
+- [x] Initial review of 12 production modules was done, but missed P2 base/context notes. Those findings were reproduced with eight regressions, fixed after RED, and the fix was reviewed `deleg_f9e2a38f` before GREEN. The differing dot-segment suspicion remains NotBug. Server ACL/PDF content authenticity is not guaranteed by the downloader.
+- [x] Build the Windows executable on the runner, run source/frozen self-tests, verify artifact ID `11794902211`, five files/four manifest checksums/17 explicit resources, then report live acceptance limits in the acceptance report. Latest head/merge tree are the same: `6f4e913372904b9142d40e84bf017df0063c79fa`.
+- [x] Independent documentation review PASS (`deleg_8c9b98c1`), diff presented, and the user approved commit/push of only the five Task 5 documents. Do not merge/auto-merge. This permission does not cover JSON-first pilot publication; pilot implementation as a DOM alternative still follows the sequence after Task 5 closes.

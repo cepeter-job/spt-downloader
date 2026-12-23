@@ -1,91 +1,91 @@
-# Penerimaan manual Coretax dan Excel
+# Coretax and Excel manual acceptance
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Checklist ini digunakan setelah build dan tes sintetis lulus. Ia **belum merupakan hasil penerimaan yang telah dijalankan**. Pengujian portal aktual memerlukan operator dengan akses sah, NPWP serta tahun yang telah ditentukan, dan izin untuk operasi baca pada scope tersebut. Jangan mengambil akun dari CI, browser pribadi orang lain, atau data contoh buatan untuk mengklaim keberhasilan live.
+Use this checklist after the build and synthetic tests pass. It is **not yet an executed acceptance result**. Actual portal testing requires an operator with legitimate access, a specified NPWP and year, and permission for read operations within that scope. Do not take accounts from CI, someone else's personal browser, or fabricated sample data to claim live success.
 
-## Catatan sebelum mulai
+## Notes before starting
 
-Catat build/commit, run ID dan artifact ID bila dari GitHub, profil Python, tanggal, versi Windows/browser/Excel, serta nama operator pada catatan privat yang sesuai. Scope NPWP/tahun dan referensi SPT nyata tetap berada pada catatan privat, bukan issue atau PR publik. Laporan publik cukup merujuk nomor laporan internal dan hasil tanpa identitas wajib pajak.
+Record the build/commit, run ID and artifact ID if from GitHub, Python profile, date, Windows/browser/Excel versions, and operator name in the appropriate private notes. The NPWP/year scope and real SPT references stay in private notes, not in public issues or PRs. Public reports need only reference the internal report number and results without taxpayer identity.
 
-- [ ] Artifact dipilih dengan sengaja dan lolos [verifikasi distribusi](ci-dan-rilis.md#memverifikasi-artifact); versi pada [kebijakan Python](python-314.md) cocok dengan build yang diperiksa.
-- [ ] Operator memang berwenang mengakses NPWP/tahun yang akan diperiksa.
-- [ ] NPWP dimasukkan tepat 16 digit, termasuk nol awal; dasar tahun telah dipahami.
-- [ ] Browser aplikasi khusus, koneksi intranet, origin login, dan Downloads tersedia.
-- [ ] Hasil lama disimpan terpisah dan tidak menjadi target overwrite.
+- [ ] The artifact is deliberately selected and passes [distribution verification](ci-dan-rilis.md#memverifikasi-artifact); the version in the [Python policy](python-314.md) matches the checked build.
+- [ ] The operator is actually authorized to access the NPWP/year to be checked.
+- [ ] NPWP entered as exactly 16 digits, including leading zeros; the year basis is understood.
+- [ ] The dedicated application browser, intranet connection, login origin, and Downloads are available.
+- [ ] Old results are stored separately and are not an overwrite target.
 
-## Login dan kesiapan
+## Login and readiness
 
-- [ ] GUI dapat dibuka tanpa administrator dan persiapan runtime selesai atau menampilkan error yang dapat ditindaklanjuti.
-- [ ] Akun/password dimasukkan hanya pada dialog lokal. Tidak muncul pada preferensi, pesan GUI, atau log yang akan dibagikan.
-- [ ] Pengaturan hanya menyimpan/menghapus login; tidak ada tombol Cek login/Batalkan cek. Mulai unduh dengan akun tersimpan menggunakan sesi baru dan mencocokkan akun sebelum mengisi form.
-- [ ] CAPTCHA/MFA diselesaikan langsung oleh pengguna. Form yang tidak dikenali memerlukan login manual; tidak ada percobaan menebak tombol submit.
-- [ ] Setelah login manual, halaman pencarian dengan kontrol NPWP terlihat dan pekerjaan berlanjut segera setelah siap.
+- [ ] The GUI opens without administrator rights and runtime preparation completes or shows an actionable error.
+- [ ] Account/password entered only in the local dialog. They do not appear in preferences, GUI messages, or logs that will be shared.
+- [ ] Settings only save/remove login; there is no Cek login/Batalkan cek button. Start download with the saved account using a new session and match the account before filling the form.
+- [ ] CAPTCHA/MFA is completed directly by the user. An unrecognized form requires manual login; there is no attempt to guess the submit button.
+- [ ] After manual login, the search page with the NPWP control is visible and work continues as soon as it is ready.
 
-## Inventaris dan detail
+## Inventory and details
 
-- [ ] NPWP serta nama wajib pajak pada hasil pencarian cocok dengan scope yang diizinkan.
-- [ ] Inventaris baru hanya membaca SPT Dilaporkan; daftar arsip dan status lain tidak dipindai. Jumlah sumber Dilaporkan cocok dengan pemindaian pada Audit. Checkpoint lama tetap menyatakan cakupan asalnya.
-- [ ] Ambil sampel minimal satu SPT per jenis yang ada, masa yang berbeda bila tersedia, serta pembetulan yang memiliki ID berbeda. Gunakan data yang memang tersedia, bukan membuat jenis/masa baru.
-- [ ] Sampel View membuka wajib pajak dan SPT yang benar; metadata, masa/tahun, status, dan identitas pembetulan cocok dengan halaman sumber.
-- [ ] Tab, field, dan tabel yang didukung terambil, termasuk halaman tabel berikutnya. Footer/totals tidak berulang sebagai baris tambahan karena paginasi.
-- [ ] Jenis SPT atau tahun yang tidak ada pada scope tidak diberi berkas/data fiktif.
-- [ ] Layout yang tidak dikenali, error halaman, atau data berubah di tengah run terlihat sebagai batas/masalah, bukan COMPLETE palsu.
+- [ ] The NPWP and taxpayer name in the search results match the authorized scope.
+- [ ] The new inventory reads only SPT Dilaporkan; archive lists and other statuses are not scanned. The Dilaporkan source count matches the Audit scan. Old checkpoints keep their original coverage statement.
+- [ ] Sample at least one SPT per available type, different Masa periods where available, and amendments with different IDs. Use data that actually exists, not newly created types/periods.
+- [ ] The View sample opens the correct taxpayer and SPT; metadata, Masa/year, status, and amendment identity match the source page.
+- [ ] Supported tabs, fields, and tables are captured, including subsequent table pages. Footers/totals are not repeated as extra rows due to pagination.
+- [ ] SPT types or years absent from the scope are not given fictitious files/data.
+- [ ] Unrecognized layout, page errors, or data changing mid-run appear as a limit/problem, not a false COMPLETE.
 
-PDF laporan keuangan/auditan hanya boleh diambil dari href baca biasa atau [kontrol Unduh FinancialStatement yang didukung](pdf-keuangan-post.md) pada Induk Badan terverifikasi. Cocokkan deklarasi, byte/hash dan tautan relatif pada Audit resume; metadata saja bukan unduhan. PDF/BPE/lampiran lain, pembuatan dokumen, dan dialog drill-down per baris tetap di luar cakupan. Jangan menekan tombol submit, pembatalan SPT, email, atau pembuatan dokumen untuk melengkapi checklist ini.
+Financial/audit report PDFs may only be taken from ordinary read hrefs or the supported [Unduh FinancialStatement control](pdf-keuangan-post.md) on a verified Badan Induk. Match the declaration, bytes/hash and relative links on the resume Audit; metadata alone is not a download. Other PDFs/BPE/attachments, document generation, and per-row drill-down dialogs remain out of scope. Do not press submit buttons, SPT cancellations, emails, or document generation to complete this checklist.
 
-- [ ] Pada sampel Badan yang memiliki laporan keuangan PDF, aplikasi mengunduhnya otomatis dari Induk; file dapat dibuka dan isi cocok dengan dokumen sumber yang diizinkan.
-- [ ] Tautan PDF pada Excel/resume menuju file COMPLETE yang sama; kegagalan download atau build/kontrol yang belum didukung tetap PARTIAL, tanpa PDF kosong atau sertifikasi palsu.
+- [ ] On a Badan sample that has a financial report PDF, the application downloads it automatically from the Induk; the file opens and its contents match the authorized source document.
+- [ ] PDF links in Excel/resume point to the same COMPLETE file; download failures or unsupported build/controls remain PARTIAL, with no empty PDF or false certification.
 
-## Stop dan pemulihan
+## Stop and recovery
 
-Jalankan skenario Stop sebagai run terpisah yang disepakati; jangan menginterupsi pekerjaan orang lain.
+Run the Stop scenario as an agreed separate run; do not interrupt another person's work.
 
-- [ ] Stop pada tahap yang dipilih menjaga checkpoint lokal dan tidak menampilkan COMPLETE/100%.
-- [ ] Event terlambat tidak memulai ulang pekerjaan atau mengubahnya menjadi sukses.
-- [ ] Browser/worker milik aplikasi ditutup; aplikasi/browser pribadi lain tetap berjalan.
-- [ ] Bila worker tidak merespons, pembersihan setelah tenggat 15 detik dapat diamati tanpa proses milik aplikasi tertinggal.
-- [ ] Pemulihan dari checkpoint yang sesuai atau ekspor offline ke folder baru menghasilkan status yang jujur dan tidak mengubah hasil terdahulu.
+- [ ] Stop at the chosen stage keeps the local checkpoint and does not show COMPLETE/100%.
+- [ ] Late events do not restart work or turn it into success.
+- [ ] Application-owned browser/workers are closed; other personal applications/browsers keep running.
+- [ ] If a worker does not respond, cleanup after the 15-second deadline is observable with no application-owned process left behind.
+- [ ] Recovery from the appropriate checkpoint or offline export to a new folder produces truthful status and does not alter earlier results.
 
-Kegagalan file terkunci atau listrik padam tidak perlu dibuat pada data nyata. Gunakan fixture sintetis untuk injeksi kegagalan; jika kegagalan alami terjadi, simpan direktori pemulihan privat dan ekspor ulang ke folder baru.
+Locked-file failures or power loss do not need to be created on real data. Use synthetic fixtures for failure injection; if a natural failure occurs, save the private recovery directory and re-export to a new folder.
 
-## Pemeriksaan Excel dan publikasi
+## Excel and publication checks
 
-- [ ] **Buka folder hasil** (atau **Buka hasil sementara** pada PARTIAL yang sah) membuka folder hasil yang disahkan controller di Downloads aktual, termasuk lokasi OneDrive/non-ASCII yang digunakan operator.
-- [ ] Folder memakai NPWP, nama wajib pajak yang benar, tahun, serta identitas run baru.
-- [ ] Folder distribusi hasil berisi set workbook yang diharapkan; JSON pemulihan dan profil tidak ikut disalin.
-- [ ] `resume.xlsx` memiliki Ringkasan, Daftar SPT, Audit, status, dan jumlah yang sesuai.
-- [ ] Setiap jenis memakai workbook per **masa/tahun dan Model SPT literal**: Normal dan pembetulan berbeda tidak berbagi workbook. Semua form dalam satu workbook milik model itu; folder jenis serta tautan relatif sesuai [kontrak output](arsitektur.md#kontrak-excel-dan-transaksi-publikasi). Jenis/masa yang tidak ada tidak dibuat.
-- [ ] Workbook SPT hanya berisi form, tanpa Ringkasan/Daftar SPT/Audit/banner/header/footer cetak tambahan; field sumber dan header kolom tetap ada.
-- [ ] NPWP/ID dan nol awal tetap literal. Slot moneter terverifikasi mengikuti nilai/format numerik yang didukung; nilai malformed atau presisi tidak aman tidak ditebak. Cocokkan kembali dengan sumber, bukan hanya tampilan sel.
-- [ ] Pada Badan yang teramati, rentang akuntansi/persentase yang disetujui tampil sesuai; L2 memakai pecahan persentase numerik, dan pengurang akumulasi penyusutan L1-D tampil negatif dengan nilai sumber tetap tersimpan.
-- [ ] Total L9 kelompok LAINNYA terikat ke tabel yang benar pada capture baru yang menyimpan pemilik kelompok. Capture lama tanpa bukti pemilik tetap dilaporkan belum terpetakan.
-- [ ] L11-B menampilkan label DER, referensi total rata-rata utang/modal, serta rasio dua desimal yang dihitung Excel. Periksa referensi ketika tabel tumbuh; operand hilang/tidak aman atau modal nol tidak menghasilkan rasio fiktif dan memiliki alasan PARTIAL pada Audit.
-- [ ] Blok tambahan yang dihilangkan dari L2/L3/L4/L11-A/L11-B tidak menghilangkan checkpoint atau hitungan yang belum terpetakan pada Audit.
-- [ ] Bandingkan hasil Badan dengan referensi tampilan bersih yang disetujui: Induk dua kolom, L8 tiga kolom, body tabel mengikuti baris yang berisi nilai (termasuk nol), satu slot untuk tabel kosong, serta header/pemisah/total tetap ada. Periksa footer, merge dan DER setelah tabel dipadatkan maupun diperpanjang; source_total dan proof tetap cocok dengan capture.
-- [ ] Seluruh accounting Badan memakai nol desimal; nilai numerik tersimpan tetap sama dengan sumber, termasuk pecahannya. Rasio DER dan tampilan persentase tetap memakai dua desimal.
-- [ ] Tautan indeks resume menuju workbook, lembar, dan pembetulan yang tepat; SPT tidak diberi backlink generik ke resume.
-- [ ] Pada scope yang sama, hanya resume yang sudah ada diperbarui tanpa dialog; SPT/PDF terpilih yang sudah ada tetap meminta consent. Penolakan membatalkan publikasi tanpa mengubah resume atau file lama.
-- [ ] Salinan seluruh folder ke lokasi uji lain tetap memiliki tautan relatif yang berfungsi tanpa mengganti nama berkas.
-- [ ] COMPLETE hanya tampil bila inventaris/detail dan publikasi sudah terverifikasi; hasil parsial tetap diberi status serta catatan batas.
+- [ ] **Buka folder hasil** (or **Buka hasil sementara** on a legitimate PARTIAL) opens the result folder validated by the controller in the actual Downloads, including OneDrive/non-ASCII locations used by the operator.
+- [ ] The folder uses the NPWP, correct taxpayer name, year, and new run identity.
+- [ ] The result distribution folder contains the expected workbook set; recovery JSON and profiles are not copied.
+- [ ] `resume.xlsx` has the appropriate Ringkasan, Daftar SPT, Audit, status, and counts.
+- [ ] Each type uses a workbook per literal **Masa/year and SPT Model**: Normal and different amendments do not share a workbook. All forms in one workbook belong to that model; type folders and relative links follow the [output contract](arsitektur.md#kontrak-excel-dan-transaksi-publikasi). Nonexistent types/periods are not created.
+- [ ] The SPT workbook contains only forms, with no extra Ringkasan/Daftar SPT/Audit/banner/print header/footer; source fields and column headers remain.
+- [ ] NPWP/ID and leading zeros stay literal. Verified monetary slots follow supported numeric values/formats; malformed values or unsafe precision are not guessed. Re-match against the source, not only the cell display.
+- [ ] On the observed Badan, approved accounting/percentage ranges display correctly; L2 uses numeric percentage fractions, and the L1-D accumulated-depreciation deduction displays negative with the source value still stored.
+- [ ] The L9 LAINNYA group totals bind to the correct table in new captures that retain the group owner. Old captures without owner evidence remain reported as unmapped.
+- [ ] L11-B shows the DER label, total average debt/equity references, and the two-decimal ratio calculated by Excel. Check references when the table grows; missing/unsafe operands or zero equity produce no fabricated ratio and have a PARTIAL reason on Audit.
+- [ ] Additional blocks removed from L2/L3/L4/L11-A/L11-B do not remove checkpoints or unmapped counts on Audit.
+- [ ] Compare Badan results with the approved clean-display reference: Induk two columns, L8 three columns, table body follows rows containing values (including zero), one slot for an empty table, and headers/separators/totals remain. Check footers, merges and DER after tables are compacted or extended; source_total and proof still match the capture.
+- [ ] All Badan accounting uses zero decimals; stored numeric values stay equal to the source, including fractions. DER ratios and percentage displays keep two decimals.
+- [ ] Resume index links point to the correct workbook, sheet, and amendment; SPT are not given generic backlinks to the resume.
+- [ ] Within the same scope, only an existing resume is updated without a dialog; existing selected SPT/PDF still request consent. Refusal cancels publication without changing the resume or old files.
+- [ ] Copying the whole folder to another test location keeps working relative links without renaming files.
+- [ ] COMPLETE appears only when inventory/details and publication are verified; partial results keep a status and limitation note.
 
-## Menyatakan hasil
+## Recording results
 
-Gunakan salah satu hasil per skenario: **lulus**, **gagal**, **terblokir**, atau **tidak diuji**. Catat perbedaan yang terlihat, tahap, versi build, dan referensi catatan privat yang dapat diperiksa. Jangan menyalin identitas, isi halaman, cookie, atau password ke ringkasan publik.
+Use one result per scenario: **passed**, **failed**, **blocked**, or **not tested**. Record visible differences, stage, build version, and a checkable private-note reference. Do not copy identity, page contents, cookies, or passwords into the public summary.
 
-Penerimaan produksi perlu mencatat commit, artifact ID, versi GUI dan managed worker yang benar-benar dipakai. Lulus pada satu mesin/scope tidak membuktikan seluruh portal atau semua jenis SPT. Migrasi konfigurasi produksi dapat digabung setelah gate otomatis lengkap; status **penerimaan manual** tetap belum diuji sampai operator melakukannya pada seluruh fitur/UI terkonsolidasi.
+Production acceptance must record the commit, artifact ID, and the GUI and managed-worker versions actually used. Passing on one machine/scope does not prove the whole portal or all SPT types. Production configuration migration may merge after all automatic gates pass; the **manual acceptance** status remains untested until the operator performs it on all consolidated features/UI.
 
 
-## Bahasa sesi Coretax
+## Coretax session language
 
-Gunakan profil browser aplikasi yang terpisah dan data uji berizin yang sama.
-Ulangi pengujian dengan bahasa bawaan akun ID dan EN, tanpa mengubah pengaturan
-akun melalui scraper. Catat bahasa rute dan tampilan efektif, serta format angka
-yang terlihat; browser locale saja bukan bukti. Jika navigasi ID tetap
-menampilkan EN atau format angka berbeda, jangan anggap sesi terverifikasi.
-Gunakan sesi ID dengan format angka Indonesia sebelum mengulang ekspor.
-Bandingkan mode JSON-first, DOM, dan JSON-only (khusus PPh Badan) pada lingkup
-yang sama: jumlah SPT, identitas, nilai sumber dan angka bertipe, lembar/rumus,
-status, provenance dan seal hasil. Simpan bukti secara privat. Kegagalan
-normalisasi tidak boleh dianggap hasil kosong atau COMPLETE. Pengujian
-sintetis tidak membuktikan perubahan bahasa/format akun Coretax secara langsung.
+Use a separate application browser profile and the same authorized test data.
+Repeat testing with the account's default ID and EN languages, without changing account
+settings through the scraper. Record the route and effective display language, and the visible number
+format; browser locale alone is not proof. If ID navigation still
+shows EN or a different number format, do not consider the session verified.
+Use an ID session with Indonesian number format before repeating export.
+Compare JSON-first, DOM, and JSON-only modes (PPh Badan only) within the same
+scope: SPT counts, identity, source values and typed numbers, sheets/formulas,
+status, provenance, and result seal. Save evidence privately. Normalization
+failures must not be treated as empty results or COMPLETE. Synthetic
+tests do not directly prove Coretax account language/format changes.
