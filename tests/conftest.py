@@ -12,7 +12,6 @@ refresh cannot poison another test or an isolated worker subprocess.
 import atexit
 import gc
 import os
-import re
 import shutil
 import tempfile
 
