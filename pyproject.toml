@@ -1,9 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --durations=10"
-markers = [
-    "non_tk_gc: conservative source scan marked this module as not touching Tk/GUI",
-]
 
 [tool.mypy]
 python_version = "3.14"

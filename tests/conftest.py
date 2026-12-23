@@ -41,66 +41,8 @@ def _no_page_pacing(monkeypatch):
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
-_TK_RISK_CACHE = {}
-# Conservative: any token that can indicate Tk/GUI ownership or an entry point
-# that may create Tk objects. Unknown modules default to full collection.
-_TK_RISK_TOKENS = (
-    'tkinter',
-    '_tkinter',
-    'support_gui',
-    'support_mode_gui',
-    'spt_gui',
-    'desktop_gui',
-    'spt_desktop',
-    'Tk(',
-    'tk.Tk',
-)
-_SUPPORT_IMPORT = __import__('re').compile(
-    r'(?m)^\s*(?:from\s+(?:tests\.)?|import\s+)(support_\w+)'
-)
-
-
-def _module_tk_risk(path):
-    """Conservative source scan: may this test module own Tk resources?
-
-    Returns True for unknown/unreadable paths and for modules that mention a
-    Tk/GUI token directly or import a local support module that does.
-    False means the module is proven non-Tk by this scan.
-    """
-    if not path:
-        return True
-    cached = _TK_RISK_CACHE.get(path)
-    if cached is not None:
-        return cached
-    try:
-        with open(path, encoding='utf-8', errors='replace') as handle:
-            source = handle.read()
-    except OSError:
-        _TK_RISK_CACHE[path] = True
-        return True
-    risky = any(token in source for token in _TK_RISK_TOKENS)
-    if not risky:
-        base = __import__('os').path.dirname(path)
-        for match in _SUPPORT_IMPORT.finditer(source):
-            support_path = __import__('os').path.join(base, match.group(1) + '.py')
-            if _module_tk_risk(support_path):
-                risky = True
-                break
-    _TK_RISK_CACHE[path] = risky
-    return risky
-
-
-def pytest_collection_modifyitems(config, items):
-    """Mark only proven-non-Tk modules for the cheap GC path."""
-    for item in items:
-        module = getattr(item, 'module', None)
-        path = getattr(module, '__file__', None)
-        if not _module_tk_risk(path):
-            item.add_marker(pytest.mark.non_tk_gc)
-
-
 @pytest.fixture(autouse=True)
-def _collect_test_garbage(request):
+def _collect_test_garbage():
     """Finalize cyclic test garbage on the owning test thread.
 
     Tk variable finalizers have thread affinity. If cyclic GC later runs on a
@@ -110,16 +52,17 @@ def _collect_test_garbage(request):
     their unreachable cycles here instead of on a later worker thread.
 
     Full-heap collection is the safe default for #540's Tk finalizer hazard.
-    Modules proven by a conservative source scan to never touch Tk/GUI entry
-    points take a cheap young-generation sweep and a gen1 follow-up only when
-    gen0 found garbage. Unknown module paths keep the full collection.
+    It is expensive on large heaps, so skip it unless this test (or a prior
+    test in the same process) actually created a Tk root. _tkinter reports a
+    live default root while Tk-owned objects exist.
     """
     yield
-    if request.node.get_closest_marker('non_tk_gc'):
-        if gc.collect(0):
-            gc.collect(1)
-        return
-    gc.collect()
+    tk = __import__("sys").modules.get("tkinter") or __import__("sys").modules.get("_tkinter")
+    has_tk_root = bool(getattr(tk, "_default_root", None)) if tk else False
+    if has_tk_root:
+        gc.collect()
+    elif gc.collect(0):
+        gc.collect(1)
 
 
 def pin_override(monkeypatch, pins, *, raising=True):
