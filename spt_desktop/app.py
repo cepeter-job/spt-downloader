@@ -831,17 +831,22 @@ class _ToolWindowsMixin:
     def download_spt(self):
         self._show_tool_scope(mode='export', trigger=self.start_button)
 
-    def _show_tool_scope(self, *, mode, trigger):
+    def _prepare_tool_scope(self):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
-            return
+            return False
         if self._tool_scope_dialog is not None:
             self._tool_scope_dialog.lift()
             self._tool_scope_dialog.focus_lastfor().focus_set()
-            return
+            return False
         if self.root.grab_current() is not None:
-            return
+            return False
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
+        return True
+
+    def _show_tool_scope(self, *, mode, trigger):
+        if not self._prepare_tool_scope():
+            return
         dialog = tk.Toplevel(self.root)
         self._tool_scope_dialog = dialog
         self._tool_scope_trigger = trigger
