@@ -550,6 +550,7 @@ COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
     'l3b_native_offset', 'l9_pagination_offset',
+    'masa_direct_completed_endpoints', 'masa_direct_quarantined_endpoints', 'masa_direct_reacquired_endpoints',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
     'audit_program_api_status',

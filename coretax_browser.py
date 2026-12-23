@@ -4721,8 +4721,16 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if not eligible:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
     source_used = 'json' if eligible else 'none' if strict else 'dom'
-    diagnostics.record('detail.source', source_requested=detail_source,
-                       source_used=source_used, source_reason=source_reason)
+    masa_direct = manifest.get('masa_direct') if isinstance(manifest, dict) else None
+    detail_source_fields = {'source_requested': detail_source, 'source_used': source_used,
+                            'source_reason': source_reason}
+    if isinstance(masa_direct, dict):
+        detail_source_fields.update(
+            masa_direct_gate=masa_direct.get('last_gate'),
+            masa_direct_quarantined_endpoints=masa_direct.get('quarantined_endpoints'),
+            masa_direct_reacquired_endpoints=masa_direct.get('reacquired_endpoints'),
+            masa_direct_completed_endpoints=masa_direct.get('completed_endpoints'))
+    diagnostics.record('detail.source', **detail_source_fields)
     audit = {'version': 1, 'requested': detail_source, 'used': source_used,
              'capture': manifest}
     if decoded is not None:

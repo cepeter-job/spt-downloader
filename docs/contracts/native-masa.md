@@ -95,7 +95,7 @@ contradictions are fatal, not DOM fallback. Ordinary evidence refusals use whole
 endpoint-role, opt-in, identity, binding, document, route-policy, locale, timezone,
 budget and stale-document refusals), a fixed role token, table ordinal, status,
 page/total counts and duration; an unresolved endpoint emits the neutral
-`masa.direct_acquisition_refused` event. The shared paginator-total parser now
+`masa.direct_acquisition_refused` event. When Masa direct acquisition is enabled, the capture manifest stores `masa_direct` and `detail.source` diagnostics include fixed summary fields (`masa_direct_gate`, quarantined/reacquired/completed endpoint counts); no URLs, values, or payloads. The shared paginator-total parser now
 accepts locale-grouped totals (`1.234`/`1,234`) in both passive and direct paths;
 only former refusals become accepted. Default DOM, CLI passive `json-first` with
 `--no-masa-api-first`, and Desktop DOM behavior are unchanged.

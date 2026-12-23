@@ -50,6 +50,21 @@ def test_detail_source_projection_incomplete_reason_survives_allowlist(tmp_path)
     row = next((r for r in logs(tmp_path) if r['event'] == 'detail.source'), None)
     assert row is not None and row.get('source_reason') == 'projection_incomplete'
 
+def test_detail_source_masa_direct_diagnostics_survive_allowlist(tmp_path):
+    with d.session(tmp_path, 'worker') as log:
+        d.record('detail.source', source_requested='json-first', source_used='dom',
+                 source_reason='capture_incomplete', tax_kind='unifikasi', ordinal=1,
+                 masa_direct_gate='marker_total', masa_direct_quarantined_endpoints=1,
+                 masa_direct_reacquired_endpoints=0, masa_direct_completed_endpoints=2)
+        assert log.flush()
+    row = next((r for r in logs(tmp_path) if r['event'] == 'detail.source'), None)
+    assert row is not None
+    assert row['source_used'] == 'dom'
+    assert row['masa_direct_gate'] == 'marker_total'
+    assert row['masa_direct_quarantined_endpoints'] == 1
+    assert row['masa_direct_reacquired_endpoints'] == 0
+    assert row['masa_direct_completed_endpoints'] == 2
+
 
 @pytest.mark.parametrize('reason', ['history_capture_api', 'history_source_controls',
     'history_grid_structure', 'history_bind_start_lifetime_or_history',

@@ -1744,6 +1744,9 @@ class _CaptureSealingMixin:
             result['corporate_l10b_lifetime'] = l10b_lifetime
         if l10c_lifetime is not None and lifetime is not None:
             result['corporate_l10c_lifetime'] = l10c_lifetime
+        masa_direct = self.masa_direct_summary()
+        if masa_direct is not None:
+            result['masa_direct'] = masa_direct
         if self._clock_start is not None and clock_end is not None:
             try:
                 result['clock_interval'] = _capture_clock_interval({
@@ -3204,6 +3207,19 @@ class _MasaSeedMixin:
             consumed = getattr(self, '_masa_consumed_seeds', {}).get(endpoint, set())
             if any(sequence not in consumed for sequence in sequences):
                 self._reason('request-failed')
+
+    def masa_direct_summary(self):
+        if not getattr(self, 'masa_api_first', False):
+            return None
+        failed = getattr(self, '_masa_failed_seeds', {})
+        return {
+            'enabled': True,
+            'last_gate': getattr(self, '_masa_last_gate', None),
+            'quarantined_endpoints': len(failed),
+            'reacquire_attempted_endpoints': len(getattr(self, '_masa_seed_reacquire_attempted', set())),
+            'reacquired_endpoints': len(getattr(self, '_masa_reacquired_sequences', {})),
+            'completed_endpoints': len(getattr(self, '_masa_completed_endpoints', set())),
+        }
 
 
 class _MasaGridMixin:

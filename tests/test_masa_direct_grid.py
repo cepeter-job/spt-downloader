@@ -466,6 +466,14 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         replayed = adapt_masa_detail(held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
         assert replayed['eligible'] and replayed['coverage']['complete']
         assert replayed['sections'] == result['sections']
+        assert manifest['masa_direct'] == {
+            'enabled': True,
+            'last_gate': 'verified',
+            'quarantined_endpoints': 0,
+            'reacquire_attempted_endpoints': 0,
+            'reacquired_endpoints': 0,
+            'completed_endpoints': 6,
+        }
         events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
         assert len(events) == 6
         assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
