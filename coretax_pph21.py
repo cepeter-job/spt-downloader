@@ -301,7 +301,7 @@ def _appendix(sheet, form, sections):
 def _compact_layout(sheet, form, deleted):
     if form in ('l-ia', 'l-ib'):
         deleted = set(deleted) | {3}
-    return _shared_compact_layout(sheet, deleted, whole_accounting=True)
+    return _shared_compact_layout(sheet, deleted, whole_accounting=True, validate=True)
 
 
 def render_template_form(sheet, form, sections):

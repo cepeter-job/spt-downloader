@@ -554,7 +554,7 @@ def _ppn_appendix(sheet, blocks, sections, form):
     return fields, pending
 
 def _compact_layout(sheet, deleted):
-    return _shared_compact_layout(sheet, deleted, whole_accounting=True)
+    return _shared_compact_layout(sheet, deleted, whole_accounting=True, validate=True)
 
 
 # Exact signatures of reviewed controls outside the approved clean layouts.
