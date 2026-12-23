@@ -673,6 +673,26 @@ def test_storage_dashboard_shows_aggregate_fields_and_manual_action(settings):
     assert button(dialog, 'Perbarui penggunaan storage')
 
 
+def test_settings_storage_buttons_do_not_overlap(settings):
+    root, app, ctl, dialog, path, writes, errors = settings
+    root.update_idletasks()
+    root.update()
+    refresh = button(dialog, copy_text('settings.widget.perbarui.penggunaan.storage'))
+    cleanup = button(dialog, copy_text('settings.widget.hapus.job.partial.gagal'))
+    assert str(refresh.winfo_parent()) == str(cleanup.winfo_parent())
+    refresh_grid = refresh.grid_info()
+    cleanup_grid = cleanup.grid_info()
+    assert refresh_grid['row'] != cleanup_grid['row']
+    root.update_idletasks()
+    root.update()
+    r1 = (refresh.winfo_x(), refresh.winfo_y(),
+          refresh.winfo_width(), refresh.winfo_height())
+    r2 = (cleanup.winfo_x(), cleanup.winfo_y(),
+          cleanup.winfo_width(), cleanup.winfo_height())
+    assert not (r1[0] < r2[0] + r2[2] and r2[0] < r1[0] + r1[2] and
+                r1[1] < r2[1] + r2[3] and r2[1] < r1[1] + r1[3])
+
+
 def test_incomplete_manual_cleanup_requires_selected_rows_and_confirmation(
         settings, monkeypatch):
     from types import SimpleNamespace
