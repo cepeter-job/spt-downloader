@@ -428,11 +428,14 @@ def test_every_uv_bootstrap_checks_the_reviewed_platform_archive_bytes():
     }
     checked = 0
     for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
-        for job in load_workflow(path)['jobs'].values():
+        for job_id, job in load_workflow(path)['jobs'].items():
             for step in job.get('steps', []):
                 if step.get('uses', '').startswith('astral-sh/setup-uv@'):
-                    assert step['with']['version'] == _runtime_uv_pin()
+                    location = f'{path.name} job {job_id}'
+                    assert step['with']['version'] == _runtime_uv_pin(), (
+                        f'{location} must bootstrap uv {_runtime_uv_pin()!r}, '
+                        f"got {step['with']['version']!r}")
                     assert step['with'].get('checksum') == reviewed[job['runs-on']], (
-                        'Bootstrap uv must fail if its reviewed archive bytes change')
+                        f'{location} bootstrap uv must fail if its reviewed archive bytes change')
                     checked += 1
     assert checked >= 5

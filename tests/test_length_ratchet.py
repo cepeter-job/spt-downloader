@@ -171,3 +171,21 @@ def test_ratchet_end_to_end_committed_bytes_boundaries_classes_and_multiplicity(
     assert stale == ["fixture.py::function::fixed_long"]
     assert "fixture.py::function::grown_long" not in violation_keys
     assert "fixture.py::class::LegacyClass" not in violation_keys
+
+
+def test_refactored_units_avoid_statement_packing():
+    """Split units keep one statement per line instead of semicolon packing."""
+    import tokenize
+    units = (
+        "coretax_badan_template.py", "coretax_browser.py", "coretax_corporate.py",
+        "coretax_exporter.py", "coretax_json.py", "coretax_json_capture.py",
+        "coretax_mpn.py", "coretax_mpn_browser.py", "spt_gui.py",
+        "spt_desktop/app.py", "spt_desktop/controller.py", "spt_desktop/job_pruning.py",
+    )
+    packed = []
+    for name in units:
+        with (ROOT / name).open("rb") as stream:
+            for token in tokenize.tokenize(stream.readline):
+                if token.type == tokenize.OP and token.string == ";":
+                    packed.append(f"{name}:{token.start[0]}")
+    assert not packed, "statement packing with semicolons: " + ", ".join(packed)
