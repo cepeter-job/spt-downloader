@@ -269,11 +269,11 @@ it is not a claim of all-source100% or live acceptance.
 
 ## Build identity schema
 
-Schema identitas build dimiliki `spt_desktop.build_info.is_valid_build_info`
-dan dipakai bersama oleh producer/validator CI serta reader runtime. Tetap
-gunakan tepat empat field, schema integer 1, commit heksadesimal kecil 40
-digit, run ID positif 1–24 digit ASCII, dan run attempt integer 1–1.000.000;
-boolean dan field tambahan tidak valid. Runtime tetap mengembalikan `None`
-dan diagnostik unknown untuk metadata tidak sah; CI melempar `ValueError`
-sebelum menulis metadata. Pertahankan pemeriksaan file dan pembacaan terbatas;
-modul bersama ini hanya boleh bergantung pada standard library.
+Build identity schema is owned by `spt_desktop.build_info.is_valid_build_info`
+and shared by the CI producer/validator and the runtime reader. Keep exactly
+four fields, schema integer 1, a 40-digit lowercase hexadecimal commit, a
+positive run ID of 1–24 ASCII digits, and run attempt integer 1–1,000,000;
+booleans and extra fields are invalid. Runtime still returns `None` and an
+unknown diagnostic for invalid metadata; CI raises `ValueError` before
+writing metadata. Keep file checks and bounded reads; this shared module may
+depend only on the standard library.

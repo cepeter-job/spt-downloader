@@ -50,26 +50,25 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
-Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
-Editor memvalidasi tautan Alur Kasus dan menyimpan template/draf JSON versi 1.
-Periode awal/akhir dan pilihan kertas kerja terisi awal dan tidak dapat diubah.
-Tombol **Simpan** baru aktif setelah **Muat Data dari Coretax** berhasil dimuat
-sekali untuk tautan kasus yang sama. Tautan yang lolos hanya boleh dibuka
-melalui tindakan operator. Tombol **Muat Data dari Coretax** menjalankan worker
-`audit_program` dengan pengaturan browser dan background yang sama dengan
-pekerjaan lain, membaca formulir melalui jalur baca yang ditinjau, lalu
-menahan draf tervalidasi secara privat sampai bukti terima cocok dan terminal
-`COMPLETE` tanpa Stop; kegagalan atau Stop mempertahankan draf sebelumnya.
-Kontrol editor, termasuk isian kasus, dinonaktifkan saat pemuatan aktif, dan
-mengubah tautan setelah pemuatan berhasil membatalkan status data live. Tombol
-**Sync Data Coretax** menjalankan worker `audit_program` mode `sync_catalog`
-untuk memperbarui katalog referensi dari jalur baca yang ditinjau dan memuat
-ulang katalog setelah terminal `COMPLETE` tanpa Stop. Tidak ada penulisan ke
-Coretax.
-Kontrak [Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan**
-Coretax yang sempit setelah profil payload lengkap ditinjau. Jendela desktop
-masih menyimpan draf lokal dan tidak memanggil penulisan Coretax. Lihat
-[panduan](../audit-program-generator.md).
+Audit Program Generator opens a nontransient Tk window for local drafts. The
+editor validates the Case Flow link and saves/opens version-1 JSON files. The
+start/end periods and working-paper selection are prefilled and cannot be
+changed. **Simpan** becomes active only after **Muat Data dari Coretax** has
+loaded data once for the same case link. Only links that pass validation may be
+opened through an operator action. **Muat Data dari Coretax** starts the
+`audit_program` worker with the same browser and background settings as other
+jobs, reads the form through the reviewed read path, and stages the validated
+draft privately until the receipt matches and terminal `COMPLETE` arrives
+without Stop; failure or Stop preserves the previous draft. Editor controls,
+including case inputs, are disabled while a load is active, and changing the
+link after a successful load invalidates the live-data status. **Sync Data
+Coretax** starts the `audit_program` worker in `sync_catalog` mode to refresh
+the reference catalog through the reviewed read path and reloads the catalog
+after terminal `COMPLETE` without Stop. No Coretax write is made. The
+[Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
+call after the payload profile has been fully reviewed. The desktop window
+still saves a local draft and does not call the Coretax write. See the
+[guide](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary
 

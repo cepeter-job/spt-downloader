@@ -1,119 +1,118 @@
 # Audit Program Generator
 
-Buka **Tools → Audit Program Generator**. Jendela Tk nontransient ini dapat
-dimaksimalkan dan memakai tema desktop yang sama dengan Coretax KKP Generator.
+Open **Tools → Audit Program Generator**. This nontransient Tk window can be
+maximized and uses the same desktop theme as the Coretax KKP Generator.
 
-## Nilai awal
+## Defaults
 
-Saat jendela dibuka, editor mengisi nilai awal berikut:
+When the window opens, the editor fills these defaults:
 
-- **Versi Dokumen**: `Normal`.
-- **Tujuan Pemeriksaan**: `Menguji Kepatuhan` (satu pilihan yang tersedia).
-- **Masa dan Tahun Pajak Awal/Akhir**: `TTTT-01` dan `TTTT-12` dari tahun pada
-  formulir utama, atau tahun berjalan bila tahun utama tidak valid. Kedua isian
-  tidak dapat diubah.
-- **Kertas Kerja**: seluruh 14 kertas kerja terpilih secara awal dan pilihan
-  tidak dapat diubah.
-- **Pos dan Uraian** serta **Catatan Pendukung**: kosong.
+- **Document Version**: `Normal`.
+- **Audit Purpose**: `Menguji Kepatuhan` (the only available choice).
+- **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the year on the main
+  form, or the current year when the main year is invalid. Both fields cannot
+  be changed.
+- **Working Papers**: all 14 working papers are selected by default and the
+  selection cannot be changed.
+- **Positions and Description** and **Supporting Notes**: empty.
 
-Ini sejalan dengan Coretax KKP Generator yang memakai bulan awal `01`, bulan
-akhir `12`, dan tahun dari formulir utama/tahun berjalan. Nilai awal hanya
-mengisi draf lokal; operator tetap dapat mengubah isian lain sebelum menyimpan.
+This matches the Coretax KKP Generator, which uses start month `01`, end month
+`12`, and the year from the main form or the current year. Defaults only fill
+the local draft; the operator can still change other fields before saving.
 
-## Fungsi antarmuka
+## Interface functions
 
-### Kepala jendela dan status
+### Window header and status
 
-- **Teks cakupan** menjelaskan bahwa **Simpan Template** menulis isian editor ke
-  JSON lokal, **Muat Data dari Coretax** membaca formulir Program Pemeriksaan,
-  dan **Simpan** aktif setelah data live dimuat. Penyimpanan ke kasus tetap
-  dilakukan melalui formulir resmi Coretax.
-- **Baris status** menampilkan pesan validasi, hasil simpan/buka draf, progres
-  pemuatan live, permintaan login, dan alasan penolakan yang tetap.
+- **Scope text** explains that **Simpan Template** writes editor values to
+  local JSON, **Muat Data dari Coretax** reads the Audit Program form, and
+  **Simpan** becomes active after live data is loaded. Saving to the case still
+  happens through the official Coretax form.
+- **Status line** shows validation messages, draft save/open results, live load
+  progress, login requests, and fixed refusal reasons.
 
-### Tab Kasus dan Kertas Kerja
+### Case and Working Paper tab
 
-- **Tautan Alur Kasus Coretax**: hanya menerima tautan HTTPS
-  `case-management/id-ID/case-routing/{uuid}` yang sudah diperiksa. Tautan ini
-  mengikat kasus untuk pemuatan live dan validasi draf. Mengubah tautan setelah
-  pemuatan live berhasil membatalkan status data live dan menonaktifkan
-  **Simpan** sampai pemuatan berikutnya berhasil.
-- **Versi Dokumen**: pilihan `Normal`, `Perubahan`, dan `Perubahan Selanjutnya`.
-  Nilai awal `Normal`. Versi adalah metadata draf; pemuatan live hanya menerima
-  profil `Normal`/`COMPLIANCE` yang didukung jalur baca.
-- **Tujuan Pemeriksaan**: pilihan `Menguji Kepatuhan`. Nilai awal sudah terisi.
-- **Masa dan Tahun Pajak Awal/Akhir**: format `TTTT-BB`. Nilai awal terisi dan
-  tidak dapat diubah. Periode akhir harus sama atau setelah periode awal.
-- **Kertas Kerja**: daftar pilihan ganda 14 kertas kerja. Seluruh pilihan terisi
-  secara awal dan tidak dapat diubah. Pilihan menentukan kertas kerja yang boleh
-  dipakai oleh setiap pos. Urutan pilihan dipertahankan saat draf disimpan dan
-  dibuka kembali.
+- **Coretax Case Flow link**: accepts only a validated HTTPS
+  `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
+  live load and draft validation. Changing the link after a successful live
+  load invalidates the live-data status and disables **Simpan** until the next
+  load succeeds.
+- **Document Version**: choices `Normal`, `Perubahan`, and `Perubahan
+  Selanjutnya`. Default `Normal`. The version is draft metadata; live load
+  accepts only the `Normal`/`COMPLIANCE` profile supported by the read path.
+- **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled.
+- **Start/End Tax Period**: format `YYYY-MM`. Prefilled and cannot be changed.
+  The end period must be the same as or after the start period.
+- **Working Papers**: multi-select list of 14 working papers. All choices are
+  selected by default and cannot be changed. The selection determines which
+  working papers each position may use. Selection order is preserved when a
+  draft is saved and opened again.
 
-### Tab Pos dan Uraian
+### Position and Description tab
 
-- **Tabel pos** menampilkan kolom Kertas Kerja, Jenis SPT, dan Pos SPT.
-- **Tambah Pos** membuka dialog pos. Dialog meminta kertas kerja yang sudah
-  dipilih, Jenis SPT, Pos SPT, Tujuan Pengujian, Metode Pemeriksaan, Teknik
-  Pemeriksaan, Prosedur Pemeriksaan, dan Penanggung Jawab. **Terapkan**
-  memvalidasi lalu menambah atau mengganti baris; **Tutup** atau `Escape`
-  membatalkan tanpa mengubah daftar.
-- **Ubah Pos** aktif hanya saat satu baris dipilih. **Hapus Pos** menghapus
-  baris terpilih. Keduanya dinonaktifkan saat dialog pos masih terbuka atau
-  pemuatan live sedang berjalan.
-- **Teknik Pemeriksaan** menerima beberapa teknik yang dipisahkan titik koma
-  atau baris baru. Label dan kode yang dikenal dapat dipakai; kode yang tidak
-  dikenal ditolak saat pemetaan payload.
+- **Position table** shows Working Paper, SPT Type, and SPT Position columns.
+- **Tambah Pos** opens the position dialog. The dialog asks for a selected
+  working paper, SPT Type, SPT Position, Audit Objective, Audit Method, Audit
+  Technique, Audit Procedure, and Person in Charge. **Terapkan** validates and
+  then adds or replaces the row; **Tutup** or `Escape` cancels without changing
+  the list.
+- **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
+  the selected row. Both are disabled while the position dialog is open or a
+  live load is running.
+- **Audit Technique** accepts several techniques separated by semicolons or
+  newlines. Known labels and codes are accepted; unknown codes are refused
+  during payload mapping.
 
-### Tab Catatan Pendukung
+### Supporting Notes tab
 
-- **Pemahaman Proses Bisnis Wajib Pajak**, **Rencana Buku, Catatan, dan Dokumen
-  yang Akan Dipinjam**, dan **Catatan Lampiran** adalah catatan lokal draf.
-  Ketiganya tidak dikirim oleh pembentuk payload; baris asli dari Coretax tetap
-  dipertahankan saat payload disusun. Pemuatan live tidak mengisi catatan lokal.
+- **Taxpayer Business Process Understanding**, **Plan for Books, Notes, and
+  Documents to Borrow**, and **Attachment Notes** are local draft notes. The
+  payload builder does not send them; original Coretax rows are preserved when
+  the payload is built. Live load does not fill local notes.
 
-### Tombol bawah
+### Bottom buttons
 
-- **Simpan Template**: menggantikan tombol **Buka Draf Lokal**. Tombol ini
-  memvalidasi isian editor lalu menulis nilai yang sedang tampil ke berkas JSON
-  template. Tautan kasus, kertas kerja, dan pos boleh kosong; nilai yang diisi
-  tetap harus valid. Template tidak mengubah data Coretax.
-- **Muat Data dari Coretax**: memvalidasi tautan kasus, meminta konfirmasi bila
-  ada perubahan belum disimpan, lalu menjalankan worker milik aplikasi. Worker
-  memakai pengaturan **jalankan proses sedot di background**: bila aktif,
-  browser berjalan headless; bila nonaktif, browser terlihat. Worker login
-  melalui sesi aplikasi, mengikat halaman kasus dan iframe formulir, membaca
-  rekaman melalui jalur baca yang ditinjau, lalu mengirim satu draf tervalidasi
-  ke editor. Tidak ada panggilan tulis Coretax. Saat berjalan, tombol
-  **Hentikan Proses** muncul dan kontrol editor, termasuk isian kasus,
-  dinonaktifkan sampai selesai. Draf ditahan sementara dan baru diterapkan
-  setelah bukti terima cocok dan worker melaporkan terminal `COMPLETE` tanpa
-  Stop; kegagalan, pembatalan, atau Stop mempertahankan draf sebelumnya.
-- **Sync Data Coretax**: memvalidasi tautan kasus lalu menjalankan worker
-  `audit_program` dengan mode `sync_catalog` dan pengaturan browser/background
-  yang sama dengan pemuatan live. Worker hanya memanggil jalur baca referensi
-  yang ditinjau, menyimpan katalog keterangan lengkap ke berkas ruang kerja
-  `audit-program-catalog.json`, dan tidak mengirim draf atau penulisan Coretax.
-  Editor memuat ulang katalog hanya setelah terminal `COMPLETE` tanpa Stop;
-  kegagalan, pembatalan, atau Stop mempertahankan katalog sebelumnya. Katalog
-  bawaan ada di `resources/audit-program-catalog-default.json`.
-- **Simpan**: hanya aktif setelah **Muat Data dari Coretax** berhasil memuat
-  data sekali untuk tautan kasus yang sama. Tombol ini memvalidasi draf,
-  meminta lokasi berkas JSON, lalu menulis draf secara atomik. Tombol ini tidak
-  menulis ke Coretax.
+- **Simpan Template**: replaces the **Buka Draf Lokal** button. It validates
+  the editor values and writes the currently displayed values to a JSON
+  template file. The case link, working papers, and positions may be empty;
+  filled values must still be valid. The template does not change Coretax data.
+- **Muat Data dari Coretax**: validates the case link, asks for confirmation
+  when there are unsaved changes, then starts the application-owned worker. The
+  worker uses the **jalankan proses sedot di background** setting: headless
+  when enabled, visible when disabled. The worker logs in through the
+  application session, binds the case page and form iframe, reads the record
+  through the reviewed read path, and sends one validated draft to the editor.
+  No Coretax write call is made. While running, the **Hentikan Proses** button
+  appears and editor controls, including case inputs, are disabled until
+  completion. The draft is staged and applied only after the receipt matches
+  and the worker reports terminal `COMPLETE` without Stop; failure,
+  cancellation, or Stop preserves the previous draft.
+- **Sync Data Coretax**: validates the case link, then starts the
+  `audit_program` worker in `sync_catalog` mode with the same browser/background
+  settings as live load. The worker calls only the reviewed reference read
+  path, saves the complete caption catalog to the workspace file
+  `audit-program-catalog.json`, and sends no draft or Coretax write. The editor
+  reloads the catalog only after terminal `COMPLETE` without Stop; failure,
+  cancellation, or Stop preserves the previous catalog. Bundled defaults live
+  in `resources/audit-program-catalog-default.json`.
+- **Simpan**: active only after **Muat Data dari Coretax** has loaded data once
+  for the same case link. The button validates the draft, asks for a JSON file
+  location, then writes the draft atomically. It does not write to Coretax.
 
-## Batas data live
+## Live data limits
 
-Pemuatan live memetakan versi `Normal`, tujuan `COMPLIANCE`, periode
-`TTTT-BB`, pilihan kertas kerja, serta baris rencana dan uraian Normal ke draf
-editor. Kedua daftar pilihan kertas kerja harus sama; kode yang dikenal
-dipetakan kembali ke label tampilan, kode yang tidak dikenal ditolak. Koleksi
-rencana atau uraian Normal yang tidak kosong untuk kertas kerja yang tidak
-dipilih juga ditolak agar pemetaan tidak diam-diam kehilangan baris. Baris pos
-umum, baris perubahan, identitas wajib pajak, lampiran, dan catatan lokal tidak
-diubah oleh pemetaan ini. Payload **Simpan** Coretax tetap dibangun hanya dari
-rekaman yang dimuat dan menimpa field draf yang ditinjau. Kontrak
-[Audit Program](contracts/audit-program.md) mengizinkan satu panggilan
-**Simpan** Coretax yang sempit; jendela desktop masih menyimpan draf lokal
-sampai aksi Simpan langsung beserta konfirmasinya dipasang dan diuji.
-[Analisis Coretax](superpowers/reports/2026-12-21-audit-program-coretax.md)
-· [Rencana](superpowers/plans/2026-12-21-audit-program-generator.md)
+Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
+working-paper selection, and Normal plan and description rows to the editor
+draft. Both working-paper selection lists must match; known codes are mapped
+back to display labels, and unknown codes are refused. A non-empty Normal plan
+or description collection for an unselected working paper is also refused so
+mapping does not silently lose rows. General position rows, change rows,
+taxpayer identity, attachments, and local notes are not changed by this
+mapping. The Coretax **Simpan** payload is still built only from the loaded
+record and overlays the reviewed draft fields. The
+[Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
+**Simpan** call; the desktop window still saves a local draft until the direct
+Save action and its confirmation are installed and tested.
+[Coretax Analysis](superpowers/reports/2026-12-21-audit-program-coretax.md)
+· [Plan](superpowers/plans/2026-12-21-audit-program-generator.md)

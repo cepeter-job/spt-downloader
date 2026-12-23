@@ -1,59 +1,64 @@
-# Disposisi seluruh branch pada 22 Oktober 2026
+<a id="disposisi-seluruh-branch-pada-22-oktober-2026"></a>
+# Disposition of all branches on 22 October 2026
 
-[Kembali ke dokumentasi](../README.md)
+[Back to documentation](../README.md)
 
-Peninjauan dimulai dari `main` pada `44969fcd73534153f5b656ec5ee9f5c8f11f42f4`.
-Pemilik meminta seluruh pekerjaan yang belum digabung diselesaikan melalui merge,
-konsolidasi atau penutupan, kemudian branch dihapus. Tabel ini mencatat keputusan
-untuk 27 nama branch selain `main` yang ditemukan secara lokal atau pada origin.
-Status merge, run dan penghapusan aktual dicatat pada PR konsolidasi; dokumen ini
-tidak mengubah hasil tes historis menjadi bukti untuk tree gabungan.
+The review started from `main` at `44969fcd73534153f5b656ec5ee9f5c8f11f42f4`.
+The owner asked that all unmerged work be resolved through merge, consolidation,
+or closure, after which branches are deleted. This table records the decisions
+for 27 branch names other than `main` found locally or on origin. Actual merge,
+run, and deletion status is recorded on the consolidation PR; this document does
+not turn historical test results into evidence for the combined tree.
 
-## Perubahan yang dibawa ke main
+<a id="perubahan-yang-dibawa-ke-main"></a>
+## Changes brought into main
 
-| Branch / head yang ditinjau | Disposisi | Isi yang dipertahankan |
+| Reviewed branch / head | Disposition | Retained content |
 | --- | --- | --- |
-| `feat/ui-delivery-completion` / `dd3407b` | Konsolidasi PR #71 | Keputusan Simpan/Abaikan/Kembali, penanganan parsial Credential Manager, caption login, ukuran awal dialog dan penjadwalan layout. |
-| `fix/coretax-login-dom-badan-feedback` / `9f82db7` | Konsolidasi PR #74 | Inventaris Dilaporkan, aturan workbook Badan, penghentian kegagalan cek login dan diagnostik panel/PDF. |
-| `fix/external-audit-followup-20261022` / `1494361` | Konsolidasi PR #75 | Lint correctness dan laporan coverage, kontrak workflow, media type unduhan artifact/release yang tepat dan pengikatan callback self-test. |
+| `feat/ui-delivery-completion` / `dd3407b` | Consolidation PR #71 | Simpan/Abaikan/Kembali decisions, partial Credential Manager handling, login captions, initial dialog size, and layout scheduling. |
+| `fix/coretax-login-dom-badan-feedback` / `9f82db7` | Consolidation PR #74 | Dilaporkan inventory, Badan workbook rules, login-check failure abort, and panel/PDF diagnostics. |
+| `fix/external-audit-followup-20261022` / `1494361` | Consolidation PR #75 | Correctness lint and coverage reports, workflow contracts, correct artifact/release download media types, and self-test callback binding. |
 
-Ketiga head disertakan sebagai parent merge agar riwayat dan bukti review tetap
-tertelusur. Konflik checklist penerimaan mempertahankan aturan kegagalan pertukaran
-kode dari PR #74 dengan caption **Cek login** dari PR #71. Perubahan callback
-PR #75 dan caption self-test PR #71 dipertahankan bersama. Runtime produksi dan
-allowlist worker tidak diubah oleh penggabungan ini.
+All three heads were included as merge parents so history and review evidence
+remain traceable. Acceptance-checklist conflicts preserved the code-exchange
+failure rule from PR #74 together with the **Cek login** caption from PR #71. The
+PR #75 callback changes and PR #71 self-test captions were retained together.
+Production runtime and the worker allowlist were not changed by this merge.
 
-## Investigasi yang ditutup
+<a id="investigasi-yang-ditutup"></a>
+## Closed investigations
 
-| Branch / head | Disposisi | Alasan |
+| Branch / head | Disposition | Reason |
 | --- | --- | --- |
-| `feat/tk-accessibility-candidate` / `26cbec9` | Pertahankan dokumentasi; tutup PR #73 tanpa mengadopsi implementasi | Kualifikasi runtime gagal/terblokir: dua error Tk nyata, reader/password privacy, High Contrast, target pembukaan, 200% dan perpindahan DPI belum lulus. |
-| `feat/tk-display-diagnostic` / `fe73e40` | Tutup investigasi dan hapus ref | Workflow display dan diagnostik exception tidak menghasilkan perbaikan produk yang terverifikasi. Hasilnya sudah dicatat pada audit kandidat. |
+| `feat/tk-accessibility-candidate` / `26cbec9` | Keep documentation; close PR #73 without adopting the implementation | Runtime qualification failed/blocked: two real Tk errors, reader/password privacy, High Contrast, opening target, 200%, and DPI transitions had not passed. |
+| `feat/tk-display-diagnostic` / `fe73e40` | Close investigation and delete ref | The display workflow and exception diagnostics produced no verified product fix. The results were already recorded in the candidate audit. |
 
-[Audit kandidat](2026-10-22-tk-accessibility-candidate.md), prosedur operator
-historis, spesifikasi dan rencananya disimpan sebagai bukti kegagalan serta batas
-yang tersisa. Tautan ke implementasi percobaan memakai commit tetap; script,
-native runtime, workflow dan tes kandidat tidak menjadi fitur produksi melalui
-konsolidasi dokumentasi ini. Source percobaan juga tersimpan pada bundle pemulihan
-lokal yang sudah diverifikasi sebelum penghapusan branch.
+The [candidate audit](2026-10-22-tk-accessibility-candidate.md), historical
+operator procedures, specs, and plans are retained as failure evidence and
+remaining limits. Links to the experimental implementation use fixed commits;
+scripts, native runtime, workflows, and candidate tests do not become production
+features through this documentation consolidation. The experimental source is
+also stored in a verified local recovery bundle before branch deletion.
 
-## Branch lama yang sudah tergabung
+<a id="branch-lama-yang-sudah-tergabung"></a>
+## Old branches already merged
 
-Lima head berikut merupakan ancestor dari baseline main.
+The following five heads are ancestors of the main baseline.
 
-| Branch | Head lokal | Bukti |
+| Branch | Local head | Evidence |
 | --- | --- | --- |
-| `codex/badan-form-mapping` | `98de5a8` | Ancestor main dan head PR #63. |
-| `codex/corporate-scrape-pdf` | `58d1c22` | Head PR #64; sudah terkonsolidasi pada riwayat main. |
-| `codex/login-check-blocked-request` | `2f6d325` | Head PR #62 yang telah digabung. |
-| `feat/spt-badan-json-first` | `4f010ed` | Head PR #18 yang telah digabung. |
-| `fix/dom-default` | `ba16476` | Head merupakan commit main untuk PR #47. |
+| `codex/badan-form-mapping` | `98de5a8` | Ancestor of main and head of PR #63. |
+| `codex/corporate-scrape-pdf` | `58d1c22` | Head of PR #64; already consolidated into main history. |
+| `codex/login-check-blocked-request` | `2f6d325` | Head of merged PR #62. |
+| `feat/spt-badan-json-first` | `4f010ed` | Head of merged PR #18. |
+| `fix/dom-default` | `ba16476` | Head is the main commit for PR #47. |
 
-Untuk tiga belas branch berikut, patch keseluruhan dari merge-base ke head lokal
-sama persis dengan patch squash commit pada main menurut `git patch-id --stable`.
-Commit individual yang tidak menjadi ancestor bukan perubahan yang hilang.
+For the following thirteen branches, the full patch from merge-base to local
+head is identical to the squash-commit patch on main according to
+`git patch-id --stable`. Individual commits that are not ancestors are not lost
+changes.
 
-| Branch | Head lokal | PR / squash pada main |
+| Branch | Local head | PR / squash on main |
 | --- | --- | --- |
 | `diagnostics/induk-panel-timeout` | `ac820a9` | #55 / `df8e758` |
 | `feat/default-spt-type-order` | `1403296` | #32 / `b8bd3dd` |
@@ -69,33 +74,36 @@ Commit individual yang tidak menjadi ancestor bukan perubahan yang hilang.
 | `fix/pph21-dom-mapping` | `1224cc1` | #36 / `4482063` |
 | `fix/ppn-numeric-layout` | `75622bf` | #29 / `b0598db` |
 
-## Ref pemulihan yang dapat dipensiunkan
+<a id="ref-pemulihan-yang-dapat-dipensiunkan"></a>
+## Recovery refs that can be retired
 
-| Branch | Head | Bukti / disposisi |
+| Branch | Head | Evidence / disposition |
 | --- | --- | --- |
-| `pr18-flat-pdf-verified-merge-bc3cc40b0059` | `d510043` | Tree identik dengan parent kedua `bc3cc40`, yang merupakan ancestor main. |
-| `pr18-ppn-unifikasi-merge-5815f74` | `26f72fa` | Tree identik dengan parent kedua `8a7ee83`, yang merupakan ancestor main. |
-| `pr18-template21-merge-f842` | `794f773` | Tree identik dengan parent kedua `f842a33`, yang merupakan ancestor main. |
-| `fix/masa-template-capture-contract` | `acf77a1` | PR #20 sengaja ditutup dan telah digantikan; riwayat disimpan untuk pemulihan. |
+| `pr18-flat-pdf-verified-merge-bc3cc40b0059` | `d510043` | Tree identical to second parent `bc3cc40`, which is an ancestor of main. |
+| `pr18-ppn-unifikasi-merge-5815f74` | `26f72fa` | Tree identical to second parent `8a7ee83`, which is an ancestor of main. |
+| `pr18-template21-merge-f842` | `794f773` | Tree identical to second parent `f842a33`, which is an ancestor of main. |
+| `fix/masa-template-capture-contract` | `acf77a1` | PR #20 was deliberately closed and superseded; history is retained for recovery. |
 
-[Laporan pensiun PR #20](../superpowers/reports/2026-10-21-pr20-retirement.md)
-memetakan 31 skenario lama, tiga characterization test yang diekstrak melalui
-PR #60, serta satu batas cakupan negatif government-alias yang tetap dicatat.
-Implementasi lama tidak digabung ulang. Seluruh ref pada tabel memiliki salinan
-pemulihan lokal; bundle tidak dipublikasikan karena dapat membawa riwayat lokal
-yang bukan bagian distribusi produk.
+The [PR #20 retirement report](../superpowers/reports/2026-10-21-pr20-retirement.md)
+maps 31 old scenarios, three characterization tests extracted through PR #60,
+and one negative government-alias coverage limit that remains recorded. The old
+implementation is not re-merged. Every ref in the table has a local recovery
+copy; bundles are not published because they may carry local history that is not
+part of the product distribution.
 
-## Verifikasi dan batas yang tetap berlaku
+<a id="verifikasi-dan-batas-yang-tetap-berlaku"></a>
+## Verification and limits that remain in force
 
-Tree gabungan wajib melewati seluruh tes Windows, subset portable, lint, audit
-dependensi, pemeriksaan workflow, source/frozen self-test, bootstrap executable
-dan pembacaan ulang artifact berdasarkan ID serta hash. Semua eksekusi produk
-tetap di runner GitHub. Penghapusan branch dilakukan setelah merge terkonfirmasi;
-worktree dan file pemulihan privat dipertahankan.
+The combined tree must pass all Windows tests, the portable subset, lint,
+dependency audit, workflow checks, source/frozen self-tests, executable
+bootstrap, and artifact readback by ID and hash. All product execution stays on
+GitHub runners. Branch deletion happens after merge is confirmed; worktrees and
+private recovery files are retained.
 
-Konsolidasi tidak menyatakan penerimaan Coretax/Excel live, signing, aksesibilitas
-reader/password, actual 200%/mixed DPI atau target pembukaan di bawah 100 ms sudah
-lulus. Penyebab transport cek login, bentuk kontrol PDF live dan jeda awal Induk
-masih memerlukan bukti baru. Capture lama L9 tanpa metadata pemilik tidak diberi
-pemetaan hasil tebakan. Batas tersebut tetap tercatat dalam audit terkait dan
-checklist penerimaan.
+The consolidation does not claim that live Coretax/Excel acceptance, signing,
+reader/password accessibility, actual 200%/mixed DPI, or the sub-100 ms opening
+target have passed. The login-check transport cause, the live PDF control form,
+and the initial Induk delay still require new evidence. Old L9 captures without
+owner metadata are not given guessed mappings. These limits remain recorded in
+the related audits and acceptance checklist.
+

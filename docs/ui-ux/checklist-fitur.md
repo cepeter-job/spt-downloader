@@ -1,130 +1,145 @@
-# Checklist perubahan dan template fitur baru
+<a id="checklist-perubahan-dan-template-fitur-baru"></a>
+# Change checklist and new-feature template
 
-[Kembali ke panduan](README.md)
+[Back to the guide](README.md)
 
-## Periksa baseline sebelum membuka pekerjaan
+<a id="periksa-baseline-sebelum-membuka-pekerjaan"></a>
+## Check the baseline before starting work
 
-Mulai dari [baseline aktif 21 Oktober 2026](baseline-2026-10-21.md), lalu periksa kembali `main` dan PR yang sudah merged. Catat commit sumber dan bukti yang berlaku; tanggal file desain bukan bukti bahwa fiturnya belum dibuat. Pisahkan **existing**, **diusulkan**, **diimplementasikan**, dan **diverifikasi untuk commit tertentu**. PR #53 dan #58 sudah merged: jangan merencanakan ulang dialog, konteks folder wajib, Alt+J atau perbaikan filter sebagai fitur yang belum ada. Settings dirty, target opening 100 ms dan full-size 200% tetap dipisahkan dari pekerjaan yang selesai.
+Start from the [active 21 October 2026 baseline](baseline-2026-10-21.md), then re-check `main` and merged PRs. Record the source commit and applicable evidence; a design file's date is not proof that the feature is unbuilt. Separate **existing**, **proposed**, **implemented**, and **verified for a specific commit**. PR #53 and #58 are merged: do not re-plan the dialog, required folder context, Alt+J, or filter fixes as missing features. Settings dirty state, the 100 ms opening target, and full-size 200% remain separate from completed work.
 
-## Alur kerja
+<a id="alur-kerja"></a>
+## Workflow
 
-Mulai dari masalah pengguna, bukan dari komponen yang ingin ditambahkan. Baca kode dan state yang terdampak. Perubahan bahasa cukup ditangani sebagai revisi copy jika tidak mengubah aksi atau kondisi. Perubahan layar perlu menunjukkan alur lengkap termasuk gagal dan batal. Perubahan status, penyimpanan, atau akses adalah perubahan perilaku dan harus memiliki rencana serta tes kontrak.
+Start from the user problem, not from a component you want to add. Read the affected code and state. Language-only changes are handled as copy revisions if they do not change actions or conditions. Screen changes must show the complete flow including failure and cancellation. Changes to status, storage, or access are behavior changes and must have a plan and contract tests.
 
-Sebelum implementasi, minta review desain tertulis. Sesudah disetujui, buat PR kecil hanya untuk delta yang belum selesai pada baseline: misalnya perbaikan dialog pemilihan/penggantian, Pengaturan, atau polish Windows. Fondasi presentasi tahap 1 tidak dibangun ulang. Jangan menggabungkan migrasi toolkit, runtime, fitur pajak, dan redesign dalam satu PR. Tidak perlu menambah dependensi visual jika ttk sudah mencukupi.
+Before implementation, request a written design review. After approval, make small PRs only for the delta not yet done on the baseline: for example selection/replacement dialog fixes, Settings, or Windows polish. The phase-1 presentation foundation is not rebuilt. Do not combine toolkit migration, runtime, tax features, and redesign in one PR. No need to add visual dependencies if ttk already suffices.
 
-## Template usulan fitur
+<a id="template-usulan-fitur"></a>
+## Feature proposal template
 
-Salin bagian ini ke issue atau dokumen desain. Bagian yang tidak relevan harus ditulis **Tidak berlaku** beserta alasan, bukan dibiarkan kosong saat review.
+Copy this section into an issue or design document. Irrelevant sections must be marked **Not applicable** with a reason, not left empty during review.
 
-### Kebutuhan
+<a id="kebutuhan"></a>
+### Needs
 
-Masalah yang dialami pengguna: [jelaskan satu masalah].
+Problem experienced by the user: [describe one problem].
 
-Pengguna dan situasi penggunaan: [siapa yang berwenang, kapan tugas dilakukan].
+Users and usage situation: [who is authorized, when the task is done].
 
-Hasil yang ingin dicapai: [tindakan atau pemahaman yang bisa diuji].
+Desired outcome: [testable action or understanding].
 
-Bukti kebutuhan: [laporan pengguna atau pengamatan; bedakan asumsi].
+Evidence of need: [user report or observation; distinguish assumptions].
 
-Baseline: [SHA `main` yang dibaca, PR terkait yang sudah merged, source/test yang membuktikan perilaku].
+Baseline: [SHA of `main` read, related merged PRs, source/tests proving the behavior].
 
-Delta: [perilaku existing → usulan; jangan mencampur target desain dengan status implementasi].
+Delta: [existing behavior → proposal; do not mix design targets with implementation status].
 
-### Batas perubahan
+<a id="batas-perubahan"></a>
+### Change boundaries
 
-Termasuk: [perubahan yang diperlukan].
+Included: [required changes].
 
-Tidak termasuk: [perubahan yang sengaja ditunda].
+Not included: [changes deliberately deferred].
 
-Kontrak yang tidak berubah: [NPWP/tahun, akses baca, output, login, Stop, dan lainnya yang relevan].
+Unchanged contracts: [NPWP/year, read access, output, login, Stop, and other relevant ones].
 
-Alasan pola B yang ada belum cukup: [isi sebelum menambah halaman/panel baru].
+Why the existing pattern B is insufficient: [fill in before adding a new page/panel].
 
-### Layar dan keadaan
+<a id="layar-dan-keadaan"></a>
+### Screens and states
 
-Lokasi masuk dan kembali: [pemicu serta tujuan kembali].
+Entry and return location: [trigger and return destination].
 
-Keadaan: [awal, sedang bekerja, perlu tindakan, kosong, sebagian berhasil, selesai, gagal, sedang berhenti, dibatalkan].
+States: [initial, working, action needed, empty, partial success, complete, failed, stopping, cancelled].
 
-Untuk setiap keadaan tulis: pemicu, sumber bukti, judul, isi, tombol beserta akibatnya, fokus, dan apakah output bisa dibuka. Tandai keadaan yang tidak berlaku.
+For each state write: trigger, evidence source, title, content, buttons and their consequences, focus, and whether output can be opened. Mark states that do not apply.
 
-### Bahasa
+<a id="bahasa"></a>
+### Language
 
-Copy ID yang ditambah/diubah: [ID stabil].
+Copy IDs added/changed: [stable IDs].
 
-Teks utama: [judul, pesan, tombol].
+Main text: [title, message, buttons].
 
-Istilah yang perlu penjelasan: [penjelasan dalam bahasa pengguna].
+Terms needing explanation: [explanation in the user's language].
 
-Kondisi yang tidak boleh disimpulkan: [misalnya timeout bukan password salah].
+Conditions that must not be inferred: [for example timeout is not a wrong password].
 
-### Teknis dan privasi
+<a id="teknis-dan-privasi"></a>
+### Technical and privacy
 
-Modul terdampak: [path yang sudah dibaca; modul baru ditandai usulan].
+Affected modules: [paths already read; new modules marked as proposed].
 
-Event/field yang dipakai: [bukti tersedia; jangan mengarang data baru].
+Events/fields used: [evidence available; do not invent new data].
 
-Data yang disimpan: [lokasi, umur simpan, cara hapus, izin].
+Stored data: [location, retention, how to delete, permissions].
 
-Batas pekerjaan latar belakang: [worker/controller; tidak memblokir Tk].
+Background-work boundary: [worker/controller; must not block Tk].
 
-Kegagalan dan pembatalan: [apa yang tetap tersimpan, tidak terjadi, atau belum pasti].
+Failure and cancellation: [what remains stored, does not happen, or is uncertain].
 
-### Penerimaan
+<a id="penerimaan"></a>
+### Acceptance
 
-Skenario sintetis: [awal, berhasil, gagal, batal, event terlambat, output hilang, dan lainnya].
+Synthetic scenarios: [initial, success, failure, cancel, late event, missing output, and others].
 
-Keyboard/fokus: [urutan dan hasil].
+Keyboard/focus: [order and result].
 
-Layout/DPI: [ukuran, skala, teks panjang].
+Layout/DPI: [sizes, scale, long text].
 
-Performa: [baseline, mesin, pengukuran, batas yang disepakati].
+Performance: [baseline, machine, measurements, agreed limits].
 
-Bukti: [tes dan screenshot sintetis; apa yang belum diuji].
+Evidence: [tests and synthetic screenshots; what is not yet tested].
 
-Keputusan pemilik: [disetujui/perlu revisi, tanggal, catatan]. Persetujuan desain tidak otomatis mengizinkan merge/deploy.
+Owner decision: [approved/needs revision, date, notes]. Design approval does not automatically authorize merge/deploy.
 
-## Checklist reviewer sebelum kode
+<a id="checklist-reviewer-sebelum-kode"></a>
+## Reviewer checklist before code
 
-- [ ] Fitur menyelesaikan masalah yang nyata dan tidak menambah navigasi yang tidak perlu.
-- [ ] Arah B dan Tkinter/ttk tetap dipertahankan, atau perubahan arah mendapat keputusan terpisah.
-- [ ] Seluruh keadaan relevan, termasuk gagal, sebagian lengkap, dan batal, memiliki rancangan.
-- [ ] Judul, pesan, dan tombol mudah dipahami tanpa membaca dokumentasi teknis.
-- [ ] Tidak ada kode status, arahan untuk developer, slogan, atau janji yang tidak terbukti di pesan utama.
-- [ ] Origin Satu tetap (tanpa URL bebas), arti tahun pajak, NPWP, serta pemisahan workbook masa/model tetap akurat.
-- [ ] Default desktop JSON-hybrid dan preferensi tersimpan tidak disamakan dengan default CLI/library DOM; fallback tidak dilabeli sukses JSON.
-- [ ] Search yang menghapus pilihan dibedakan dari sorting yang mempertahankannya; indeks resume gabungan tidak disamakan dengan cakupan COMPLETE job.
-- [ ] Katalog 51 ID dan konteks folder wajib mengikuti source, bukan snapshot 44 ID sebelum Phase 2.
-- [ ] Bukti PR #53/#58 dipin ke commit dan batasnya; filtering yang lebih cepat tidak diklaim memenuhi target opening atau DPI penuh.
-- [ ] Semua tombol memiliki aksi yang benar-benar didukung; tidak ada resume/antrean semu.
-- [ ] Kriteria keyboard, DPI, pembaca layar, privasi, dan performa dapat diuji.
+- [ ] The feature solves a real problem and does not add unnecessary navigation.
+- [ ] Direction B and Tkinter/ttk are retained, or a direction change has a separate decision.
+- [ ] All relevant states, including failure, partial completion, and cancel, have a design.
+- [ ] Titles, messages, and buttons are easy to understand without reading technical documentation.
+- [ ] No status codes, developer directions, slogans, or unproven promises in main messages.
+- [ ] Single origin remains (no free URLs), the meaning of tax year, NPWP, and the masa/model workbook separation remain accurate.
+- [ ] The desktop JSON-hybrid default and saved preferences are not equated with the CLI/library DOM default; fallback is not labeled JSON success.
+- [ ] Search that clears selection is distinguished from sorting that preserves it; the combined resume index is not equated with the job's COMPLETE coverage.
+- [ ] The 51-ID catalog and required folder context follow the source, not the 44-ID snapshot before Phase 2.
+- [ ] PR #53/#58 evidence is pinned to commits and their limits; faster filtering is not claimed to meet the opening or full-DPI targets.
+- [ ] Every button has a genuinely supported action; no fake resume/queue.
+- [ ] Keyboard, DPI, screen-reader, privacy, and performance criteria are testable.
 
-## Checklist PR implementasi
+<a id="checklist-pr-implementasi"></a>
+## Implementation PR checklist
 
-- [ ] Tes membuktikan keadaan yang berubah; jangan hanya menguji string ada di source.
-- [ ] Event job lama, operasi login versus ekspor, exit mismatch, dan pembatalan tidak menghasilkan sukses palsu.
-- [ ] 99% tidak mengaktifkan hasil; COMPLETE tetap memerlukan bukti controller.
-- [ ] Hasil kosong berasal dari inventaris lengkap, bukan exception atau total yang belum diketahui.
-- [ ] PARTIAL selalu tampak belum lengkap, meskipun folder boleh dibuka.
-- [ ] Pengaturan tidak memuat Cek login/Batalkan cek/Alt+C; simpan tidak memulai worker atau berarti login berhasil.
-- [ ] SSO/timeout tidak dianggap password valid/salah; tidak ada retry kredensial otomatis.
-- [ ] Hapus login hanya pada origin Satu aplikasi; kegagalan simpan kedua sumber tidak diberi status sukses.
-- [ ] Footer nama pribadi tidak dipulihkan; kontak bugreport, subtitle, dan teks pemilik yang berlaku tetap sesuai katalog/test commit baseline.
-- [ ] NPWP tidak dinormalisasi atau kehilangan nol awal; nilai sumber dan tautan Excel tidak berubah.
-- [ ] Callback Tk tidak mengerjakan browser/Excel/I/O besar; detail status dan queue tetap terbatas.
-- [ ] Keyboard, fokus balik dialog, layar kecil, DPI, High Contrast, dan pembaca layar diperiksa di Windows.
-- [ ] Source dan frozen self-test dilakukan sesuai panduan repo; artifact dirujuk dengan run/commit/ID yang tepat.
-- [ ] Katalog teks, mockup, dokumentasi, dan catatan keputusan diperbarui dalam perubahan yang sama.
-- [ ] Tidak ada data pajak asli, akun, password, token, log privat, atau font bundel dalam PR.
+- [ ] Tests prove the changed state; do not only test that a string exists in source.
+- [ ] Old job events, login versus export operations, exit mismatch, and cancellation do not produce false success.
+- [ ] 99% does not enable results; COMPLETE still requires controller evidence.
+- [ ] Empty results come from a complete inventory, not an exception or unknown total.
+- [ ] PARTIAL always appears incomplete, even if the folder may be opened.
+- [ ] Settings does not contain Check login/Cancel check/Alt+C; saving does not start a worker or mean login succeeded.
+- [ ] SSO/timeout is not treated as valid/wrong password; no automatic credential retry.
+- [ ] Delete login only on the application's single origin; failure to save both sources is not given success status.
+- [ ] The personal-name footer is not restored; bugreport contact, subtitle, and applicable owner text remain as the baseline commit catalog/tests.
+- [ ] NPWP is not normalized or stripped of leading zeros; source values and Excel links are unchanged.
+- [ ] Tk callbacks do not do browser/Excel/large I/O; status details and queue remain bounded.
+- [ ] Keyboard, dialog focus return, small screens, DPI, High Contrast, and screen readers are checked on Windows.
+- [ ] Source and frozen self-tests are run per repo guidance; artifacts are referenced by exact run/commit/ID.
+- [ ] The text catalog, mockups, documentation, and decision notes are updated in the same change.
+- [ ] No real tax data, accounts, passwords, tokens, private logs, or bundled fonts in the PR.
 
-Checkbox berarti bukti tersedia, bukan sekadar pekerjaan direncanakan. Untuk PR dokumentasi saja, tandai tes runtime **Tidak dijalankan: tidak ada perubahan executable**, dan jalankan pemeriksaan tautan, konsistensi copy, manifest, serta render aset yang berubah. Jangan melaporkan hasil tes lama sebagai hasil revisi baru.
+A checkbox means evidence is available, not merely that work is planned. For documentation-only PRs, mark runtime tests **Not run: no executable change**, and run link, copy-consistency, manifest, and changed-asset render checks. Do not report old test results as results of a new revision.
 
-## Review dengan pengguna
+<a id="review-dengan-pengguna"></a>
+## Review with users
 
-Gunakan data contoh dan tugas singkat: mulai unduh, perbaiki NPWP, selesaikan login, jelaskan hasil belum lengkap, hentikan proses, ubah/simpan login, dan cari folder hasil. Minta pengguna menjelaskan apa yang baru terjadi dan apa langkah berikutnya. Catat kesalahan tafsir, bukan hanya apakah layar disukai.
+Use sample data and short tasks: start a download, fix an NPWP, complete login, explain an incomplete result, stop a process, change/save login, and find the output folder. Ask the user to explain what just happened and what the next step is. Record misinterpretations, not only whether the screen was liked.
 
-Jangan menerima desain bila pengguna mengira hasil belum lengkap sudah lengkap, SSO sudah menguji password, atau Mulai lagi melanjutkan data sementara. Perbaiki teks/layout yang menyebabkan tafsir tersebut, lalu ulangi tugas terkait. Studi kecil membantu menemukan friksi, bukan dasar klaim persentase keberhasilan umum.
+Do not accept a design if users think an incomplete result is complete, that SSO tested a password, or that Start again resumes temporary data. Fix the text/layout causing that interpretation, then repeat the related task. Small studies help find friction, not a basis for general success-rate claims.
 
-## Pemeliharaan setelah rilis
+<a id="pemeliharaan-setelah-rilis"></a>
+## Post-release maintenance
 
-Catat penambahan copy ID dan alasan perubahan. Hapus teks yang tidak lagi dipakai setelah memastikan tidak ada referensi. Jangan membuat dua istilah untuk aksi yang sama. Simpan baseline perilaku per release agar screenshot terbaru tidak disalahartikan sebagai bukti kontrak lama. Perbarui kontrak aktif bila backend berubah melalui review yang sah; arsip desain lama tetap diberi label historis.
+Record copy ID additions and the reason for changes. Remove text no longer used after confirming there are no references. Do not create two terms for the same action. Keep a behavior baseline per release so recent screenshots are not mistaken for old-contract evidence. Update active contracts when the backend changes through proper review; old design archives remain labeled historical.
+

@@ -1,127 +1,133 @@
-# Dokumentasi SPT Downloader
+<a id="dokumentasi-spt-downloader"></a>
+# SPT Downloader Documentation
 
-Audit kualitas terkini: [inventaris source dan keputusan](audits/2026-10-29-source-quality.md),
-[batas exception](audits/2026-10-29-exception-inventory.md), dan
-[register skip/xfail](test-graveyard.md).
-Gate yang dipelihara: [typing dan keamanan yang dipin](audits/2026-10-29-quality-gates.md).
-Tindak lanjut issue134: [kebijakan metadata, impor dan triase lint](audits/2026-11-01-issue134-hygiene.md).
+Latest quality audit: [source inventory and decisions](audits/2026-10-29-source-quality.md),
+[exception boundaries](audits/2026-10-29-exception-inventory.md), and
+[skip/xfail register](test-graveyard.md).
+Maintained gate: [pinned typing and security](audits/2026-10-29-quality-gates.md).
+Issue134 follow-up: [metadata, import and lint triage policy](audits/2026-11-01-issue134-hygiene.md).
 
-Untuk memakai aplikasi atau memulihkan checkpoint, baca [README utama](../README.md).
-Kontributor mulai dari [AGENTS.md](../AGENTS.md), lalu gunakan [indeks kontrak pengembangan](contracts/README.md) untuk membaca hanya topik yang diubah. Instruksi akses, privasi dan lingkungan eksekusi di AGENTS tetap berlaku; dokumentasi tidak memperluas izin.
+To use the application or recover a checkpoint, read the [main README](../README.md).
+Contributors start with [AGENTS.md](../AGENTS.md), then use the [development contract index](contracts/README.md) to read only the topics being changed. The access, privacy and execution-environment instructions in AGENTS remain in force; this documentation does not extend permissions.
 
-Status integrasi, penerimaan dan backlog pada 10 Desember 2026: [snapshot proyek](status-2026-12-10.md). Gunakan [PR terbuka](https://github.com/cepeter-job/spt-downloader/pulls) dan [issue terbuka](https://github.com/cepeter-job/spt-downloader/issues) untuk status setelah tanggal tersebut.
+Integration, acceptance and backlog status as of 10 December 2026: [project snapshot](status-2026-12-10.md). Use the [open PRs](https://github.com/cepeter-job/spt-downloader/pulls) and [open issues](https://github.com/cepeter-job/spt-downloader/issues) for status after that date.
 
-## Mulai dari kebutuhan Anda
+<a id="mulai-dari-kebutuhan-anda"></a>
+## Start from your need
 
-| Kebutuhan | Panduan utama | Isi yang dipelihara di sana |
+| Need | Main guide | Content maintained there |
 | --- | --- | --- |
-| Setup, tes dan build | [Pengembangan](pengembangan.md) | Alur PR/runner, referensi perintah Windows/Linux, lapisan tes, build dan review. |
-| Menemukan fungsi yang perlu diubah | [Peta kode](peta-kode.md) | Alur CLI/desktop, pemilik data, fungsi penting dan tes terkait. |
-| Versi dan dependensi | [Kebijakan Python](python-314.md) | Pin produksi, lock, migrasi worker dan batas rollback; bukan salinan setup. |
-| Kontrak backend | [Arsitektur](arsitektur.md) | Scope, akses baca, proses, sumber nilai, Excel/PDF dan publikasi. |
-| Menyiapkan Program Pemeriksaan | [Audit Program Generator](audit-program-generator.md) | Pilihan kertas kerja, pos, uraian, muat data live dari Coretax, sinkronisasi katalog referensi, dan simpan draf lokal. |
-| Desain antarmuka | [UI/UX desain B](ui-ux/README.md) | Navigasi ke baseline, bahasa, interaksi dan checklist; bukan kontrak backend kedua. |
-| Pipeline dan distribusi | [CI dan rilis](ci-dan-rilis.md) | Routing, cache, gate, artifact, provenance dan branch cleanup. |
-| Error yang sedang terjadi | [Pemecahan masalah](pemecahan-masalah.md) | Gejala, tindakan aman, dan arah ke panduan rinci. |
-| Mengambil log dan melaporkan bug | [Diagnostik](diagnostik.md) | Cara mengambil bukti, schema, retensi dan batas privasi. |
-| Merawat data privat dan backup | [Pemeliharaan privat](pemeliharaan-privat.md) | Inventaris ruang, kepemilikan profil, retensi yang disetujui dan bukti restore. |
-| Mengatasi publikasi yang terputus | [Pemulihan publikasi](pemulihan-publikasi.md) | Journal privat, pemulihan eksplisit dan penolakan file yang berubah. |
-| Menyimpan release dan rollback | [Promosi dan rollback](promosi-dan-rollback.md) | Artifact main terverifikasi, provenance dan aset yang dipertahankan. |
-| Melaporkan masalah keamanan | [Pelaporan privat](../SECURITY.md) | Kanal privat, tanggung jawab maintainer dan batas kontrol administratif. |
-| Memeriksa portal/Excel nyata | [Penerimaan manual](penerimaan-manual.md) | Checklist operator berizin; bukan hasil acceptance yang sudah dilakukan. |
+| Setup, tests and build | [Development](pengembangan.md) | PR/runner flow, Windows/Linux command reference, test layers, build and review. |
+| Finding the function to change | [Code map](peta-kode.md) | CLI/desktop flows, data owners, key functions and related tests. |
+| Versions and dependencies | [Python policy](python-314.md) | Production pins, lock, worker migration and rollback limits; not a setup copy. |
+| Backend contracts | [Architecture](arsitektur.md) | Scope, read access, processes, value sources, Excel/PDF and publication. |
+| Preparing an Audit Program | [Audit Program Generator](audit-program-generator.md) | Workpaper, item and description options, live Coretax load, reference catalog sync, and local draft saving. |
+| Interface design | [B UI/UX design](ui-ux/README.md) | Navigation to baselines, language, interactions and checklists; not a second backend contract. |
+| Pipeline and distribution | [CI and release](ci-dan-rilis.md) | Routing, cache, gates, artifacts, provenance and branch cleanup. |
+| Current errors | [Troubleshooting](pemecahan-masalah.md) | Symptoms, safe actions, and direction to detailed guides. |
+| Collecting logs and reporting bugs | [Diagnostics](diagnostik.md) | How to collect evidence, schema, retention and privacy limits. |
+| Maintaining private data and backups | [Private maintenance](pemeliharaan-privat.md) | Space inventory, profile ownership, approved retention and restore evidence. |
+| Handling interrupted publication | [Publication recovery](pemulihan-publikasi.md) | Private journal, explicit recovery and rejection of changed files. |
+| Saving releases and rollback | [Promotion and rollback](promosi-dan-rollback.md) | Verified main artifacts, provenance and retained assets. |
+| Reporting security issues | [Private reporting](../SECURITY.md) | Private channel, maintainer responsibilities and administrative-control limits. |
+| Checking the real portal/Excel | [Manual acceptance](penerimaan-manual.md) | Authorized-operator checklist; not acceptance results already performed. |
 
-Urutan kontributor baru: pengembangan → peta kode → arsitektur area yang diubah →
-tes yang relevan → CI. Untuk perubahan UI, mulai dari baseline yang ditautkan pada panduan
-UI/UX; jangan membangun ulang fitur yang sudah ada. Jangan menggunakan akun nyata
-untuk membuat tes otomatis lulus.
+New-contributor order: development → code map → architecture of the changed area →
+relevant tests → CI. For UI changes, start from the baseline linked in the UI/UX
+guide; do not rebuild existing features. Do not use real accounts
+to make automated tests pass.
 
-## Sumber kebenaran
+<a id="sumber-kebenaran"></a>
+## Source of truth
 
-Periksa kode pada commit yang sedang dikerjakan. Hitungan tes, screenshot dan
-artifact hanya membuktikan revisi serta scope yang tertulis pada laporannya.
+Check the code at the commit being worked on. Test counts, screenshots and
+artifacts prove only the revision and scope written in their reports.
 
-| Kontrak | Sumber yang diperiksa |
+| Contract | Checked source |
 | --- | --- |
-| Interpreter, uv dan resource worker | [runtime.py](../spt_desktop/runtime.py) |
-| Dependensi langsung dan hash resolusi | [requirements.txt](../requirements.txt), [requirements-test.txt](../requirements-test.txt), [requirements-build.txt](../requirements-build.txt), [requirements-audit.txt](../requirements-audit.txt), dan [locks/](../locks/) |
-| Default desktop, pilihan tersimpan dan consent | [app.py](../spt_desktop/app.py), [interaction.py](../spt_desktop/interaction.py) |
-| Teks dan status GUI | [id-ID.xml](../resources/ui/id-ID.xml) (sumber teks), [compile_ui_copy.py](../scripts/compile_ui_copy.py), [ui_copy.py](../spt_desktop/ui_copy.py), [ui_state.py](../spt_desktop/ui_state.py) |
-| Workload dan routing CI | [ci_tests.py](../scripts/ci_tests.py), [ci_route.py](../scripts/ci_route.py) |
-| Pipeline dan distribusi | [windows-build.yml](../.github/workflows/windows-build.yml), [build_desktop.py](../build_desktop.py), [ci_artifact.py](../scripts/ci_artifact.py) |
+| Interpreter, uv and worker resources | [runtime.py](../spt_desktop/runtime.py) |
+| Direct dependencies and resolution hashes | [requirements.txt](../requirements.txt), [requirements-test.txt](../requirements-test.txt), [requirements-build.txt](../requirements-build.txt), [requirements-audit.txt](../requirements-audit.txt), and [locks/](../locks/) |
+| Desktop defaults, saved choices and consent | [app.py](../spt_desktop/app.py), [interaction.py](../spt_desktop/interaction.py) |
+| GUI text and status | [id-ID.xml](../resources/ui/id-ID.xml) (text source), [compile_ui_copy.py](../scripts/compile_ui_copy.py), [ui_copy.py](../spt_desktop/ui_copy.py), [ui_state.py](../spt_desktop/ui_state.py) |
+| CI workload and routing | [ci_tests.py](../scripts/ci_tests.py), [ci_route.py](../scripts/ci_route.py) |
+| Pipeline and distribution | [windows-build.yml](../.github/workflows/windows-build.yml), [build_desktop.py](../build_desktop.py), [ci_artifact.py](../scripts/ci_artifact.py) |
 
-Saat satu kontrak berubah, perbarui panduan pemilik topiknya dan tautkan dari
-panduan lain. Jangan menyalin seluruh prosedur setup, tabel versi, hasil benchmark,
-atau riwayat status PR ke beberapa tempat. Ringkasan keselamatan tetap boleh ada
-pada tempat pengguna melakukan tindakan.
+When a contract changes, update its topic-owner guide and link it from
+other guides. Do not copy full setup procedures, version tables, benchmark results,
+or PR status history into multiple places. Safety summaries may still appear
+where the user performs the action.
 
-## Catatan teknis dan bukti historis
+<a id="catatan-teknis-dan-bukti-historis"></a>
+## Technical notes and historical evidence
 
-Berkas berikut mempertahankan analisis sumber, keputusan atau hasil pada revisi
-tertentu. Status seperti “pending”, “draft”, versi lama dan jumlah tes di dalamnya
-adalah catatan saat dibuat, bukan daftar pekerjaan aktif atau jaminan build terbaru.
-Gunakan panduan utama untuk tindakan saat ini, lalu baca catatan ini untuk asal-usul
-kontrak. URL/path lama dipertahankan; tidak ada penghapusan bukti.
+The following files retain source analysis, decisions or results at specific
+revisions. Statuses such as “pending”, “draft”, old versions and test counts in them
+are notes from when they were made, not an active work list or a guarantee of the latest build.
+Use the main guides for current actions, then read these notes for the origins
+of a contract. Old URLs/paths are preserved; no evidence is deleted.
 
-### Aturan retensi
+<a id="aturan-retensi"></a>
+### Retention rules
 
-- Kontrak aktif tinggal di `docs/contracts/` dan panduan pemilik topik. Keputusan
-  arsitektur yang masih mengikat tinggal di `docs/adr/`.
-- Rencana (`superpowers/plans/`) dan laporan (`superpowers/reports/`) yang sudah
-  selesai atau sudah digantikan tetap disimpan sebagai bukti revisi, tetapi tidak
-  menjadi daftar pekerjaan aktif. Setelah dua milestone atau saat digantikan,
-  ringkas keputusan yang masih berlaku ke panduan/ADR pemiliknya, lalu pindahkan
-  berkas lama ke arsip atau tandai sebagai historis.
-- Spesifikasi (`superpowers/specs/`) yang sudah diimplementasikan tetap historis
-  kecuali isinya masih menjadi kontrak aktif; kontrak aktif dipindahkan ke
-  `docs/contracts/` atau panduan pemiliknya.
-- Audit (`docs/audits/`) adalah potret revisi. Temuan yang masih berlaku ditautkan
-  dari panduan pemilik atau issue; temuan yang sudah selesai tetap sebagai bukti
-  historis dan tidak ditulis ulang.
-- Jangan menghapus bukti atau mengubah URL/path lama. Saat memindahkan berkas,
-  pertahankan tautan atau tambahkan catatan arsip di indeks ini.
-- Jangan menyalin prosedur setup, tabel versi, benchmark atau riwayat PR ke beberapa
-  tempat; perbarui pemilik topik dan tautkan dari tempat lain.
+- Active contracts live in `docs/contracts/` and the topic-owner guides. Binding
+  architecture decisions live in `docs/adr/`.
+- Plans (`superpowers/plans/`) and reports (`superpowers/reports/`) that are
+  finished or superseded are kept as revision evidence, but do not become an
+  active work list. After two milestones or when superseded, summarize still-valid
+  decisions into the owner guide/ADR, then move old files to archive or mark them historical.
+- Implemented specifications (`superpowers/specs/`) remain historical unless their
+  content is still an active contract; active contracts are moved to
+  `docs/contracts/` or their owner guide.
+- Audits (`docs/audits/`) are revision snapshots. Still-valid findings are linked
+  from the owner guide or issue; finished findings remain as historical evidence
+  and are not rewritten.
+- Do not delete evidence or change old URLs/paths. When moving files,
+  preserve links or add an archive note in this index.
+- Do not copy setup procedures, version tables, benchmarks or PR history into multiple
+  places; update the topic owner and link from elsewhere.
 
-| Topik | Catatan yang dipertahankan |
+| Topic | Retained notes |
 | --- | --- |
-| Review audit desain/hygiene | [Koreksi dan urutan tindak lanjut issue134](audits/2026-10-28-issue134-review-follow-up.md); baseline dan status implementasi tiap tahap tetap di issue/PR. |
-| Konsolidasi seluruh branch | [Disposisi 22 Oktober](audits/2026-10-22-branch-consolidation.md); [investigasi runtime aksesibilitas yang ditutup](audits/2026-10-22-tk-accessibility-candidate.md). |
-| Penutupan temuan DevOps | [Peta remediasi 22 Oktober](audits/2026-10-22-devops-remediation.md); bukti head terbaru tetap pada PR #72. |
-| Audit dan optimasi CI | [Audit 12 Oktober](audit-2026-10-12.md); [evaluasi 16 Oktober](audits/2026-10-16-optimization-completion.md); [evaluasi dua shard Windows](audits/2026-10-21-windows-shard-evaluation.md); [pengukuran fixture browser](audits/2026-10-21-browser-fixture-performance.md); [penyelesaian reuse browser](audits/2026-10-21-browser-fixture-completion.md). |
-| Audit panduan kontributor | [Audit dokumentasi dan komentar 21 Oktober](audits/2026-10-21-developer-docs-comments.md). |
-| Audit DevOps dan tindak lanjut | [Audit 22 Oktober](audits/2026-10-22-devops-audit.md); [rencana perbaikan](superpowers/plans/2026-10-22-devops-audit-repairs.md). |
-| Inventaris dan period-year | [Filter sumber](inventory-year-filter.md); [acceptance filter](inventory-year-filter-acceptance.md); [grid vs auxiliary](inventory-list-binding.md). |
-| Metadata periode | [Diagnostik cache](period-cache-diagnostics.md); [readiness terbatas](period-cache-readiness.md); [alias kode/label terverifikasi](period-metadata-conflict.md). |
-| PPN | [Tahap DOM](ppn-dom-release.md); [integrasi native PR30](ppn-native-integration.md). |
-| PPh21 dan Unifikasi | [PPh21 DOM](pph21-dom-mapping.md); [ledger native PPh21](pph21-json-native.md); [ledger native Unifikasi](unifikasi-json-native.md). |
-| Badan JSON | [Proyeksi bisnis L7 dan batas kelayakan](superpowers/reports/2026-10-23-corporate-l7-semantic.md); bentuk evidence leaves lama tidak membuktikan pemetaan template. |
-| Snapshot UI/UX | [20 Oktober sebelum Phase 2](ui-ux/baseline-2026-10-20.md); [21 Oktober setelah Phase 2](ui-ux/baseline-2026-10-21.md), dengan sumber dan batas ukur masing-masing. |
+| Design/hygiene audit review | [issue134 follow-up corrections and order](audits/2026-10-28-issue134-review-follow-up.md); baseline and implementation status of each phase remain in the issue/PR. |
+| All-branch consolidation | [22 October disposition](audits/2026-10-22-branch-consolidation.md); [closed accessibility runtime investigation](audits/2026-10-22-tk-accessibility-candidate.md). |
+| DevOps finding closure | [22 October remediation map](audits/2026-10-22-devops-remediation.md); latest head evidence remains in PR #72. |
+| CI audit and optimization | [12 October audit](audit-2026-10-12.md); [16 October evaluation](audits/2026-10-16-optimization-completion.md); [two Windows shard evaluation](audits/2026-10-21-windows-shard-evaluation.md); [browser fixture measurement](audits/2026-10-21-browser-fixture-performance.md); [browser reuse completion](audits/2026-10-21-browser-fixture-completion.md). |
+| Contributor-guide audit | [21 October documentation and comment audit](audits/2026-10-21-developer-docs-comments.md). |
+| DevOps audit and follow-up | [22 October audit](audits/2026-10-22-devops-audit.md); [repair plan](superpowers/plans/2026-10-22-devops-audit-repairs.md). |
+| Inventory and period-year | [Source filter](inventory-year-filter.md); [filter acceptance](inventory-year-filter-acceptance.md); [grid vs auxiliary](inventory-list-binding.md). |
+| Period metadata | [Cache diagnostics](period-cache-diagnostics.md); [limited readiness](period-cache-readiness.md); [verified code/label aliases](period-metadata-conflict.md). |
+| PPN | [DOM phase](ppn-dom-release.md); [PR30 native integration](ppn-native-integration.md). |
+| PPh21 and Unifikasi | [PPh21 DOM](pph21-dom-mapping.md); [PPh21 native ledger](pph21-json-native.md); [Unifikasi native ledger](unifikasi-json-native.md). |
+| Badan JSON | [L7 business projection and eligibility limits](superpowers/reports/2026-10-23-corporate-l7-semantic.md); the old evidence-leaves form does not prove template mapping. |
+| UI/UX snapshots | [20 October before Phase 2](ui-ux/baseline-2026-10-20.md); [21 October after Phase 2](ui-ux/baseline-2026-10-21.md), with their respective sources and measurement limits. |
 
 <details>
-<summary>Spesifikasi, rencana dan laporan per revisi</summary>
+<summary>Specifications, plans and reports by revision</summary>
 
-Snapshot yang sudah disetujui tidak ditulis ulang agar terlihat seperti status
-hari ini. Rencana lama bukan otorisasi baru untuk akses live, merge atau deployment.
+Approved snapshots are not rewritten to look like today's status.
+Old plans are not new authorization for live access, merge or deployment.
 
-### Spesifikasi
+<a id="spesifikasi"></a>
+### Specifications
 
 - [SPT Downloader — Windows Desktop Design](superpowers/specs/2026-10-09-windows-desktop-design.md)
-- [Desain pemilihan SPT dan workbook per masa](superpowers/specs/2026-10-12-period-selection-layout-design.md)
-- [Spesifikasi implementasi MagicPath B → Tkinter/ttk](superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
-- [Pilot sumber detail JSON-hybrid untuk SPT Badan dan Masa](superpowers/specs/2026-10-13-spt-json-hybrid-design.md)
+- [SPT selection and per-Masa workbook design](superpowers/specs/2026-10-12-period-selection-layout-design.md)
+- [MagicPath B → Tkinter/ttk implementation specification](superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+- [JSON-hybrid detail-source pilot for SPT Badan and Masa](superpowers/specs/2026-10-13-spt-json-hybrid-design.md)
 - [Native JSON PPh Unifikasi](superpowers/specs/2026-10-19-unifikasi-native-json.md)
-- [MagicPath B — Tahap 2: dialog pilihan SPT dan penggantian hasil](superpowers/specs/2026-10-20-magicpath-b-phase2-dialogs-design.md)
-- [Desain sorting pemilihan SPT: jenis, masa, dan pembetulan](superpowers/specs/spt-selection-sorting-design.md)
+- [MagicPath B — Phase 2: SPT selection and result-replacement dialogs](superpowers/specs/2026-10-20-magicpath-b-phase2-dialogs-design.md)
+- [SPT selection sorting design: type, Masa, and amendment](superpowers/specs/spt-selection-sorting-design.md)
 
-### Rencana
+<a id="rencana"></a>
+### Plans
 
 - [SPT Downloader Windows Desktop Implementation Plan](superpowers/plans/2026-10-09-windows-desktop.md)
-- [Rencana pengembangan, CI, dan persiapan Python 3.14](superpowers/plans/2026-10-12-development-ci-py314.md)
-- [Rencana implementasi pemilihan SPT dan workbook per masa](superpowers/plans/2026-10-12-period-selection-layout.md)
-- [MagicPath B — Tahap 1: State, Copy, dan Shell — Implementation Plan](superpowers/plans/2026-10-13-magicpath-b-tkinter-phase1.md)
+- [Development, CI, and Python 3.14 preparation plan](superpowers/plans/2026-10-12-development-ci-py314.md)
+- [SPT selection and per-Masa workbook implementation plan](superpowers/plans/2026-10-12-period-selection-layout.md)
+- [MagicPath B — Phase 1: State, Copy, and Shell — Implementation Plan](superpowers/plans/2026-10-13-magicpath-b-tkinter-phase1.md)
 - [PR consolidation implementation plan](superpowers/plans/2026-10-13-pr-consolidation.md)
 - [Consolidation of PR18 and PR19 — Implementation Plan](superpowers/plans/2026-10-15-pr18-pr19-consolidation.md)
-- [Diagnostik lokal untuk bugfixing — Implementation Plan](superpowers/plans/2026-10-15-safe-diagnostics.md)
+- [Local diagnostics for bug fixing — Implementation Plan](superpowers/plans/2026-10-15-safe-diagnostics.md)
 - [SPT optimization completion](superpowers/plans/2026-10-16-optimization-completion.md)
 - [Corporate observer missing-period repair](superpowers/plans/2026-10-19-corporate-missing-period.md)
 - [Inventory/native readiness repair — trace and delivery plan](superpowers/plans/2026-10-19-inventory-native-readiness.md)
@@ -129,14 +135,16 @@ hari ini. Rencana lama bukan otorisasi baru untuk akses live, merge atau deploym
 - [Pagination, benchmark logging, and JSON-hybrid default implementation plan](superpowers/plans/2026-10-19-pagination-benchmark-json-default.md)
 - [MagicPath B — Phase 2 Dialogs Implementation Plan](superpowers/plans/2026-10-20-magicpath-b-phase2-dialogs.md)
 - [Phase 2 Dialog Performance Implementation Plan](superpowers/plans/2026-10-21-phase2-performance.md)
-- [Penyelesaian prioritas 4 — fixture browser sintetis](superpowers/plans/2026-10-21-browser-fixture-completion.md)
+- [Priority 4 completion — synthetic browser fixtures](superpowers/plans/2026-10-21-browser-fixture-completion.md)
 
-### Laporan
+<a id="laporan"></a>
+### Reports
 
-- [Penerimaan otomatis sepuluh persyaratan SPT Downloader](superpowers/reports/2026-10-13-feature-acceptance.md)
-- [B-TK-P1 — Bukti implementasi tahap 1](superpowers/reports/2026-10-13-ui-b-phase1-evidence.md)
-- [Bukti UI B — Phase 2 dialog pemilihan dan penggantian](superpowers/reports/2026-10-20-ui-b-phase2-evidence.md)
+- [Automated acceptance of the ten SPT Downloader requirements](superpowers/reports/2026-10-13-feature-acceptance.md)
+- [B-TK-P1 — Phase 1 implementation evidence](superpowers/reports/2026-10-13-ui-b-phase1-evidence.md)
+- [UI B evidence — Phase 2 selection and replacement dialogs](superpowers/reports/2026-10-20-ui-b-phase2-evidence.md)
 - [Phase 2 Performance — evidence and remaining limits](superpowers/reports/2026-10-21-phase2-performance-evidence.md)
 - [PR20 retirement — residual scenario disposition](superpowers/reports/2026-10-21-pr20-retirement.md)
 
 </details>
+
