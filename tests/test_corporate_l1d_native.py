@@ -9,6 +9,7 @@ import coretax
 import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l7_native import FRAME, selected, packet as primary_packet, bindings as old_bindings
 from test_corporate_l11c_native import L11C_PINS
 from test_corporate_l1d_projection import source, HEADERS, SPANS
@@ -25,12 +26,8 @@ def envelope(model='Normal', migrated=False):
     if migrated:
         # Migrated totals are copied, not recalculated from the zero4500/4700.
         form[ROOT]['L1dTreeTotalRow'] = {key: 13 for key in form[ROOT]['L1dTreeTotalRow']}
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED', 'IsMigrated': migrated,
-        'BusinessClassification': 'BC04',
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, model=model, extra={
+        'IsMigrated': migrated, 'BusinessClassification': 'BC04'})
 
 
 def packet(value=None):

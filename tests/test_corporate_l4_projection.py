@@ -8,6 +8,7 @@ import coretax_corporate_projection as projection
 from coretax_json import (_UnsupportedMetadata, _corporate_json, _corporate_request_key,
                           adapt_corporate_detail, has_audit_dump_tables)
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from support_templates import section, source_run
 
 GRID = projection.CORPORATE_L4_GRID_URL
@@ -43,9 +44,9 @@ def project(form=None, *, rows=None, footer_value=None, **options):
 
 
 def request(**overrides):
-    return {'ReturnSheetRecordId': corpus.RECORD_ID, 'LanguageId': 'id-ID', 'First': 0,
-            'Rows': 10, 'SortField': '', 'SortOrder': 1, 'Filters': [],
-            'PeriodYear': str(corpus.SCOPE[1]), **overrides}
+    first = overrides.pop('First', 0)
+    period_year = overrides.pop('PeriodYear', corpus.SCOPE[1])
+    return {**shared.request(first, period_year=period_year), **overrides}
 
 
 def table_proofs():

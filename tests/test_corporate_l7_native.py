@@ -12,6 +12,7 @@ from coretax_build_pins import load_build_pins
 import coretax_exporter as exporter
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l7_projection import ROOT, HEADERS, SPANS, raw_source
 from test_json_hybrid_native import ASSET, BUILD, NativeFixture, browser as browser, PDF_URL
 
@@ -41,12 +42,7 @@ def envelope(model='Normal'):
     form = corpus.current_form()
     form['MainFormData']['NetIncomeBeforeTax'] = corpus.Number('1000')
     form[ROOT] = raw_source()
-    return {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': {
-        'TIN': corpus.NPWP, 'PeriodYear': 2025, 'IsDraft': True,
-        'ReturnSheetStatusCode': 'SUBMITTED',
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, model=model, error_code=0)
 
 
 def marker():

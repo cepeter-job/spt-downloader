@@ -2,7 +2,9 @@
 import html
 
 from l1d_observer_fixture import Fixture as BaseFixture
-from test_corporate_l8_native import envelope, HEADERS, GROUP
+from support_observer_fixture_data import (
+    l8_envelope as envelope, L8_HEADERS as HEADERS, L8_GROUP as GROUP,
+)
 import support_json_corpus as corpus
 from conftest import pin_override
 

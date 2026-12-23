@@ -9,6 +9,7 @@ import coretax
 import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l7_native import FRAME, REQUEST, selected
 from test_corporate_l11c_native import L11C_PINS
 from test_corporate_l8_projection import ROOT, HEADERS, inputs
@@ -33,12 +34,8 @@ def envelope(model='Normal', *, net=12345, turnover=100000):
         **dict.fromkeys(FLAGS, 0), **dict.fromkeys(ZEROS, 0))
     # Source contract: TaxRate and the visibility flags live on MainFormData
     # only; the live outer payload carries no copy of either.
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025, 'IsDraft': True,
-        'PeriodMonthStart': 1, 'PeriodMonthEnd': 12,
-        'ReturnSheetStatusCode': 'SUBMITTED',
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, model=model, extra={
+        'PeriodMonthStart': 1, 'PeriodMonthEnd': 12})
 
 
 def lifetime(*, attempt=corpus.ATTEMPT):
@@ -341,12 +338,8 @@ def loss_envelope(model='Normal'):
         FiscalNetIncomeAfterTax=LOSS_NET, TaxableIncome=0,
         AccountingPeriodStart=1, AccountingPeriodEnd=12,
         **dict.fromkeys(FLAGS, 0), **dict.fromkeys(ZEROS, 0))
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025, 'IsDraft': True,
-        'PeriodMonthStart': 1, 'PeriodMonthEnd': 12,
-        'ReturnSheetStatusCode': 'SUBMITTED',
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, model=model, extra={
+        'PeriodMonthStart': 1, 'PeriodMonthEnd': 12})
 
 
 @pytest.mark.parametrize('model, l13, receipt', [
