@@ -11,7 +11,8 @@ from openpyxl.styles import Border, Color, Side
 
 from coretax_template_cells import (load_template_workbook, _write, _grow,
                                     _raw_evidence, _unmapped_identities,
-                                    _compact_layout as _shared_compact_layout)
+                                    _compact_layout as _shared_compact_layout,
+                                    _write_amount as _shared_write_amount)
 
 FORMS = ['L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L9', 'L10-A', 'L10-C',
          'L11-A', 'L11-B', 'L11-C']
@@ -608,39 +609,17 @@ def _columns(table, sheet, header):
 
 def _write_amount(sheet, row, column, value, *, subtract=False, number_default=False):
     # Display precision never rounds or rewrites the captured numeric value.
-    sheet.cell(row, column).number_format = ACCOUNTING
-    text = value
-    if isinstance(text, str):
-        if text in ('', 'Rp.', 'Rp'):
-            _write(sheet, row, column, None)
-            return True
-        marker = re.fullmatch(r'Rp\.?\s*\|\s*([^|]+)', text)
-        if marker:
-            text = marker.group(1)
-        # Only the reviewed L10-C body uses DecimalPipe's default 0..3
-        # fraction digits. Other forms and every footer keep the 2-digit parser.
-        fraction = r'(?:,[0-9]{1,3})?' if number_default is True else r'(?:,[0-9]{1,2})?'
-        if not re.fullmatch(r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)' + fraction, text):
-            _write(sheet, row, column, value)
-            return False
-        number = Decimal(text.replace('.', '').replace(',', '.'))
-    elif type(text) in (int, float):
-        number = Decimal(str(text))
-    elif text is None:
-        _write(sheet, row, column, None)
-        return True
-    else:
-        _write(sheet, row, column, value)
-        return False
-    if not number.is_finite() or Decimal(format(number, '.15g')) != number:
-        _write(sheet, row, column, value)
-        return False
-    converted = float(number)
-    if not math.isfinite(converted):
-        _write(sheet, row, column, value)
-        return False
-    _write(sheet, row, column, -abs(converted) if subtract else converted)
-    return True
+    return _shared_write_amount(
+        sheet, row, column, value,
+        subtract=subtract,
+        number_format=ACCOUNTING,
+        max_fraction=3 if number_default is True else 2,
+        currency_marker=True,
+        accept_number_types=True,
+        blank_strings=('', 'Rp.', 'Rp'),
+        normalize_blank_to_none=True,
+        strict_str_roundtrip=False,
+    )
 
 
 def _write_l2_number(sheet, row, column, value, *, monetary=True, subtract=False):
