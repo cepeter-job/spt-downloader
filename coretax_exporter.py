@@ -714,7 +714,7 @@ def _export_summary_sheet(wb, run, records):
     summary.title = 'Ringkasan'
     setup_sheet(summary, [30, 58, 20, 20, 20, 20, 20, 20], 'A12')
     band(summary, 1, 'CORETAX | EKSPOR SPT')
-    put(summary, 2, 1, 'READ-ONLY � Data perpajakan rahasia / Confidential')
+    put(summary, 2, 1, 'READ-ONLY • Data perpajakan rahasia / Confidential')
     captured = sum(bool(r.get('capture_complete')) for r in records)
     rows = [
         (4, 'NPWP', run['npwp']),

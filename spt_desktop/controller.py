@@ -340,13 +340,20 @@ class _JobConsentMixin:
 
 
 class _JobLifecycleMixin:
-    def _enqueue(self,event):
-        try:self._queue.put_nowait(event)
+    def _enqueue(self, event):
+        try:
+            self._queue.put_nowait(event)
         except queue.Full:
-            try:self._queue.get_nowait()
-            except queue.Empty:pass
-            try:self._queue.put_nowait(event)
-            except queue.Full:pass
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                # Queue emptied concurrently; retry the bounded enqueue.
+                pass
+            try:
+                self._queue.put_nowait(event)
+            except queue.Full:
+                # Still full after one drop; this event is dropped.
+                pass
 
     def _drain(self):
         for _ in range(128):

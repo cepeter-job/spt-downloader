@@ -2657,27 +2657,6 @@ def _l3b_footer_matches(payload, snapshot):
                 or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals)
 
 
-def _l3b_page_reply(capture, query, spec, js, deadline, check_cancel):
-    from coretax_json import CORPORATE_L3_GRID_URL
-    from coretax_l3b_native import _NATIVE_REQUEST_MS
-    from coretax_portal_request import CORETAX_SESSION_PREFIX
-    remaining = int((deadline - time.monotonic()) * 1000)
-    if remaining <= 0:
-        return None
-    reply = capture._component_document.evaluate(js, {
-        **spec, 'origin': ORIGIN, 'method': 'POST',
-        'path': urlparse(CORPORATE_L3_GRID_URL).path, 'body': query,
-        'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
-        'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024})
-    capture._cancel(check_cancel)
-    if isinstance(reply, dict) and reply.get('status') in (401, 403):
-        capture._reason('authorization-rejected')
-        return None
-    if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
-        return None
-    return reply
-
-
 class _L3bPagesMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2692,7 +2671,7 @@ class _L3bPagesMixin:
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
             native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
         )
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         self._cancel(check_cancel)
         self._verify_binding()
@@ -2825,9 +2804,20 @@ class _L3bPagesMixin:
                 if not check():
                     return False
                 before = self._seen
+                remaining = int((deadline - time.monotonic()) * 1000)
+                if remaining <= 0:
+                    return False
                 gate = 'page_transport'
-                reply = _l3b_page_reply(self, query, spec, js, deadline, check_cancel)
-                if not check() or reply is None:
+                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
+                    'method': 'POST', 'path': urlparse(CORPORATE_L3_GRID_URL).path,
+                    'body': query, 'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024})
+                self._cancel(check_cancel)
+                if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                    self._reason('authorization-rejected')
+                    return False
+                if (not check() or not isinstance(reply, dict) or reply.get('status') != 200
+                        or not isinstance(reply.get('raw'), str)):
                     return False
                 gate = 'page_packet'
                 raw = take(CORPORATE_L3_GRID_URL, query, after=before)
