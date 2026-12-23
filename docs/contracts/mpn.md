@@ -249,7 +249,7 @@ Do not let probe add rows or change any original response metadata.
 Require held replay to check literal query, unique coverage, ordering, role, original bytes, and probe before accepting derived count.
 Do not permit additional evidence after probe.
 Keep legacy fixed/frontier exact terminal contracts unchanged.
-Accept original 10-row live terminal proved by empty probe whose total was probe offset+Rows; require independent live acceptance for generalized sizes and first-page shapes.
+The original 10-row live terminal was proved by an empty probe whose total was probe offset+Rows; generalized sizes and first-page shapes still require independent live acceptance.
 Require same independent probe for first-page rounded empty candidate; keep noninitial empty rounded tails refused.
 Do not reinterpret exact zero or fixed/detail pagination.
 
