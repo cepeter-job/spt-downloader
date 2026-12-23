@@ -1728,10 +1728,7 @@ class _CaptureSealingMixin:
             self._counts['pending'] += len(self._requests)
             self._reason('response-after-final-drain')
             self._requests.clear()
-        for endpoint, sequences in getattr(self, '_masa_failed_seeds', {}).items():
-            consumed = getattr(self, '_masa_consumed_seeds', {}).get(endpoint, set())
-            if any(sequence not in consumed for sequence in sequences):
-                self._reason('request-failed')
+        self._record_unconsumed_masa_seeds()
         result = {'version': 1, 'attempt': self.attempt, 'record_id': self.record_id,
                   'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
                   'limits': dict(self._limits), 'counts': dict(self._counts),
@@ -1830,10 +1827,7 @@ class _RequestEventsMixin:
             observation = {'target': target, 'frame_url': frame.url, 'url': request.url,
                            'method': request.method, 'request_json': request_json,
                            'sequence': self._seen, 'status': None}
-            direct_dispatch = getattr(self, '_masa_dispatch_active', 0) > 0
-            direct_sequences = getattr(self, '_masa_direct_sequences', None)
-            if direct_dispatch and direct_sequences is not None:
-                direct_sequences.setdefault(request.url, set()).add(self._seen)
+            self._record_masa_direct_sequence(request.url, self._seen)
             self._observations.append(observation)
             self._requests[request] = {**observation, 'frame': frame,
                                        'observation': observation,
@@ -1842,6 +1836,13 @@ class _RequestEventsMixin:
         except Exception:
             # Driver/JSON exception text may contain credentials; never persist it.
             self._reason('request-context-unavailable')
+
+    def _record_masa_direct_sequence(self, url, sequence):
+        direct_dispatch = getattr(self, '_masa_dispatch_active', 0) > 0
+        direct_sequences = getattr(self, '_masa_direct_sequences', None)
+        if direct_dispatch and direct_sequences is not None:
+            direct_sequences.setdefault(url, set()).add(sequence)
+
     def _on_response(self, response):
         entry = self._requests.get(response.request)
         if entry is None:
@@ -3046,6 +3047,107 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
     return True, pages
 
 
+def _masa_replacement_admitted(failed_sequences, replacement_sequence, *,
+                              reacquire_attempted, recorded_replacement):
+    return (
+        reacquire_attempted
+        and recorded_replacement == replacement_sequence
+        and all(replacement_sequence > failed_sequence
+                for failed_sequence in failed_sequences)
+    )
+
+
+def _masa_recovery_state(capture, endpoint):
+    failed_sequences = getattr(capture, '_masa_failed_seeds', {}).get(endpoint, set())
+    recorded_replacement = getattr(capture, '_masa_reacquired_sequences', {}).get(endpoint)
+    reacquire_attempted = endpoint in getattr(
+        capture, '_masa_seed_reacquire_attempted', set())
+    reentry_begun = reacquire_attempted or recorded_replacement is not None
+    recovery_floor = (recorded_replacement
+                      if failed_sequences and recorded_replacement is not None else None)
+    return (failed_sequences, recorded_replacement, reacquire_attempted,
+            reentry_begun, recovery_floor)
+
+
+def _masa_raise_if_wrong_record(query, record_id):
+    if (isinstance(query, dict) and 'ReturnSheetRecordId' in query and (
+            type(query['ReturnSheetRecordId']) is not str
+            or query['ReturnSheetRecordId'] != record_id)):
+        raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
+
+
+def _masa_valid_initial_query(initial, bound_url, record_id):
+    query = initial['request_json']
+    _masa_raise_if_wrong_record(query, record_id)
+    return (isinstance(query, dict)
+            and initial['method'] == 'POST'
+            and initial['frame_url'] == bound_url
+            and initial['status'] in (None, 200))
+
+
+def _select_masa_initial_seed(capture, endpoint, record_id):
+    (failed_sequences, recorded_replacement, reacquire_attempted,
+     reentry_begun, recovery_floor) = _masa_recovery_state(capture, endpoint)
+    observations = [item for item in capture.request_observations()
+                    if item['url'] == endpoint
+                    and item['sequence'] not in failed_sequences]
+    if recovery_floor is not None:
+        observations = [item for item in observations
+                        if item['sequence'] >= recovery_floor]
+    if len(observations) != 1:
+        return False, 'initial_request', None, None, failed_sequences, recovery_floor
+    initial = observations[0]
+    if not _masa_valid_initial_query(initial, capture._bound_url, record_id):
+        return False, 'initial_request', None, None, failed_sequences, recovery_floor
+    if failed_sequences and not _masa_replacement_admitted(
+            failed_sequences, initial['sequence'],
+            reacquire_attempted=reacquire_attempted,
+            recorded_replacement=recorded_replacement):
+        if not reentry_begun:
+            # Ordinary first acquire: the observer owns one tab
+            # re-entry/reacquire attempt after this refusal.
+            return False, 'initial_request', None, None, failed_sequences, recovery_floor
+        capture._reason('request-failed')
+        return False, 'recovery_ownership', None, None, failed_sequences, recovery_floor
+    return True, 'initial_query', initial, initial['request_json'], failed_sequences, recovery_floor
+
+
+def _masa_grid_fingerprint(item):
+    return json.dumps([item['method'], item['frame_url'], item['status'],
+                       item['request_json']], sort_keys=True)
+
+
+def _masa_inventory_matches(capture, endpoint, queries, failed_sequences, recovery_floor):
+    observations = capture.request_observations()
+    if recovery_floor is not None:
+        observations = [item for item in observations
+                        if item['sequence'] >= recovery_floor]
+    actual = [_masa_grid_fingerprint(item) for item in observations
+              if item['url'] == endpoint
+              and item['sequence'] not in failed_sequences]
+    expected = [json.dumps(['POST', capture._bound_url, 200, q], sort_keys=True)
+                for q in queries]
+    return sorted(actual) == sorted(expected)
+
+
+def _masa_recovery_consumption(capture, endpoint, replacement_sequence, failed_sequences):
+    if not failed_sequences:
+        return True, None
+    recorded_replacement = getattr(capture, '_masa_reacquired_sequences', {}).get(endpoint)
+    reacquire_attempted = endpoint in getattr(
+        capture, '_masa_seed_reacquire_attempted', set())
+    if not _masa_replacement_admitted(
+            failed_sequences, replacement_sequence,
+            reacquire_attempted=reacquire_attempted,
+            recorded_replacement=recorded_replacement):
+        capture._reason('request-failed')
+        return False, 'recovery_ownership'
+    consumed_seeds = getattr(capture, '_masa_consumed_seeds', None)
+    if consumed_seeds is not None:
+        consumed_seeds.setdefault(endpoint, set()).update(failed_sequences)
+    return True, None
+
+
 class _MasaSeedMixin:
     """Failed natural Masa grid seed quarantine/reacquire; no state of its own."""
 
@@ -3095,6 +3197,12 @@ class _MasaSeedMixin:
             sleep_ms = 100 if remaining == float('inf') else min(
                 100, max(1, int(remaining * 1000)))
             self._bound.wait_for_timeout(sleep_ms)
+
+    def _record_unconsumed_masa_seeds(self):
+        for endpoint, sequences in getattr(self, '_masa_failed_seeds', {}).items():
+            consumed = getattr(self, '_masa_consumed_seeds', {}).get(endpoint, set())
+            if any(sequence not in consumed for sequence in sequences):
+                self._reason('request-failed')
 
 
 class _MasaGridMixin:
@@ -3196,47 +3304,12 @@ class _MasaGridMixin:
             if not bound():
                 return False
             gate = 'initial_request'
-            failed_sequences = getattr(self, '_masa_failed_seeds', {}).get(endpoint, set())
-            recorded_replacement = getattr(self, '_masa_reacquired_sequences', {}).get(endpoint)
-            reacquire_attempted = endpoint in getattr(
-                self, '_masa_seed_reacquire_attempted', set())
-            recovery_reentry_begun = reacquire_attempted or recorded_replacement is not None
-            recovery_floor = (recorded_replacement
-                              if failed_sequences and recorded_replacement is not None else None)
-            observations = [item for item in self.request_observations()
-                            if item['url'] == endpoint
-                            and item['sequence'] not in failed_sequences]
-            if recovery_floor is not None:
-                observations = [item for item in observations
-                                if item['sequence'] >= recovery_floor]
-            if len(observations) != 1:
+            (seed_ok, seed_gate, initial, query, failed_sequences,
+             recovery_floor) = _select_masa_initial_seed(self, endpoint, self.record_id)
+            if not seed_ok:
+                gate = seed_gate
                 return False
-            initial = observations[0]
-            query = initial['request_json']
-            if isinstance(query, dict) and 'ReturnSheetRecordId' in query and (
-                    type(query['ReturnSheetRecordId']) is not str or query['ReturnSheetRecordId'] != self.record_id):
-                raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
-            if (not isinstance(query, dict) or initial['method'] != 'POST'
-                    or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
-                return False
-            if failed_sequences:
-                replacement_sequence = initial['sequence']
-                recovery_valid = (
-                    reacquire_attempted
-                    and recorded_replacement == replacement_sequence
-                    and all(replacement_sequence > failed_sequence
-                            for failed_sequence in failed_sequences)
-                )
-                if not recovery_valid:
-                    if not recovery_reentry_begun:
-                        # Ordinary first acquire: the observer owns one tab
-                        # re-entry/reacquire attempt after this refusal.
-                        gate = 'initial_request'
-                        return False
-                    self._reason('request-failed')
-                    gate = 'recovery_ownership'
-                    return False
-            gate = 'initial_query'
+            gate = seed_gate
             ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
             seed = _masa_reviewed_grid_query(
                 query, self.record_id, ppn_normal_vat=ppn_normal_vat)
@@ -3275,37 +3348,14 @@ class _MasaGridMixin:
             if not bound():
                 return False
             gate = 'request_inventory'
-            def fingerprint(item):
-                return json.dumps([item['method'], item['frame_url'], item['status'],
-                                   item['request_json']], sort_keys=True)
-            inventory_observations = self.request_observations()
-            if recovery_floor is not None:
-                inventory_observations = [item for item in inventory_observations
-                                          if item['sequence'] >= recovery_floor]
-            actual = [fingerprint(item) for item in inventory_observations
-                      if item['url'] == endpoint
-                      and item['sequence'] not in failed_sequences]
-            expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]
-            if sorted(actual) != sorted(expected):
+            if not _masa_inventory_matches(
+                    self, endpoint, queries, failed_sequences, recovery_floor):
                 return False
-            replacement_sequence = initial['sequence']
-            if failed_sequences:
-                recorded_replacement = getattr(self, '_masa_reacquired_sequences', {}).get(endpoint)
-                reacquire_attempted = endpoint in getattr(
-                    self, '_masa_seed_reacquire_attempted', set())
-                recovery_valid = (
-                    reacquire_attempted
-                    and recorded_replacement == replacement_sequence
-                    and all(replacement_sequence > failed_sequence
-                            for failed_sequence in failed_sequences)
-                )
-                if not recovery_valid:
-                    self._reason('request-failed')
-                    gate = 'recovery_ownership'
-                    return False
-                consumed_seeds = getattr(self, '_masa_consumed_seeds', None)
-                if consumed_seeds is not None:
-                    consumed_seeds.setdefault(endpoint, set()).update(failed_sequences)
+            recovery_ok, recovery_gate = _masa_recovery_consumption(
+                self, endpoint, initial['sequence'], failed_sequences)
+            if not recovery_ok:
+                gate = recovery_gate
+                return False
             completed_endpoints = getattr(self, '_masa_completed_endpoints', None)
             if completed_endpoints is not None:
                 completed_endpoints.add(endpoint)

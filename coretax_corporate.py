@@ -404,39 +404,30 @@ def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=No
             raise PlaywrightTimeoutError('Masa panel deadline exhausted')
         return max(1, int(remaining * 1000))
 
-    try:
-        timeout = operation_timeout()
-        initial_id = tab.get_attribute('aria-controls', timeout=timeout)
-        allowed_href = (None, '', '#') + (('#' + initial_id,) if initial_id else ())
-        timeout = operation_timeout()
-        if tab.get_attribute('href', timeout=timeout) not in allowed_href:
-            return None
-        timeout = operation_timeout()
-        if tab.inner_text(timeout=timeout).strip() != caption:
-            return None
-        timeout = operation_timeout()
-        if before_click is not None:
-            before_click()
-        tab.click(timeout=timeout)
-        if deadline is None:
-            wait_idle(page, settle=False)
-        else:
-            timeout = operation_timeout()
-            wait_idle(page, settle=False, timeout_ms=timeout)
-        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
-        panel = _wait_tab_panel(view, tab, caption, check_cancel,
-                                initial_panel_id=initial_id or None, deadline=deadline)
+    def read_tab_binding():
         timeout = operation_timeout()
         current_id = tab.get_attribute('aria-controls', timeout=timeout)
         allowed_href = (None, '', '#') + (('#' + current_id,) if current_id else ())
         timeout = operation_timeout()
         if tab.get_attribute('href', timeout=timeout) not in allowed_href:
-            return None
+            return None, False
+        timeout = operation_timeout()
+        if tab.inner_text(timeout=timeout).strip() != caption:
+            return None, False
+        return current_id, True
+
+    def confirm_structure():
+        timeout = operation_timeout()
+        current_id = tab.get_attribute('aria-controls', timeout=timeout)
+        allowed_href = (None, '', '#') + (('#' + current_id,) if current_id else ())
+        timeout = operation_timeout()
+        if tab.get_attribute('href', timeout=timeout) not in allowed_href:
+            return False
         # Native bindings still reject duplicate IDs, including nested targets.
         if current_id:
             operation_timeout()
             if view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
-                return None
+                return False
         timeout = operation_timeout()
         owner = view.element_handle(timeout=timeout)
         try:
@@ -448,11 +439,31 @@ def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=No
                     panels.parentElement === owner && e.closest('.p-tabview') === owner;
             }''', owner, timeout=timeout)
             if direct is not True:
-                return None
+                return False
         finally:
             owner.dispose()
         operation_timeout()
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        return True
+
+    try:
+        initial_id, ready = read_tab_binding()
+        if not ready:
+            return None
+        if before_click is not None:
+            before_click()
+        timeout = operation_timeout()
+        tab.click(timeout=timeout)
+        if deadline is None:
+            wait_idle(page, settle=False)
+        else:
+            timeout = operation_timeout()
+            wait_idle(page, settle=False, timeout_ms=timeout)
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        panel = _wait_tab_panel(view, tab, caption, check_cancel,
+                                initial_panel_id=initial_id or None, deadline=deadline)
+        if not confirm_structure():
+            return None
         return panel
     except PlaywrightTimeoutError:
         _check_cancel(check_cancel)

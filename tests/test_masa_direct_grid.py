@@ -864,8 +864,35 @@ def test_native_panel_stop_during_attribute_read_skips_click():
     assert tab.clicks == []
 
 
-@pytest.mark.parametrize('advance_at', ['count', 'evaluate'])
-def test_native_panel_deadline_refreshed_before_handle_and_return(monkeypatch, advance_at):
+def test_native_panel_stop_during_before_click_skips_click():
+    page = SimpleNamespace(url=MASA_FRAME)
+    owner = SimpleNamespace(dispose=lambda: None)
+    view = SimpleNamespace(
+        locator=lambda selector: SimpleNamespace(count=lambda: 1),
+        element_handle=lambda timeout=None: owner,
+    )
+    record = {'list_url': MASA_FRAME, 'record_id': RECORD}
+    cancelled = False
+
+    def check_cancel():
+        if cancelled:
+            raise driver.CaptureCancelled('SYNTHETIC STOP')
+
+    tab = _DeadlineTab()
+
+    def before_click():
+        nonlocal cancelled
+        cancelled = True
+
+    with pytest.raises(driver.CaptureCancelled):
+        masa_observer._native_panel(
+            page, view, tab, 'INDUK', record, check_cancel,
+            deadline=time.monotonic() + 10, before_click=before_click)
+    assert tab.clicks == []
+
+
+@pytest.mark.parametrize('advance_at', ['before_click', 'count', 'evaluate'])
+def test_native_panel_deadline_refreshed_before_click_handle_and_return(monkeypatch, advance_at):
     page = SimpleNamespace(url=MASA_FRAME)
     clock = [1000.0]
     deadline = 1005.0
@@ -892,6 +919,10 @@ def test_native_panel_deadline_refreshed_before_handle_and_return(monkeypatch, a
             clock[0] = deadline + 1
         return True
 
+    def before_click():
+        if advance_at == 'before_click':
+            clock[0] = deadline + 1
+
     panel = SimpleNamespace(evaluate=evaluate)
     view = SimpleNamespace(
         locator=lambda selector: SimpleNamespace(count=count),
@@ -900,14 +931,20 @@ def test_native_panel_deadline_refreshed_before_handle_and_return(monkeypatch, a
     record = {'list_url': MASA_FRAME, 'record_id': RECORD}
     tab = _DeadlineTab()
     result = masa_observer._native_panel(
-        page, view, tab, 'INDUK', record, None, deadline=deadline)
+        page, view, tab, 'INDUK', record, None, deadline=deadline,
+        before_click=before_click)
     assert result is None
-    assert tab.clicks == [5000]
-    assert wait_calls == [5000]
-    if advance_at == 'count':
+    if advance_at == 'before_click':
+        assert tab.clicks == []
+        assert wait_calls == []
         assert handle_calls == []
     else:
-        assert handle_calls == [5000]
+        assert tab.clicks == [5000]
+        assert wait_calls == [5000]
+        if advance_at == 'count':
+            assert handle_calls == []
+        else:
+            assert handle_calls == [5000]
 
 
 def test_reacquire_watermark_ignores_spontaneous_seed_before_click(monkeypatch, tmp_path):
@@ -1280,6 +1317,29 @@ def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
     assert captured == {'detail_source': 'json-first', 'masa_api_first': expected_option}
 
 
+def _protocol_initial_observations(defect, seed, observation):
+    obs = [observation(seed, 1)]
+    if defect not in ('ambiguous', 'failed-seed', 'pre-reentry-replacement'):
+        return obs
+    failed_seed = defect in ('failed-seed', 'pre-reentry-replacement')
+    obs[0] = observation(seed, 1, status=None if failed_seed else 200)
+    obs.append(observation(seed, 2))
+    return obs
+
+
+def _assert_masa_seed_recovery_result(defect, counters, fake, endpoint, reasons):
+    if defect == 'pre-reentry-replacement':
+        assert counters['dispatch'] == 0
+        assert fake._masa_consumed_seeds == {}
+        assert fake._masa_completed_endpoints == set()
+        assert fake._masa_seed_reacquire_attempted == set()
+        assert reasons == []
+    if defect == 'failed-seed':
+        assert fake._masa_consumed_seeds == {endpoint: {1}}
+        assert fake._masa_completed_endpoints == {endpoint}
+        assert fake._masa_reacquired_sequences == {endpoint: 2}
+
+
 @pytest.mark.parametrize('defect', [
     'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
     'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',
@@ -1342,11 +1402,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         item.update(overrides)
         return item
 
-    obs = [observation(seed, 1)]
-    if defect in ('ambiguous', 'failed-seed', 'pre-reentry-replacement'):
-        failed_seed = defect in ('failed-seed', 'pre-reentry-replacement')
-        obs[0] = observation(seed, 1, status=None if failed_seed else 200)
-        obs.append(observation(seed, 2))
+    obs = _protocol_initial_observations(defect, seed, observation)
     counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
     reasons = ['prior'] if defect == 'prior-reason' else []
 
@@ -1477,16 +1533,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             acquired = acquire()
             assert acquired is (defect in ('cleanup', 'grouped-marker', 'failed-seed'))
             assert fake._masa_dispatch_active == 0
-            if defect == 'pre-reentry-replacement':
-                assert counters['dispatch'] == 0
-                assert fake._masa_consumed_seeds == {}
-                assert fake._masa_completed_endpoints == set()
-                assert fake._masa_seed_reacquire_attempted == set()
-                assert reasons == []
-            if defect == 'failed-seed':
-                assert fake._masa_consumed_seeds == {endpoint: {1}}
-                assert fake._masa_completed_endpoints == {endpoint}
-                assert fake._masa_reacquired_sequences == {endpoint: 2}
+            _assert_masa_seed_recovery_result(defect, counters, fake, endpoint, reasons)
         assert log.flush()
 
     if defect == 'auth-401':
