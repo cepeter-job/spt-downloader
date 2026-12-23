@@ -8,7 +8,7 @@ import coretax_browser as driver
 import coretax_corporate
 import coretax_l3b_native as pilot
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, adapt_corporate_detail
-from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
+from coretax_json_capture import DetailJsonCapture, _l3b_guard_check, checkpoint_bodies
 from l3_observer_fixture import Fixture, ASSET
 from test_corporate_l3_native import DETAIL, GRID, request
 from test_corporate_l3_projection import LABELS, inputs
@@ -89,8 +89,12 @@ class ApiFixture(Fixture):
             if self.api_mode == 'http':
                 return route.fulfill(status=503, content_type='application/json',
                                      body=wire(None))
-            if self.api_mode == 'auth':
-                return route.fulfill(status=403, content_type='application/json', body=wire(None))
+            if self.api_mode in ('auth', 'auth_binding'):
+                route.fulfill(status=403, content_type='application/json', body=wire(None))
+                if self.api_mode == 'auth_binding':
+                    req.frame.page.evaluate(
+                        "history.pushState({}, '', '/returnsheets/id-ID/synthetic-binding-changed')")
+                return
             if self.api_mode == 'duplicate':
                 rows = [self.source_rows[0], self.source_rows[11]]
                 return route.fulfill(content_type='application/json',
@@ -640,6 +644,91 @@ def test_l3b_api_stop_survives_owner_cleanup_failure(browser, monkeypatch, tmp_p
         warning, = [e for e in events if e['event'] == 'corporate.l3b_native_cleanup_failed']
         assert warning['level'] == 'WARNING'
         assert 'SYNTHETIC PRIVATE CLEANUP FAILURE' not in json.dumps(events)
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
+        browser, monkeypatch, tmp_path):
+    from time import monotonic
+    from types import SimpleNamespace
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    offset = [0.0]
+    monkeypatch.setattr(
+        'coretax_json_capture.time',
+        SimpleNamespace(monotonic=lambda: monotonic() + offset[0]))
+    verified, late = [], []
+    exhausted = []
+    real_rows = pilot.native_l3b_rows
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        return result
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+    real_guard = _l3b_guard_check
+
+    def guard(*args, **kwargs):
+        if exhausted:
+            late.append(True)
+        result = real_guard(*args, **kwargs)
+        if result and len(verified) == 2 and not exhausted:
+            exhausted.append(True)
+            offset[0] += 1000
+        return result
+
+    monkeypatch.setattr('coretax_json_capture._l3b_guard_check', guard)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                   corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE,
+                    capture, approved_digest=fixture.pins[ASSET])
+            assert log.flush()
+        assert forms is None
+        assert verified == [0, 10]
+        assert fixture.direct == [10]
+        assert late == []
+        assert fixture.unexpected == []
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'PARTIAL'
+        assert acquisition['l3b_native_gate'] == 'page_guard'
+        assert acquisition['pages'] == 2
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_auth_rejection_keeps_refusal_when_binding_changes(
+        browser, monkeypatch, tmp_path):
+    fixture = ApiFixture(browser, monkeypatch, 'auth_binding', total=30)
+    real_guard = _l3b_guard_check
+    post_auth_guards = []
+
+    def guard(*args, **kwargs):
+        if 'authorization-rejected' in args[0]._reasons:
+            post_auth_guards.append(True)
+        return real_guard(*args, **kwargs)
+
+    monkeypatch.setattr('coretax_json_capture._l3b_guard_check', guard)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE,
+                capture, approved_digest=fixture.pins[ASSET])
+            assert forms is None
+            assert 'authorization-rejected' in capture._reasons
+            assert post_auth_guards == []
+        assert fixture.direct == [10]
         assert fixture.unexpected == []
     finally:
         fixture.close()

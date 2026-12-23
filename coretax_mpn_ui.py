@@ -185,64 +185,9 @@ def prepare_accounting_session(page, run, *, check_cancel=None):
                            **preparation_shape)
 
 
-class AccountingUI:
-    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False):
-        self.page, self.run, self.folder = page, run, folder
-        self.check_cancel = check_cancel
-        self.taxpayer = taxpayer_id(run)
-        self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
-        self.period_probe_enabled = False
-        self.period_probe_query = None
-        self.scoped_inventory_query = None
-        # The wire can report 25 rows; the operator override requests only 10 or 50.
-        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
-                                 if direct_api else None)
-        if self.direct_list_size not in (None, '10', '50'):
-            raise MpnUnsupported('MPN direct page size configuration is unsupported')
-        self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
-        self.observer.preparation_scope = self._inventory_scope()
-        self.observer.preparation_npwp = run.get('npwp')
-        attempt = run.get('mpn', {}).get('attempt')
-        if isinstance(attempt, str) and re.fullmatch(r'[0-9a-f]{32}', attempt):
-            from pathlib import Path
-            self.observer.diagnostic_directory = Path(folder) / 'mpn' / attempt
-        self.pins, self.catalogs, self.catalog = {}, {}, {}
-        self.catalog_codes = {}
-        self.source_failed = False
-        self.source_safety = False
-        self.source_rejection_recorded = False
-        self.source_pending = {}
-        self.source_ready = {}
-        self.source_active = 0
-        self.source_sequence = 0
-        self.catalog_frozen = False
-        self.closed = False
-        self.reference_raw = None
-        self.reference_origin = None
-        self.reference_acquisition_attempted = False
-        self.reference_request_seen = False
-        self.reference_route_variant_seen = False
-        self.reference_route_variant_kind = 'not_observed'
-        self.list_snapshot = None
-        self.list_owner = None
-        self.preparation_deadline = None
-        self.direct_api = direct_api
-        self._direct_detail_query = None
 
-    def __enter__(self):
-        self.page.on('request', self._source_request)
-        self.page.on('requestfailed', self._source_request_failed)
-        self.page.on('requestfinished', self._source_finished)
-        return self
 
-    def __exit__(self, *args):
-        self.closed = True
-        self.page.remove_listener('request', self._source_request)
-        self.page.remove_listener('requestfailed', self._source_request_failed)
-        self.page.remove_listener('requestfinished', self._source_finished)
-        self.source_pending.clear()
-        self.source_ready.clear()
-        self.observer.close()
+class _AccountingSessionMixin:
 
     def _stop(self):
         if self.check_cancel:
@@ -349,6 +294,8 @@ class AccountingUI:
             self.source_sequence += 1
             self._reject_source('request_failed')
 
+class _AccountingSourceMixin:
+
     def _source_finished(self, request):
         if (not self.closed and self.observer._binding_document
                 and not self.observer.safety_failed and not self.observer.failed
@@ -441,6 +388,262 @@ class AccountingUI:
     def _catalog(self, raw):
         self.catalogs, self.catalog_codes = captured_catalogs(decode_mpn(raw), include_codes=True)
         self.catalog = self.catalogs.get('PERIOD', {})
+
+    @staticmethod
+    def _literal(value):
+        return '' if value is None else value if type(value) is str else None
+
+    def _header_projection(self, header):
+        code = header.get('PeriodCode')
+        classifications = []
+        for catalog, field in (('ACCOUNTING_TYPE', 'AccountingTypeCode'),
+                               ('ACCOUNTING_TYPE_DETAIL', 'AccountingTypeDetailCode')):
+            literal = header.get(field)
+            label = self.catalogs.get(catalog, {}).get(literal, literal)
+            inventory = getattr(self, 'catalog_codes', {}).get(catalog)
+            # The ordinary pinned reference template leaves an absent detail
+            # description blank; ineligible present rows prove no such absence.
+            if (catalog == 'ACCOUNTING_TYPE_DETAIL' and type(literal) is str and literal
+                    and inventory is not None and literal not in inventory):
+                label = ''
+            classifications.append(self._literal(label))
+        return tuple(classifications) + (self._literal(header.get('CurrencyCode')), self._literal(header.get('RevenueCode')),
+                self._literal(header.get('PaymentCode')), self.catalog.get(code, code),
+                self._literal(header.get('TransactionNumber')))
+
+    def _reference_caption(self, header):
+        # Bounded defined-string branch of the loaded helper's dataColumnRender.
+        # Reference is a link input, not the displayed ReferenceNumber caption.
+        reference_type = header.get('ReferenceType')
+        if (type(reference_type) is not str
+                or not header.get('AccountingTypeCode') or not header.get('AccountingTypeDetailCode')):
+            return None
+        number = self._literal(header.get('ReferenceNumber'))
+        caption = ('Tax Return Reference' if reference_type.replace(' Replacement', '', 1)
+                   in REFERENCE_TAX_TYPES else number)
+        if (header.get('AccountingTypeCode') == 'TaxNotice' and reference_type not in REFERENCE_TAX_TYPES
+                or header.get('AccountingTypeCode') == 'Adjustment' and header.get('AccountingTypeDetailCode') == 'AIP'):
+            caption = number
+        return caption if caption else None
+
+    def _detail_dom(self, owner, snapshot):
+        try:
+            _, rows = self._table(owner, DETAIL_HEADERS, len(snapshot['rows']))
+        except MpnUnsupported:
+            return None
+        if not dom_numbers_match(rows, snapshot['rows']):
+            return None
+        for row, detail in zip(rows, snapshot['rows']):
+            expected = (_date(detail.get('TransactionDate')), _date(detail.get('PostingDate')),
+                        detail.get('TransactionNumber'),
+                        self.catalogs.get('ACCOUNTING_TYPE', {}).get(detail.get('AccountingTypeCode'), detail.get('AccountingTypeCode')),
+                        self.catalogs.get('ACCOUNTING_TYPE_DETAIL', {}).get(detail.get('AccountingTypeDetailCode'), detail.get('AccountingTypeDetailCode')),
+                        self._literal(detail.get('ReferenceNumber')))
+            if any(value is None for value in expected) or tuple(row[i] for i in (0, 1, 2, 3, 4, 8)) != expected:
+                return None
+        return rows
+
+    def _inventory_scope(self):
+        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope')
+
+    @staticmethod
+    def _unfiltered_reason(snapshot, *, inventory_scope=None):
+        # Categorize only the original owned request's structure, not its
+        # contents. A diagnostic category must never authorize inventory.
+        request = snapshot.get('request') if isinstance(snapshot, dict) else None
+        filters = request.get('Filters') if isinstance(request, dict) else None
+        if not isinstance(filters, list) or any(not isinstance(f, dict) for f in filters):
+            return 'request_shape'
+        for spec in mpn_scope_filters(inventory_scope):
+            matching = [rule for rule in filters if rule.get('PropertyName') == spec[0]]
+            if len(matching) != 1 or not mpn_filter_matches(matching[0], *spec):
+                return 'additional_filter'
+            filters = [rule for rule in filters if rule is not matching[0]]
+        if len(filters) != 1:
+            if any(f.get('PropertyName') in ('TransactionDate', 'PeriodCode')
+                   for f in filters):
+                return 'date_filter_present'
+            return 'additional_filter' if filters else 'cancelled_filter_missing'
+        rule = filters[0]
+        if rule.get('PropertyName') != 'IsCancelled':
+            return 'cancelled_filter_missing'
+        if mpn_filter_matches(rule, 'IsCancelled', '0', 'equals'):
+            return None
+        return 'cancelled_filter_modified'
+
+    @staticmethod
+    def _unfiltered(snapshot, *, inventory_scope=None):
+        return AccountingUI._unfiltered_reason(snapshot, inventory_scope=inventory_scope) is None
+
+class _AccountingReferenceMixin:
+
+    def _freeze_catalog(self):
+        if self.catalog_frozen:
+            return
+        deadline = time.monotonic() + 5
+        while True:
+            self._owned()
+            if not self.source_pending and not getattr(self, 'source_active', 0):
+                break
+            if time.monotonic() >= deadline:
+                raise MpnUnsupported('MPN original reference readiness deadline exceeded')
+            self.page.wait_for_timeout(min(100, max(1, int((deadline-time.monotonic())*1000))))
+        if time.monotonic() >= deadline:
+            raise MpnUnsupported('MPN original reference readiness deadline exceeded')
+        # Readiness is not an authorization to invent a reference fetch.
+        # Differentiate observed-but-unbound from a missing original GET.
+        status = ('accepted' if self.reference_raw is not None else
+                  'observed_unbound' if getattr(self, 'reference_request_seen', False)
+                  else 'not_observed')
+        diagnostics.record('mpn.catalog_readiness', level='INFO',
+                           mpn_catalog_state=status,
+                           mpn_catalog_route_shape=('alternate_reference_get'
+                                                    if getattr(self, 'reference_route_variant_seen', False)
+                                                    else 'not_observed'),
+                           mpn_catalog_variant_kind=getattr(self, 'reference_route_variant_kind', 'not_observed'))
+        self.catalog_frozen = True
+
+    def _reference_guard(self, snapshot, attempt, document, context, deadline):
+        """Bound value-free ownership proof around each acquired-source RPC."""
+        def local():
+            if self.check_cancel:
+                self.check_cancel()
+            if (self.closed or self.observer.closed or not self.observer.committed
+                    or attempt is None or document is None
+                    or attempt is not self.observer._navigation_attempt
+                    or document is not self.observer._document
+                    or self.observer._binding_document or self.page.url != self.url
+                    or self.page.context is not context
+                    or snapshot is not self.list_snapshot
+                    or not self.observer.failed and self.observer.latest.get('list') is not snapshot):
+                raise MpnSafetyError('MPN reference acquisition ownership changed')
+            self._stop()
+            if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
+                    or self.pins not in self._source_pin_pairs() or self.source_pending
+                    or getattr(self, 'source_active', 0)):
+                raise MpnUnsupported('MPN reference acquisition source/context is unproved')
+            experimental_anchor = (
+                snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
+                and mpn_experimental_anchor_matches(snapshot['request'],
+                                                    getattr(self.observer, 'experimental_baseline', None)))
+            if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
+                    or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
+                raise MpnSafetyError('MPN reference acquisition list scope changed')
+            if time.monotonic() >= deadline:
+                raise MpnUnsupported('MPN reference acquisition deadline exceeded')
+        local()
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                # The proof is about the retained Document. Evaluate in the
+                # page directly so a root selector cannot delay that proof.
+                observation = self.page.wait_for_function(
+                    'd => ({same:d===document, scripts:[...document.scripts]'
+                    '.filter(s=>s.isConnected).map(s=>s.src)})', arg=document,
+                    timeout=min(1000, max(1, int(remaining*1000))))
+                try:
+                    local()
+                    state = observation.json_value()
+                finally:
+                    observation.dispose()
+                break
+            except PlaywrightError as error:
+                # Retry a failed observation inside the same five-second
+                # transaction, reconciling ownership and Stop before retrying.
+                if time.monotonic() >= deadline:
+                    diagnostics.record('mpn.reference_guard_failed', level='WARNING',
+                                       mpn_guard_error=('timeout' if isinstance(error, PlaywrightTimeoutError)
+                                                        else 'other'))
+                    raise MpnUnsupported('MPN reference acquisition Document is unreadable') from None
+                local()
+                self.page.wait_for_timeout(100)
+        local()
+        if not isinstance(state, dict) or state.get('same') is not True:
+            raise MpnSafetyError('MPN reference acquisition Document changed')
+        providers = {url for url in state.get('scripts', []) if type(url) is str and re.match(
+            re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
+        if providers != {ORIGIN + path for path in self.pins}:
+            raise MpnSafetyError('MPN reference acquisition providers changed')
+
+    def _acquire_reference(self, snapshot):
+        """One approved fixed GET, never a fabricated passive Request event."""
+        self._stop()
+        if self.reference_acquisition_attempted or self.reference_raw is not None:
+            raise MpnUnsupported('MPN reference acquisition is already resolved or attempted')
+        self.reference_acquisition_attempted = True
+        deadline = time.monotonic() + 5
+        attempt, document = self.observer._navigation_attempt, self.observer._document
+        context = self.page.context
+        response = None
+        failure = None
+        def guard():
+            self._reference_guard(snapshot, attempt, document, context, deadline)
+        try:
+            guard()
+            response = context.request.get(ORIGIN + REFERENCE_PATH, max_redirects=0, max_retries=0,
+                timeout=max(1, int((deadline-time.monotonic())*1000)))
+            guard()
+            if response.status != 200 or response.url != ORIGIN + REFERENCE_PATH:
+                raise MpnUnsupported('MPN acquired reference response is unavailable')
+            raw = response.body()
+            guard()
+            if len(raw) > 8 * 1024 * 1024:
+                raise MpnUnsupported('MPN acquired reference exceeds its byte budget')
+            if self.reference_raw is not None and self.reference_raw != raw:
+                raise MpnSafetyError('MPN reference snapshot changed')
+            self._catalog(raw)
+            guard()
+        except BaseException as error:
+            # Transient stack-local precedence only; never retained/logged later.
+            failure = error
+            if isinstance(error, PlaywrightError):
+                raise MpnUnsupported('MPN reference acquisition transport is unavailable') from None
+            raise
+        finally:
+            try:
+                if response is not None:
+                    try:
+                        response.dispose()
+                    except PlaywrightError:  # nosec B110 - Cleanup is best effort; ownership is reconciled below.
+                        pass
+                guard()
+            except KeyboardInterrupt:
+                raise
+            except MpnSafetyError:
+                if not isinstance(failure, KeyboardInterrupt):
+                    raise
+            except (MpnUnsupported, PlaywrightError):
+                if not isinstance(failure, (KeyboardInterrupt, MpnSafetyError)):
+                    raise
+        self.reference_raw = raw
+        self.reference_origin = 'adapter-get-v1'
+        self.source_sequence += 1
+
+    def _prepare_header_catalog(self, header):
+        """Resolve only missing reference labels before the strict final binding."""
+        self._freeze_catalog()
+        if self.reference_raw is not None:
+            return
+        snapshot = self.list_snapshot
+        if self.observer.latest.get('list', {}).get('sequence') != snapshot['sequence']:
+            raise MpnSafetyError('MPN parent list changed before catalog preparation')
+        candidates = [i for i, row in enumerate(snapshot['rows']) if row.get('RecordId') == header['RecordId']]
+        if not candidates or any(_digest(snapshot['rows'][i]) != _digest(header) for i in candidates):
+            raise MpnUnsupported('MPN selected parent position is ambiguous')
+        _, rendered = self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
+        self._owned()
+        expected = self._header_projection(header)
+        actual = tuple(rendered[candidates[0]][column] for column in (3, 4, 5, 13, 15, 16, 17))
+        differing = {i for i, (left, right) in enumerate(zip(actual, expected)) if left != right}
+        references = {0: ('ACCOUNTING_TYPE', 'AccountingTypeCode'),
+                      1: ('ACCOUNTING_TYPE_DETAIL', 'AccountingTypeDetailCode'),
+                      5: ('PERIOD', 'PeriodCode')}
+        if (differing and differing <= references.keys()
+                and all(type(header.get(references[i][1])) is str and header[references[i][1]]
+                        and self.catalog_codes.get(references[i][0]) is None for i in differing)):
+            self._acquire_reference(snapshot)
+
+class _AccountingControlsMixin:
 
     def _one(self, selector):
         self._stop()
@@ -631,6 +834,8 @@ class AccountingUI:
             self._filter_event(control, step, 'refused', started)
             raise
 
+class _AccountingPreparationMixin:
+
     def _clear_initial_transaction_date(self, snapshot, grid):
         request = snapshot.get('request') if isinstance(snapshot, dict) else None
         if not mpn_preparation_date_query(request, inventory_scope=self._inventory_scope()):
@@ -786,6 +991,8 @@ class AccountingUI:
                            mpn_request_first=0, mpn_request_rows=size)
         return result
 
+class _AccountingOpenMixin:
+
     def open(self, *, scoped_only=False):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -934,204 +1141,7 @@ class AccountingUI:
         self.preparation_deadline = None
         self.diagnostic_stage = 'ready'
 
-    def _freeze_catalog(self):
-        if self.catalog_frozen:
-            return
-        deadline = time.monotonic() + 5
-        while True:
-            self._owned()
-            if not self.source_pending and not getattr(self, 'source_active', 0):
-                break
-            if time.monotonic() >= deadline:
-                raise MpnUnsupported('MPN original reference readiness deadline exceeded')
-            self.page.wait_for_timeout(min(100, max(1, int((deadline-time.monotonic())*1000))))
-        if time.monotonic() >= deadline:
-            raise MpnUnsupported('MPN original reference readiness deadline exceeded')
-        # Readiness is not an authorization to invent a reference fetch.
-        # Differentiate observed-but-unbound from a missing original GET.
-        status = ('accepted' if self.reference_raw is not None else
-                  'observed_unbound' if getattr(self, 'reference_request_seen', False)
-                  else 'not_observed')
-        diagnostics.record('mpn.catalog_readiness', level='INFO',
-                           mpn_catalog_state=status,
-                           mpn_catalog_route_shape=('alternate_reference_get'
-                                                    if getattr(self, 'reference_route_variant_seen', False)
-                                                    else 'not_observed'),
-                           mpn_catalog_variant_kind=getattr(self, 'reference_route_variant_kind', 'not_observed'))
-        self.catalog_frozen = True
-
-    def _reference_guard(self, snapshot, attempt, document, context, deadline):
-        """Bound value-free ownership proof around each acquired-source RPC."""
-        def local():
-            if self.check_cancel:
-                self.check_cancel()
-            if (self.closed or self.observer.closed or not self.observer.committed
-                    or attempt is None or document is None
-                    or attempt is not self.observer._navigation_attempt
-                    or document is not self.observer._document
-                    or self.observer._binding_document or self.page.url != self.url
-                    or self.page.context is not context
-                    or snapshot is not self.list_snapshot
-                    or not self.observer.failed and self.observer.latest.get('list') is not snapshot):
-                raise MpnSafetyError('MPN reference acquisition ownership changed')
-            self._stop()
-            if (getattr(context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
-                    or self.pins not in self._source_pin_pairs() or self.source_pending
-                    or getattr(self, 'source_active', 0)):
-                raise MpnUnsupported('MPN reference acquisition source/context is unproved')
-            experimental_anchor = (
-                snapshot.get('experimental_anchor') is True and snapshot.get('diagnostic_only') is True
-                and mpn_experimental_anchor_matches(snapshot['request'],
-                                                    getattr(self.observer, 'experimental_baseline', None)))
-            if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
-                    or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
-                raise MpnSafetyError('MPN reference acquisition list scope changed')
-            if time.monotonic() >= deadline:
-                raise MpnUnsupported('MPN reference acquisition deadline exceeded')
-        local()
-        while True:
-            remaining = deadline - time.monotonic()
-            try:
-                # The proof is about the retained Document. Evaluate in the
-                # page directly so a root selector cannot delay that proof.
-                observation = self.page.wait_for_function(
-                    'd => ({same:d===document, scripts:[...document.scripts]'
-                    '.filter(s=>s.isConnected).map(s=>s.src)})', arg=document,
-                    timeout=min(1000, max(1, int(remaining*1000))))
-                try:
-                    local()
-                    state = observation.json_value()
-                finally:
-                    observation.dispose()
-                break
-            except PlaywrightError as error:
-                # Retry a failed observation inside the same five-second
-                # transaction, reconciling ownership and Stop before retrying.
-                if time.monotonic() >= deadline:
-                    diagnostics.record('mpn.reference_guard_failed', level='WARNING',
-                                       mpn_guard_error=('timeout' if isinstance(error, PlaywrightTimeoutError)
-                                                        else 'other'))
-                    raise MpnUnsupported('MPN reference acquisition Document is unreadable') from None
-                local()
-                self.page.wait_for_timeout(100)
-        local()
-        if not isinstance(state, dict) or state.get('same') is not True:
-            raise MpnSafetyError('MPN reference acquisition Document changed')
-        providers = {url for url in state.get('scripts', []) if type(url) is str and re.match(
-            re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url)}
-        if providers != {ORIGIN + path for path in self.pins}:
-            raise MpnSafetyError('MPN reference acquisition providers changed')
-
-    def _acquire_reference(self, snapshot):
-        """One approved fixed GET, never a fabricated passive Request event."""
-        self._stop()
-        if self.reference_acquisition_attempted or self.reference_raw is not None:
-            raise MpnUnsupported('MPN reference acquisition is already resolved or attempted')
-        self.reference_acquisition_attempted = True
-        deadline = time.monotonic() + 5
-        attempt, document = self.observer._navigation_attempt, self.observer._document
-        context = self.page.context
-        response = None
-        failure = None
-        def guard():
-            self._reference_guard(snapshot, attempt, document, context, deadline)
-        try:
-            guard()
-            response = context.request.get(ORIGIN + REFERENCE_PATH, max_redirects=0, max_retries=0,
-                timeout=max(1, int((deadline-time.monotonic())*1000)))
-            guard()
-            if response.status != 200 or response.url != ORIGIN + REFERENCE_PATH:
-                raise MpnUnsupported('MPN acquired reference response is unavailable')
-            raw = response.body()
-            guard()
-            if len(raw) > 8 * 1024 * 1024:
-                raise MpnUnsupported('MPN acquired reference exceeds its byte budget')
-            if self.reference_raw is not None and self.reference_raw != raw:
-                raise MpnSafetyError('MPN reference snapshot changed')
-            self._catalog(raw)
-            guard()
-        except BaseException as error:
-            # Transient stack-local precedence only; never retained/logged later.
-            failure = error
-            if isinstance(error, PlaywrightError):
-                raise MpnUnsupported('MPN reference acquisition transport is unavailable') from None
-            raise
-        finally:
-            try:
-                if response is not None:
-                    try:
-                        response.dispose()
-                    except PlaywrightError:  # nosec B110 - Cleanup is best effort; ownership is reconciled below.
-                        pass
-                guard()
-            except KeyboardInterrupt:
-                raise
-            except MpnSafetyError:
-                if not isinstance(failure, KeyboardInterrupt):
-                    raise
-            except (MpnUnsupported, PlaywrightError):
-                if not isinstance(failure, (KeyboardInterrupt, MpnSafetyError)):
-                    raise
-        self.reference_raw = raw
-        self.reference_origin = 'adapter-get-v1'
-        self.source_sequence += 1
-
-    def _prepare_header_catalog(self, header):
-        """Resolve only missing reference labels before the strict final binding."""
-        self._freeze_catalog()
-        if self.reference_raw is not None:
-            return
-        snapshot = self.list_snapshot
-        if self.observer.latest.get('list', {}).get('sequence') != snapshot['sequence']:
-            raise MpnSafetyError('MPN parent list changed before catalog preparation')
-        candidates = [i for i, row in enumerate(snapshot['rows']) if row.get('RecordId') == header['RecordId']]
-        if not candidates or any(_digest(snapshot['rows'][i]) != _digest(header) for i in candidates):
-            raise MpnUnsupported('MPN selected parent position is ambiguous')
-        _, rendered = self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
-        self._owned()
-        expected = self._header_projection(header)
-        actual = tuple(rendered[candidates[0]][column] for column in (3, 4, 5, 13, 15, 16, 17))
-        differing = {i for i, (left, right) in enumerate(zip(actual, expected)) if left != right}
-        references = {0: ('ACCOUNTING_TYPE', 'AccountingTypeCode'),
-                      1: ('ACCOUNTING_TYPE_DETAIL', 'AccountingTypeDetailCode'),
-                      5: ('PERIOD', 'PeriodCode')}
-        if (differing and differing <= references.keys()
-                and all(type(header.get(references[i][1])) is str and header[references[i][1]]
-                        and self.catalog_codes.get(references[i][0]) is None for i in differing)):
-            self._acquire_reference(snapshot)
-
-    def _inventory_scope(self):
-        return getattr(self, 'run', {}).get('mpn', {}).get('inventory_scope')
-
-    @staticmethod
-    def _unfiltered_reason(snapshot, *, inventory_scope=None):
-        # Categorize only the original owned request's structure, not its
-        # contents. A diagnostic category must never authorize inventory.
-        request = snapshot.get('request') if isinstance(snapshot, dict) else None
-        filters = request.get('Filters') if isinstance(request, dict) else None
-        if not isinstance(filters, list) or any(not isinstance(f, dict) for f in filters):
-            return 'request_shape'
-        for spec in mpn_scope_filters(inventory_scope):
-            matching = [rule for rule in filters if rule.get('PropertyName') == spec[0]]
-            if len(matching) != 1 or not mpn_filter_matches(matching[0], *spec):
-                return 'additional_filter'
-            filters = [rule for rule in filters if rule is not matching[0]]
-        if len(filters) != 1:
-            if any(f.get('PropertyName') in ('TransactionDate', 'PeriodCode')
-                   for f in filters):
-                return 'date_filter_present'
-            return 'additional_filter' if filters else 'cancelled_filter_missing'
-        rule = filters[0]
-        if rule.get('PropertyName') != 'IsCancelled':
-            return 'cancelled_filter_missing'
-        if mpn_filter_matches(rule, 'IsCancelled', '0', 'equals'):
-            return None
-        return 'cancelled_filter_modified'
-
-    @staticmethod
-    def _unfiltered(snapshot, *, inventory_scope=None):
-        return AccountingUI._unfiltered_reason(snapshot, inventory_scope=inventory_scope) is None
-
+class _AccountingDispatchMixin:
     _PAGINATOR_FIELDS = (('TaxpayerAggregateIdentifier', 'taxpayer'),
                          ('RecordId', 'record_id'), ('Rows', 'rows'),
                          ('SortField', 'sort_field'), ('SortOrder', 'sort_order'),
@@ -1275,6 +1285,14 @@ class AccountingUI:
         finally:
             observer.direct_action = None
 
+    def list_pages(self, max_pages):
+        for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
+            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+                self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
+            yield snapshot
+
+class _AccountingPagesMixin:
+
     def _pages(self, kind, owner, initial, max_pages):
         if not isinstance(initial, dict) or initial.get('preparation_only') or initial.get('diagnostic_only'):
             raise MpnUnsupported('MPN preparation receipt cannot enter pagination')
@@ -1383,48 +1401,7 @@ class AccountingUI:
             snapshot = self._wait(marker, kind)
         raise MpnUnsupported('MPN owned paginator page cap reached')
 
-    def list_pages(self, max_pages):
-        for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
-            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
-                self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
-            yield snapshot
-
-    @staticmethod
-    def _literal(value):
-        return '' if value is None else value if type(value) is str else None
-
-    def _header_projection(self, header):
-        code = header.get('PeriodCode')
-        classifications = []
-        for catalog, field in (('ACCOUNTING_TYPE', 'AccountingTypeCode'),
-                               ('ACCOUNTING_TYPE_DETAIL', 'AccountingTypeDetailCode')):
-            literal = header.get(field)
-            label = self.catalogs.get(catalog, {}).get(literal, literal)
-            inventory = getattr(self, 'catalog_codes', {}).get(catalog)
-            # The ordinary pinned reference template leaves an absent detail
-            # description blank; ineligible present rows prove no such absence.
-            if (catalog == 'ACCOUNTING_TYPE_DETAIL' and type(literal) is str and literal
-                    and inventory is not None and literal not in inventory):
-                label = ''
-            classifications.append(self._literal(label))
-        return tuple(classifications) + (self._literal(header.get('CurrencyCode')), self._literal(header.get('RevenueCode')),
-                self._literal(header.get('PaymentCode')), self.catalog.get(code, code),
-                self._literal(header.get('TransactionNumber')))
-
-    def _reference_caption(self, header):
-        # Bounded defined-string branch of the loaded helper's dataColumnRender.
-        # Reference is a link input, not the displayed ReferenceNumber caption.
-        reference_type = header.get('ReferenceType')
-        if (type(reference_type) is not str
-                or not header.get('AccountingTypeCode') or not header.get('AccountingTypeDetailCode')):
-            return None
-        number = self._literal(header.get('ReferenceNumber'))
-        caption = ('Tax Return Reference' if reference_type.replace(' Replacement', '', 1)
-                   in REFERENCE_TAX_TYPES else number)
-        if (header.get('AccountingTypeCode') == 'TaxNotice' and reference_type not in REFERENCE_TAX_TYPES
-                or header.get('AccountingTypeCode') == 'Adjustment' and header.get('AccountingTypeDetailCode') == 'AIP'):
-            caption = number
-        return caption if caption else None
+class _AccountingDetailMixin:
 
     def _bind_header(self, header):
         self._stop()
@@ -1537,23 +1514,6 @@ class AccountingUI:
             raise MpnUnsupported('MPN inspected detail action captions contradict its source name')
         return button
 
-    def _detail_dom(self, owner, snapshot):
-        try:
-            _, rows = self._table(owner, DETAIL_HEADERS, len(snapshot['rows']))
-        except MpnUnsupported:
-            return None
-        if not dom_numbers_match(rows, snapshot['rows']):
-            return None
-        for row, detail in zip(rows, snapshot['rows']):
-            expected = (_date(detail.get('TransactionDate')), _date(detail.get('PostingDate')),
-                        detail.get('TransactionNumber'),
-                        self.catalogs.get('ACCOUNTING_TYPE', {}).get(detail.get('AccountingTypeCode'), detail.get('AccountingTypeCode')),
-                        self.catalogs.get('ACCOUNTING_TYPE_DETAIL', {}).get(detail.get('AccountingTypeDetailCode'), detail.get('AccountingTypeDetailCode')),
-                        self._literal(detail.get('ReferenceNumber')))
-            if any(value is None for value in expected) or tuple(row[i] for i in (0, 1, 2, 3, 4, 8)) != expected:
-                return None
-        return rows
-
     def detail_pages(self, header, max_pages):
         direct_query = getattr(self, '_direct_detail_query', None)
         snapshot = self.list_snapshot
@@ -1631,6 +1591,67 @@ class AccountingUI:
             self._observer_call(dialog.wait_for, state='hidden', timeout=5000)
         if getattr(self, 'direct_api', False):
             self._direct_detail_query = initial['request']
+
+
+class AccountingUI(_AccountingSessionMixin, _AccountingSourceMixin, _AccountingReferenceMixin, _AccountingControlsMixin, _AccountingPreparationMixin, _AccountingOpenMixin, _AccountingDispatchMixin, _AccountingPagesMixin, _AccountingDetailMixin):
+
+    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False):
+        self.page, self.run, self.folder = page, run, folder
+        self.check_cancel = check_cancel
+        self.taxpayer = taxpayer_id(run)
+        self.url = ORIGIN + '/accounting/id-ID/balancesheet/' + self.taxpayer
+        self.period_probe_enabled = False
+        self.period_probe_query = None
+        self.scoped_inventory_query = None
+        # The wire can report 25 rows; the operator override requests only 10 or 50.
+        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
+                                 if direct_api else None)
+        if self.direct_list_size not in (None, '10', '50'):
+            raise MpnUnsupported('MPN direct page size configuration is unsupported')
+        self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
+        self.observer.preparation_scope = self._inventory_scope()
+        self.observer.preparation_npwp = run.get('npwp')
+        attempt = run.get('mpn', {}).get('attempt')
+        if isinstance(attempt, str) and re.fullmatch(r'[0-9a-f]{32}', attempt):
+            from pathlib import Path
+            self.observer.diagnostic_directory = Path(folder) / 'mpn' / attempt
+        self.pins, self.catalogs, self.catalog = {}, {}, {}
+        self.catalog_codes = {}
+        self.source_failed = False
+        self.source_safety = False
+        self.source_rejection_recorded = False
+        self.source_pending = {}
+        self.source_ready = {}
+        self.source_active = 0
+        self.source_sequence = 0
+        self.catalog_frozen = False
+        self.closed = False
+        self.reference_raw = None
+        self.reference_origin = None
+        self.reference_acquisition_attempted = False
+        self.reference_request_seen = False
+        self.reference_route_variant_seen = False
+        self.reference_route_variant_kind = 'not_observed'
+        self.list_snapshot = None
+        self.list_owner = None
+        self.preparation_deadline = None
+        self.direct_api = direct_api
+        self._direct_detail_query = None
+
+    def __enter__(self):
+        self.page.on('request', self._source_request)
+        self.page.on('requestfailed', self._source_request_failed)
+        self.page.on('requestfinished', self._source_finished)
+        return self
+
+    def __exit__(self, *args):
+        self.closed = True
+        self.page.remove_listener('request', self._source_request)
+        self.page.remove_listener('requestfailed', self._source_request_failed)
+        self.page.remove_listener('requestfinished', self._source_finished)
+        self.source_pending.clear()
+        self.source_ready.clear()
+        self.observer.close()
 
     def finish(self):
         pending = bool(self.observer.pending or self.source_pending or getattr(self, 'source_active', 0))

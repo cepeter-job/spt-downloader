@@ -26,14 +26,8 @@ LIST_PATH = '/accounting/api/taxpayeraccounting/list'
 DETAIL_PATH = '/accounting/api/taxpayeraccounting/listdetail'
 
 
-class AccountingObserver:
-    """Bind original response bytes to current committed request objects.
 
-One latest snapshot per grid and at most one preparation-action snapshot are retained.
-Pending requests are bounded and
-released on response/failure/close. Failures are fixed categories, never saved
-exceptions, tracebacks, URLs, request bodies or authentication material.
-"""
+class _AccountingObserverState:
     def __init__(self, page, taxpayer_id, folder, check_cancel=None):
         if not _identity(taxpayer_id):
             raise MpnSafetyError('MPN taxpayer identity is unsupported')
@@ -139,6 +133,23 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         self.parent_id = None
         self.request_language = None
 
+    def close(self):
+        if self.closed:
+            return
+        for event, callback in self.handlers.items():
+            self.page.remove_listener(event, callback)
+        self.pending.clear()
+        self.latest.clear()
+        self.end_action()
+        self.parent_id = self.navigation_source = None
+        self.closed = True
+        self._navigation_attempt = None
+        self._binding_document = False
+        self._identity_deadline = None
+        self._release_document()
+        self.request_language = None
+
+class _AccountingObserverRequest:
     def on_navigation(self, frame):
         if self.closed or self.navigation_source is None or frame is not self.page.main_frame:
             return
@@ -273,6 +284,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
         if entry is not None and entry[0] is request:
             self._reject(reason='request_transport', kind=entry[1])
 
+class _AccountingObserverAction:
     def _retain_rejected_cardinality(self, raw, posted, rows, kind, reason, fields, attempt,
                                      *, preparation=False, stale=False):
         # A rejected response is diagnostic only: never make it a snapshot or
@@ -340,6 +352,144 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             ids.add(row['RecordId'])
         return True
 
+    def begin_action(self, kind):
+        """Arm one preparation click without an intervening browser RPC."""
+        self._stop()
+        if (kind != 'list' or self._action is not None or self.closed or not self.committed
+                or self.safety_failed or self.failed or self._binding_document
+                or self._document is None or self._navigation_attempt is None):
+            raise MpnSafetyError('MPN preparation action ownership is unproved')
+        token = object()
+        self._action = {'token': token, 'attempt': self._navigation_attempt, 'kind': kind,
+                        'seen': False, 'request': None, 'snapshot': None}
+        return token
+
+    def end_action(self, token=None):
+        action = self._action
+        if action is not None and (token is None or token is action['token']):
+            self._action = None
+            action['request'] = action['snapshot'] = None
+
+    def _action_state(self, token, kind):
+        action = self._action
+        if (action is None or action['token'] is not token or action['kind'] != kind
+                or action['attempt'] is not self._navigation_attempt):
+            self._reject(safety=True)
+            raise MpnSafetyError('MPN preparation action attempt changed')
+        return action
+
+    def begin_detail(self, parent_id):
+        self._check_state()
+        if not _identity(parent_id):
+            raise MpnSafetyError('MPN selected header identity is unsupported')
+        # No late reply to a previous selected parent can certify this one.
+        self.pending = {key: entry for key, entry in self.pending.items() if entry[1] != 'detail'}
+        self.latest.pop('detail', None)
+        self.parent_id = parent_id
+
+    def _check_state(self, *, allow_document_pending=False):
+        self._stop()
+        if (self.closed or self.safety_failed or not self.committed
+                or self.page.url != self.navigation_source):
+            self._reject(safety=True)
+            raise MpnSafetyError('MPN owned document/request identity changed')
+        if self.failed:
+            raise MpnUnsupported('MPN owned grid capture failed')
+        attempt = self._navigation_attempt
+        if self._binding_document and allow_document_pending:
+            if self._identity_deadline is not None and time.monotonic() < self._identity_deadline:
+                return
+        elif not self._binding_document and self._same_document():
+            if self.failed:
+                raise MpnUnsupported('MPN owned grid capture failed')
+            return
+        if attempt is not self._navigation_attempt:
+            raise MpnSafetyError('MPN document attempt changed during validation')
+        if self.failed and not self.safety_failed:
+            raise MpnUnsupported('MPN owned grid capture failed')
+        self._reject(safety=True)
+        raise MpnSafetyError('MPN retained document identity is unproved')
+
+    def _wait_timeout(self, kind):
+        from spt_desktop import diagnostics
+        pending = any(entry[1] == kind for entry in self.pending.values())
+        diagnostics.record(
+            'mpn.grid_wait_timeout', level='WARNING', mpn_paginator_kind=kind,
+            mpn_grid_wait_state='pending_response' if pending else 'no_pending_response')
+        raise MpnUnsupported('MPN fresh grid response timed out')
+
+    def wait(self, after, kind, timeout=45, *, action=None):
+        if kind not in ('list', 'detail'):
+            raise ValueError('Unsupported MPN grid kind')
+        deadline = time.monotonic() + timeout
+        while True:
+            self._check_state(allow_document_pending=True)
+            snapshot = (self._action_state(action, kind)['snapshot']
+                        if action is not None else self.latest.get(kind))
+            if not self._binding_document and snapshot is not None and snapshot['sequence'] > after:
+                self._check_state()
+                if action is not None:
+                    self._action_state(action, kind)
+                if action is not None and time.monotonic() >= deadline:
+                    self._wait_timeout(kind)
+                return snapshot
+            if time.monotonic() >= deadline:
+                self._wait_timeout(kind)
+            self.page.wait_for_timeout(100)
+
+def _mpn_response_cardinality(observer, posted, action, request, payload, rows):
+    return {
+        'mpn_request_first': posted['First'],
+        'mpn_request_rows': posted['Rows'],
+        'mpn_actual_rows': len(rows),
+        'mpn_response_action': (
+            'direct' if observer.direct_action is not None
+            and observer.direct_action['request'] is request else
+            'preparation' if action is not None and action['request'] is request else 'passive'),
+        'mpn_response_index_shape': (
+            'missing' if 'Index' not in payload else
+            'null' if payload['Index'] is None else 'present'),
+    }
+
+
+def _mpn_validate_response_identities(observer, kind, rows):
+    for row in rows:
+        if not _identity(row.get('RecordId')):
+            raise MpnUnsupported('MPN source row identity is unavailable')
+        if kind == 'list':
+            if row.get('TaxpayerAggregateIdentifier') != observer.taxpayer_id:
+                raise MpnSafetyError('MPN header taxpayer identity changed')
+        elif row.get('HeaderRecordId') != observer.parent_id:
+            raise MpnSafetyError('MPN detail header identity changed')
+
+
+def _mpn_store_response(observer, kind, posted, rows, raw, total, *, probe,
+                        scoped_inventory, diagnostic_probe, terminal_role,
+                        action, attempt, request):
+    observer.sequence += 1
+    observer.latest[kind] = {
+        'sequence': observer.sequence, 'kind': kind, 'total': total,
+        'first': posted['First'], 'page_size': posted['Rows'],
+        'rows': rows, 'raw': raw, 'request': deepcopy(posted),
+        'parent_id': observer.parent_id if kind == 'detail' else None,
+    }
+    if observer.direct_action is not None and observer.direct_action['request'] is request:
+        observer.latest[kind]['origin'] = (
+            SCOPED_BOOTSTRAP_ORIGIN if observer.direct_action.get('scoped_bootstrap')
+            else TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN)
+    if scoped_inventory:
+        observer.latest[kind]['origin'] = SCOPED_POST_ORIGIN
+    if diagnostic_probe:
+        observer.latest[kind]['origin'] = PROBE_ORIGIN
+        observer.latest[kind]['diagnostic_only'] = True
+    if terminal_role is not None:
+        observer.latest[kind]['terminal_role'] = terminal_role
+    if (action is not None and action is observer._action and action['attempt'] is attempt
+            and action['request'] is request):
+        action['snapshot'] = observer.latest[kind]
+
+
+class _AccountingObserverResponse:
     def on_response(self, response):
         request = response.request
         entry = self.pending.pop(id(request), None)
@@ -378,14 +528,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
                 raise MpnUnsupported('MPN grid payload is unsupported')
             # Bounded numeric diagnostics, never row values or arbitrary totals.
             rows = payload['Data']
-            cardinality = {'mpn_request_first': posted['First'], 'mpn_request_rows': posted['Rows'],
-                           'mpn_actual_rows': len(rows),
-                           'mpn_response_action': ('direct' if self.direct_action is not None and
-                                                   self.direct_action['request'] is request else
-                                                   'preparation' if action is not None and
-                                                   action['request'] is request else 'passive'),
-                           'mpn_response_index_shape': ('missing' if 'Index' not in payload else
-                                                        'null' if payload['Index'] is None else 'present')}
+            cardinality = _mpn_response_cardinality(self, posted, action, request, payload, rows)
             reason = 'response_total_invalid'
             total = source_integer(payload.get('TotalRecords'))
             cardinality['mpn_response_total'] = total
@@ -512,33 +655,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             if not all(isinstance(row, dict) for row in rows):
                 raise MpnUnsupported('MPN page count does not reconcile')
             reason = 'response_identity'
-            for row in rows:
-                if not _identity(row.get('RecordId')):
-                    raise MpnUnsupported('MPN source row identity is unavailable')
-                if kind == 'list':
-                    if row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id:
-                        raise MpnSafetyError('MPN header taxpayer identity changed')
-                elif row.get('HeaderRecordId') != self.parent_id:
-                    raise MpnSafetyError('MPN detail header identity changed')
-            self.sequence += 1
-            self.latest[kind] = {'sequence': self.sequence, 'kind': kind, 'total': total,
-                                 'first': posted['First'], 'page_size': posted['Rows'],
-                                 'rows': rows, 'raw': raw, 'request': deepcopy(posted),
-                                 'parent_id': self.parent_id if kind == 'detail' else None}
-            if self.direct_action is not None and self.direct_action['request'] is request:
-                self.latest[kind]['origin'] = (
-                    SCOPED_BOOTSTRAP_ORIGIN if self.direct_action.get('scoped_bootstrap')
-                    else TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN)
-            if scoped_inventory:
-                self.latest[kind]['origin'] = SCOPED_POST_ORIGIN
-            if diagnostic_probe:
-                self.latest[kind]['origin'] = PROBE_ORIGIN
-                self.latest[kind]['diagnostic_only'] = True
-            if terminal_role is not None:
-                self.latest[kind]['terminal_role'] = terminal_role
-            if (action is not None and action is self._action and action['attempt'] is attempt
-                    and action['request'] is request):
-                action['snapshot'] = self.latest[kind]
+            _mpn_validate_response_identities(self, kind, rows)
+            _mpn_store_response(self, kind, posted, rows, raw, total, probe=probe,
+                                scoped_inventory=scoped_inventory,
+                                diagnostic_probe=diagnostic_probe,
+                                terminal_role=terminal_role, action=action,
+                                attempt=attempt, request=request)
         except MpnSafetyError:
             self._reject(safety=True)
         except Exception:
@@ -551,106 +673,16 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
             if action is not None and action['request'] is request:
                 action['request'] = None
 
-    def begin_action(self, kind):
-        """Arm one preparation click without an intervening browser RPC."""
-        self._stop()
-        if (kind != 'list' or self._action is not None or self.closed or not self.committed
-                or self.safety_failed or self.failed or self._binding_document
-                or self._document is None or self._navigation_attempt is None):
-            raise MpnSafetyError('MPN preparation action ownership is unproved')
-        token = object()
-        self._action = {'token': token, 'attempt': self._navigation_attempt, 'kind': kind,
-                        'seen': False, 'request': None, 'snapshot': None}
-        return token
+class AccountingObserver(_AccountingObserverState, _AccountingObserverRequest,
+                        _AccountingObserverAction, _AccountingObserverResponse):
+    """Bind original response bytes to current committed request objects.
 
-    def end_action(self, token=None):
-        action = self._action
-        if action is not None and (token is None or token is action['token']):
-            self._action = None
-            action['request'] = action['snapshot'] = None
+One latest snapshot per grid and at most one preparation-action snapshot are retained.
+Pending requests are bounded and
+released on response/failure/close. Failures are fixed categories, never saved
+exceptions, tracebacks, URLs, request bodies or authentication material.
+"""
 
-    def _action_state(self, token, kind):
-        action = self._action
-        if (action is None or action['token'] is not token or action['kind'] != kind
-                or action['attempt'] is not self._navigation_attempt):
-            self._reject(safety=True)
-            raise MpnSafetyError('MPN preparation action attempt changed')
-        return action
-
-    def begin_detail(self, parent_id):
-        self._check_state()
-        if not _identity(parent_id):
-            raise MpnSafetyError('MPN selected header identity is unsupported')
-        # No late reply to a previous selected parent can certify this one.
-        self.pending = {key: entry for key, entry in self.pending.items() if entry[1] != 'detail'}
-        self.latest.pop('detail', None)
-        self.parent_id = parent_id
-
-    def _check_state(self, *, allow_document_pending=False):
-        self._stop()
-        if (self.closed or self.safety_failed or not self.committed
-                or self.page.url != self.navigation_source):
-            self._reject(safety=True)
-            raise MpnSafetyError('MPN owned document/request identity changed')
-        if self.failed:
-            raise MpnUnsupported('MPN owned grid capture failed')
-        attempt = self._navigation_attempt
-        if self._binding_document and allow_document_pending:
-            if self._identity_deadline is not None and time.monotonic() < self._identity_deadline:
-                return
-        elif not self._binding_document and self._same_document():
-            if self.failed:
-                raise MpnUnsupported('MPN owned grid capture failed')
-            return
-        if attempt is not self._navigation_attempt:
-            raise MpnSafetyError('MPN document attempt changed during validation')
-        if self.failed and not self.safety_failed:
-            raise MpnUnsupported('MPN owned grid capture failed')
-        self._reject(safety=True)
-        raise MpnSafetyError('MPN retained document identity is unproved')
-
-    def _wait_timeout(self, kind):
-        from spt_desktop import diagnostics
-        pending = any(entry[1] == kind for entry in self.pending.values())
-        diagnostics.record(
-            'mpn.grid_wait_timeout', level='WARNING', mpn_paginator_kind=kind,
-            mpn_grid_wait_state='pending_response' if pending else 'no_pending_response')
-        raise MpnUnsupported('MPN fresh grid response timed out')
-
-    def wait(self, after, kind, timeout=45, *, action=None):
-        if kind not in ('list', 'detail'):
-            raise ValueError('Unsupported MPN grid kind')
-        deadline = time.monotonic() + timeout
-        while True:
-            self._check_state(allow_document_pending=True)
-            snapshot = (self._action_state(action, kind)['snapshot']
-                        if action is not None else self.latest.get(kind))
-            if not self._binding_document and snapshot is not None and snapshot['sequence'] > after:
-                self._check_state()
-                if action is not None:
-                    self._action_state(action, kind)
-                if action is not None and time.monotonic() >= deadline:
-                    self._wait_timeout(kind)
-                return snapshot
-            if time.monotonic() >= deadline:
-                self._wait_timeout(kind)
-            self.page.wait_for_timeout(100)
-
-    def close(self):
-        if self.closed:
-            return
-        for event, callback in self.handlers.items():
-            self.page.remove_listener(event, callback)
-        self.pending.clear()
-        self.latest.clear()
-        self.end_action()
-        self.parent_id = self.navigation_source = None
-        self.closed = True
-        self._navigation_attempt = None
-        self._binding_document = False
-        self._identity_deadline = None
-        self._release_document()
-        self.request_language = None
 
 
 def AccountingUI(page, run, folder, *, check_cancel=None, direct_api=False):
@@ -705,19 +737,7 @@ def collect_mpn(page, run, folder, *, detail_source='dom', max_pages=1000,
             direct_api=direct_api, scoped_only=scoped_only)
 
 
-def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
-                       on_progress, check_cancel, guard, direct_api=False, scoped_only=False):
-    """Capture owned non-cancelled Debit parents, then qualify complete details.
-
-The preceding SPT component's completion is separate from the required MPN gate.
-No partial DOM page is combined with another source. Raw pages stay private.
-"""
-    def stop():
-        if check_cancel:
-            check_cancel()
-    stop()
-    if type(max_pages) is not int or not 1 <= max_pages <= 100000:
-        raise ValueError('MPN page cap must be a positive bounded integer')
+def _mpn_prepare_capture(run, folder, *, detail_source, scoped_only, direct_api, guard):
     spt_complete = run.get('complete') is True
     run['complete'] = False
     value = require_mpn(run, detail_source)
@@ -744,9 +764,196 @@ No partial DOM page is combined with another source. Raw pages stay private.
     guard.include(_mpn_directories(private.parent))
     private.mkdir(exist_ok=False)
     guard.include(_mpn_directories(private))
-    budget = 0
-    canonical_bytes = 0
-    last_checkpoint = time.monotonic()
+    return spt_complete, value, folder, private, 0, 0, time.monotonic()
+
+
+def _mpn_evidence(snapshot, kind, *, stop, private, value, budget):
+    stop()
+    if snapshot.get('diagnostic_only') or snapshot.get('origin') == PROBE_ORIGIN:
+        raise MpnSafetyError('MPN experimental period probe cannot enter evidence')
+    raw = snapshot['raw']
+    decode_mpn(raw)
+    if len(value['evidence']) >= MAX_RESPONSES or budget + len(raw) > MAX_EVIDENCE:
+        raise MpnUnsupported('MPN capture evidence budget reached')
+    ordinal = len(value['evidence']) + 1
+    name = f'{ordinal:06d}-{kind}.json'
+    with (private / name).open('xb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    item = {'path': f"mpn/{value['attempt']}/{name}", 'bytes': len(raw),
+            'sha256': hashlib.sha256(raw).hexdigest()}
+    value['evidence'].append(item)
+    binding = {'path': item['path'], 'kind': kind}
+    if kind == 'catalog':
+        binding['origin'] = snapshot.get('origin', 'observed-get-v1')
+    else:
+        binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
+        if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
+            binding['origin'] = snapshot['origin']
+        if 'terminal_role' in snapshot:
+            binding['terminal_role'] = snapshot['terminal_role']
+        if 'total_mode' in snapshot:
+            binding['total_mode'] = snapshot['total_mode']
+    value['bindings'].append(binding)
+    budget += len(raw)
+    return item, budget
+
+
+def _mpn_duplicate_detail(detail_id, identifier, fingerprint, seen_details, provenance,
+                          occurrence, value):
+    if seen_details[detail_id] != (identifier, fingerprint):
+        raise MpnSafetyError('MPN repeated detail identity/content changed')
+    if detail_id in provenance:
+        provenance[detail_id]['occurrences'].append(occurrence)
+    value['coverage']['duplicates'] += 1
+
+
+def _mpn_collect_detail_pages(ui, header, *, max_pages, identifier, scoped_only,
+                              scoped_context, prefetched, evidence, retain_catalog, stop):
+    detail_rows, detail_events, dom_pages = [], [], []
+    detail_first, detail_total, detail_page_count, detail_mode = 0, None, 0, None
+    if scoped_only and prefetched is not None:
+        if identifier != scoped_context['year_rows'][0]['RecordId']:
+            raise MpnSafetyError('MPN scoped-only prefetched detail parent changed')
+        detail_iter, prefetched = prefetched, None
+    else:
+        detail_iter = ui.detail_pages(header, max_pages)
+    for detail_snapshot, dom in detail_iter:
+        stop()
+        retain_catalog()
+        detail_page_count += 1
+        if detail_page_count > max_pages:
+            raise MpnUnsupported('MPN detail page cap reached')
+        if detail_snapshot.get('parent_id') != identifier:
+            raise MpnSafetyError('MPN detail snapshot parent changed')
+        if detail_mode is None:
+            detail_mode = detail_snapshot.get('total_mode', 'fixed-v1')
+        rows, detail_total = _accept_snapshot(detail_snapshot, 'detail', detail_first, detail_total,
+                                              total_mode=detail_mode)
+        item = evidence(detail_snapshot, 'detail')
+        detail_rows.extend(rows)
+        detail_events.extend((item, index) for index in range(len(rows)))
+        dom_pages.append(dom)
+        detail_first += len(rows)
+    if detail_total is None or detail_first != detail_total:
+        raise MpnUnsupported('MPN complete detail inventory is unavailable')
+    return detail_rows, detail_events, dom_pages, detail_first, detail_total, prefetched
+
+
+def _mpn_dom_projection(detail_source, dom_pages, detail_rows):
+    # UI returns only a complete, fully source-bound DOM projection;
+    # any unqualified page replaces this entire parent's DOM attempt.
+    use_dom = detail_source == 'dom' and all(isinstance(rows, list) for rows in dom_pages)
+    flat_dom = [row for rows in dom_pages for row in rows] if use_dom else None
+    from coretax_mpn import dom_numbers_match
+    use_dom = bool(use_dom and dom_numbers_match(flat_dom, detail_rows))
+    if use_dom:
+        identities = {}
+        for rendered, detail in zip(flat_dom, detail_rows):
+            identities.setdefault(tuple(rendered), set()).add(detail.get('RecordId'))
+        use_dom = all(len(ids) == 1 for ids in identities.values())
+    return use_dom, flat_dom
+
+
+def _mpn_qualify_details(detail_rows, detail_events, *, header, identifier, header_index,
+                         list_item, use_dom, flat_dom, run, ui, allow_blank_classification,
+                         value, provenance, seen_details, canonical_bytes, stop):
+    for index, (detail, (item, source_index)) in enumerate(zip(detail_rows, detail_events)):
+        stop()
+        detail_id = detail.get('RecordId')
+        if not _identity(detail_id) or detail.get('HeaderRecordId') != identifier:
+            raise MpnSafetyError('MPN detail identity contradicts its inspected parent')
+        fingerprint = _digest(detail)
+        occurrence = {'header_sha256': list_item['sha256'], 'header_index': header_index,
+                      'detail_sha256': item['sha256'], 'detail_index': source_index}
+        if detail_id in seen_details:
+            _mpn_duplicate_detail(detail_id, identifier, fingerprint, seen_details,
+                                  provenance, occurrence, value)
+            continue
+        seen_details[detail_id] = (identifier, fingerprint)
+        try:
+            row = project_payment(
+                header, detail, year=run['year'], catalog=ui.catalog,
+                allow_blank_classification=allow_blank_classification)
+        except MpnUnsupported:
+            value['coverage']['unresolved'] += 1
+            value['audit'].append({'message': 'Detail MPN tidak dapat dipastikan dalam lingkup masa/tahun; lihat checkpoint privat.'})
+            continue
+        if row is not None:
+            row_bytes = len(json.dumps(row, ensure_ascii=False).encode('utf-8'))
+            if len(value['rows']) >= 10000 or canonical_bytes + row_bytes > MAX_BODY // 2:
+                raise MpnUnsupported('MPN canonical row budget reached')
+            canonical_bytes += row_bytes
+            if use_dom:
+                # Numeric lexemes/identifiers always come from original
+                # JSON. Only verified display date/classification text
+                # uses the DOM projection; raw JSON stays in evidence.
+                row.update(source='dom', transaction_date=flat_dom[index][0],
+                           posting_date=flat_dom[index][1],
+                           accounting_type=flat_dom[index][3], accounting_detail=flat_dom[index][4])
+            if not row['accounting_type'] and not row['accounting_detail']:
+                value['blank_detail_classification'] = True
+            value['rows'].append(row)
+            entry = {'record_id': detail_id, 'occurrences': [occurrence]}
+            value['provenance'].append(entry)
+            provenance[detail_id] = entry
+        else:
+            value['coverage']['excluded'] += 1
+    return canonical_bytes
+
+
+def _mpn_register_owned_header(header, seen_headers, value, run):
+    identifier = header.get('RecordId')
+    if (not _identity(identifier) or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+            or header.get('TaxpayerTIN') != run['npwp']):
+        raise MpnSafetyError('MPN parent taxpayer/scope identity changed')
+    if header.get('IsCancelled') is not False:
+        raise MpnSafetyError('MPN parent violates the non-cancelled inventory')
+    digest = _digest(header)
+    if identifier in seen_headers:
+        if seen_headers[identifier] != digest:
+            raise MpnSafetyError('MPN repeated parent content changed')
+        return identifier, 'duplicate'
+    seen_headers[identifier] = digest
+    value['headers'] += 1
+    # Year scope is the header PeriodCode: an out-of-year
+    # parent keeps its list evidence but its detail dialog
+    # is never opened. Custody re-proves the same header
+    # year before it can accept completeness. A malformed
+    # code is treated as in-scope and captured.
+    year_of_code = period_code_year(header.get('PeriodCode'))
+    if year_of_code is not None and year_of_code != run['year']:
+        return identifier, 'out_of_year'
+    return identifier, 'in_scope'
+
+
+def _mpn_checkpoint_progress(value, total, last_checkpoint, checkpoint, on_progress):
+    if value['headers'] % 25 == 0 or time.monotonic() - last_checkpoint >= 5:
+        checkpoint()
+        last_checkpoint = time.monotonic()
+    if on_progress:
+        on_progress(value['headers'], total, len(value['rows']))
+    return last_checkpoint
+
+
+def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
+                       on_progress, check_cancel, guard, direct_api=False, scoped_only=False):
+    """Capture owned non-cancelled Debit parents, then qualify complete details.
+
+The preceding SPT component's completion is separate from the required MPN gate.
+No partial DOM page is combined with another source. Raw pages stay private.
+"""
+    def stop():
+        if check_cancel:
+            check_cancel()
+    stop()
+    if type(max_pages) is not int or not 1 <= max_pages <= 100000:
+        raise ValueError('MPN page cap must be a positive bounded integer')
+    (spt_complete, value, folder, private, budget,
+     canonical_bytes, last_checkpoint) = _mpn_prepare_capture(
+        run, folder, detail_source=detail_source, scoped_only=scoped_only,
+        direct_api=direct_api, guard=guard)
 
     def clear_unproved_year_inventory():
         if value['status'] != 'COMPLETE' and scoped_only:
@@ -762,35 +969,8 @@ No partial DOM page is combined with another source. Raw pages stay private.
 
     def evidence(snapshot, kind):
         nonlocal budget
-        stop()
-        if snapshot.get('diagnostic_only') or snapshot.get('origin') == PROBE_ORIGIN:
-            raise MpnSafetyError('MPN experimental period probe cannot enter evidence')
-        raw = snapshot['raw']
-        decode_mpn(raw)
-        if len(value['evidence']) >= MAX_RESPONSES or budget + len(raw) > MAX_EVIDENCE:
-            raise MpnUnsupported('MPN capture evidence budget reached')
-        ordinal = len(value['evidence']) + 1
-        name = f'{ordinal:06d}-{kind}.json'
-        with (private / name).open('xb') as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        item = {'path': f"mpn/{value['attempt']}/{name}", 'bytes': len(raw),
-                'sha256': hashlib.sha256(raw).hexdigest()}
-        value['evidence'].append(item)
-        binding = {'path': item['path'], 'kind': kind}
-        if kind == 'catalog':
-            binding['origin'] = snapshot.get('origin', 'observed-get-v1')
-        else:
-            binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
-            if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
-                binding['origin'] = snapshot['origin']
-            if 'terminal_role' in snapshot:
-                binding['terminal_role'] = snapshot['terminal_role']
-            if 'total_mode' in snapshot:
-                binding['total_mode'] = snapshot['total_mode']
-        value['bindings'].append(binding)
-        budget += len(raw)
+        item, budget = _mpn_evidence(snapshot, kind, stop=stop, private=private,
+                                     value=value, budget=budget)
         return item
 
     from spt_desktop import diagnostics
@@ -894,123 +1074,34 @@ No partial DOM page is combined with another source. Raw pages stay private.
                 list_item = evidence(snapshot, 'list')
                 for header_index, header in enumerate(headers):
                     stop()
-                    identifier = header.get('RecordId')
-                    if (not _identity(identifier) or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
-                            or header.get('TaxpayerTIN') != run['npwp']):
-                        raise MpnSafetyError('MPN parent taxpayer/scope identity changed')
-                    if header.get('IsCancelled') is not False:
-                        raise MpnSafetyError('MPN parent violates the non-cancelled inventory')
-                    digest = _digest(header)
-                    if identifier in seen_headers:
-                        if seen_headers[identifier] != digest:
-                            raise MpnSafetyError('MPN repeated parent content changed')
+                    identifier, status = _mpn_register_owned_header(
+                        header, seen_headers, value, run)
+                    if status == 'duplicate':
                         continue
-                    seen_headers[identifier] = digest
-                    value['headers'] += 1
-                    # Year scope is the header PeriodCode: an out-of-year
-                    # parent keeps its list evidence but its detail dialog
-                    # is never opened. Custody re-proves the same header
-                    # year before it can accept completeness. A malformed
-                    # code is treated as in-scope and captured.
-                    year_of_code = period_code_year(header.get('PeriodCode'))
-                    if year_of_code is not None and year_of_code != run['year']:
+                    if status == 'out_of_year':
                         capture_stage = 'parent_inventory'
-                        if value['headers'] % 25 == 0 or time.monotonic() - last_checkpoint >= 5:
-                            checkpoint()
-                            last_checkpoint = time.monotonic()
-                        if on_progress:
-                            on_progress(value['headers'], total, len(value['rows']))
+                        last_checkpoint = _mpn_checkpoint_progress(
+                            value, total, last_checkpoint, checkpoint, on_progress)
                         continue
-                    detail_rows, detail_events, dom_pages = [], [], []
-                    detail_first, detail_total, detail_page_count, detail_mode = 0, None, 0, None
                     capture_stage = 'parent_detail'
-                    if scoped_only and prefetched is not None:
-                        if identifier != scoped_context['year_rows'][0]['RecordId']:
-                            raise MpnSafetyError('MPN scoped-only prefetched detail parent changed')
-                        detail_iter, prefetched = prefetched, None
-                    else:
-                        detail_iter = ui.detail_pages(header, max_pages)
-                    for detail_snapshot, dom in detail_iter:
-                        stop()
-                        retain_catalog()
-                        detail_page_count += 1
-                        if detail_page_count > max_pages:
-                            raise MpnUnsupported('MPN detail page cap reached')
-                        if detail_snapshot.get('parent_id') != identifier:
-                            raise MpnSafetyError('MPN detail snapshot parent changed')
-                        if detail_mode is None:
-                            detail_mode = detail_snapshot.get('total_mode', 'fixed-v1')
-                        rows, detail_total = _accept_snapshot(detail_snapshot, 'detail', detail_first, detail_total,
-                                                              total_mode=detail_mode)
-                        item = evidence(detail_snapshot, 'detail')
-                        detail_rows.extend(rows)
-                        detail_events.extend((item, index) for index in range(len(rows)))
-                        dom_pages.append(dom)
-                        detail_first += len(rows)
-                    if detail_total is None or detail_first != detail_total:
-                        raise MpnUnsupported('MPN complete detail inventory is unavailable')
+                    (detail_rows, detail_events, dom_pages, detail_first,
+                     detail_total, prefetched) = _mpn_collect_detail_pages(
+                        ui, header, max_pages=max_pages, identifier=identifier,
+                        scoped_only=scoped_only, scoped_context=scoped_context,
+                        prefetched=prefetched, evidence=evidence,
+                        retain_catalog=retain_catalog, stop=stop)
                     value['details'] += detail_first
-                    # UI returns only a complete, fully source-bound DOM projection;
-                    # any unqualified page replaces this entire parent's DOM attempt.
-                    use_dom = detail_source == 'dom' and all(isinstance(rows, list) for rows in dom_pages)
-                    flat_dom = [row for rows in dom_pages for row in rows] if use_dom else None
-                    from coretax_mpn import dom_numbers_match
-                    use_dom = bool(use_dom and dom_numbers_match(flat_dom, detail_rows))
-                    if use_dom:
-                        identities = {}
-                        for rendered, detail in zip(flat_dom, detail_rows):
-                            identities.setdefault(tuple(rendered), set()).add(detail.get('RecordId'))
-                        use_dom = all(len(ids) == 1 for ids in identities.values())
-                    for index, (detail, (item, source_index)) in enumerate(zip(detail_rows, detail_events)):
-                        stop()
-                        detail_id = detail.get('RecordId')
-                        if not _identity(detail_id) or detail.get('HeaderRecordId') != identifier:
-                            raise MpnSafetyError('MPN detail identity contradicts its inspected parent')
-                        fingerprint = _digest(detail)
-                        occurrence = {'header_sha256': list_item['sha256'], 'header_index': header_index,
-                                      'detail_sha256': item['sha256'], 'detail_index': source_index}
-                        if detail_id in seen_details:
-                            if seen_details[detail_id] != (identifier, fingerprint):
-                                raise MpnSafetyError('MPN repeated detail identity/content changed')
-                            if detail_id in provenance:
-                                provenance[detail_id]['occurrences'].append(occurrence)
-                            value['coverage']['duplicates'] += 1
-                            continue
-                        seen_details[detail_id] = (identifier, fingerprint)
-                        try:
-                            row = project_payment(
-                                header, detail, year=run['year'], catalog=ui.catalog,
-                                allow_blank_classification=allow_blank_classification)
-                        except MpnUnsupported:
-                            value['coverage']['unresolved'] += 1
-                            value['audit'].append({'message': 'Detail MPN tidak dapat dipastikan dalam lingkup masa/tahun; lihat checkpoint privat.'})
-                            continue
-                        if row is not None:
-                            row_bytes = len(json.dumps(row, ensure_ascii=False).encode('utf-8'))
-                            if len(value['rows']) >= 10000 or canonical_bytes + row_bytes > MAX_BODY // 2:
-                                raise MpnUnsupported('MPN canonical row budget reached')
-                            canonical_bytes += row_bytes
-                            if use_dom:
-                                # Numeric lexemes/identifiers always come from original
-                                # JSON. Only verified display date/classification text
-                                # uses the DOM projection; raw JSON stays in evidence.
-                                row.update(source='dom', transaction_date=flat_dom[index][0],
-                                           posting_date=flat_dom[index][1],
-                                           accounting_type=flat_dom[index][3], accounting_detail=flat_dom[index][4])
-                            if not row['accounting_type'] and not row['accounting_detail']:
-                                value['blank_detail_classification'] = True
-                            value['rows'].append(row)
-                            entry = {'record_id': detail_id, 'occurrences': [occurrence]}
-                            value['provenance'].append(entry)
-                            provenance[detail_id] = entry
-                        else:
-                            value['coverage']['excluded'] += 1
+                    use_dom, flat_dom = _mpn_dom_projection(detail_source, dom_pages, detail_rows)
+                    canonical_bytes = _mpn_qualify_details(
+                        detail_rows, detail_events, header=header, identifier=identifier,
+                        header_index=header_index, list_item=list_item, use_dom=use_dom,
+                        flat_dom=flat_dom, run=run, ui=ui,
+                        allow_blank_classification=allow_blank_classification, value=value,
+                        provenance=provenance, seen_details=seen_details,
+                        canonical_bytes=canonical_bytes, stop=stop)
                     capture_stage = 'parent_inventory'
-                    if value['headers'] % 25 == 0 or time.monotonic() - last_checkpoint >= 5:
-                        checkpoint()
-                        last_checkpoint = time.monotonic()
-                    if on_progress:
-                        on_progress(value['headers'], total, len(value['rows']))
+                    last_checkpoint = _mpn_checkpoint_progress(
+                        value, total, last_checkpoint, checkpoint, on_progress)
                 first += len(headers)
             # An owned zero-row response yields total=0. No yielded page is
             # absent evidence, never proof that the taxpayer has no MPN data.
