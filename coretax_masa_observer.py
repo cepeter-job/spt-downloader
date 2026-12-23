@@ -276,6 +276,69 @@ def _gate(name):
     return None
 
 
+def _reacquire_failed_seed(page, view, tab, name, record, capture, endpoint,
+                           deadline, check_cancel):
+    """Re-enter the tab once for one fresh natural grid seed; never retry a POST.
+
+    Only a quarantined failed Masa grid seed (no global poison reason) may
+    reacquire. The portal itself must issue the new seed request after the
+    inspected tab click; acquisition then resumes from that observed seed.
+    """
+    pending = getattr(capture, 'masa_seed_reacquire_pending', None)
+    wait_seed = getattr(capture, 'wait_masa_seed', None)
+    begin = getattr(capture, 'begin_masa_seed_reacquire', None)
+    if not callable(pending) or not callable(wait_seed) or not callable(begin):
+        return False
+    if not pending(endpoint) or not begin(endpoint):
+        return _reacquire_refusal(capture, endpoint, pending, begin)
+    after = 0
+
+    def record_click_watermark():
+        nonlocal after
+        after = 0
+        for item in capture.request_observations():
+            sequence = item.get('sequence')
+            if type(sequence) is int and sequence > after:
+                after = sequence
+
+    if _native_panel(page, view, tab, name, record, check_cancel, deadline=deadline,
+                     before_click=record_click_watermark) is None:
+        diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='invalid')
+        return False
+    if wait_seed(endpoint, after_sequence=after, deadline=deadline,
+                 check_cancel=check_cancel):
+        diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='reacquired')
+        return True
+    diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='no_fresh_seed')
+    return False
+
+
+def _reacquire_refusal(capture, endpoint, pending, begin):
+    if pending(endpoint) and not begin(endpoint):
+        diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='already_attempted')
+    return False
+
+
+def _failure_gate(capture):
+    last_gate = getattr(capture, '_masa_last_gate', None)
+    return last_gate if last_gate in ('budget', 'locale', 'timezone', 'stale_document') else 'grid_structure'
+
+
+def _acquire_or_reacquire(page, view, tab, name, record, capture, table, endpoint,
+                          max_pages, check_cancel, deadline, tab_deadline):
+    if deadline is None:
+        recovery_deadline = tab_deadline
+    elif tab_deadline is None:
+        recovery_deadline = deadline
+    else:
+        recovery_deadline = min(deadline, tab_deadline)
+    reacquired = _reacquire_failed_seed(
+        page, view, tab, name, record, capture, endpoint,
+        recovery_deadline, check_cancel)
+    return bool(reacquired and capture.acquire_masa_grid(
+        table, record, endpoint, max_pages, check_cancel, recovery_deadline))
+
+
 def _masa_builds(page, tax, check_cancel):
     """Resolve a rotated role in this process, with one loaded-asset refresh."""
     from coretax_browser import _check_cancel
@@ -389,10 +452,12 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                     initial_metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
                     if not initial_metadata['headers'] or not all(initial_metadata['headers']):
                         return _gate('table_shape')
-                    if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
-                        last_gate = getattr(capture, '_masa_last_gate', None)
-                        return _gate(last_gate if last_gate in (
-                            'budget', 'locale', 'timezone', 'stale_document') else 'grid_structure')
+                    acquired = capture.acquire_masa_grid(
+                        table, record, endpoint, max_pages, check_cancel, deadline) or _acquire_or_reacquire(
+                        page, view, tab, name, record, capture, table, endpoint,
+                        max_pages, check_cancel, deadline, tab_deadline)
+                    if not acquired:
+                        return _gate(_failure_gate(capture))
                 elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                     return _gate('grid_structure')
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
@@ -403,7 +468,11 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                 total = _paginator_total(marker.inner_text())
                 if total is None:
                     return _gate('total')
-                pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
+                events = _observations(capture, record, scope)
+                failed = capture.masa_failed_seed_sequences(endpoint) \
+                    if hasattr(capture, 'masa_failed_seed_sequences') else set()
+                pages = _pages([item for item in events if item['sequence'] not in failed],
+                               endpoint, record['record_id'], total)
                 metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
                 if (not metadata['headers'] or not all(metadata['headers'])
                         or initial_metadata is not None and metadata != initial_metadata):

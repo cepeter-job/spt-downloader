@@ -1,80 +1,91 @@
-# Pelaporan keamanan
+<a id="pelaporan-keamanan"></a>
+# Security reporting
 
-SPT Downloader berjalan lokal dan menangani data yang dapat bersifat rahasia. Jangan
-menaruh kredensial, cookie, profil browser, NPWP, capture, workbook/PDF nyata, atau
-log privat di issue, PR, artifact CI, maupun komentar publik.
+SPT Downloader runs locally and handles potentially confidential data. Do not
+put credentials, cookies, browser profiles, NPWP, captures, real
+workbooks/PDFs, or private logs in issues, PRs, CI artifacts, or public
+comments.
 
-## Melaporkan kerentanan secara privat
+<a id="melaporkan-kerentanan-secara-privat"></a>
+## Reporting vulnerabilities privately
 
-Gunakan [Report a vulnerability](https://github.com/cepeter-job/spt-downloader/security/advisories/new)
-di tab **Security** repository. Jika tombol/form privat tidak tersedia untuk akun
-Anda, jangan menggantinya dengan issue publik berisi detail eksploitasi. Minta
-maintainer **@cepeter** mengaktifkan private vulnerability reporting melalui kanal
-privat yang sudah Anda miliki; pengaktifan pengaturan GitHub tidak dilakukan oleh
-kode repository ini.
+Use [Report a vulnerability](https://github.com/cepeter-job/spt-downloader/security/advisories/new)
+in the repository's **Security** tab. If the private button/form is not
+available for your account, do not replace it with a public issue containing
+exploit details. Ask maintainer **@cepeter** to enable private vulnerability
+reporting through an existing private channel; enabling GitHub settings is not
+done by this repository's code.
 
-Laporan awal cukup memuat lima hal berikut:
+The initial report only needs the following five items:
 
-1. Commit atau versi aplikasi, run/attempt dan artifact ID bila tersedia.
-2. Batas yang dilanggar, misalnya scope output, kepemilikan proses, atau isolasi kredensial.
-3. Langkah reproduksi dengan data sintetis dan hasil yang diharapkan.
-4. Dampak dan prasyarat yang benar-benar diamati, tanpa mengirim rahasia untuk membuktikannya.
-5. Cara menghubungi pelapor kembali melalui percakapan privat tersebut.
+1. Commit or application version, run/attempt, and artifact ID if available.
+2. The boundary violated, for example output scope, process ownership, or credential isolation.
+3. Reproduction steps with synthetic data and the expected result.
+4. Impact and prerequisites actually observed, without sending secrets to prove them.
+5. How to reach the reporter back through that private conversation.
 
-Pertahankan bukti asli secara lokal sesuai kebijakan instansi. Sanitasi salinan
-sebelum dibagikan, dan jangan menguji akses di luar akun/sistem yang diizinkan.
+Keep original evidence locally according to your institution's policy.
+Sanitize copies before sharing, and do not test access beyond authorized
+accounts/systems.
 
-## Tanggung jawab maintainer
+<a id="tanggung-jawab-maintainer"></a>
+## Maintainer responsibilities
 
-Maintainer utama **@cepeter** meninjau laporan privat, kegagalan workflow `main`,
-dan temuan Dependabot/CodeQL. Target triase adalah **dua hari kerja**; ini target
-operasional proyek, bukan layanan dukungan 24 jam atau bukti notifikasi telah diuji.
-Catat status, penanggung jawab, revisi perbaikan, dan bukti verifikasi dalam laporan
-privat sampai koordinasi pengungkapan selesai.
+Lead maintainer **@cepeter** reviews private reports, `main` workflow failures,
+and Dependabot/CodeQL findings. The triage target is **two business days**;
+this is an operational project target, not a 24-hour support service or proof
+that notifications have been tested. Record status, owner, fix revision, and
+verification evidence in the private report until disclosure coordination is
+complete.
 
-### Notifikasi dan bukti penerimaan
+<a id="notifikasi-dan-bukti-penerimaan"></a>
+### Notifications and receipt evidence
 
-Pengaturan repository dan preferensi notifikasi akun adalah kontrol yang berbeda.
-Maintainer memeriksa jalur penerimaan berikut pada akun yang bertugas:
+Repository settings and account notification preferences are different
+controls. Maintainers check the following receipt paths on the on-duty
+account:
 
-1. Pilih **Watch → Custom → Security alerts** atau **All Activity** pada repository.
-2. Pada [pengaturan notifikasi](https://github.com/settings/notifications), aktifkan
-   **Email** dan **On GitHub** untuk **Watching** sesuai kanal yang dipantau.
-3. Pada bagian **Actions**, aktifkan notifikasi dan pilih **Only notify for failed
-   workflows** bila hanya kegagalan yang perlu dikirim. Notifikasi bawaan Actions
-   mengikuti pemicu run. Untuk schedule, penerima mengikuti pembuat workflow,
-   pengubah cron terakhir, atau orang yang mengaktifkan kembali workflow sesuai
-   riwayat perubahan. Preferensi ini bukan bukti semua kegagalan `main` akan
-   diterima oleh orang yang sama.
-4. Cocokkan satu kejadian yang benar-benar diterima dengan URL dan waktu run/laporan.
-   Catat penerima, waktu penerimaan, serta maintainer cadangan yang telah menyetujui
-   tanggung jawabnya. Jangan menaruh isi laporan privat atau alamat rahasia dalam
-   catatan publik, dan jangan menganggap pengaturan aktif sebagai bukti pengiriman.
+1. Choose **Watch → Custom → Security alerts** or **All Activity** on the repository.
+2. In [notification settings](https://github.com/settings/notifications), enable
+   **Email** and **On GitHub** for **Watching** according to the monitored channels.
+3. In the **Actions** section, enable notifications and choose **Only notify for failed
+   workflows** if only failures should be sent. Default Actions notifications
+   follow the run trigger. For schedules, the recipient follows the workflow
+   creator, the last cron modifier, or the person who re-enabled the workflow
+   according to change history. These preferences are not proof that all
+   `main` failures will be received by the same person.
+4. Match one actually received event with the run/report URL and time.
+   Record the recipient, receipt time, and backup maintainers who have accepted
+   their responsibility. Do not put private report contents or secret addresses in
+   public notes, and do not treat enabled settings as proof of delivery.
 
-Panduan resmi: [notifikasi keamanan](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-security-notifications)
-dan [notifikasi Actions](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications).
-Jika belum ada maintainer cadangan atau bukti penerimaan, tandai keduanya belum
-terverifikasi; jangan mencantumkan orang lain tanpa persetujuan mereka.
+Official guides: [security notifications](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-security-notifications)
+and [Actions notifications](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications).
+If there is no backup maintainer or receipt evidence yet, mark both as
+unverified; do not list other people without their consent.
 
-Saat menyiapkan distribusi, maintainer memeriksa advisory baru, commit yang
-didukung, checksum/provenance, serta ketersediaan build rollback. Jangan memakai
-hasil audit dependensi lama sebagai jaminan bebas kerentanan saat ini.
+When preparing a distribution, maintainers check new advisories, supported
+commits, checksum/provenance, and rollback build availability. Do not use old
+dependency audit results as a guarantee of current freedom from vulnerabilities.
 
-## Versi dan lingkup dukungan
+<a id="versi-dan-lingkup-dukungan"></a>
+## Versions and support scope
 
-Perbaikan ditujukan ke `main` dan distribusi terverifikasi yang dipromosikan dari
-`main`. Build PR dan artifact historis adalah bukti pengujian revisi tertentu,
-bukan jalur dukungan tersendiri. Lihat [promosi dan rollback](docs/promosi-dan-rollback.md).
+Fixes target `main` and verified distributions promoted from `main`. PR builds
+and historical artifacts are test evidence for specific revisions, not a
+separate support channel. See [promotion and rollback](docs/promosi-dan-rollback.md).
 
-Checksum dan attestation mengikat isi/asal build; keduanya tidak menggantikan
-Authenticode dari penerbit. Penerbitan dengan tanda tangan penerbit memerlukan
-sertifikat atau layanan signing resmi yang disediakan maintainer. Jangan membuat
-sertifikat self-signed lalu menyebutnya identitas penerbit tepercaya.
+Checksums and attestation bind build content/origin; they do not replace
+publisher Authenticode. Publishing with a publisher signature requires an
+official certificate or signing service provided by the maintainer. Do not
+create a self-signed certificate and then call it a trusted publisher identity.
 
-## Pemeriksaan pengaturan GitHub
+<a id="pemeriksaan-pengaturan-github"></a>
+## GitHub settings checks
 
-Sebelum menyatakan kontrol administratif aktif, maintainer memeriksa private
-vulnerability reporting, secret scanning/push protection, akses alert, izin
-Actions, dan notifikasi pada akun/repository yang sebenarnya. Ketiadaan field
-API atau akses `403` tidak membuktikan kontrol mati maupun aktif. Simpan tanggal
-dan hasil pemeriksaan tanpa token atau payload alert privat.
+Before declaring administrative controls active, maintainers check private
+vulnerability reporting, secret scanning/push protection, alert access, Actions
+permissions, and notifications on the actual account/repository. Absence of an
+API field or `403` access does not prove controls are off or on. Save the date
+and check results without tokens or private alert payloads.
+

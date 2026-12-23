@@ -1,76 +1,82 @@
-# MagicPath B — Tahap 1: State, Copy, dan Shell — Implementation Plan
+<a id="magicpath-b--tahap-1-state-copy-dan-shell--implementation-plan"></a>
+<a id="magicpath-b-tahap-1-state-copy-dan-shell-implementation-plan"></a>
+# MagicPath B — Phase 1: State, Copy, and Shell — Implementation Plan
 
-**Penyesuaian konsolidasi, 13 Oktober 2026:** permintaan PR #14 menghapus footer nama pribadi dan ID `app.credit`; subtitle umum serta lima teks terkunci lainnya tetap. Katalog aktif berisi 43 ID. SPT kini hanya berisi worksheet form; Ringkasan/Daftar SPT/Audit berada di `resume.xlsx`. Resume boleh diganti otomatis setelah verifikasi, sedangkan SPT/PDF tetap meminta persetujuan.
+**Consolidation adjustment, 13 October 2026:** the PR #14 request removed the personal-name footer and the `app.credit` ID; the general subtitle and the other five locked texts remain. The active catalog contains 43 IDs. SPT files now contain only form worksheets; Ringkasan/Daftar SPT/Audit live in `resume.xlsx`. The resume may be replaced automatically after verification, while replacing SPT/PDF still requires approval.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended when delegation is available) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Menghasilkan irisan pertama B-TK-1 yang dapat dijalankan dan diuji: jendela utama Tkinter/ttk dengan bahasa yang disetujui, formulir, ringkasan pekerjaan, penanda tahap, dan progres yang tidak menyesatkan.
+**Goal:** Produce the first runnable, testable slice of B-TK-1: a Tkinter/ttk main window with the approved language, forms, job summary, stage markers, and progress that does not mislead.
 
-**Architecture:** `App` tetap mengoordinasikan controller dan lifecycle; empat modul presentasi kecil memisahkan teks, state murni, tema/layout, dan widget. Pertahankan dialog pemilihan SPT, penggantian file, Pengaturan, jalur login, serta mesin Excel/PDF yang sudah berjalan; jangan menulis ulang backend untuk mencocokkan prototipe. Seluruh eksekusi produk dan tes dilakukan di GitHub runner.
+**Architecture:** `App` still coordinates the controller and lifecycle; four small presentation modules separate text, pure state, theme/layout, and widgets. Keep the existing SPT selection dialog, file replacement, Settings, login path, and Excel/PDF engines; do not rewrite the backend to match the prototype. All product and test execution happens on GitHub runners.
 
-**Tech Stack:** CPython 3.14.8 dengan GIL sesuai baseline; stdlib Tkinter/ttk, dataclasses, typing, unittest.mock, dan pytest dari lock repository. Tidak ada dependensi produk baru.
+**Tech Stack:** CPython 3.14.8 with the baseline GIL; stdlib Tkinter/ttk, dataclasses, typing, unittest.mock, and pytest from the repository lock. No new product dependencies.
 
-**Spec:** [B-TK-1](../specs/2026-10-13-magicpath-b-tkinter-design.md), terutama bagian 5–7, 11, dan irisan 1 pada bagian 16.
+**Spec:** [B-TK-1](../specs/2026-10-13-magicpath-b-tkinter-design.md), especially sections 5–7, 11, and slice 1 in section 16.
 
 ## Global Constraints
 
-1. Pertahankan `App(root, workspace, controller=None)`, API controller, private consent channel, satu job aktif, Stop, dan verifikasi COMPLETE. Tidak mengubah capture, PDF, layout Excel, origin allowlist, Credential Manager, CLI, `WORKER_FILES`, pin Python, dependensi, atau workflow.
-2. Lima teks terkunci pada tabel di bawah wajib literal. NPWP tetap string 16 digit ASCII tanpa normalisasi; tahun empat digit 1900–2100. Pemilihan SPT tetap eksplisit, bukan unduh semua otomatis.
-3. Target shell: 1120 × 800 DIP; dua kolom mulai 960 DIP; formulir satu kolom di bawah 560 DIP lebar isi atau ketika teks tidak muat. Penanda compact 2 × 2; gap 24 DIP; ringkasan sekitar 244 DIP; spasi 4/8/12/16/24/32 DIP; kontrol 40–44 DIP. Jangan memperkecil font atau membesarkan minimum melebihi work area.
-4. Pertahankan polling 100 ms. Debounce reflow 75 ms dengan satu callback tertunda. Tidak ada Tk pada thread worker, parsing workbook/PDF pada GUI, ETA rekaan, event mentah di log, atau progres 100% sebelum terminal COMPLETE dari controller. Anggaran latency/performa B-TK-1 tetap target yang belum dibuktikan.
-5. [AGENTS.md](../../../AGENTS.md): pytest, product import, Tk/browser fixture, source/frozen self-test, build, dan EXE **hanya di GitHub runner**. Lokal boleh pemeriksaan dokumen/source/AST dan hash; itu bukan bukti runtime. Merge, deployment, dan akses Coretax nyata memerlukan keputusan terpisah.
+1. Keep `App(root, workspace, controller=None)`, the controller API, the private consent channel, one active job, Stop, and COMPLETE verification. Do not change capture, PDF, Excel layout, origin allowlist, Credential Manager, CLI, `WORKER_FILES`, Python pin, dependencies, or workflows.
+2. The five locked texts in the table below must be literal. NPWP stays a 16-digit ASCII string with no normalization; year is four digits 1900–2100. SPT selection stays explicit, not an automatic download of everything.
+3. Shell targets: 1120 × 800 DIP; two columns from 960 DIP; single-column form below 560 DIP content width or when text does not fit. Compact markers 2 × 2; gap 24 DIP; summary about 244 DIP; spacing 4/8/12/16/24/32 DIP; controls 40–44 DIP. Do not shrink fonts or enlarge minimums beyond the work area.
+4. Keep 100 ms polling. Reflow debounce 75 ms with one pending callback. No Tk on worker threads, no workbook/PDF parsing on the GUI, no guessed ETA, no raw events in logs, and no 100% progress before the controller's COMPLETE terminal. B-TK-1 latency/performance budgets remain unproven targets.
+5. [AGENTS.md](../../../AGENTS.md): pytest, product import, Tk/browser fixtures, source/frozen self-tests, builds, and EXE **only on GitHub runners**. Locally, document/source/AST and hash checks are allowed; those are not runtime evidence. Merge, deployment, and real Coretax access require separate decisions.
 
 ## Review Focus
 
-1. **Fixture event tanpa job ID:** tes GUI/self-test lama mengirim progress langsung ketika controller idle. Perbaiki fixture agar meniru job sah; jangan membuat reducer menerima event asing untuk mempertahankan tes lama. Dimiliki T2, T4, T5.
-2. **Counter berpindah makna:** denominator inventaris tidak boleh menjadi jumlah SPT terpilih; counter hilang, boolean, atau tidak konsisten tidak boleh berubah menjadi nol atau hitungan pasti. Dimiliki T2 dan T4.
-3. **Stop/consent berdekatan dengan terminal:** membangun shell tidak boleh membuka kembali dialog atau menghentikan job baru melalui callback lama; `respond=False` bukan sukses dan bukan alasan membatalkan job lain. Dimiliki T2 dan T4.
-4. **Judul humor panjang pada jendela kecil:** heading nyata dan hint Downloads harus tetap terlihat, bukan hanya benar di caption atau lolos karena jendela diperbesar keluar layar. Dimiliki T3 dan T5.
-5. **Cek login setelah ekspor:** pengujian login tidak boleh menghapus output/counter ekspor sebelumnya atau menyatakan unduhan selesai. Dimiliki T4; katalog status login lengkap tetap tahap 3.
+1. **Fixture events without job IDs:** old GUI/self-test tests send progress directly while the controller is idle. Fix the fixtures to mimic a valid job; do not make the reducer accept foreign events just to keep old tests passing. Owned by T2, T4, T5.
+2. **Counters shifting meaning:** the inventory denominator must not become the selected SPT count; missing, boolean, or inconsistent counters must not turn into zero or a definite count. Owned by T2 and T4.
+3. **Stop/consent adjacent to terminal:** building the shell must not reopen dialogs or stop a new job through old callbacks; `respond=False` is not success and not a reason to cancel another job. Owned by T2 and T4.
+4. **Long humorous titles on small windows:** the real heading and Downloads hint must stay visible, not only be correct in the caption or pass because the window was enlarged off-screen. Owned by T3 and T5.
+5. **Login check after export:** login testing must not erase the previous export output/counters or declare the download complete. Owned by T4; the full login status catalog remains phase 3.
 
 ---
 
-## 1. Persetujuan, baseline, dan batas tahap
+<a id="1-persetujuan-baseline-dan-batas-tahap"></a>
+## 1. Approval, baseline, and phase scope
 
-**Revisi rencana:** B-TK-P1 · 13 Oktober 2026. **Status:** siap untuk review rencana; belum dieksekusi.
+**Plan revision:** B-TK-P1 · 13 October 2026. **Status:** ready for plan review; not yet executed.
 
-Pemilik menjawab **“Approved”** setelah menerima spesifikasi B-TK-1. Persetujuan itu dicatat terhadap commit dokumentasi `6f8deb049364e73611fe300dc898a3c77d571f63`, blob spesifikasi `94085b9b069de8b702ef27d84f213a4ca5d8c113`. Status “untuk review” dalam snapshot spesifikasi merupakan status saat ditulis; catatan ini merekam persetujuan sesudahnya, tanpa mengubah isi keputusan yang disetujui. Ini bukan GitHub review approval yang dibuat atas nama pemilik.
+The owner answered **“Approved”** after receiving the B-TK-1 specification. That approval is recorded against documentation commit `6f8deb049364e73611fe300dc898a3c77d571f63`, specification blob `94085b9b069de8b702ef27d84f213a4ca5d8c113`. The “for review” status in the specification snapshot was the status when it was written; this note records the approval afterward, without changing the content of the approved decision. This is not a GitHub review approval created on the owner's behalf.
 
-Pemeriksaan ulang menemukan `main` masih `be67f5153a07ce100048d67191a02ca1d0fca1db`. PR #11 masih draft, terbuka, belum merged. Sumber visual tetap MagicPath B, komponen `460285747178659840`, revisi `460301118992445440`. Tidak ada perubahan prototipe pada pekerjaan perencanaan ini.
+A re-check found `main` still at `be67f5153a07ce100048d67191a02ca1d0fca1db`. PR #11 is still a draft, open, not merged. The visual source remains MagicPath B, component `460285747178659840`, revision `460301118992445440`. There are no prototype changes in this planning work.
 
-**Yang diselesaikan tahap 1:** AC01–AC05; kerangka layout yang aman untuk jendela utama; state/copy yang siap dipakai tahap selanjutnya; integrasi yang mempertahankan fungsi baseline. Panel hasil masih mempertahankan fungsi status dan buka-folder yang ada, bukan klaim seluruh redesign hasil B08 sudah selesai.
+**What phase 1 completes:** AC01–AC05; a safe layout framework for the main window; state/copy ready for use by later phases; integration that preserves baseline function. The results panel keeps the existing status and open-folder functions; this is not a claim that the full B08 results redesign is complete.
 
-**Yang belum diimplementasikan:** desain ulang dialog B04/B07, penguatan folder wajib pada overwrite, batching daftar besar, konfirmasi Pengaturan dirty, seluruh copy/status login dan hasil baru, rincian PDF, pengujian aksesibilitas lengkap, benchmark 100 siklus, serta penerimaan manual. Semuanya tetap milik irisan 2–5; tidak dihapus dari B-TK-1.
+**What is not yet implemented:** the B04/B07 dialog redesign, mandatory-folder hardening on overwrite, large-list batching, dirty Settings confirmation, all new login/results copy and statuses, PDF details, full accessibility testing, 100-cycle benchmarks, and manual acceptance. All of these remain part of slices 2–5; they are not removed from B-TK-1.
 
-| Irisan B-TK-1 | Pemilik pekerjaan | Status dalam rencana ini |
+| B-TK-1 slice | Work ownership | Status in this plan |
 | --- | --- | --- |
-| 1: state/copy/shell | T1–T5; AC01–AC05 | Direncanakan sampai bisa direview sebagai PR produk. |
-| 2: pemilihan/penggantian | Rencana berikutnya; AC06–AC14, AC18 | Regresi baseline dipertahankan; visual dan penguatan baru ditunda. |
-| 3: hasil/login/Pengaturan | Rencana berikutnya; AC15–AC22 | Fungsi baseline dipertahankan; bukan klaim penerimaan penuh. |
-| 4: reflow/a11y/performa | Rencana berikutnya; AC23–AC26 | Shell tidak boleh menambah clipping; matriks menyeluruh belum selesai. |
-| 5: regresi/distribusi | Gerbang T5 untuk irisan 1; AC27–AC28 penuh pada konsolidasi | Tetap perlu build dan readback per head; penerimaan manual terpisah. |
+| 1: state/copy/shell | T1–T5; AC01–AC05 | Planned until it can be reviewed as a product PR. |
+| 2: selection/replacement | Next plan; AC06–AC14, AC18 | Baseline regressions preserved; new visuals and hardening deferred. |
+| 3: results/login/Settings | Next plan; AC15–AC22 | Baseline function preserved; not a claim of full acceptance. |
+| 4: reflow/a11y/performance | Next plan; AC23–AC26 | The shell must not add clipping; the full matrix is not yet done. |
+| 5: regression/distribution | T5 gate for slice 1; full AC27–AC28 at consolidation | Still needs per-head build and readback; manual acceptance is separate. |
 
-## 2. Peta file dan dependensi tugas
+<a id="2-peta-file-dan-dependensi-tugas"></a>
+## 2. File map and task dependencies
 
-Semua file bertanda baru di bawah adalah **target implementasi**, belum ditambahkan oleh PR dokumentasi ini.
+All files marked new below are **implementation targets**, not yet added by this documentation PR.
 
-| Tugas | File produk | File pengujian | Hasil independen |
+| Task | Product files | Test files | Independent result |
 | --- | --- | --- | --- |
-| T1 | Baru `spt_desktop/ui_copy.py` | Baru `tests/test_desktop_ui_copy.py` | Katalog teks murni dan kontrak template. |
-| T2 | Baru `spt_desktop/ui_state.py` | Baru `tests/test_desktop_ui_state.py` | Pemetaan state/progres yang tidak mengakses Tk atau disk. |
-| T3 | Baru `spt_desktop/ui_theme.py`, `spt_desktop/ui_views.py` | Baru `tests/test_desktop_ui_theme.py`, `tests/test_desktop_ui_views.py` | Shell nyata dapat dirender dengan callback sintetis. |
-| T4 | Ubah `spt_desktop/app.py` dan `spt_gui.py` (self-test UI) | Baru `tests/test_desktop_ui_integration.py`; perbarui fixture/ekspektasi pada tes GUI dan teks | Shell tersambung; self-test berubah pada commit integrasi yang sama. |
-| T5 | Tidak menambah perilaku produk; dokumentasi bukti | Gunakan seluruh tes T1–T4 dan build/branding existing | Gerbang source/frozen, readback, serta status irisan yang jujur. |
+| T1 | New `spt_desktop/ui_copy.py` | New `tests/test_desktop_ui_copy.py` | Pure text catalog and template contracts. |
+| T2 | New `spt_desktop/ui_state.py` | New `tests/test_desktop_ui_state.py` | State/progress mapping that does not access Tk or disk. |
+| T3 | New `spt_desktop/ui_theme.py`, `spt_desktop/ui_views.py` | New `tests/test_desktop_ui_theme.py`, `tests/test_desktop_ui_views.py` | Real shell can be rendered with synthetic callbacks. |
+| T4 | Modify `spt_desktop/app.py` and `spt_gui.py` (UI self-test) | New `tests/test_desktop_ui_integration.py`; update fixtures/expectations in GUI and text tests | Shell connected; self-test changes in the same integration commit. |
+| T5 | No added product behavior; evidence documentation | Use all T1–T4 tests and existing build/branding | Source/frozen gates, readback, and honest slice status. |
 
-Dependensi: T1 → T2 → T3 → T4 → T5. T1/T2 tidak mengimpor `app`, `controller`, Tk, Playwright, openpyxl, exporter, atau output. T3 mengimpor T1/T2, bukan sebaliknya. App mempertahankan otoritas controller. Jangan membuat modul placeholder, service locator, event bus, atau framework terjemahan.
+Dependencies: T1 → T2 → T3 → T4 → T5. T1/T2 do not import `app`, `controller`, Tk, Playwright, openpyxl, exporter, or output. T3 imports T1/T2, not the reverse. App keeps controller authority. Do not create placeholder modules, a service locator, event bus, or translation framework.
 
-Pemeriksaan independen paling berguna saat eksekusi adalah penelusuran fixture/self-test dan review lifecycle consent. Delegasikan hanya jika alat subagen tersedia; jangan menyebut self-review sebagai review independen. Rencana ini disusun melalui inspeksi sumber dan self-review, tanpa klaim hasil subagen.
+The most useful independent check during execution is tracing fixtures/self-tests and reviewing the consent lifecycle. Delegate only if a subagent tool is available; do not call self-review an independent review. This plan was prepared through source inspection and self-review, with no claim of subagent results.
 
-## 3. Kontrak lintas tugas yang ditetapkan
+<a id="3-kontrak-lintas-tugas-yang-ditetapkan"></a>
+## 3. Established cross-task contracts
 
-### 3.1 Teks yang tidak boleh berubah
+<a id="31-teks-yang-tidak-boleh-berubah"></a>
+### 3.1 Texts that must not change
 
-| ID | Teks literal |
+| ID | Literal text |
 | --- | --- |
 | `app.title` | Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang |
 | `app.subtitle` | Coretax → Excel · for personal use only |
@@ -78,69 +84,75 @@ Pemeriksaan independen paling berguna saat eksekusi adalah penelusuran fixture/s
 | `results.location_hint` | Hasil Sedot berada di folder Downloads Windows |
 | `selection.confirm` | Sedot SPT terpilih |
 
-T1 menyediakan katalog B-TK-1 bagian 11. T4 baru memakai teks yang diperlukan jendela utama: judul, subtitle, form, tombol Mulai/Hentikan/Buka, dan tahap. Caption Pengaturan `Cek Kredensial`/`Batalkan Cek` tetap baseline sampai tahap 3 agar perubahan ini tidak menyeret validator build dan tes login. Teks tersebut bukan pengecualian permanen terhadap katalog; ini urutan migrasi.
+T1 provides the B-TK-1 section 11 catalog. T4 only uses the texts required by the main window: title, subtitle, form, the Start/Stop/Open buttons, and stages. The Settings captions `Cek Kredensial`/`Batalkan Cek` stay at baseline until phase 3 so this change does not drag in build validators and login tests. Those texts are not a permanent exception to the catalog; this is the migration order.
 
-### 3.2 State ekspor murni
+<a id="32-state-ekspor-murni"></a>
+### 3.2 Pure export state
 
-Tetapkan `Counters` dan `ExportState` sebagai frozen dataclass. `Counters` memiliki `processed`, `total`, `verified`, `scanned`, masing-masing `int | None`. `ExportState` memiliki `job_id: str | None`, `view_state: str`, `stage: str | None`, `percent: int | None`, `npwp: str`, `year: str`, `inventory: Counters | None`, `details: Counters | None`, `selected_count: int | None`, `terminal_status: str | None`, `output: str | None`, dan `consent: tuple[str, str] | None`. Default adalah idle, identitas kosong, tanpa counters/output/consent, percent 0.
+Define `Counters` and `ExportState` as frozen dataclasses. `Counters` has `processed`, `total`, `verified`, `scanned`, each `int | None`. `ExportState` has `job_id: str | None`, `view_state: str`, `stage: str | None`, `percent: int | None`, `npwp: str`, `year: str`, `inventory: Counters | None`, `details: Counters | None`, `selected_count: int | None`, `terminal_status: str | None`, `output: str | None`, and `consent: tuple[str, str] | None`. The default is idle, empty identity, no counters/output/consent, percent 0.
 
-Jangan menambah salinan records, path daftar overwrite, password, atau exception ke state. `stage` memakai nilai event baseline; `consent` hanya pasangan `(kind, request_id)`. Status login tidak dimasukkan ke state ekspor. Message aman existing tetap ditangani App, dipotong maksimum 500 karakter, bukan diurai untuk menentukan state.
+Do not add copies of records, overwrite list paths, passwords, or exceptions to the state. `stage` uses baseline event values; `consent` is only the `(kind, request_id)` pair. Login status is not put into export state. Existing safe messages are still handled by App, truncated to at most 500 characters, not parsed to determine state.
 
-| Fungsi di `ui_state.py` | Kontrak |
+| Function in `ui_state.py` | Contract |
 | --- | --- |
-| `scope_errors(npwp: str, year: str) -> dict[str, str]` | Mengembalikan key `npwp`/`year` dengan copy ID error. Tidak mengubah input. App tetap memanggil `validate_job_scope` sebelum start. |
-| `begin_export(job_id: str, npwp: str, year: str) -> ExportState` | Dipanggil sesudah start sah; snapshot baru, state preparing, percent None. Tidak mengakses controller. |
-| `reduce_export(state: ExportState, event: Mapping[str, object], *, controller_active: bool) -> ExportState` | ID harus cocok; terminal hanya diterapkan setelah controller idle. Abaikan progres lama sesudah terminal/stopping. Tidak mengesahkan output lewat filesystem. |
-| `mark_stopping(state: ExportState) -> ExportState` | State stopping, consent dibuang; bukan terminal CANCELLED. Idempotent; state terminal tidak diubah. |
-| `record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str, selected_count: int \| None = None, overwrite: bool \| None = None) -> ExportState` | Dipanggil **hanya setelah** `controller.respond(...)` mengembalikan True. Harus cocok dengan consent aktif; selain itu no-op. Selection menyimpan jumlah saja; overwrite false → cancellation_pending, true → publishing. |
+| `scope_errors(npwp: str, year: str) -> dict[str, str]` | Returns `npwp`/`year` keys with error copy IDs. Does not change input. App still calls `validate_job_scope` before start. |
+| `begin_export(job_id: str, npwp: str, year: str) -> ExportState` | Called after a valid start; new snapshot, preparing state, percent None. Does not access the controller. |
+| `reduce_export(state: ExportState, event: Mapping[str, object], *, controller_active: bool) -> ExportState` | IDs must match; terminal is applied only after the controller is idle. Ignore stale progress after terminal/stopping. Does not validate output via the filesystem. |
+| `mark_stopping(state: ExportState) -> ExportState` | Stopping state, consent discarded; not a CANCELLED terminal. Idempotent; terminal state is unchanged. |
+| `record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str, selected_count: int \| None = None, overwrite: bool \| None = None) -> ExportState` | Called **only after** `controller.respond(...)` returns True. Must match the active consent; otherwise no-op. Selection stores only the count; overwrite false → cancellation_pending, true → publishing. |
 
-`scope_errors` boleh mengulang dua pemeriksaan literal yang kecil untuk menempatkan error per field; jangan mengekstrak validator backend hanya demi abstraksi. Tes equivalence mengikat hasilnya dengan `validate_job_scope` existing.
+`scope_errors` may repeat two small literal checks to place errors per field; do not extract a backend validator just for abstraction. Equivalence tests bind its result to the existing `validate_job_scope`.
 
-Pemetaan state mengikuti bagian 7 spesifikasi. Inventaris dan detail disimpan terpisah. Pada event progress, field counter yang tidak ada menjadi None pada kelompok tahap tersebut; tidak mengambil denominator tahap lain. Hanya integer non-boolean, nonnegatif, serta hubungan `verified <= processed <= total` yang diketahui sah dapat ditampilkan sebagai kelompok detail. Ketika kelompok tidak konsisten, sembunyikan metrik kelompok itu; jangan clamp untuk menyiratkan lengkap. `scanned` hanya label inventaris, bukan jumlah ID unik. Export/publish/terminal mempertahankan detail terakhir yang sah untuk job yang sama. Tampilan jumlah pilihan berasal dari reply sah, bukan panjang daftar inventaris.
+State mapping follows section 7 of the spec. Inventory and details are stored separately. On progress events, missing counter fields become None for that stage group; do not take denominators from another stage. Only non-boolean, nonnegative integers, and a known-valid relationship `verified <= processed <= total`, may be shown as a detail group. When a group is inconsistent, hide that group's metrics; do not clamp to imply completeness. `scanned` is only an inventory label, not a count of unique IDs. Export/publish/terminal retain the last valid details for the same job. The selected-count display comes from a valid reply, not the length of the inventory list.
 
-Percent tidak dihitung ulang. `setup` memakai None; progress memakai integer 0–99 dari controller; COMPLETE sah memakai 100, status lain tidak boleh 100. Event yang melanggar pasangan status/percent diabaikan oleh reducer sebagai pertahanan presentasi, bukan pengganti validator controller. Output hanya diterima dari terminal COMPLETE/PARTIAL yang sudah dilepas controller; progress dengan key output tidak mengaktifkan tombol hasil.
+Percent is not recomputed. `setup` uses None; progress uses integers 0–99 from the controller; a valid COMPLETE uses 100, no other status may be 100. Events violating the status/percent pairing are ignored by the reducer as a presentation defense, not as a replacement for controller validation. Output is accepted only from a COMPLETE/PARTIAL terminal that the controller has released; progress with an output key does not enable the result button.
 
-### 3.3 Shell dan adapter App
+<a id="33-shell-dan-adapter-app"></a>
+### 3.3 Shell and App adapter
 
-`ui_theme.py` menyediakan `LayoutPolicy` (frozen dataclass: `compact`, `form_stacked`, `stage_columns`, `summary_width_dip`, `gap_dip`), `layout_policy(client_width_dip: float, content_width_dip: float) -> LayoutPolicy`, `dip_to_px(value: float, scale: float) -> int`, `effective_scale(root: tk.Misc) -> float`, `client_work_area(root: tk.Tk) -> tuple[int, int]`, dan `configure_theme(root: tk.Tk) -> None`.
+`ui_theme.py` provides `LayoutPolicy` (frozen dataclass: `compact`, `form_stacked`, `stage_columns`, `summary_width_dip`, `gap_dip`), `layout_policy(client_width_dip: float, content_width_dip: float) -> LayoutPolicy`, `dip_to_px(value: float, scale: float) -> int`, `effective_scale(root: tk.Misc) -> float`, `client_work_area(root: tk.Tk) -> tuple[int, int]`, and `configure_theme(root: tk.Tk) -> None`.
 
-`effective_scale` memakai ukuran 1 inci efektif Tk dibagi 96; dokumentasikan hasilnya sebagai skala efektif toolkit, bukan klaim per-monitor sudah benar. Jangan ubah DPI awareness proses. `client_work_area` membaca work area monitor jendela Windows dan mengurangi ukuran non-client yang terukur; helper native tetap di `ui_theme.py`, memakai ctypes stdlib dan API resmi yang diperiksa implementer sebelum menulisnya. Jika pengukuran gagal, pertahankan geometri yang sudah dipilih window manager tanpa menerapkan pembesaran/minimum baru; catat pengujian work-area sebagai belum terverifikasi, bukan menebak margin taskbar. Dukungan multi-monitor menyeluruh tetap tahap 4.
+`effective_scale` uses Tk's effective 1-inch size divided by 96; document the result as the toolkit's effective scale, not a claim that per-monitor handling is correct. Do not change process DPI awareness. `client_work_area` reads the Windows monitor work area for the window and subtracts measured non-client sizes; native helpers stay in `ui_theme.py`, using stdlib ctypes and official APIs that the implementer verifies before writing them. If measurement fails, keep the geometry already chosen by the window manager without applying new enlargement/minimums; record work-area testing as unverified, rather than guessing taskbar margins. Full multi-monitor support remains phase 4.
 
-`ui_views.py` menyediakan `MainView(ttk.Frame)` dengan konstruktor `MainView(master, *, year_default: str, on_start: Callable[[], object], on_stop: Callable[[], object], on_settings: Callable[[], object], on_open_result: Callable[[], object])`. Empat callback tidak dipanggil saat konstruksi.
+`ui_views.py` provides `MainView(ttk.Frame)` with constructor `MainView(master, *, year_default: str, on_start: Callable[[], object], on_stop: Callable[[], object], on_settings: Callable[[], object], on_open_result: Callable[[], object])`. The four callbacks are not called during construction.
 
-Handle publik yang diteruskan App: `npwp`, `year`, `status`, `percent` (StringVar), `npwp_entry`, `year_entry`, `start_button`, `stop_button`, `settings_button`, `open_button`, `bar`, `results_label`. Handle uji tambahan: `heading`, `stage_labels` (empat Label), `npwp_error`, `year_error`, `scope_npwp`, `scope_year`, `scope_selected` (StringVar).
+Public handles passed through by App: `npwp`, `year`, `status`, `percent` (StringVar), `npwp_entry`, `year_entry`, `start_button`, `stop_button`, `settings_button`, `open_button`, `bar`, `results_label`. Additional test handles: `heading`, `stage_labels` (four Labels), `npwp_error`, `year_error`, `scope_npwp`, `scope_year`, `scope_selected` (StringVar).
 
-Metode: `render(state: ExportState, *, active: bool) -> None`, `set_busy(active: bool, *, stopping: bool = False) -> None`, `show_errors(errors: Mapping[str, str]) -> None`, `request_reflow() -> None`, `dispose() -> None`. `render` tidak melakukan start, consent, login, baca file, atau `focus_set`. `show_errors` hanya menampilkan error; App memilih fokus. `dispose` hanya membatalkan callback milik view, bukan semua timer root.
+Methods: `render(state: ExportState, *, active: bool) -> None`, `set_busy(active: bool, *, stopping: bool = False) -> None`, `show_errors(errors: Mapping[str, str]) -> None`, `request_reflow() -> None`, `dispose() -> None`. `render` does not perform start, consent, login, file reads, or `focus_set`. `show_errors` only displays errors; App chooses focus. `dispose` only cancels callbacks owned by the view, not all root timers.
 
-App mempertahankan semua metode publik dan handle baseline. `self._ui_state` menampung ExportState. Controller tetap menentukan operasi aktif. Login check memakai cabang existing sebelum reducer; ekspor terakhir tidak dihapus. Hook `_reply_interaction` boleh merekam jumlah/keputusan sesudah True; tidak mengubah payload, `_interaction_current`, atau tindakan pada False. Jangan memanggil pembatalan baru hanya karena respons stale ditolak.
+App keeps all baseline public methods and handles. `self._ui_state` holds the ExportState. The controller still determines the active operation. Login check uses the existing branch before the reducer; the last export is not erased. The `_reply_interaction` hook may record count/decision after True; it does not change the payload, `_interaction_current`, or actions on False. Do not trigger new cancellations just because a stale response was rejected.
 
-## 4. Cara menjalankan TDD tanpa melanggar kebijakan runner
+<a id="4-cara-menjalankan-tdd-tanpa-melanggar-kebijakan-runner"></a>
+## 4. How to run TDD without breaking runner policy
 
-Perintah pytest dalam tugas berikut adalah perintah **untuk GitHub runner yang sudah diprovisi workflow**, bukan terminal lokal. Jangan menjalankannya di container ChatGPT atau komputer pengguna.
+The pytest commands in the following tasks are commands **for the workflow-provisioned GitHub runner**, not the local terminal. Do not run them in a ChatGPT container or on the user's computer.
 
-Sebelum tugas pertama, baca ulang AGENTS dan diff `main` terhadap baseline. Buat isolated branch/worktree sesuai skill eksekusi. Bila PR #11 belum merged, branch implementasi dapat berasal dari head dokumennya dan tetap menargetkan `main` agar workflow PR yang ada berjalan; jelaskan commit dokumentasi yang ikut terbawa. Jangan menggabungkan PR #11 atau mengubah base workflow hanya sebagai jalan pintas. Nama branch yang direncanakan: `feat/ui-b-phase1`.
+Before the first task, re-read AGENTS and diff `main` against the baseline. Create an isolated branch/worktree per the execution skill. If PR #11 is not yet merged, the implementation branch may start from its documentation head and still target `main` so the existing PR workflow runs; explain the documentation commits carried along. Do not merge PR #11 or change the workflow base just as a shortcut. Planned branch name: `feat/ui-b-phase1`.
 
-Tes baru diimpor di dalam fungsi uji ketika perlu, bukan mengimpor modul yang belum ada saat collection. Tes yang membangun Tk tetap di fungsi/fixture runtime, bukan saat collection. Semua modul tes baru dijalankan full suite Windows; **tidak perlu mengubah** `PORTABLE_FILES` untuk tahap ini. Linux tetap mengumpulkan inventaris yang sama dan menjalankan subset yang ditinjau.
+New tests are imported inside test functions when needed, not importing modules that do not exist at collection time. Tests that build Tk stay in runtime functions/fixtures, not at collection. All new test modules run in the full Windows suite; **no need to change** `PORTABLE_FILES` for this phase. Linux still collects the same inventory and runs the reviewed subset.
 
-Siklus runner untuk setiap tugas:
+Runner cycle for each task:
 
-1. Tambahkan tes kontrak gagal; buat commit checkpoint `test: ...` dan push ke branch PR produk. Identifikasi kegagalan yang diharapkan sebelum menyebut RED.
-2. Gunakan run PR otomatis, atau dispatch workflow existing `Build Windows app` pada ref yang sama; catat run/attempt, head SHA, checkout/merge SHA, dan node ID gagal. Tunggu bukti RED sebelum kode solusi.
-3. Implementasikan minimum yang diputuskan tugas; commit checkpoint `feat:`/`refactor:` dan push. Jangan melakukan squash/rebase saat run pembuktian masih berlangsung.
-4. Periksa full Windows run baru untuk head yang benar; bukti GREEN harus mencakup tes tugas dan seluruh regresi wajib. Dispatch existing tidak mendukung input arbitrary pytest-filter; perintah terfokus di bawah adalah resep reproduksi runner, bukan parameter workflow baru.
-5. Catat bukti TDD dan hasil review pada laporan tahap. Jika ada catatan commit baru, bedakan commit dokumentasi dari tree produk yang diuji. Jangan menghapus tes atau melemahkan CI agar tampak hijau.
+1. Add the failing contract test; make a `test: ...` checkpoint commit and push to the product PR branch. Identify the expected failure before calling it RED.
+2. Use the automatic PR run, or dispatch the existing `Build Windows app` workflow on the same ref; record run/attempt, head SHA, checkout/merge SHA, and failing node ID. Wait for RED evidence before writing solution code.
+3. Implement the minimum decided by the task; commit a `feat:`/`refactor:` checkpoint and push. Do not squash/rebase while the proving run is still in progress.
+4. Check the new full Windows run for the correct head; GREEN evidence must include the task tests and all required regressions. The existing dispatch does not support arbitrary pytest-filter inputs; the focused commands below are runner reproduction recipes, not new workflow parameters.
+5. Record TDD evidence and review results in the phase report. If new commit notes exist, distinguish documentation commits from the tested product tree. Do not delete tests or weaken CI to make it appear green.
 
-`workflow_dispatch` tersedia pada baseline. Push feature branch sendiri tidak memicu workflow push-main; gunakan PR ke main atau dispatch. Run baru dapat membatalkan run lama karena concurrency existing, sehingga jangan kehilangan bukti RED saat mendorong GREEN terlalu cepat.
+`workflow_dispatch` is available at baseline. Pushing a feature branch itself does not trigger the push-main workflow; use a PR to main or dispatch. A new run may cancel an old run due to existing concurrency, so do not lose RED evidence by pushing GREEN too quickly.
 
-## 5. Tugas implementasi
+<a id="5-tugas-implementasi"></a>
+## 5. Implementation tasks
 
-### T1 — Katalog teks yang natural dan tetap menjaga teks pemilik
+<a id="t1--katalog-teks-yang-natural-dan-tetap-menjaga-teks-pemilik"></a>
+<a id="t1-katalog-teks-yang-natural-dan-tetap-menjaga-teks-pemilik"></a>
+### T1 — Natural text catalog that preserves owner texts
 
-**Files:** Create `spt_desktop/ui_copy.py`, `tests/test_desktop_ui_copy.py`. Belum mengubah widget.
+**Files:** Create `spt_desktop/ui_copy.py`, `tests/test_desktop_ui_copy.py`. Does not change widgets yet.
 
-**Interfaces:** Consumes katalog B-TK-1 bagian 11. Produces `COPY: Mapping[str, str]`, `STAGE_LABELS: tuple[str, str, str, str]`, `copy_text(key: str, **values: str | int) -> str`.
+**Interfaces:** Consumes the B-TK-1 section 11 catalog. Produces `COPY: Mapping[str, str]`, `STAGE_LABELS: tuple[str, str, str, str]`, `copy_text(key: str, **values: str | int) -> str`.
 
-- [ ] **Step 1 — Tulis tes kontrak berikut, termasuk parametrization lima teks terkunci.**
+- [ ] **Step 1 — Write the following contract tests, including parametrization of the five locked texts.**
 
 ```python
 def test_main_copy_is_exact_and_selection_is_not_automatic():
@@ -165,20 +177,22 @@ def test_selection_summary_requires_named_integer_counts():
         copy_text('key.yang.tidak.ada')
 ```
 
-Tambahkan `test_locked_owner_copy_is_literal` untuk seluruh tabel 3.1 dan `test_template_rejects_extra_or_negative_counts`: parameter berlebih/kurang → ValueError, counter negatif → ValueError, tipe salah termasuk bool → TypeError. Lima teks dibandingkan literal independen, bukan mengambil expected dari COPY yang sedang diuji.
+Add `test_locked_owner_copy_is_literal` for the whole 3.1 table and `test_template_rejects_extra_or_negative_counts`: too many/few parameters → ValueError, negative counter → ValueError, wrong type including bool → TypeError. The five texts are compared against independent literals, not taking expected values from the COPY under test.
 
-- [ ] **Step 2 — Buktikan RED di runner:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_copy.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t1"`. Expected: tes baru gagal karena modul belum ada; collection tetap bisa selesai.
-- [ ] **Step 3 — Implementasikan tiga interface T1.** Kamus sederhana, template bernama, validasi parameter eksplisit; tanpa i18n framework. Masukkan katalog yang disetujui, tetapi jangan ubah caption dialog existing pada tugas ini. Tidak ada import Tk atau modul produk lain.
-- [ ] **Step 4 — Buktikan GREEN untuk perintah T1 dan full Windows suite.** Tambahkan pemeriksaan AST import murni dalam tes; jangan menyebut pemeriksaan AST lokal sebagai bukti tes.
-- [ ] **Step 5 — Review dan catat checkpoint T1.** Periksa diff lima teks terkunci dan isi form.help, catat RED/GREEN SHA serta node ID. Tidak melanjutkan jika teks hilang atau template diam-diam menerima parameter salah.
+- [ ] **Step 2 — Prove RED on the runner:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_copy.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t1"`. Expected: the new tests fail because the module does not exist yet; collection can still finish.
+- [ ] **Step 3 — Implement the three T1 interfaces.** Simple dictionary, named templates, explicit parameter validation; no i18n framework. Enter the approved catalog, but do not change existing dialog captions in this task. No Tk or other product module imports.
+- [ ] **Step 4 — Prove GREEN for the T1 command and the full Windows suite.** Add a pure-import AST check in the tests; do not call local AST checks test evidence.
+- [ ] **Step 5 — Review and record the T1 checkpoint.** Check the diff of the five locked texts and the form.help content, record RED/GREEN SHA and node IDs. Do not continue if texts are missing or templates silently accept wrong parameters.
 
-### T2 — State dan counter terpisah dari widget
+<a id="t2--state-dan-counter-terpisah-dari-widget"></a>
+<a id="t2-state-dan-counter-terpisah-dari-widget"></a>
+### T2 — State and counters separated from widgets
 
 **Files:** Create `spt_desktop/ui_state.py`, `tests/test_desktop_ui_state.py`.
 
-**Interfaces:** Consumes copy ID T1. Produces seluruh dataclass/fungsi tabel 3.2. Tidak ada akses ke filesystem, controller, atau Tk.
+**Interfaces:** Consumes T1 copy IDs. Produces all dataclasses/functions in table 3.2. No access to the filesystem, controller, or Tk.
 
-- [ ] **Step 1 — Tambahkan tes murni dengan event sintetis ber-ID.**
+- [ ] **Step 1 — Add pure tests with identified synthetic events.**
 
 ```python
 def test_inventory_counts_do_not_become_selected_detail_counts():
@@ -207,20 +221,22 @@ def test_publish_is_not_complete_and_late_progress_does_not_clear_stop():
     assert state.view_state == 'stopping'
 ```
 
-Tambahkan tes berikut dengan assertions tepat: `test_foreign_or_missing_job_id_is_ignored` (state identik); `test_new_job_clears_scope_counts_output_and_consent` (semua konteks lama dibuang); `test_details_reject_bool_negative_and_inconsistent_counts` (metrik tidak ditampilkan); `test_complete_requires_idle_controller_and_matching_terminal` (100/progress/active terminal tidak membuka output); `test_partial_cannot_use_100_percent`; `test_terminal_retains_last_valid_detail_counts`; `test_reply_requires_matching_job_kind_and_request` (stale no-op); `test_overwrite_decline_is_pending_not_terminal` (cancellation_pending); dan parametrization `test_scope_errors_matches_controller_validation` untuk ASCII/Unicode, whitespace, pemisah, nol awal, serta tahun 1899/1900/2100/2101. Equivalence test boleh mengimpor controller di tes, bukan di modul state.
+Add the following tests with precise assertions: `test_foreign_or_missing_job_id_is_ignored` (identical state); `test_new_job_clears_scope_counts_output_and_consent` (all old context discarded); `test_details_reject_bool_negative_and_inconsistent_counts` (metrics not shown); `test_complete_requires_idle_controller_and_matching_terminal` (100/progress/active terminal does not open output); `test_partial_cannot_use_100_percent`; `test_terminal_retains_last_valid_detail_counts`; `test_reply_requires_matching_job_kind_and_request` (stale no-op); `test_overwrite_decline_is_pending_not_terminal` (cancellation_pending); and parametrization `test_scope_errors_matches_controller_validation` for ASCII/Unicode, whitespace, separators, leading zeros, and years 1899/1900/2100/2101. The equivalence test may import the controller in the test, not in the state module.
 
-- [ ] **Step 2 — Buktikan RED:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_state.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t2"`. Kegagalan di kontrak baru, bukan syntax/collection.
-- [ ] **Step 3 — Implementasikan interface 3.2 dengan pemetaan eksplisit.** Tetap pakai persen event. Stop/terminal mengalahkan progress/consent baru. Validasi input tidak menebak jenis error dari kalimat exception. Jangan membuat terminal atau file output dari persen.
-- [ ] **Step 4 — Buktikan GREEN T1/T2 dan full Windows suite.** Pastikan tes memeriksa state/value, bukan urutan helper internal. Tambahkan tes import boundary sehingga Tk/exporter/output tidak masuk transitif.
-- [ ] **Step 5 — Catat checkpoint T2 dan review tabel state terhadap B-TK-1 bagian 7.** Output pemeriksaan tidak memuat NPWP/record/path nyata; semua fixture sintetis.
+- [ ] **Step 2 — Prove RED:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_state.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t2"`. Failure is in the new contract, not syntax/collection.
+- [ ] **Step 3 — Implement the 3.2 interface with explicit mapping.** Keep using event percents. Stop/terminal overrides new progress/consent. Input validation does not guess error types from exception sentences. Do not create a terminal or output file from a percent.
+- [ ] **Step 4 — Prove GREEN T1/T2 and the full Windows suite.** Ensure tests check state/value, not internal helper call order. Add an import boundary test so Tk/exporter/output do not come in transitively.
+- [ ] **Step 5 — Record the T2 checkpoint and review the state table against B-TK-1 section 7.** Check output contains no real NPWP/records/paths; all fixtures are synthetic.
 
-### T3 — Bangun shell ttk yang dapat diuji tanpa worker
+<a id="t3--bangun-shell-ttk-yang-dapat-diuji-tanpa-worker"></a>
+<a id="t3-bangun-shell-ttk-yang-dapat-diuji-tanpa-worker"></a>
+### T3 — Build a testable ttk shell without the worker
 
 **Files:** Create `spt_desktop/ui_theme.py`, `spt_desktop/ui_views.py`, `tests/test_desktop_ui_theme.py`, `tests/test_desktop_ui_views.py`.
 
-**Interfaces:** Consumes COPY/STAGE_LABELS dan ExportState. Produces `LayoutPolicy`, helper tema, dan `MainView` sesuai 3.3. Shell dapat dibuat dengan empat callback no-op; belum mengganti App.
+**Interfaces:** Consumes COPY/STAGE_LABELS and ExportState. Produces `LayoutPolicy`, theme helpers, and `MainView` per 3.3. The shell can be built with four no-op callbacks; it does not replace App yet.
 
-- [ ] **Step 1 — Tulis tes kebijakan layout dan widget nyata.**
+- [ ] **Step 1 — Write layout policy and real widget tests.**
 
 ```python
 def test_layout_thresholds_do_not_shrink_typography():
@@ -240,83 +256,91 @@ def test_dip_conversion_is_applied_once():
     assert dip_to_px(24, 2.0) == 48
 ```
 
-`test_shell_has_one_real_heading_and_downloads_hint` membangun `MainView` pada Tk root dengan callback spy, memeriksa satu Title.TLabel dengan teks terkunci, satu results_label, empat tahap nonfocusable, npwp/year Entry nyata, callback belum dipanggil. `test_compact_reorders_summary_without_hiding_it` memeriksa summary di atas main dan nilai masih sama. `test_render_reuses_widgets_and_does_not_steal_focus` merender 100 progress sintetis dan membandingkan identitas/jumlah widget serta fokus sebelum/sesudah. `test_reflow_has_one_pending_callback_and_dispose_cancels_only_its_own` memeriksa timer unrelated tetap ada. `test_window_geometry_never_exceeds_measured_client_work_area` memakai work area sintetis dan native runner; kegagalan native probe tidak diberi hasil lolos palsu. `test_error_labels_wrap_without_overlapping_action_bar` memakai kedua error form dan judul panjang.
+`test_shell_has_one_real_heading_and_downloads_hint` builds `MainView` on a Tk root with spy callbacks, checking one Title.TLabel with the locked text, one results_label, four nonfocusable stages, real npwp/year Entry widgets, and callbacks not yet called. `test_compact_reorders_summary_without_hiding_it` checks the summary is above the main area and values are unchanged. `test_render_reuses_widgets_and_does_not_steal_focus` renders 100 synthetic progress events and compares widget identity/count and focus before/after. `test_reflow_has_one_pending_callback_and_dispose_cancels_only_its_own` checks unrelated timers remain. `test_window_geometry_never_exceeds_measured_client_work_area` uses synthetic and native-runner work areas; a native probe failure is not given a fake pass. `test_error_labels_wrap_without_overlapping_action_bar` uses both form errors and a long title.
 
-- [ ] **Step 2 — Buktikan RED T3 di runner:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_theme.py tests/test_desktop_ui_views.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t3"`.
-- [ ] **Step 3 — Implementasikan interface 3.3.** Pakai tema Windows yang tersedia, named fonts, grid antarkelompok, action bar di luar viewport isi, dan header/footer yang wrap. Skala ukuran berbasis DIP hanya sekali; ukuran font point mengikuti Tk. Buat panel sekali dan ubah visibility/properti, bukan bangun ulang tiap event. Terapkan ukuran awal terukur bila tersedia; jangan membuat satu minimum tetap yang melampaui layar. Jangan menggambar kontrol interaktif di SVG/Canvas.
-- [ ] **Step 4 — Buktikan GREEN T1–T3/full suite.** Ambil screenshot sintetis shell regular dan compact dari runner. Pemeriksaan state/fokus/teks dilakukan di samping screenshot; bukan disimpulkan dari screenshot saja. High Contrast tidak diklaim lulus sebelum diuji di Windows.
-- [ ] **Step 5 — Review visual dan catat checkpoint T3.** Pastikan judul panjang benar-benar terlihat, ringkasan tidak hilang, tombol masih terjangkau. Bukan review Figma/Penpot; keduanya tidak diperlukan untuk menjalankan produk.
+- [ ] **Step 2 — Prove RED T3 on the runner:** `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_theme.py tests/test_desktop_ui_views.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t3"`.
+- [ ] **Step 3 — Implement the 3.3 interface.** Use available Windows themes, named fonts, inter-group grid, an action bar outside the content viewport, and wrapping header/footer. DIP-based sizing scale only once; point font sizes follow Tk. Build panels once and change visibility/properties, not rebuild on every event. Apply measured initial size when available; do not create a fixed minimum larger than the screen. Do not draw interactive controls in SVG/Canvas.
+- [ ] **Step 4 — Prove GREEN T1–T3/full suite.** Capture synthetic regular and compact shell screenshots from the runner. State/focus/text checks are done alongside screenshots; not inferred from screenshots alone. High Contrast is not claimed to pass until tested on Windows.
+- [ ] **Step 5 — Visual review and record the T3 checkpoint.** Ensure long titles are actually visible, the summary is not lost, and buttons remain reachable. Not a Figma/Penpot review; neither is required to run the product.
 
-### T4 — Sambungkan shell ke App tanpa mengubah consent atau backend
+<a id="t4--sambungkan-shell-ke-app-tanpa-mengubah-consent-atau-backend"></a>
+<a id="t4-sambungkan-shell-ke-app-tanpa-mengubah-consent-atau-backend"></a>
+### T4 — Connect the shell to App without changing consent or the backend
 
-**Files:** Modify `spt_desktop/app.py`: `__init__`, `_running`, `start`, `stop`, `on_event`, `_poll`, `request_close`, dan hook sukses `_reply_interaction`; `spt_gui.py:self_test`; `tests/test_desktop_gui.py`; `tests/test_desktop_requested_text.py`. Create `tests/test_desktop_ui_integration.py`. Migrasikan stub/label self-test dalam tugas yang sama agar full suite tidak sengaja merah sampai T5. Tidak mengubah ekspektasi consent.
+**Files:** Modify `spt_desktop/app.py`: `__init__`, `_running`, `start`, `stop`, `on_event`, `_poll`, `request_close`, and the success hook `_reply_interaction`; `spt_gui.py:self_test`; `tests/test_desktop_gui.py`; `tests/test_desktop_requested_text.py`. Create `tests/test_desktop_ui_integration.py`. Migrate self-test stubs/labels in the same task so the full suite does not accidentally stay red until T5. Do not change consent expectations.
 
-**Interfaces:** Consumes T1–T3. Produces App dengan API/handle existing yang sama. Dialog/persistence tetap di App; `read_request` dan `respond` tidak berubah.
+**Interfaces:** Consumes T1–T3. Produces App with the same existing API/handles. Dialog/persistence stay in App; `read_request` and `respond` are unchanged.
 
-- [ ] **Step 1 — Tambahkan fixture controller jujur dan tes publik App.** Fake memiliki `active`, `operation`, `job_id`; `start` mencatat argumen, menetapkan ID baru, dan mengembalikan ID seperti controller nyata. Fake tidak membuka worker atau membaca kredensial.
+- [ ] **Step 1 — Add honest controller fixtures and App public tests.** The fake has `active`, `operation`, `job_id`; `start` records arguments, assigns a new ID, and returns an ID like the real controller. The fake does not open a worker or read credentials.
 
-| Tes baru | Assertions wajib |
+| New test | Required assertions |
 | --- | --- |
-| `test_invalid_fields_do_not_start_and_focus_first_error` | NPWP penuh lebar/spasi/pemisah/tahun salah: starts kosong, nilai tidak diubah, error per field, fokus NPWP jika keduanya salah. Tidak bergantung pada terjemahan exception. |
-| `test_click_enter_and_alt_m_share_one_start_guard` | Semua jalur masuk start yang sama; setelah pertama aktif hanya satu start, NPWP/tahun/settings disabled, Stop enabled. |
-| `test_scope_snapshot_does_not_follow_later_stringvar_changes` | State memakai NPWP/tahun yang diterima; perubahan StringVar sintetis tidak mengubah summary job. |
-| `test_setup_login_required_and_counts_use_correct_presentation` | Setup indeterminate tanpa ETA; login manual punya instruksi browser tanpa tombol konfirmasi sesi; metrik detail tidak memakai denominator inventory. |
-| `test_99_percent_cannot_open_a_result` | Progress publish99 dengan/ tanpa path tidak mengaktifkan open_button; controller active tetap true. |
+| `test_invalid_fields_do_not_start_and_focus_first_error` | Full-width/spaces/separators NPWP or wrong year: no starts, values unchanged, per-field errors, NPWP focus if both are wrong. Does not depend on exception translation. |
+| `test_click_enter_and_alt_m_share_one_start_guard` | All start entry paths are the same; after the first is active there is only one start, NPWP/year/settings disabled, Stop enabled. |
+| `test_scope_snapshot_does_not_follow_later_stringvar_changes` | State uses the NPWP/year received; synthetic StringVar changes do not change the job summary. |
+| `test_setup_login_required_and_counts_use_correct_presentation` | Indeterminate setup without ETA; manual login has browser instructions without a session-confirm button; detail metrics do not use the inventory denominator. |
+| `test_99_percent_cannot_open_a_result` | publish progress 99 with/without a path does not enable open_button; controller active stays true. |
 
-Tambahkan `test_duplicate_stop_and_late_progress_do_not_reenable_actions` (satu stop per job, Mulai tetap disabled); `test_old_dialog_callback_cannot_stop_new_job`; `test_respond_false_does_not_record_selection_or_cancel_new_job`; `test_login_check_preserves_export_snapshot_and_result`; serta `test_closing_root_disposes_view_and_poll_callbacks`. Gunakan fixture/kontrak existing `test_desktop_selection_gui.py` dan `test_desktop_consent_lifecycle.py`, bukan versi simulasi yang menghindari controller.
+Add `test_duplicate_stop_and_late_progress_do_not_reenable_actions` (one stop per job, Start stays disabled); `test_old_dialog_callback_cannot_stop_new_job`; `test_respond_false_does_not_record_selection_or_cancel_new_job`; `test_login_check_preserves_export_snapshot_and_result`; and `test_closing_root_disposes_view_and_poll_callbacks`. Use the existing fixtures/contracts `test_desktop_selection_gui.py` and `test_desktop_consent_lifecycle.py`, not simulated versions that avoid the controller.
 
-Tambahkan `test_self_test_reports_main_view_labels_from_real_widgets` (label baru dibaca dari widget; `ui_text`/`personal_use_labels` exact tetap), `test_self_test_uses_job_bound_synthetic_progress_without_runtime_setup` (ensure_runtime/spawn/read credentials gagal jika terpanggil; progress42 ber-ID sah), dan geometry 640×560/1120×800 tanpa menghapus 540×390/900×700. Pertahankan tes mismatched heading serta report salah yang sudah ditolak build.
+Add `test_self_test_reports_main_view_labels_from_real_widgets` (new labels read from widgets; exact `ui_text`/`personal_use_labels` stay), `test_self_test_uses_job_bound_synthetic_progress_without_runtime_setup` (ensure_runtime/spawn/read credentials fail if called; valid-ID progress42), and geometry 640×560/1120×800 without removing 540×390/900×700. Keep the mismatched-heading test and the wrong report that the build already rejects.
 
-- [ ] **Step 2 — Buktikan RED tes T4 pada App baseline, sebelum memasang view.** Perintah runner: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t4"`.
-- [ ] **Step 3 — Integrasikan MainView dan reducer.** Alias handle existing ke handle view. `start`: guard active/closing → error inline → validator existing → controller.start → begin_export → render. Jangan menyalakan setup ketika konstruksi. `stop`: guard sekali per job → invalidasi dialog → mark_stopping → controller.stop → render terkunci. Operasi login tetap cabang terpisah; jangan mengirim login event ke reducer ekspor.
+- [ ] **Step 2 — Prove RED for the T4 tests on the baseline App, before attaching the view.** Runner command: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py -q --basetemp "$env:RUNNER_TEMP/spt-b-t4"`.
+- [ ] **Step 3 — Integrate MainView and the reducer.** Alias existing handles to view handles. `start`: active/closing guard → inline error → existing validator → controller.start → begin_export → render. Do not turn on setup during construction. `stop`: once-per-job guard → invalidate dialog → mark_stopping → controller.stop → locked render. Login operations stay a separate branch; do not send login events to the export reducer.
 
-`on_event` menolak job asing; state baru tidak dibuat dari event progres lama. Semua event tes normal diberi ID job. Untuk fallback error internal `_poll`, buat event ERROR dengan ID controller saat ini; bila tidak ada job aktif, tampilkan error aplikasi tanpa menandainya sebagai terminal job baru. `_reply_interaction` hanya memanggil record_reply setelah True dengan key yang masih cocok. Semantik False existing tetap: tutup dismissal stale, tidak mengarang jawaban sukses atau stop baru.
+`on_event` rejects foreign jobs; no new state is created from old progress events. All normal test events are given a job ID. For the `_poll` internal-error fallback, create an ERROR event with the current controller ID; if there is no active job, show an application error without marking it as a new job terminal. `_reply_interaction` only calls record_reply after True with a still-matching key. Existing False semantics stay: close stale dismissal, do not fabricate a success reply or a new stop.
 
-`_running` tetap tersedia sebagai adapter set_busy agar Pengaturan existing tetap bekerja. Simpan hasil ekspor sebelum login check dan jangan menghapusnya pada terminal login. Jangan rename `Cek Kredensial`/`Batalkan Cek`, mengubah write preferences, memperketat payload folder, atau memindahkan/menulis ulang isi `selection_dialog`/`overwrite_dialog` pada tahap ini. Dialog hanya tetap terpanggil melalui jalur controller sah. Tangani disposal view/poll sebelum root.destroy tanpa membatalkan timer milik komponen lain.
+`_running` remains available as a set_busy adapter so existing Settings keep working. Save export results before the login check and do not erase them on a login terminal. Do not rename `Cek Kredensial`/`Batalkan Cek`, change write preferences, tighten folder payloads, or move/rewrite the contents of `selection_dialog`/`overwrite_dialog` in this phase. Dialogs are still only invoked through valid controller paths. Handle view/poll disposal before root.destroy without cancelling timers owned by other components.
 
-Pada `spt_gui.self_test`, gunakan stub controller privat khusus self-test, hanya operasi sintetis yang diperlukan, melalui parameter controller App. Periksa form kosong, kemudian lakukan start sintetis melalui App dan kirim progress dengan job ID yang sama; tidak memanggil real start/setup. Baca caption kontrol aktual, bukan array label hardcoded. Tetap `credentials_accessed=False`, `live_scrape=False`, dan pertahankan pemeriksaan resource/Tcl/Tk/Python/frozen/uv. Stub tidak dimasukkan ke controller produksi. Caption login existing dan field yang diharuskan `build_desktop.validate_report` tidak diubah. Perbarui tes yang mencari label Mulai dalam commit integrasi yang sama; jangan menghapus tes atau melonggarkan validator.
+In `spt_gui.self_test`, use a private self-test-only controller stub, with only the required synthetic operations, via the App controller parameter. Check the empty form, then perform a synthetic start through App and send progress with the same job ID; do not call real start/setup. Read actual control captions, not hardcoded label arrays. Keep `credentials_accessed=False`, `live_scrape=False`, and retain resource/Tcl/Tk/Python/frozen/uv checks. The stub is not put into the production controller. Existing login captions and the fields required by `build_desktop.validate_report` are unchanged. Update tests that look for the Start label in the same integration commit; do not delete tests or loosen validators.
 
-- [ ] **Step 4 — Buktikan GREEN T4 dan regresi GUI/consent, lalu full Windows suite.** Regresi terfokus di runner: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py tests/test_desktop_selection_gui.py tests/test_desktop_consent_lifecycle.py tests/test_desktop_requested_text.py -q --basetemp "$env:RUNNER_TEMP/spt-b-integration"`. Jalankan tanpa browser/account nyata.
-- [ ] **Step 5 — Review checkpoint T4 terhadap batas file.** Diff controller/interaction/worker/output/capture/runtime harus kosong. Bila kebutuhan nyata mengharuskan perubahan backend, hentikan irisan dan revisi rencana; jangan menyelipkannya sebagai perapian UI.
+- [ ] **Step 4 — Prove GREEN T4 and the GUI/consent regressions, then the full Windows suite.** Focused runner regression: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py tests/test_desktop_selection_gui.py tests/test_desktop_consent_lifecycle.py tests/test_desktop_requested_text.py -q --basetemp "$env:RUNNER_TEMP/spt-b-integration"`. Run without a real browser/account.
+- [ ] **Step 5 — Review the T4 checkpoint against file boundaries.** The controller/interaction/worker/output/capture/runtime diff must be empty. If a real need requires backend changes, stop the slice and revise the plan; do not slip them in as UI cleanup.
 
-### T5 — Gerbang runner, artifact, dan serah-terima irisan pertama
+<a id="t5--gerbang-runner-artifact-dan-serah-terima-irisan-pertama"></a>
+<a id="t5-gerbang-runner-artifact-dan-serah-terima-irisan-pertama"></a>
+### T5 — Runner gates, artifacts, and first-slice handoff
 
-**Files:** Tidak ada perubahan kode produk yang direncanakan. Update `docs/ui-ux/README.md` hanya untuk status parsial implementasi setelah bukti ada. Create `docs/superpowers/reports/2026-10-13-ui-b-phase1-evidence.md` ketika eksekusi dilakukan. Gunakan tes GUI/build/branding dan semua tes baru T1–T4.
+**Files:** No product code changes are planned. Update `docs/ui-ux/README.md` only for partial implementation status after evidence exists. Create `docs/superpowers/reports/2026-10-13-ui-b-phase1-evidence.md` when execution happens. Use the GUI/build/branding tests and all new T1–T4 tests.
 
-**Interfaces:** Consumes head produk T4, schema `spt_gui.self_test`/`build_desktop.validate_report`, manifest tes, dan artifact workflow existing. Produces laporan bukti yang dapat ditelusuri. T5 adalah verifikasi, bukan fitur: tidak membuat kegagalan RED buatan untuk pemeriksaan yang sudah lulus.
+**Interfaces:** Consumes the T4 product head, the `spt_gui.self_test`/`build_desktop.validate_report` schema, test manifest, and existing workflow artifacts. Produces a traceable evidence report. T5 is verification, not a feature: do not create artificial RED failures for checks that already pass.
 
-- [ ] **Step 1 — Bekukan head kandidat untuk pembuktian.** Catat SHA head, run/attempt, serta checkout/merge SHA yang benar; periksa perubahan base main sejak T4. Bila tree produk berubah, ulangi gerbang pada tree baru. Jangan memakai hasil run yang dibatalkan oleh concurrency sebagai bukti selesai.
-- [ ] **Step 2 — Verifikasi seluruh tes runner.** Windows full suite serial, subset portable, audit locks, dan worker fresh/reuse tetap berjalan. Pastikan semua node T1–T4 ada pada manifest Windows; subset Linux tidak dimanipulasi untuk melewatkan tes. Perintah full Windows yang dibaca dari workflow menjadi acuan; `scripts/ci_tests.py` dan workflow tidak diedit.
-- [ ] **Step 3 — Baca ulang artifact source/frozen yang tepat.** Catat artifact ID konkret, baca manifest/hash/self-test report aktual, cocokkan Python/Tcl/Tk, tiga teks khusus, `personal_use_labels`, GUI controls, resource allowlist, `credentials_accessed=False`, dan `live_scrape=False`. Periksa source dan frozen, bukan hanya teks dokumen atau hasil source. Jangan mengubah validator untuk menerima report yang salah.
-- [ ] **Step 4 — Review hasil irisan dan keterbatasannya.** Periksa screenshot sintetis shell regular/compact, AC01–AC05, dan regresi consent/output/PDF existing. Tidak ada klaim seluruh a11y/DPI/performa atau AC06–AC28 selesai. Jika ada cacat, kembalikan ke T1–T4 yang memilikinya, tambahkan regresi yang benar-benar gagal di runner, lalu jalankan ulang gerbang dengan SHA baru.
-- [ ] **Step 5 — Terbitkan laporan dan hentikan sebelum irisan 2.** Laporan memetakan AC01–AC05 ke test node/run, serta mencatat bukti visual dan gap. Status panduan adalah “irisan 1”, bukan “desain B selesai”. Commit laporan terpisah dari tree produk yang diuji dicatat sebagai docs-only. PR produk siap direview, bukan otomatis di-merge/deploy; penerimaan Coretax/Excel/UI manual tetap menunggu konsolidasi dan persetujuan terpisah.
+- [ ] **Step 1 — Freeze the candidate head for proving.** Record the head SHA, run/attempt, and correct checkout/merge SHA; check main base changes since T4. If the product tree changes, repeat the gates on the new tree. Do not use results from a run cancelled by concurrency as completion evidence.
+- [ ] **Step 2 — Verify all runner tests.** The serial Windows full suite, portable subset, lock audit, and worker fresh/reuse still run. Ensure all T1–T4 nodes are in the Windows manifest; the Linux subset is not manipulated to skip tests. The full Windows command read from the workflow is the reference; `scripts/ci_tests.py` and workflows are not edited.
+- [ ] **Step 3 — Re-read the correct source/frozen artifacts.** Record concrete artifact IDs, read the actual manifest/hash/self-test report, match Python/Tcl/Tk, the three special texts, `personal_use_labels`, GUI controls, resource allowlist, `credentials_accessed=False`, and `live_scrape=False`. Check source and frozen, not only document text or source results. Do not change validators to accept a wrong report.
+- [ ] **Step 4 — Review slice results and their limitations.** Check synthetic regular/compact shell screenshots, AC01–AC05, and existing consent/output/PDF regressions. No claim that all a11y/DPI/performance or AC06–AC28 are done. If there are defects, return to the owning T1–T4, add a regression that genuinely fails on the runner, then rerun the gates with a new SHA.
+- [ ] **Step 5 — Publish the report and stop before slice 2.** The report maps AC01–AC05 to test nodes/runs, and records visual evidence and gaps. The guide status is “slice 1”, not “B design complete”. The report commit is separate from the tested product tree and recorded as docs-only. The product PR is ready for review, not automatically merged/deployed; manual Coretax/Excel/UI acceptance still waits for consolidation and separate approval.
 
-## 6. Verifikasi, bukti, dan kondisi berhenti
+<a id="6-verifikasi-bukti-dan-kondisi-berhenti"></a>
+## 6. Verification, evidence, and stop conditions
 
-Laporan eksekusi memiliki tabel `Task | RED head/run/node | GREEN head/run/node | Review | Remaining`. Jangan mengisi ID dengan contoh rekaan. Bila tidak ada runner atau izin dispatch, berhenti pada tes yang ditulis dan laporkan belum ada bukti; jangan mengganti dengan eksekusi lokal.
+The execution report has the table `Task | RED head/run/node | GREEN head/run/node | Review | Remaining`. Do not fill IDs with guessed examples. If there is no runner or dispatch permission, stop at the written tests and report that no evidence exists yet; do not substitute local execution.
 
-| Pemeriksaan | Lulus jika | Tidak cukup |
+| Check | Passes if | Not sufficient |
 | --- | --- | --- |
-| Kontrak AC01–05 | Node baru lulus pada Windows untuk head/merge tree yang dicatat. | Screenshot, docs-green, atau hasil baseline lama. |
-| Integrasi baseline | Pemilihan, consent, overwrite, Stop, login, output/PDF tetap lulus full suite. | Hanya tes murni reducer. |
-| GUI tipis | Tidak ada import transitif browser/exporter/output ke GUI dan allowlist worker tidak berubah. | File UI terlihat kecil tanpa memeriksa import. |
-| Distribusi | Source/frozen report nyata, artifact ID exact, isi/hash diperiksa kembali. | Run hijau tanpa membaca artifact yang benar. |
-| Scope | Hanya irisan 1; perilaku baru dialog/hasil/login/performa ditandai belum dilakukan. | Klaim “desain B selesai” berdasarkan shell saja. |
+| AC01–05 contracts | New nodes pass on Windows for the recorded head/merge tree. | Screenshots, docs-green, or old baseline results. |
+| Baseline integration | Selection, consent, overwrite, Stop, login, output/PDF still pass the full suite. | Only pure reducer tests. |
+| Thin GUI | No transitive browser/exporter/output imports into the GUI and the worker allowlist is unchanged. | UI files look small without checking imports. |
+| Distribution | Real source/frozen reports, exact artifact IDs, contents/hash rechecked. | Green run without reading the correct artifacts. |
+| Scope | Slice 1 only; new dialog/results/login/performance behavior marked not done. | Claim “B design complete” based on the shell alone. |
 
-Rencana ini telah diperiksa sebagai dokumen: interface T1–T5 konsisten, lima Review Focus punya tes pemilik, dan seluruh AC dipetakan ke irisan yang jelas. Itu bukan bukti implementasi atau tes produk. Tidak ada pytest, import produk, Tk, browser, build, atau akses live dijalankan saat menulis rencana.
+This plan has been checked as a document: T1–T5 interfaces are consistent, the five Review Focus items have owning tests, and all ACs are mapped to clear slices. It is not implementation or product-test evidence. No pytest, product import, Tk, browser, build, or live access was run while writing this plan.
 
-## 7. Referensi sumber yang diperiksa
+<a id="7-referensi-sumber-yang-diperiksa"></a>
+## 7. Checked source references
 
-| Sumber | Konteks yang dipakai |
+| Source | Context used |
 | --- | --- |
-| [App baseline](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_desktop/app.py) | Constructor, handle view, start/stop, branch login, `_reply_interaction`, dialog existing. |
-| [Tes GUI](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_gui.py) dan [teks pemilik](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_requested_text.py) | Event sintetis lama tanpa job ID, widget nyata, geometry, expected text independen. |
-| [Lifecycle consent](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_consent_lifecycle.py) | Stop/terminal/worker exit dan sinyal persetujuan privat. |
-| [Self-test](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_gui.py) dan [build](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/build_desktop.py) | Report aktual dan pemeriksaan frozen yang harus dipertahankan. |
-| [Routing tes](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/scripts/ci_tests.py) dan [workflow](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/.github/workflows/windows-build.yml) | Full suite Windows, allowlist portable, trigger PR/main/dispatch, concurrency. |
+| [App baseline](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_desktop/app.py) | Constructor, view handles, start/stop, login branch, `_reply_interaction`, existing dialogs. |
+| [GUI tests](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_gui.py) and [owner texts](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_requested_text.py) | Old synthetic events without job IDs, real widgets, geometry, independent expected text. |
+| [Lifecycle consent](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/tests/test_desktop_consent_lifecycle.py) | Stop/terminal/worker exit and private consent signals. |
+| [Self-test](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_gui.py) and [build](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/build_desktop.py) | Actual reports and frozen checks that must be retained. |
+| [Test routing](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/scripts/ci_tests.py) and [workflow](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/.github/workflows/windows-build.yml) | Windows full suite, portable allowlist, PR/main/dispatch triggers, concurrency. |
 
-## 8. Serah-terima rencana
+<a id="8-serah-terima-rencana"></a>
+## 8. Plan handoff
 
-Persetujuan spesifikasi sudah dicatat; rencana B-TK-P1 ini adalah artefak baru untuk ditinjau sebelum eksekusi. Rekomendasi pelaksanaan: **inline/native**, urut T1–T5, dengan review perubahan per tugas dan tes GitHub runner. Tugas saling bergantung melalui interface kecil; paralelisasi implementasi pada App yang sama tidak diperlukan.
+Specification approval is recorded; this B-TK-P1 plan is a new artifact to review before execution. Execution recommendation: **inline/native**, order T1–T5, with per-task change review and GitHub runner tests. Tasks depend on each other through small interfaces; parallelizing implementation on the same App is not needed.
 
-Bila tersedia alat subagen pada sesi eksekusi, gunakan untuk investigasi fixture atau review independen, bukan berbagi edit App secara bersamaan. Pilihan metode dan persetujuan menjalankan rencana belum diasumsikan. Tidak ada merge atau deployment yang disetujui secara tersirat.
+If a subagent tool is available in the execution session, use it for fixture investigation or independent review, not to share App edits concurrently. Method choice and approval to run the plan are not yet assumed. No merge or deployment is implicitly approved.
+

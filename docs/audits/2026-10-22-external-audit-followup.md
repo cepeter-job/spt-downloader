@@ -1,93 +1,106 @@
-# Tindak lanjut audit eksternal 22 Oktober 2026
+<a id="tindak-lanjut-audit-eksternal-22-oktober-2026"></a>
+# External audit follow-up — 22 October 2026
 
-Audit eksternal diperiksa terhadap upstream
+The external audit was checked against upstream
 [`44969fcd73534153f5b656ec5ee9f5c8f11f42f4`](https://github.com/cepeter-job/spt-downloader/commit/44969fcd73534153f5b656ec5ee9f5c8f11f42f4).
-Build `main` [39728441622](https://github.com/cepeter-job/spt-downloader/actions/runs/39728441622)
-berhasil setelah PR #72 digabung. Catatan ini memisahkan perubahan repository,
-pengaturan yang benar-benar dibaca, dan bukti operasional yang masih diperlukan.
+The `main` build [39728441622](https://github.com/cepeter-job/spt-downloader/actions/runs/39728441622)
+succeeded after PR #72 was merged. This note separates repository changes,
+settings that were actually read, and operational evidence still required.
 
-## Pengaturan yang diverifikasi
+<a id="pengaturan-yang-diverifikasi"></a>
+## Verified settings
 
-Pemeriksaan administratif pada 22 Oktober 2026 menemukan hasil berikut. Angka
-alert adalah snapshot saat pemeriksaan, bukan jaminan tidak ada temuan baru.
+The administrative check on 22 October 2026 found the following results. Alert
+counts are a snapshot at check time, not a guarantee that no new findings
+exist.
 
-| Kontrol | Hasil pemeriksaan |
+| Control | Check result |
 | --- | --- |
-| Private vulnerability reporting | Semula nonaktif; diaktifkan dan dibaca ulang sebagai `enabled: true`. |
-| Dependabot alerts | Aktif; endpoint pemeriksaan mengembalikan HTTP 204. Tidak ada alert terbuka. |
-| Dependabot security updates | Sudah aktif. |
-| Secret scanning dan push protection | Keduanya sudah aktif. Tidak ada alert secret scanning terbuka. |
-| CodeQL | Default setup untuk Python dan Actions, query suite `default`; tidak ada alert terbuka. |
-| Izin default Actions | `read`; `GITHUB_TOKEN` workflow tidak diizinkan memberi approval PR. |
-| Registrasi workflow lama | Enam workflow tanpa berkas pada semua branch saat pemeriksaan dinonaktifkan; readback masing-masing `disabled_manually`. |
+| Private vulnerability reporting | Originally disabled; enabled and read back as `enabled: true`. |
+| Dependabot alerts | Enabled; the check endpoint returned HTTP 204. No open alerts. |
+| Dependabot security updates | Already enabled. |
+| Secret scanning and push protection | Both already enabled. No open secret scanning alerts. |
+| CodeQL | Default setup for Python and Actions, query suite `default`; no open alerts. |
+| Actions default permissions | `read`; the workflow `GITHUB_TOKEN` is not allowed to approve PRs. |
+| Old workflow registrations | Six workflows with no files on any branch at check time were disabled; each read back as `disabled_manually`. |
 
-Registrasi yang dinonaktifkan adalah `browser-fixture-profile.yml`,
+The disabled registrations are `browser-fixture-profile.yml`,
 `p2-dialog-evidence.yml`, `p2-performance-evidence.yml`,
-`pr20-50-reconciliation-evidence.yml`, `sso-fixture-diagnostic.yml`, dan
-`t5-native-visual-probe.yml`. Tidak ada run aktif saat penonaktifan. Riwayat run
-tetap disimpan. Workflow UI yang masih ada pada branch pekerjaan, build produksi,
-promosi release, serta benchmark manual tetap tersedia.
+`pr20-50-reconciliation-evidence.yml`, `sso-fixture-diagnostic.yml`, and
+`t5-native-visual-probe.yml`. No runs were active at disable time. Run history
+is retained. UI workflows still present on the work branch, production builds,
+release promotion, and manual benchmarks remain available.
 
-Preferensi notifikasi akun, penerimaan email/web yang nyata, maintainer cadangan,
-dan pemeriksaan form dari akun pelapor eksternal belum diverifikasi. Koneksi
-administratif tidak mempunyai akses notifikasi akun; tidak ada perluasan scope
-credential otomatis. Gunakan [prosedur notifikasi dalam SECURITY.md](../../SECURITY.md#notifikasi-dan-bukti-penerimaan)
-untuk menutup bukti tersebut. Pengaturan scanning aktif tidak membuktikan bahwa
-seseorang menerima atau menindaklanjuti notifikasinya.
+Account notification preferences, actual email/web receipt, backup
+maintainers, and form checks from the external reporter's account have not
+been verified. The administrative connection has no access to account
+notifications; there is no automatic scope expansion of credentials. Use the
+[notification procedure in SECURITY.md](../../SECURITY.md#notifikasi-dan-bukti-penerimaan)
+to close that evidence. Enabled scanning settings do not prove that anyone
+receives or acts on their notifications.
 
-## Perubahan repository dan batas penerimaan
+<a id="perubahan-repository-dan-batas-penerimaan"></a>
+## Repository changes and acceptance limits
 
-PR tindak lanjut menambah lint nama Python yang tidak terdefinisi, laporan coverage
-subset portable tanpa ambang persentase, serta capture eksplisit variabel callback
-self-test GUI. Dependensi alat dipin dan memakai hash; pemeriksaan kesegaran lock,
-inventory lengkap, kedua shard Windows, packaging, serta provenance tetap menjadi
-gate. Tes mutasi workflow menolak penghilangan lint, pemilihan tes yang berubah,
-exit yang disembunyikan, laporan hilang, dan path artifact yang terlalu luas.
+The follow-up PR adds an undefined-name Python lint, portable-subset coverage
+reports without a percentage threshold, and explicit capture of GUI self-test
+callback variables. Tool dependencies are pinned and use hashes; lock
+freshness checks, complete inventory, both Windows shards, packaging, and
+provenance remain gates. Workflow mutation tests reject lint removal, changed
+test selection, masked exits, missing reports, and overly broad artifact
+paths.
 
-Hasil runner pada head PR adalah bukti penerimaan perubahan ini. AST, pembacaan
-source, dan pemeriksaan hash lokal tidak menggantikan pytest, self-test, build,
-atau eksekusi EXE pada GitHub runner.
+Runner results on the PR head are the acceptance evidence for these changes.
+AST, source reading, and local hash checks do not replace pytest, self-tests,
+builds, or EXE execution on GitHub runners.
 
-Percobaan kandidat release pertama,
+The first release-candidate attempt,
 [39734888768](https://github.com/cepeter-job/spt-downloader/actions/runs/39734888768),
-memakai `publish=false` dan gagal saat mengunduh ZIP sebelum verifikasi signature.
-Probe read-only atas artifact yang sama mereproduksi HTTP 415 untuk header
-`Accept: application/octet-stream`. Header `application/vnd.github+json`
-berhasil mengunduh 28.631.766 byte dengan SHA-256
+used `publish=false` and failed while downloading the ZIP before signature
+verification. A read-only probe of the same artifact reproduced HTTP 415 for
+the `Accept: application/octet-stream` header. The
+`application/vnd.github+json` header successfully downloaded 28.631.766 bytes
+with SHA-256
 `0c169e36bfb2dd6b3ac1045676359e155c5938983ce69697869a42d601b245c2`,
-sesuai metadata artifact sumber. Endpoint Actions dan endpoint asset release
-memerlukan perlakuan media yang berbeda; header biner tetap diperlukan untuk
-asset release, sesuai [dokumentasi Actions](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)
-dan [asset release](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
+matching the source artifact metadata. The Actions endpoint and the
+release-asset endpoint require different media handling; binary headers remain
+required for release assets, per the
+[Actions documentation](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)
+and [release assets](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 
-Kegagalan pertama tidak menghasilkan release atau tag. Bukti penerimaan perbaikan
-harus mencakup run verifikasi nyata dan readback artifact kandidat; koordinat hasil
-terakhir dicatat pada [checklist PR #75](https://github.com/cepeter-job/spt-downloader/pull/75).
-Publikasi serta penerimaan live tetap mempunyai bukti terpisah.
+The first failure produced no release or tag. Acceptance evidence for the fix
+must include a real verification run and candidate artifact readback; the
+latest result coordinates are recorded in the
+[PR #75 checklist](https://github.com/cepeter-job/spt-downloader/pull/75).
+Publication and live acceptance still have separate evidence.
 
-## Disposisi temuan eksternal
+<a id="disposisi-temuan-eksternal"></a>
+## External findings disposition
 
-| Temuan | Tindak lanjut |
+| Finding | Follow-up |
 | --- | --- |
-| U-1: jalur disclosure tidak aktif | Pengaturan diperbaiki; bukti akun pelapor dan notifikasi tetap terbuka. |
-| U-2: distribusi sementara | Kandidat memakai sumber `main` yang persis; belum dianggap terbit hanya karena workflow tersedia. |
-| U-3: tidak ada approval independen | Memerlukan reviewer kedua yang memenuhi izin dan menyetujui peran. Tidak menambah gate yang tidak dapat dipenuhi. |
-| U-4: kontrol administratif tidak diketahui | Status scanning, alert, dan izin Actions telah diperiksa; pengiriman notifikasi dan cadangan masih terbuka. |
-| U-5: biaya CI dan branch WIP | Pembatalan push sudah ada pada workflow kandidat; kegagalan WIP tidak disamakan dengan kegagalan `main`. |
-| U-6: workflow lama dan CodeQL | Enam registrasi lama dinonaktifkan. Default setup CodeQL dipertahankan setelah konfigurasi diverifikasi. |
-| U-7: lint dan coverage | Perubahan terfokus dalam PR; tidak melakukan format ulang atau refactor massal demi metrik. |
-| U-8: kepemilikan dukungan | Identitas orang tidak disimpulkan dari alamat email/handle. Kontak aplikasi yang disetujui dipertahankan. |
-| U-9: Authenticode | Identitas signing resmi masih diperlukan sesuai kebijakan distribusi. |
-| U-10: berkas komunitas | Informasional; panduan kontributor tersedia melalui README dan indeks docs. |
-| U-11: referensi nama repository | Informasional; perubahan menunggu kebutuhan transfer atau rename yang nyata. |
-| U-12: hygiene campuran | Capture lambda diperjelas; fixture workbook independen dipertahankan; update versi dinilai dari kompatibilitas/advisory. |
+| U-1: disclosure path inactive | Settings fixed; reporter-account and notification evidence remains open. |
+| U-2: temporary distribution | The candidate uses the exact `main` source; it is not considered released just because a workflow is available. |
+| U-3: no independent approval | Requires a second reviewer who meets permissions and approves the role. Does not add an unmeetable gate. |
+| U-4: unknown administrative controls | Scanning status, alerts, and Actions permissions were checked; notification delivery and backup remain open. |
+| U-5: CI cost and WIP branches | Push cancellation already exists in the candidate workflow; WIP failures are not equated with `main` failures. |
+| U-6: old workflows and CodeQL | Six old registrations were disabled. CodeQL default setup is retained after the configuration was verified. |
+| U-7: lint and coverage | Changes are focused within the PR; no mass reformatting or refactoring for metrics. |
+| U-8: support ownership | People's identities are not inferred from email addresses/handles. The approved application contact is retained. |
+| U-9: Authenticode | Official signing identity is still required per the distribution policy. |
+| U-10: community files | Informational; the contributor guide is available through the README and docs index. |
+| U-11: repository name references | Informational; changes await an actual transfer or rename need. |
+| U-12: mixed hygiene | Lambda capture clarified; independent workbook fixtures retained; version updates assessed from compatibility/advisories. |
 
-`WORKER_FILES` berisi 43 elemen, termasuk `RUNTIME_LOCK`. Artifact benchmark
-berumur 7 hari, bukan 14 hari seperti distribusi. Fixture workbook yang identik
-memiliki hash referensi dan pemeriksaan kesamaan terhadap resource produksi;
-menghapus salinan referensi tanpa pengganti akan mengurangi independensi tes.
+`WORKER_FILES` contains 43 elements, including `RUNTIME_LOCK`. Benchmark
+artifacts are retained for 7 days, not 14 days like the distribution. Identical
+workbook fixtures have reference hashes and equality checks against production
+resources; removing the reference copies without replacement would reduce test
+independence.
 
-Tidak ditemukannya pola secret atau telemetry dalam audit statis bukan bukti
-ketiadaannya secara universal. SBOM menginventaris native bytes; audit paket
-Python tidak mengaudit kerentanan semua komponen native. Lima prasyarat di luar
-PR mengacu pada [peta remediasi](2026-10-22-devops-remediation.md#controls-requiring-evidence-outside-this-pr).
+Not finding secret or telemetry patterns in a static audit is not universal
+proof of their absence. The SBOM inventories native bytes; the Python package
+audit does not audit vulnerabilities in all native components. Five
+prerequisites outside the PR refer to the
+[remediation map](2026-10-22-devops-remediation.md#controls-requiring-evidence-outside-this-pr).
+

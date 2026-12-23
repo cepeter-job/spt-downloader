@@ -1,19 +1,22 @@
-# Prioritas 4 — penyelesaian reuse browser dan readiness fixture
+<a id="prioritas-4--penyelesaian-reuse-browser-dan-readiness-fixture"></a>
+<a id="prioritas-4-penyelesaian-reuse-browser-dan-readiness-fixture"></a>
+# Priority 4 — completing browser reuse and fixture readiness
 
-Tanggal pengukuran: 21 Oktober 2026. Perubahan dibahas dalam
-[PR #70](https://github.com/cepeter-job/spt-downloader/pull/70), setelah merge
+Measurement date: 21 October 2026. The change is discussed in
+[PR #70](https://github.com/cepeter-job/spt-downloader/pull/70), after the merge of
 [PR #69](https://github.com/cepeter-job/spt-downloader/pull/69).
-[Audit batch pertama](2026-10-21-browser-fixture-performance.md) tetap menjadi
-sumber hasilnya sendiri; persentase kedua workload tidak dijumlahkan.
+The [first batch audit](2026-10-21-browser-fixture-performance.md) remains the
+source of its own results; the percentages of the two workloads are not summed.
 
-## Keputusan dan kontrak yang dipertahankan
+<a id="keputusan-dan-kontrak-yang-dipertahankan"></a>
+## Decisions and retained contracts
 
-Selesaikan reuse proses Edge untuk 85 kasus browser yang masih membuka proses
-per kasus. Semua memakai fixture browser berscope modul yang sudah tersedia;
-setiap pemakaian tetap mendapat context baru, ditutup dalam `finally`. Tidak ada
-route, halaman, storage, katalog, metrik, atau monkeypatch yang dibagi antarkasus.
+Complete Edge process reuse for the 85 browser cases that still opened a process
+per case. All use the already available module-scoped browser fixture; every use
+still gets a new context, closed in `finally`. No route, page, storage, catalog,
+metric, or monkeypatch is shared between cases.
 
-| Modul | Seluruh kasus lama | Kasus browser lama |
+| Module | All old cases | Old browser cases |
 | --- | ---: | ---: |
 | `test_ppn_requested_choice.py` | 12 | 8 |
 | `test_ppn_capture_readiness.py` | 5 | 5 |
@@ -30,166 +33,171 @@ route, halaman, storage, katalog, metrik, atau monkeypatch yang dibagi antarkasu
 | `test_period_cache_diagnostics.py` | 23 | 10 |
 | Total | **208** | **85** |
 
-Seluruh identitas, parametrisasi, assertion lama, payload, HTML, pilihan fixture,
-dan kontrol readiness/cancellation tetap dipertahankan. Dua helper inventory dan
-seluruh consumer dimigrasikan bersama agar tidak menyisakan nested sync Playwright
-manager pada modul yang memakai keduanya. Setiap consumer mendaftarkan fixture
-browser secara eksplisit; tes data/ekspor tetap tidak memintanya.
+All identities, parametrization, old assertions, payloads, HTML, fixture choices,
+and readiness/cancellation controls are retained. The two inventory helpers and
+all consumers were migrated together so as not to leave a nested sync Playwright
+manager in modules that use both. Every consumer registers the browser fixture
+explicitly; data/export tests still do not request it.
 
-Helper listing mempertahankan timezone `Asia/Jakarta`, route pada context untuk
-popup, dan timeout halaman 5000 ms. Helper inventory mempertahankan default
-context, route pada page, dan timeout yang sama. Fungsi data
-`test_json_inventory.context()` tidak berubah. Monkeypatch `Locator.evaluate`
-tetap berscope fungsi; context ditutup sebelum patch dipulihkan.
+The listing helper keeps the `Asia/Jakarta` timezone, context-level routing for
+popups, and the 5000 ms page timeout. The inventory helper keeps the default
+context, page-level routing, and the same timeout. The data function
+`test_json_inventory.context()` is unchanged. The `Locator.evaluate` monkeypatch
+remains function-scoped; the context is closed before the patch is restored.
 
-Satu jeda auxiliary 100 ms diganti dengan
-`page.expect_request_finished(predicate=..., timeout=5000)`, dipasang sebelum
-pengiriman dan mencocokkan URL, metode POST, serta payload JSON yang tepat.
-Assertion bahwa auxiliary tidak mengubah sequence/binding observer tetap ada.
-[Kontrak Playwright](https://playwright.dev/python/docs/api/class-page#page-expect-request-finished)
-menempatkan `requestfinished` setelah respons dan penyelesaian body. Pada handler
-observer yang diperiksa, payload identity-only ini ditolak sebelum pembacaan body.
+One 100 ms auxiliary wait was replaced with
+`page.expect_request_finished(predicate=..., timeout=5000)`, installed before
+dispatch and matching the exact URL, POST method, and JSON payload. The assertion
+that the auxiliary does not change observer sequence/binding remains. The
+[Playwright contract](https://playwright.dev/python/docs/api/class-page#page-expect-request-finished)
+places `requestfinished` after the response and body completion. In the reviewed
+observer handler, this identity-only payload is rejected before body reading.
 
-Satu regresi baru, `test_inventory_helpers_isolate_catalog_routes_and_metrics`,
-memeriksa katalog IndexedDB, timezone, popup yang ter-route, penutupan context,
-metrik baru, serta penolakan route helper lama pada context berikutnya di proses
-browser yang sama. Regresi generic dari PR69 tetap memeriksa cleanup ketika gagal
-serta isolasi cookie/local storage/session storage. Kode produksi, deadline
-produksi, dependency, pembagian shard, dan seluruh gate paket tidak diubah.
+One new regression, `test_inventory_helpers_isolate_catalog_routes_and_metrics`,
+checks the IndexedDB catalog, timezone, routed popups, context closure, new
+metrics, and rejection of old helper routes on the next context in the same
+browser process. The generic regression from PR69 still checks cleanup on failure
+and cookie/local storage/session storage isolation. Production code, production
+deadlines, dependencies, shard split, and all package gates are unchanged.
 
-## Revisi dan lingkungan pengukuran
+<a id="revisi-dan-lingkungan-pengukuran"></a>
+## Revisions and measurement environment
 
-| Ikatan bukti | Nilai |
+| Evidence binding | Value |
 | --- | --- |
-| Baseline hasil merge PR69 | `e8624a8414a20e3edad8d87c80df8393d77d8f1e` |
-| Tree baseline | `96139da638ee7cb9b7a2b40ca056aa0ea1368d9d` |
-| Head kandidat yang diukur | `306f8969796f2d363c1a5e546df21e5a92dd0f95` |
-| Checkout merge yang dieksekusi | `5612a743eb1db9cddce1e095caa0b19b6314435c` |
-| Tree kandidat yang diukur | `559842e29a7e2cfb90939871b7e771f0556de6fe` |
-| Run perbandingan, attempt 1 | [39624130220](https://github.com/cepeter-job/spt-downloader/actions/runs/39624130220) |
-| Runner dan runtime | Windows 2022, CPython/GIL 3.14.8, Edge 155.0.4283.45 |
-| Dependensi | Playwright 1.64.0, pytest 9.1.1, uv 0.13.4; instalasi lock dengan hash |
-| SHA-256 lock tes | `71a0daa44473eeb882e73dd8f5902840956c111281c75952f302af7987bdb82f` |
-| SHA-256 profiler | `f246fd9766603b86e090860ec1144ffbf09a78465b4d81d977f97fa629c6a5fc` |
-| SHA-256 daftar terurut 208 node ID | `30efb4976301fdaba110afb0cb4b2503193c32ed46d9312ce63a1c47cbae8ade` |
+| PR69 merge-result baseline | `e8624a8414a20e3edad8d87c80df8393d77d8f1e` |
+| Baseline tree | `96139da638ee7cb9b7a2b40ca056aa0ea1368d9d` |
+| Measured candidate head | `306f8969796f2d363c1a5e546df21e5a92dd0f95` |
+| Executed merge checkout | `5612a743eb1db9cddce1e095caa0b19b6314435c` |
+| Measured candidate tree | `559842e29a7e2cfb90939871b7e771f0556de6fe` |
+| Comparison run, attempt 1 | [39624130220](https://github.com/cepeter-job/spt-downloader/actions/runs/39624130220) |
+| Runner and runtime | Windows 2022, CPython/GIL 3.14.8, Edge 155.0.4283.45 |
+| Dependencies | Playwright 1.64.0, pytest 9.1.1, uv 0.13.4; locked install with hashes |
+| Test lock SHA-256 | `71a0daa44473eeb882e73dd8f5902840956c111281c75952f302af7987bdb82f` |
+| Profiler SHA-256 | `f246fd9766603b86e090860ec1144ffbf09a78465b4d81d977f97fa629c6a5fc` |
+| SHA-256 of the sorted list of 208 node IDs | `30efb4976301fdaba110afb0cb4b2503193c32ed46d9312ce63a1c47cbae8ade` |
 
-Inventaris pembanding berasal dari run PR69
+The comparison inventory comes from PR69 run
 [39607973554](https://github.com/cepeter-job/spt-downloader/actions/runs/39607973554),
 attempt 1, checkout `3a02401a636ec1762d9a9810db856b52573f5645`, artifact
-`12349077203`. Inventaris itu mencakup 3.595 identitas lengkap dan 568 portable.
-Tree checkout PR tersebut identik dengan tree baseline hasil merge, dan 208
-identitas dipilih kembali secara tepat dari manifest aslinya. Sumber inventaris
-ini tetap dicatat sebagai event `pull_request`; kesamaan tree tidak membuktikan
-run push main atau attestation main69.
+`12349077203`. That inventory covers 3.595 complete identities and 568 portable
+ones. The PR checkout tree is identical to the merge-result baseline tree, and the
+208 identities were re-selected exactly from its original manifest. This
+inventory source is still recorded as a `pull_request` event; tree equality does
+not prove a main push run or main69 attestation.
 
-ZIP inventaris pembanding berukuran 64.221 byte, SHA-256
+The comparison inventory ZIP is 64.221 bytes, SHA-256
 `11031e13a42d951e29ef4f0f87a752e6c06da3e35e112b632ecab4c296381d96`.
-SHA-256 byte manifest asli adalah
+The SHA-256 of the original manifest bytes is
 `9d22c764013b290b9707615bd1585dd490fab6230426658d049d31ebf3d9314c`.
 
-## Tiga pasangan pada workload yang sama
+<a id="tiga-pasangan-pada-workload-yang-sama"></a>
+## Three pairs on the same workload
 
-Setiap job memakai satu environment lock yang sama untuk baseline dan kandidat.
-Pasangan 2 membalik urutannya. Dua regresi isolasi dijalankan terpisah sesudah
-perbandingan agar 208 kasus lama tetap sebanding; hanya satu regresi yang baru.
-Tidak ada retry atau pemilihan hasil. Total **3 × (208 + 208 + 2) = 1.254 eksekusi**,
-semuanya lulus tanpa failure, error, atau skip. Seluruh 3.762 fase setup/call/teardown
-cocok dengan JUnit dan identitas yang dipilih.
+Each job uses the same lock environment for baseline and candidate. Pair 2
+reverses the order. The two isolation regressions were run separately after the
+comparison so the 208 old cases remain comparable; only one regression is new.
+There is no retry or result selection. Total **3 × (208 + 208 + 2) = 1.254 executions**,
+all passing without failure, error, or skip. All 3.762 setup/call/teardown phases
+match the JUnit and selected identities.
 
-Durasi berikut adalah interval sesi pytest yang direkam profiler, dalam detik.
+The following durations are pytest session intervals recorded by the profiler, in seconds.
 
-| Pasangan | Urutan | Baseline | Kandidat | Berkurang | Pengurangan |
+| Pair | Order | Baseline | Candidate | Decrease | Reduction |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | Baseline → kandidat | 296,269 | 160,445 | 135,824 | 45,845% |
-| 2 | Kandidat → baseline | 299,144 | 173,854 | 125,290 | 41,883% |
-| 3 | Baseline → kandidat | 330,888 | 188,085 | 142,803 | 43,158% |
-| Median hasil berpasangan | | | | **135,824** | **43,158%** |
+| 1 | Baseline → candidate | 296,269 | 160,445 | 135,824 | 45,845% |
+| 2 | Candidate → baseline | 299,144 | 173,854 | 125,290 | 41,883% |
+| 3 | Baseline → candidate | 330,888 | 188,085 | 142,803 | 43,158% |
+| Median of paired results | | | | **135,824** | **43,158%** |
 
-Median dihitung dari selisih/persentase setiap pasangan, bukan persentase dari
-selisih dua median terpisah. Pengurangan terlihat pada kedua urutan. Tiga
-pengamatan ini tidak memisahkan pengaruh urutan dari variasi runner dan belum
-mengukur flake jangka panjang.
+The median is computed from the differences/percentages of each pair, not a
+percentage of the difference between two separate medians. The reduction appears
+in both orders. These three observations do not separate order effects from
+runner variation and do not yet measure long-term flakiness.
 
-Gabungan semua fase untuk 208 kasus menghasilkan median pengurangan berpasangan
-135,435 detik (43,272%). Semua 123 kontrol tanpa browser tetap
-masuk. Angka untuk subset 85 kasus browser saja tidak dipakai sebagai headline,
-karena pytest dapat membebankan teardown browser modul ke tes kontrol terakhir.
+Combining all phases for the 208 cases gives a median paired reduction of
+135,435 seconds (43,272%). All 123 non-browser controls remain
+included. The figure for the 85 browser-case subset alone is not used as the
+headline, because pytest can charge module browser teardown to the last control test.
 
-Sesi dua regresi terpisah memerlukan 4,780 / 6,601 / 5,422 detik pada pasangan
-1 / 2 / 3; median 5,422 detik. Biaya ini tidak dimasukkan ke perbandingan 208 kasus.
-Pengukuran sesi tidak mencakup provisioning runner, instalasi environment, seluruh
-waktu interpreter dari start hingga exit, atau keseluruhan pipeline Windows.
+The separate two-regression sessions took 4,780 / 6,601 / 5,422 seconds on pairs
+1 / 2 / 3; median 5,422 seconds. This cost is not included in the 208-case comparison.
+Session measurement does not include runner provisioning, environment
+installation, total interpreter time from start to exit, or the entire Windows pipeline.
 
-## Biaya lifecycle yang berkurang
+<a id="biaya-lifecycle-yang-berkurang"></a>
+## Reduced lifecycle cost
 
-Setiap pasangan mengamati **85 → 13** start Playwright, launch Edge, penutupan
-browser, dan penghentian Playwright pada workload bersama. Seluruh 85 pemakaian
-tetap membuat context baru. Baseline membuat 31 context implisit melalui
-`Browser.new_page()` dan 54 secara eksplisit; kandidat membuat 85 context eksplisit.
-Perubahan kategori penghitung tersebut bukan penambahan kasus atau pengurangan
-isolasi.
+Each pair observes **85 → 13** Playwright starts, Edge launches, browser closures,
+and Playwright stops on the shared workload. All 85 uses still create a new
+context. The baseline created 31 implicit contexts via `Browser.new_page()` and
+54 explicitly; the candidate creates 85 explicit contexts. This counter-category
+change is not an addition of cases or a reduction of isolation.
 
-| Operasi, waktu eksklusif | Median baseline (detik) | Median kandidat (detik) | Median selisih berpasangan (detik) |
+| Operation, exclusive time | Baseline median (s) | Candidate median (s) | Paired-difference median (s) |
 | --- | ---: | ---: | ---: |
-| Menutup browser | 53,043 | 3,908 | 48,973 |
-| Memulai Playwright | 29,544 | 4,483 | 25,062 |
-| Meluncurkan Edge | 17,765 | 2,886 | 15,128 |
-| Menghentikan Playwright | 1,034 | 0,163 | 0,872 |
+| Closing browser | 53,043 | 3,908 | 48,973 |
+| Starting Playwright | 29,544 | 4,483 | 25,062 |
+| Launching Edge | 17,765 | 2,886 | 15,128 |
+| Stopping Playwright | 1,034 | 0,163 | 0,872 |
 
-Durasi operasi sudah berada di dalam waktu fase/sesi. Jangan menambahkannya lagi
-sebagai penghematan terpisah. Waktu eksklusif menghindari penghitungan ganda wrapper
-yang bersarang. Perubahan biaya context/page juga memindahkan kategori API,
-sehingga tiap kategori tidak mengisolasi satu penyebab penghematan.
+Operation durations are already inside the phase/session times. Do not add them
+again as separate savings. Exclusive time avoids double-counting nested wrappers.
+Context/page cost changes also move API categories, so each category does not
+isolate a single cause of savings.
 
-Pipeline reguler memakai dua shard. Semua 13 modul memiliki kasus browser pada
-kedua shard; struktur fixture berarti **26 launch** untuk 85 kasus tersebut dalam
-pipeline itu. Angka 26 merupakan perhitungan dari inventaris/shard, bukan hasil
-instrumentasi penuh pipeline. Pengurangan serial 85 → 13 tidak boleh dipakai
-sebagai hitungan proses seluruh pipeline dua shard.
+The regular pipeline uses two shards. All 13 modules have browser cases on both
+shards; the fixture structure means **26 launches** for those 85 cases in that
+pipeline. The 26 figure is a calculation from inventory/shards, not a full-pipeline
+instrumentation result. The serial 85 → 13 reduction must not be used as the
+process count for the whole two-shard pipeline.
 
-Perubahan auxiliary hanya menghapus anggaran tetap **0,1 detik** per pemakaian.
-Profiler yang sama tidak memberi `expect_request_finished` kategori tersendiri;
-biayanya tetap masuk waktu call/sesi. Jumlah seluruh fixed wait berubah
-689 → 628, 694 → 650, dan 689 → 664. Selisih bersih itu juga mengikuti polling
-produk dan event, sehingga tidak diatribusikan seluruhnya ke satu jeda yang
-dihapus. Fixed wait produksi dan kontrol waktu yang disengaja tetap ada.
+The auxiliary change only removes the fixed **0,1 second** budget per use. The same
+profiler gives `expect_request_finished` no separate category; its cost remains in
+call/session time. Total fixed-wait counts changed 689 → 628, 694 → 650, and
+689 → 664. That net difference also follows product polling and events, so it is
+not attributed entirely to one removed wait. Production fixed waits and deliberate
+timing controls remain.
 
-## Rantai artifact dan verifikasi
+<a id="rantai-artifact-dan-verifikasi"></a>
+## Artifact chain and verification
 
-Setiap ZIP diunduh kembali menurut ID dan diperiksa terhadap ukuran serta digest
-API GitHub. Masing-masing memuat tepat tujuh berkas: profile JSON dan JUnit untuk
-baseline, kandidat, dan regresi; serta `comparison.json`. Pemeriksaan independen
-mencocokkan commit/tree/parents/run/attempt, sumber inventaris, runtime, lock,
-profiler, versi Edge, urutan sesi, identitas, setiap fase, dan hitungan ulang semua
-angka. Profiler tidak merekam argumen API, URL request, storage, nilai pajak,
-exception text, maupun isi capture.
+Each ZIP was downloaded again by ID and checked against size and GitHub API
+digest. Each contains exactly seven files: JSON profile and JUnit for baseline,
+candidate, and regressions; plus `comparison.json`. Independent checks matched
+commit/tree/parents/run/attempt, inventory source, runtime, lock, profiler, Edge
+version, session order, identities, every phase, and recomputation of all figures.
+The profiler does not record API arguments, request URLs, storage, tax values,
+exception text, or capture contents.
 
-| Pasangan | Artifact ID | Ukuran ZIP (byte) | SHA-256 ZIP |
+| Pair | Artifact ID | ZIP size (bytes) | ZIP SHA-256 |
 | --- | --- | ---: | --- |
 | 1 | `12357175273` | 59519 | `1c9d7947412efbf2be1190cfbf27b4a0ab5dc729e80f0a92dc19593e32bc7410` |
 | 2 | `12357055591` | 59462 | `89bcd9c1aac5bad7ec5cf484305044657cfce8eb885bd58b4b25c41b3e6e5d03` |
 | 3 | `12356696883` | 59823 | `49052425ff62776097837c097a7670994bb9d5cb76594ce13665c4b25e3c3ef4` |
 
-Semua pytest, browser, self-test, dan build dijalankan pada runner GitHub.
-Pemeriksaan lokal hanya membaca sumber/AST/Git dan metadata/hash/JSON/XML artifact.
-Workflow dan plugin profiling sementara dihapus sebelum verifikasi revisi akhir.
-Hasil suite lengkap, source/frozen self-test, checksum paket, pembacaan kembali
-artifact exact-ID, dan status main pascamerge dicatat pada
-[PR #70](https://github.com/cepeter-job/spt-downloader/pull/70) dengan revisi/runnya;
-benchmark ini sendiri tidak menggantikan gate tersebut.
+All pytest, browser, self-test, and build execution ran on GitHub runners. Local
+checks only read source/AST/Git and artifact metadata/hash/JSON/XML. Temporary
+profiling workflows and plugins were removed before final revision verification.
+Full suite results, source/frozen self-tests, package checksums, exact-ID artifact
+readback, and post-merge main status are recorded on
+[PR #70](https://github.com/cepeter-job/spt-downloader/pull/70) with its
+revisions/runs; this benchmark alone does not replace those gates.
 
-## Disposisi peluang tersisa
+<a id="disposisi-peluang-tersisa"></a>
+## Disposition of remaining opportunities
 
-Dua varian browser `test_json_capture.py` berada pada shard berbeda. Reuse per
-modul tidak mengurangi launch dalam pipeline dua shard saat ini. Satu kasus pada
-`test_pr20_residual_contracts.py` tidak mempunyai pasangan untuk reuse. Ketiganya
-dipertahankan. Launch browser nyata lain sudah memakai scope modul atau menguji
-kepemilikan proses/profil secara sengaja.
+The two `test_json_capture.py` browser variants are on different shards. Per-module
+reuse does not reduce launches in the current two-shard pipeline. One case in
+`test_pr20_residual_contracts.py` has no pair for reuse. All three are retained.
+Other real browser launches already use module scope or deliberately test
+process/profile ownership.
 
-Jeda login/prefill terlambat, readiness/cancellation, dan proses anak sintetis
-merupakan kontrol perilaku yang diperlukan. Tidak ada penghapusan timeout
-produksi, pengurangan pagination/identitas, pengurangan gate paket, atau
-paralelisasi tes GUI/Job Object dalam satu runner. Dengan batch ini dan PR69,
-seluruh peluang reuse yang ditinjau dan mengurangi launch pada dua shard sudah
-memiliki implementasi, pengukuran, serta kontrak isolasi; angka keseluruhan
-pipeline harus diukur terpisah jika kelak diperlukan.
+Late login/prefill waits, readiness/cancellation, and synthetic child processes
+are necessary behavior controls. There is no removal of production timeouts,
+reduction of pagination/identity, reduction of package gates, or parallelization
+of GUI/Job Object tests within one runner. With this batch and PR69, all reviewed
+reuse opportunities that reduce launches on the two shards now have
+implementation, measurement, and isolation contracts; whole-pipeline figures must
+be measured separately if ever needed.
+

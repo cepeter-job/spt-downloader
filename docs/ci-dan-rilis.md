@@ -1,46 +1,51 @@
-# CI, penggunaan resource, dan verifikasi rilis
+<a id="ci-penggunaan-resource-dan-verifikasi-rilis"></a>
+# CI, resource usage, and release verification
 
-Gate kualitas statis memakai environment hash-locked terpisah dan tetap menjadi
-dependensi build melalui job portable. Mypy mengadopsi dua batas stdlib secara
-strict; Bandit memeriksa modul produk dengan triase lokal. Probe negatif harus
-menolak error tipe dan deserialisasi sintetis. Audit dependensi Windows turut
-memeriksa environment kualitas; baca [scope dan bukti](audits/2026-10-29-quality-gates.md).
+Static quality gates use a separate hash-locked environment and remain a
+build dependency through the portable job. Mypy adopts two stdlib boundaries in
+strict mode; Bandit checks product modules with local triage. Negative probes
+must reject type errors and synthetic deserialization. The Windows dependency
+audit also checks the quality environment; read the [scope and evidence](audits/2026-10-29-quality-gates.md).
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Sumber konfigurasi adalah [windows-build.yml](../.github/workflows/windows-build.yml). CI memeriksa kode sintetis dan artifact; tidak memakai akun intranet, browser pribadi, atau data wajib pajak.
+The configuration source is [windows-build.yml](../.github/workflows/windows-build.yml). CI checks synthetic code and artifacts; it does not use intranet accounts, personal browsers, or taxpayer data.
 
-## Pemicu dan check gabungan
+<a id="pemicu-dan-check-gabungan"></a>
+## Triggers and combined check
 
-Push ke `main`, PR menuju `main`, dan `workflow_dispatch` menjalankan pemeriksaan yang relevan. Jadwal mingguan Senin pukul **03.17 UTC** memeriksa dependensi pada `main` tanpa mengulang tes GUI atau membuat executable. Branch desktop lama tidak lagi menjadi target terpisah setelah konsolidasi.
+Pushes to `main`, PRs targeting `main`, and `workflow_dispatch` run the relevant checks. The weekly Monday schedule at **03.17 UTC** checks dependencies on `main` without rerunning GUI tests or building an executable. The old desktop branch is no longer a separate target after consolidation.
 
-Nama check gabungan tetap **Windows tests and dependency audit** agar aturan branch yang sudah mengacu pada nama tersebut tidak perlu mengejar nama matrix. Check ini menggabungkan hasil yang diwajibkan untuk event dan perubahan tersebut. Gagal, dibatalkan, atau terlewatnya job yang seharusnya berjalan tidak boleh dinyatakan berhasil oleh agregator.
+The combined check name stays **Windows tests and dependency audit** so branch rules already referencing that name do not need to chase matrix names. This check aggregates the required results for those events and changes. A failed, canceled, or skipped job that should have run must not be reported as success by the aggregator.
 
-Setiap push `main` memakai grup concurrency dengan run ID sendiri. Push dokumentasi
-yang tiba sesudah push kode tidak membatalkan build kode yang sedang berjalan atau
-menggantikan run kode yang masih mengantre. Pembaruan pada PR yang sama tetap
-membatalkan validasi PR yang sudah usang. Dispatch dan jadwal juga punya identitas
-run tersendiri; mematikan cancellation saja tidak cukup untuk melindungi antrean
-`main` karena satu grup concurrency hanya mempunyai satu slot pending.
+Each `main` push uses a concurrency group with its own run ID. Documentation
+pushes arriving after a code push do not cancel a running code build or
+replace a queued code run. Updates to the same PR still cancel outdated PR
+validation. Dispatch and schedule also have their own run identities; turning
+off cancellation alone is not enough to protect the `main` queue because one
+concurrency group has only one pending slot.
 
-Pemilihan perubahan memakai [scripts/ci_route.py](../scripts/ci_route.py). Hanya perubahan dokumentasi yang cocok dengan allowlist aman yang dapat melewati pekerjaan runtime. Perubahan tak dikenal, basis diff yang tidak dapat ditetapkan, atau ketidakpastian klasifikasi menjalankan pemeriksaan lengkap. Perubahan script, lock, requirements, workflow, resource, atau aturan pemilih tes tetap memerlukan gate kode.
+Change selection uses [scripts/ci_route.py](../scripts/ci_route.py). Only documentation changes matching the safe allowlist may skip runtime work. Unknown changes, a diff base that cannot be determined, or classification uncertainty run the full checks. Changes to scripts, locks, requirements, workflows, resources, or test-selector rules still require code gates.
 
-Pengaturan ruleset/branch protection di GitHub terpisah dari YAML. Maintainer perlu memastikan check gabungan dan PR benar-benar diwajibkan pada `main`. Jangan menyimpulkan perlindungan aktif hanya karena workflow tersedia atau berwarna hijau. Bagian [aturan repo](#aktivasi-aturan-repository) menyimpan verifikasi bertanggal; periksa ulang metadata remote sebelum mengandalkannya untuk perubahan sekarang.
+GitHub ruleset/branch protection settings are separate from the YAML. Maintainers must ensure the combined check and PRs are actually required on `main`. Do not conclude protection is active just because a workflow exists or is green. The [repository rules](#aktivasi-aturan-repository) section holds dated verification; recheck remote metadata before relying on it for current changes.
 
-## Menjalankan dan membaca verifikasi
+<a id="menjalankan-dan-membaca-verifikasi"></a>
+## Running and reading verification
 
-Untuk batas kerja [AGENTS.md](../AGENTS.md#verification), seluruh eksekusi produk,
-pytest, Tk/browser, self-test, build dan EXE dilakukan pada GitHub runner. Perintah
-`gh` berikut membaca atau memicu pekerjaan remote; lingkungan lokal cukup untuk
-menyiapkan source/dokumen dan memeriksa hash/metadata. Referensi langkah di dalam
-runner berada pada [panduan pengembangan](pengembangan.md#referensi-perintah-pada-runner).
+For the working boundaries in [AGENTS.md](../AGENTS.md#verification), all product
+execution, pytest, Tk/browser, self-tests, builds and EXE runs happen on GitHub
+runners. The following `gh` commands read or trigger remote jobs; the local
+environment is enough to prepare source/docs and check hashes/metadata. The
+in-runner step reference is in the [development guide](pengembangan.md#referensi-perintah-pada-runner).
 
-### PR menuju main
+<a id="pr-menuju-main"></a>
+### PR targeting main
 
-Setelah branch perubahan dipush dan PR menuju `main` dibuat, peristiwa PR memicu
-workflow. Push branch fitur tanpa PR tidak memicu workflow build karena trigger
-`push` hanya mencakup `main`. Gunakan GitHub CLI yang sudah memiliki akses repository.
-Contoh PowerShell berikut memakai nomor PR yang Anda pilih:
+After the change branch is pushed and a PR targeting `main` is created, the PR
+event triggers the workflow. Pushing a feature branch without a PR does not
+trigger the build workflow because the `push` trigger covers only `main`. Use a
+GitHub CLI that already has repository access. The following PowerShell example
+uses a PR number you choose:
 
 ```powershell
 $SptRepo = "cepeter-job/spt-downloader"
@@ -52,16 +57,17 @@ gh pr checks $SptPr --repo $SptRepo --required --watch --fail-fast
 gh run list --repo $SptRepo --workflow windows-build.yml --event pull_request --branch $SptPrInfo.headRefName --limit 10 --json databaseId,event,headBranch,headSha,attempt,status,conclusion,url
 ```
 
-`--required` mengikuti aturan repository saat diperiksa. Pastikan check gabungan
-**Windows tests and dependency audit** serta check wajib lain seperti **CodeQL**
-tercakup. Status pending belum berarti lulus; daftar check kosong juga bukan bukti
-verifikasi. Opsi dan status dijelaskan pada manual resmi
-[gh pr checks](https://cli.github.com/manual/gh_pr_checks) dan
-[gh run list](https://cli.github.com/manual/gh_run_list).
+`--required` follows repository rules at check time. Make sure the combined
+check **Windows tests and dependency audit** and other required checks such as
+**CodeQL** are included. A pending status does not mean passed; an empty check
+list is also not verification evidence. Options and statuses are described in
+the official [gh pr checks](https://cli.github.com/manual/gh_pr_checks) and
+[gh run list](https://cli.github.com/manual/gh_run_list) manuals.
 
-Pilih `databaseId` dari run yang event, branch, revisi dan waktunya sesuai. Simpan
-attempt yang sedang diperiksa; jangan memilih run hanya karena berada di urutan
-terbaru. Ganti kedua placeholder berikut dengan identitas dari hasil pembacaan:
+Choose the `databaseId` of the run whose event, branch, revision and time match.
+Record the attempt being checked; do not choose a run only because it is the
+newest. Replace the following two placeholders with identities from the read
+results:
 
 ```powershell
 $SptRunId = "GANTI_DENGAN_RUN_ID"
@@ -70,26 +76,28 @@ gh run watch $SptRunId --repo $SptRepo --exit-status --interval 20
 gh run view $SptRunId --repo $SptRepo --attempt $SptAttempt --json databaseId,event,headBranch,headSha,attempt,status,conclusion,jobs,url
 ```
 
-`gh run watch` memantau run yang dipilih sampai selesai. Jika akses `watch` tidak
-didukung oleh kredensial yang tersedia, gunakan `gh run view` untuk membaca
-statusnya. Pembacaan dengan `--attempt` mengikat laporan ke percobaan yang dimaksud;
-catat lagi identitasnya setelah selesai. Lihat
-[gh run watch](https://cli.github.com/manual/gh_run_watch) dan
+`gh run watch` monitors the selected run until it finishes. If `watch` access is
+not supported by the available credentials, use `gh run view` to read its
+status. Reading with `--attempt` binds the report to the intended attempt;
+record its identity again after completion. See
+[gh run watch](https://cli.github.com/manual/gh_run_watch) and
 [gh run view](https://cli.github.com/manual/gh_run_view).
 
-**Head PR dan commit yang diuji perlu dicatat terpisah.** Pada event `pull_request`,
-checkout bawaan memakai merge ref; `github.sha` menunjuk commit gabungan itu,
-sedangkan `headRefOid` menunjuk commit branch perubahan. Inventory dan nama artifact
-workflow ini memakai `github.sha`. Cocokkan commit checkout dari log/summary serta
-inventory, bukan menganggapnya selalu sama dengan head PR. Perilaku event ini
-dijelaskan pada [dokumentasi GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+**The PR head and the tested commit must be recorded separately.** On the
+`pull_request` event, the default checkout uses the merge ref; `github.sha`
+points to that merge commit, while `headRefOid` points to the change branch
+commit. This workflow's inventory and artifact names use `github.sha`. Match
+the checkout commit from the log/summary and inventory, rather than assuming it
+is always the same as the PR head. This event behavior is described in the
+[GitHub documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
 
-### Dispatch tambahan bila diperlukan
+<a id="dispatch-tambahan-bila-diperlukan"></a>
+### Additional dispatch when needed
 
-PR biasa memakai pemeriksaan otomatis di atas. Untuk pemeriksaan penuh tambahan,
-gunakan branch remote yang telah dipush dan catat SHA penuh yang diharapkan.
-Dispatch selalu memilih mode `full`, termasuk ketika perubahan hanya dokumentasi.
-Contoh ini memakai default empat shard dan restore cache:
+Ordinary PRs use the automatic checks above. For an additional full check, use
+a pushed remote branch and record the expected full SHA. Dispatch always
+selects `full` mode, including when the change is documentation only. This
+example uses the default four shards and cache restore:
 
 ```powershell
 $SptRepo = "cepeter-job/spt-downloader"
@@ -99,264 +107,281 @@ gh workflow run windows-build.yml --repo $SptRepo --ref $SptBranch -f windows_mo
 gh run list --repo $SptRepo --workflow windows-build.yml --event workflow_dispatch --branch $SptBranch --commit $SptCommit --limit 10 --json databaseId,event,headBranch,headSha,attempt,status,conclusion,url
 ```
 
-`--ref` memilih branch/tag remote, dan run harus dibaca kembali untuk memastikan
-SHA-nya cocok dengan commit yang hendak diverifikasi. Jika branch bergerak sebelum
-dispatch, run pada commit lain tidak membuktikan commit yang diharapkan. Pilih run
-dari daftar lalu gunakan `watch`/`view` di atas. Sintaks input berasal dari
-[gh workflow run](https://cli.github.com/manual/gh_workflow_run); nama dan nilai
-input ditetapkan oleh [workflow aktif](../.github/workflows/windows-build.yml).
+`--ref` selects the remote branch/tag, and the run must be read back to ensure
+its SHA matches the commit intended for verification. If the branch moves
+before dispatch, a run on another commit does not prove the expected commit.
+Choose a run from the list then use `watch`/`view` above. Input syntax comes
+from [gh workflow run](https://cli.github.com/manual/gh_workflow_run); input
+names and values are set by the [active workflow](../.github/workflows/windows-build.yml).
 
-Gunakan `windows_mode=serial` hanya untuk kontrol atau diagnosis yang memerlukan
-suite pada satu runner; `cache_mode=cold` untuk perbandingan cache dingin. Kedua
-mode tetap melewati portable, suite Windows lengkap, audit, bootstrap worker,
-source/frozen self-test, packaging, inventory dan artifact readback. Dispatch
-tidak menerbitkan attestation `main`. Jalur dokumentasi aman pada PR/push cukup
-dengan gate yang ditetapkan router; tidak perlu memaksa build hanya karena
-dokumentasi berubah. Komentar dalam `.py` tetap termasuk perubahan kode.
+Use `windows_mode=serial` only for control or diagnosis that needs the suite
+on one runner; use `cache_mode=cold` for a cold-cache comparison. Both modes
+still go through portable, the full Windows suite, audit, worker bootstrap,
+source/frozen self-tests, packaging, inventory and artifact readback. Dispatch
+does not publish `main` attestations. The safe documentation path on PR/push
+only needs the gates set by the router; there is no need to force a build just
+because documentation changed. Comments inside `.py` files still count as code
+changes.
 
-## Pembagian pekerjaan
+<a id="pembagian-pekerjaan"></a>
+## Job breakdown
 
-| Kelompok pekerjaan | Lingkungan dan isi | Kebijakan resource |
+| Job group | Environment and contents | Resource policy |
 | --- | --- | --- |
-| `route` | Memutuskan dokumentasi aman atau pemeriksaan kode lengkap; memvalidasi workflow. | Pekerjaan kecil, tanpa instalasi stack aplikasi. |
-| `portable` | CPython 3.14.8 produksi pada Linux; logika tanpa browser/Tk/native Windows. | Satu proses pytest pada satu runner. |
-| `windows` | Suite produksi CPython 3.14.8; Edge fixture, GUI Tk, batas native, dan bootstrap worker nyata. | Empat runner terisolasi, satu proses pytest per shard; dispatch manual juga menyediakan kontrol serial dan dua shard. |
-| `dependency-audit` | Environment build pada Python produksi Windows dan tool audit terisolasi. | Satu runner; jadwal mingguan menjalankan audit tanpa build. |
-| `package` | Satu executable produksi 3.14.8 setelah tes/audit; self-test source kemudian frozen. | Satu build, artifact diverifikasi ulang. |
-| Pemeriksaan artifact | File allowlist, laporan self-test, checksum, dan identitas run/commit/artifact. | Hanya set distribusi yang diunggah dan dibaca kembali. |
-| `attest` | Provenance executable dan manifest pada push `main` tepercaya setelah artifact diverifikasi. | Izin OIDC/attestation hanya tersedia di job ini. |
-| `validate` | Check **Windows tests and dependency audit** untuk hasil seluruh job yang diwajibkan. | Tetap muncul juga ketika jalur dokumentasi aman dipilih. |
-| `cleanup` | Pembersihan branch selesai setelah check gabungan `main` berhasil. | Job tersendiri dengan izin penghapusan dan pemeriksaan SHA. |
+| `route` | Decides safe documentation or full code checks; validates workflows. | Small job, no application stack installation. |
+| `portable` | Production CPython 3.14.8 on Linux; logic without browser/Tk/Windows native. | One pytest process on one runner. |
+| `windows` | Production CPython 3.14.8 suite; Edge fixtures, Tk GUI, native boundaries, and real worker bootstrap. | Four isolated runners, one pytest process per shard; manual dispatch also provides serial control and two shards. |
+| `dependency-audit` | Build environment on Windows production Python and an isolated audit tool. | One runner; the weekly schedule runs the audit without a build. |
+| `package` | One production 3.14.8 executable after tests/audit; source then frozen self-tests. | One build, artifacts read back and re-verified. |
+| Artifact checks | Allowlist files, self-test reports, checksums, and run/commit/artifact identities. | Only the distribution set is uploaded and read back. |
+| `attest` | Executable and manifest provenance on trusted `main` pushes after artifacts are verified. | OIDC/attestation permissions available only in this job. |
+| `validate` | **Windows tests and dependency audit** check for the results of all required jobs. | Still appears even when the safe documentation path is selected. |
+| `cleanup` | Branch cleanup after the combined `main` check succeeds. | Separate job with deletion permission and SHA checks. |
 
-CPython 3.14.8 sudah menjadi satu-satunya profil produksi; tidak ada build kandidat maupun pekerjaan matrix 3.11. Kegagalan worker/GUI/packaging pada 3.14 tetap menghalangi penggabungan. Prosedur migrasi/rollback dijelaskan pada [kebijakan Python](python-314.md).
+CPython 3.14.8 is now the only production profile; there are no candidate builds or 3.11 matrix jobs. Worker/GUI/packaging failures on 3.14 still block merging. Migration/rollback procedures are described in the [Python policy](python-314.md).
 
-Pemilih [scripts/ci_tests.py](../scripts/ci_tests.py) memilih subset portable untuk feedback awal dan kompatibilitas Linux. Workload Windows menjalankan **seluruh suite**, termasuk tes portable yang memiliki cabang perilaku Windows. Pengulangan ini disengaja agar perilaku seperti junction tidak hilang dari cakupan. Manifest collection harus membuktikan subset portable benar, inventaris Windows lengkap, serta versi Python/commit sesuai. Setiap tes yang dipilih harus mempunyai tepat satu status `passed` untuk setup, call, dan teardown. Skip, xfail/xpass, fase yang hilang, laporan ganda, atau outcome untuk node yang tidak dipilih ditolak sebelum packaging walaupun exit pytest bernilai nol. Inventory hanya menyimpan status; alasan skip dan pesan kegagalan tidak disalin. Tes baru selalu terjangkau suite Windows, lalu dapat dimasukkan ke subset portable setelah ditinjau.
+The [scripts/ci_tests.py](../scripts/ci_tests.py) selector chooses the portable subset for early feedback and Linux compatibility. Windows workloads run the **entire suite**, including portable tests that have Windows behavior branches. This repetition is intentional so behavior such as junctions is not lost from coverage. Collection manifests must prove the portable subset is correct, the Windows inventory is complete, and the Python version/commit match. Every selected test must have exactly one `passed` status for setup, call, and teardown. Skips, xfail/xpass, missing phases, duplicate reports, or outcomes for unselected nodes are rejected before packaging even if the pytest exit code is zero. Inventory stores only statuses; skip reasons and failure messages are not copied. New tests are always reached by the Windows suite, then may be added to the portable subset after review.
 
-## Batas waktu job Windows
+<a id="batas-waktu-job-windows"></a>
+## Windows job time limits
 
-Job `windows` memiliki batas **30 menit** untuk seluruh pekerjaan, termasuk
-setup, bagian suite pada shard tersebut, pemeriksaan bootstrap worker, upload bukti dan
-cleanup. Batas ini bukan target durasi tes maupun klaim percepatan. Job package
-terpisah tetap memiliki batas 20 menit; job lain tidak berubah.
+The `windows` job has a **30-minute** limit for all work, including setup, that
+shard's portion of the suite, worker bootstrap checks, evidence upload and
+cleanup. This limit is not a test-duration target or a speedup claim. The
+separate package job still has a 20-minute limit; other jobs are unchanged.
 
-Perubahan ini menanggapi [run 39455415374](https://github.com/cepeter-job/spt-downloader/actions/runs/39455415374)
-pada `3c7f119`: seluruh **3.352 tes Windows lulus dalam 1.172,46 detik**, tetapi
-job dibatalkan saat batas 20 menit tercapai dan package tidak dijalankan.
-JUnit serta inventory yang tersimpan membuktikan hasil tes, bukan keberhasilan
-pipeline atau executable untuk run tersebut.
+This change responds to [run 39455415374](https://github.com/cepeter-job/spt-downloader/actions/runs/39455415374)
+on `3c7f119`: all **3,352 Windows tests passed in 1,172.46 seconds**, but the job
+was canceled when the 20-minute limit was reached and packaging did not run.
+The saved JUnit and inventory prove the test results, not pipeline or
+executable success for that run.
 
-Headroom tetap dibatasi: pembagian dua shard wajib mencakup seluruh inventory;
-tidak ada pengurangan tes, `continue-on-error`, perubahan dependensi atau
-penghapusan pemeriksaan artifact. Kontrol serial manual memakai batas yang sama.
-Jika durasi mendekati batas baru, gunakan pengukuran per tahap dan durasi tes
-untuk mencari penyebabnya; jangan menaikkan batas terus-menerus tanpa bukti.
+Headroom remains limited: the two-shard split must cover the entire inventory;
+there is no test reduction, `continue-on-error`, dependency change, or removal
+of artifact checks. Manual serial control uses the same limit. If durations
+approach the new limit, use per-phase measurements and test durations to find
+the cause; do not keep raising the limit without evidence.
 
-### Perbandingan pipeline lengkap
+<a id="perbandingan-pipeline-lengkap"></a>
+### Full pipeline comparison
 
-Dispatch [workflow build](../.github/workflows/windows-build.yml) menerima
-`windows_mode=serial`, `two-shards`, atau `four-shards` dan `cache_mode=restore` atau `cold`.
-Push, PR, dan default dispatch memakai empat shard. Ketiga pilihan manual
-menjalankan portable, audit, managed worker, source/frozen GUI, build, upload,
-artifact readback dan check gabungan yang sama. Run manual memiliki grup concurrency
-tersendiri agar pasangan pada satu commit dapat dibandingkan tanpa saling membatalkan.
-Pembatalan validasi PR yang sudah usang tetap berlaku; setiap push `main` dipertahankan.
+The [build workflow](../.github/workflows/windows-build.yml) dispatch accepts
+`windows_mode=serial`, `two-shards`, or `four-shards` and `cache_mode=restore` or `cold`.
+Push, PR, and default dispatch use four shards. The three manual options run
+the same portable, audit, managed worker, source/frozen GUI, build, upload,
+artifact readback and combined checks. Manual runs have their own concurrency
+group so a pair on one commit can be compared without canceling each other.
+Cancellation of outdated PR validation still applies; every `main` push is
+retained.
 
-Dalam mode shard, job package membaca semua manifest asli dari direktori
-terpisah. Verifier menolak shard hilang/ganda, partisi yang salah, hasil pytest
-gagal, perbedaan commit/Python/run/attempt, atau gabungan identitas tes yang tidak
-sama dengan collector portable. Bootstrap worker berjalan pada serial atau shard
-0. Setiap shard menyimpan inventory, JUnit dan hasil pengukurannya sendiri.
+In shard mode, the package job reads all original manifests from a separate
+directory. The verifier refuses missing/duplicate shards, wrong partitions,
+failed pytest results, commit/Python/run/attempt differences, or a combined
+test identity set that differs from the portable collector. Worker bootstrap
+runs on serial or shard 0. Each shard stores its own inventory, JUnit and
+measurement results.
 
-`cache_mode=cold` melewati restore pada pekerjaan pipeline tanpa menghapus cache
-repository. Run manual tidak menulis cache; pada push `main`, hanya serial atau
-shard 0 yang dapat menulis cache integration bersama. Catat hit/miss aktual untuk
-kedua cache, bukan hanya pilihan input. Attestation tetap khusus push `main` dan
-tidak menjadi bagian hasil waktu dispatch.
+`cache_mode=cold` skips restore on pipeline jobs without deleting the
+repository cache. Manual runs do not write cache; on `main` pushes, only serial
+or shard 0 may write the shared integration cache. Record actual hit/miss for
+both caches, not only the input choice. Attestation remains `main`-push-only
+and is not part of dispatch timing results.
 
-Hasil dan keputusan adopsi dicatat pada
-[evaluasi 21 Oktober](audits/2026-10-21-windows-shard-evaluation.md).
+Results and adoption decisions are recorded in the
+[21 October evaluation](audits/2026-10-21-windows-shard-evaluation.md).
 
-Untuk membandingkan atau mendiagnosis masalah, buat dispatch baru pada commit yang
-sama dengan `windows_mode=serial`; ini tidak mengubah default PR/push. Jika perlu
-mengembalikan default produksi, revert perubahan adopsi lewat PR dan jalankan
-kembali seluruh gate. Jangan melewati shard yang gagal atau memakai artifact lama
-untuk melanjutkan packaging.
+To compare or diagnose a problem, create a new dispatch on the same commit with
+`windows_mode=serial`; this does not change PR/push defaults. If the production
+default must be restored, revert the adoption change through a PR and rerun
+all gates. Do not skip a failed shard or use old artifacts to continue
+packaging.
 
-Nama artifact menyertakan attempt agar rerun lengkap tidak menimpa bukti sebelumnya.
-Jika verifikasi inventory perlu diulang, jalankan ulang seluruh workflow atau
-buat dispatch baru. Rerun sebagian yang mencampur manifest dari attempt lama dan
-baru akan ditolak oleh pemeriksaan provenance.
+Artifact names include the attempt so a full rerun does not overwrite previous
+evidence. If inventory verification must be repeated, rerun the entire workflow
+or create a new dispatch. Partial reruns that mix manifests from old and new
+attempts are rejected by provenance checks.
 
-## Lint Python dan coverage subset portable
+<a id="lint-python-dan-coverage-subset-portable"></a>
+## Python lint and portable-subset coverage
 
-Job `portable` menjalankan Ruff yang dipin dalam `requirements-test.txt` dan lock
-test/build setelah pemeriksaan kesegaran lock. Aturan dalam `ruff.toml` menolak
-nama, ekspor, atau variabel lokal yang tidak terdefinisi (`F821`, `F822`, `F823`),
-serta keluarga `E9`/`W6` yang telah ditinjau. Pelanggaran membuat job dan gate
-gabungan gagal. Gate ini tidak memformat ulang kode atau memaksakan batas
-kompleksitas. Mypy2.4.1 dan Bandit1.9.4 memakai environment terpisah dari
-`locks/quality.txt`: typing strict hanya pada dua boundary stdlib yang diadopsi,
-sedangkan Bandit memeriksa semua sumber produksi coretax/desktop. Lihat
-[cakupan, triase dan pengecualian spesifik](audits/2026-10-29-quality-gates.md).
+The `portable` job runs the Ruff pinned in `requirements-test.txt` and the
+test/build locks after a lock-freshness check. Rules in `ruff.toml` reject
+undefined names, exports, or local variables (`F821`, `F822`, `F823`), plus the
+reviewed `E9`/`W6` families. Violations fail the job and the combined gate.
+This gate does not reformat code or impose complexity limits. Mypy2.4.1 and
+Bandit1.9.4 use an environment separate from `locks/quality.txt`: strict typing
+only on the two adopted stdlib boundaries, while Bandit checks all
+coretax/desktop production sources. See
+[scope, triage and specific exceptions](audits/2026-10-29-quality-gates.md).
 
-Pemanggilan pytest portable dibungkus `coverage run` dengan `.coveragerc`; pilihan
-tes, inventory, JUnit, serta propagasi kegagalan pytest tetap sama. Coverage
-mengukur baris dan cabang kode aplikasi dalam proses tes Linux beserta thread yang
-diukur. Ia tidak otomatis mencakup proses worker terpisah, browser, atau seluruh
-perilaku native Windows. Angka yang rendah pada laporan ini bukan ukuran coverage
-suite Windows lengkap. Jumlah tes yang benar-benar dijalankan tetap dibuktikan
-oleh inventory dan outcome per fase, bukan oleh persentase coverage.
+The portable pytest invocation is wrapped in `coverage run` with
+`.coveragerc`; test selection, inventory, JUnit, and pytest failure
+propagation stay the same. Coverage measures application code lines and
+branches in the Linux test process along with measured threads. It does not
+automatically cover separate worker processes, browsers, or all Windows native
+behavior. Low numbers in this report are not a measure of full Windows suite
+coverage. The number of tests actually run remains proven by inventory and
+per-phase outcomes, not by coverage percentage.
 
-Artifact `test-results-portable-python<versi>-<commit>-attempt<nomor>` juga menyimpan
-`coverage-portable.xml` dan `coverage-portable.json`. Pembuatan dan upload laporan
-tetap dicoba jika pytest gagal. Kedua laporan bersifat informasional tanpa ambang
-persentase; kegagalan menghasilkan laporan tetap terlihat sebagai kegagalan job.
-Data pengukuran sementara berada di `RUNNER_TEMP`, sedangkan kode tes dan virtual
-environment dikecualikan dari laporan. Tidak ada telemetry atau upload ke layanan
-coverage lain.
+Artifact `test-results-portable-python<versi>-<commit>-attempt<nomor>` also
+stores `coverage-portable.xml` and `coverage-portable.json`. Report generation
+and upload are still attempted if pytest fails. Both reports are informational
+with no percentage threshold; failure to generate a report still appears as a
+job failure. Temporary measurement data lives in `RUNNER_TEMP`, while test
+code and the virtual environment are excluded from reports. There is no
+telemetry or upload to other coverage services.
 
-Ruff dan coverage hanya dependensi pengembangan yang terkunci dan ikut audit
-dependensi; keduanya bukan dependensi runtime worker. Perubahan ini tidak
-mengubah pemilihan suite Windows atau mengganti fixture workbook
-yang menjadi referensi independen.
+Ruff and coverage are only locked development dependencies and are included in
+the dependency audit; neither is a worker runtime dependency. This change does
+not alter Windows suite selection or replace the workbook fixture that is the
+independent reference.
 
-Suite Windows lengkap sekarang juga diinstrumentasi dalam proses parent Python.
-Artifact `windows-coverage-<serial/shard>-python<versi>-<commit>-attempt<nomor>`
-menyimpan raw data tersembunyi, laporan JSON/XML dan inventory asli. Job package
-memeriksa union Windows yang lulus dari run/attempt yang sama sebelum menggabung
-slot yang dinyatakan secara eksplisit. `coverage-policy.json` menetapkan floor
-line/branch global dan per module serta80% changed executable production lines.
-Laporan gabungan dan hasil gate berada di artifact `coverage-windows-python...`;
-package tidak dibuat bila gate gagal. `.coveragerc` tetap satu-satunya pemilik
-source, branch dan omit; laporan portable tetap terpisah dan informasional.
-Worker/bootstrap terisolasi dan JavaScript browser belum diukur oleh laporan
-Python ini, dengan pengujian independennya tetap wajib. Baseline, batas metrik
-dan matriks perilaku security ada di
-[laporan coverage Windows](audits/2026-10-29-windows-coverage.md).
+The full Windows suite is now also instrumented inside the Python parent
+process. Artifact `windows-coverage-<serial/shard>-python<versi>-<commit>-attempt<nomor>`
+stores hidden raw data, JSON/XML reports and the original inventory. The
+package job checks the passing Windows union from the same run/attempt before
+combining explicitly declared slots. `coverage-policy.json` sets global and
+per-module line/branch floors and 80% changed executable production lines.
+Combined reports and gate results are in artifact `coverage-windows-python...`;
+no package is built if the gate fails. `.coveragerc` remains the sole owner of
+source, branch and omit; the portable report stays separate and informational.
+Isolated worker/bootstrap and browser JavaScript are not yet measured by this
+Python report, and their independent testing remains mandatory. Baselines,
+metric limits and the security behavior matrix are in the
+[Windows coverage report](audits/2026-10-29-windows-coverage.md).
 
-## Bukti waktu dan kegagalan tes
+<a id="bukti-waktu-dan-kegagalan-tes"></a>
+## Timing and test-failure evidence
 
-Job portable dan Windows produksi menyimpan JUnit
-`test-results.xml` dan ringkasan `test-measurements.json` dalam artifact diagnostik
-terpisah. Inventory tetap memakai nama dan format pokok yang dikonsumsi gate
-packaging. Upload inventory dan diagnostik tetap dicoba ketika langkah pytest
-gagal, termasuk kegagalan assertion, fixture, atau collection; kegagalan tersebut
-tetap membuat job gagal. Hanya build `push` ke `refs/heads/main` menghasilkan
-`dist/update.json` (schema 1, `commit`, `run_id`, `run_attempt`) dari
-`build-info.json` yang tervalidasi setelah SBOM dibuat dan sebelum checksum
-dihitung. Artifact dari push `main` memiliki delapan berkas termasuk
-`update.json`; artifact PR dan `workflow_dispatch` tetap hanya tujuh berkas
-tanpa manifest pembaruan. Checksum, readback, dan validator CI memaksakan
-allowlist sesuai konteks event/ref serta menolak manifest yang disisipkan pada
-build non-`main`. Hanya push `main` yang lulus semua gate dan attestation
-boleh menjadi sumber pembaruan Worker Cloudflare. Workflow ini **tidak**
-melakukan deployment Cloudflare atau mengubah `update.json` live.
+The portable and production Windows jobs store JUnit `test-results.xml` and a
+`test-measurements.json` summary in separate diagnostic artifacts. Inventory
+keeps the base names and formats consumed by the packaging gate. Inventory
+and diagnostic uploads are still attempted when the pytest step fails,
+including assertion, fixture, or collection failures; those failures still
+fail the job. Only `push` builds to `refs/heads/main` produce
+`dist/update.json` (schema 1, `commit`, `run_id`, `run_attempt`) from a
+validated `build-info.json` after the SBOM is created and before checksums are
+computed. Artifacts from `main` pushes have eight files including
+`update.json`; PR and `workflow_dispatch` artifacts remain only seven files
+with no update manifest. Checksum, readback, and CI validators enforce the
+allowlist according to event/ref context and refuse manifests inserted into
+non-`main` builds. Only `main` pushes that pass all gates and attestation may
+be the source of Cloudflare Worker updates. This workflow does **not** perform
+Cloudflare deployment or change live `update.json`.
 
-Inventory sekarang mencatat exit status dan durasi setiap sesi pytest. Identitas commit, run ID, attempt, dan hit/miss kedua cache ikut
-tersimpan. Setup diukur dengan timestamp Unix wall-clock sejak setelah checkout hingga
-awal sesi pytest. Python bawaan runner dan Python managed dapat memakai clock
-monotonik Windows yang berbeda; durasi setup tidak boleh mengurangkan kedua
-clock tersebut. Durasi sesi pytest tetap memakai satu clock monotonik. Perubahan
-jam sistem dapat memengaruhi setup; durasi negatif/tidak valid ditolak. Pengukuran ini tidak mencakup antre runner, checkout, upload, worker
-bootstrap setelah tes, packaging, atau provenance. Tidak ada angka perkiraan yang
-ditambahkan untuk waktu yang tidak terukur. Bukti yang hilang ditampilkan sebagai
-`unavailable`, bukan dianggap sukses atau berdurasi nol.
+Inventory now records the exit status and duration of each pytest session.
+Commit identity, run ID, attempt, and hit/miss for both caches are also stored.
+Setup is measured with Unix wall-clock timestamps from after checkout until
+the start of the pytest session. The runner's built-in Python and managed
+Python may use different Windows monotonic clocks; setup duration must not
+subtract across those two clocks. Pytest session duration keeps using one
+monotonic clock. System clock changes can affect setup; negative/invalid
+durations are refused. This measurement does not include runner queueing,
+checkout, upload, post-test worker bootstrap, packaging, or provenance. No
+estimated numbers are added for unmeasured time. Missing evidence is shown as
+`unavailable`, not treated as success or zero duration.
 
-JUnit berasal dari fixture sintetis di runner GitHub; logging stdout/stderr ke
-JUnit dimatikan. Ringkasan hanya memuat identitas tes, durasi, jumlah outcome dan
-metadata run, tanpa menyalin pesan assertion atau captured log. Traceback sintetis
-masih dapat berada dalam JUnit. Tidak ada folder workspace, profil, cookie, output
-pajak, atau log aplikasi pribadi yang diunggah. Penghentian keras runner dapat
-mencegah penulisan atau upload; tidak ada jaminan laporan untuk proses yang dibunuh.
+JUnit comes from synthetic fixtures on GitHub runners; stdout/stderr logging
+to JUnit is disabled. The summary contains only test identities, durations,
+outcome counts and run metadata, without copying assertion messages or
+captured logs. Synthetic tracebacks may still be present in JUnit. No
+workspace folders, profiles, cookies, tax outputs, or private application logs
+are uploaded. Hard runner termination can prevent writing or upload; there is
+no report guarantee for killed processes.
 
-## Cache dan CPU
+<a id="cache-dan-cpu"></a>
+## Cache and CPU
 
-Cache menyimpan unduhan/paket `uv` serta interpreter managed. Kunci memisahkan OS, arsitektur, versi Python, peran workload, serta isi lock dan requirements. Cache tidak menjadi bukti bahwa environment sudah terverifikasi: instalasi tetap memakai lock dan hash, dan runtime memeriksa kesiapan aktual.
+The cache stores `uv` downloads/packages and managed interpreters. Keys separate OS, architecture, Python version, workload role, and lock/requirements contents. The cache is not evidence that the environment is verified: installation still uses locks and hashes, and the runtime checks actual readiness.
 
-[uv 0.13.0 mengubah format sebagian entri cache](https://github.com/astral-sh/uv/releases/tag/0.13.0). Setelah pembaruan, unduhan pertama dapat mengisi ulang entri yang tidak dapat dipakai kembali; versi uv berbeda tetap dapat berbagi direktori cache. Cache awal yang dingin bukan kegagalan verifikasi dan tidak memerlukan pelonggaran hash atau penghapusan cache pengguna.
+[uv 0.13.0 changed the format of some cache entries](https://github.com/astral-sh/uv/releases/tag/0.13.0). After the update, the first downloads may refill entries that cannot be reused; different uv versions can still share a cache directory. An initially cold cache is not a verification failure and does not require relaxing hashes or deleting the user cache.
 
-[uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0) memakai cache content-addressed secara default: identitas wheel deduplikasi lintas index, dan file identik dapat di-hardlink antar-wheel pada filesystem yang mendukung, alih-alih salinan terpisah per index. Peningkatan tidak memerlukan penghapusan cache; entri lama dipakai apa adanya dan hanya wheel yang baru di-cache yang deduplikasi, sehingga direktori cache lama tetap dapat dipakai bersama versi uv lebih lama. CI tetap memaksa `UV_CACHE_DIR` milik runner dan `uv pip sync --require-hashes`, jadi hit cache tidak pernah menggantikan verifikasi hash. Pada Windows/macOS, uv 0.14.0 juga beralih ke penyimpanan sertifikat sistem (Linux tetap bundled roots); rollback bootstrap-only aplikasi kemasan yang terdokumentasi adalah `UV_SYSTEM_CERTS=false`, karena hanya variabel itu yang diteruskan `bootstrap_environment()` — `UV_TLS_CA_STORE=bundled` upstream hanya berlaku untuk uv CLI langsung dan terfilter oleh launcher. `UV_NATIVE_TLS` lama tetap diizinkan allowlist tetapi diabaikan uv 0.14.0. Lihat [kebijakan environment worker](worker-environment.md#supported-settings). Jangan memperluas allowlist bootstrap atau melemahkan verifikasi TLS/hash untuk mengakali kegagalan trust.
+[uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0) uses a content-addressed cache by default: wheel identities are deduplicated across indexes, and identical files can be hardlinked between wheels on supporting filesystems instead of separate copies per index. The upgrade does not require cache deletion; old entries are used as-is and only newly cached wheels are deduplicated, so the old cache directory remains usable with older uv versions. CI still forces the runner-owned `UV_CACHE_DIR` and `uv pip sync --require-hashes`, so a cache hit never replaces hash verification. On Windows/macOS, uv 0.14.0 also switches to the system certificate store (Linux keeps bundled roots); the documented packaged-app bootstrap-only rollback is `UV_SYSTEM_CERTS=false`, because only that variable is passed through by `bootstrap_environment()` — upstream `UV_TLS_CA_STORE=bundled` applies only to the direct uv CLI and is filtered by the launcher. The old `UV_NATIVE_TLS` remains allowlisted but is ignored by uv 0.14.0. See the [worker environment policy](worker-environment.md#supported-settings). Do not expand the bootstrap allowlist or weaken TLS/hash verification to work around trust failures.
 
-PR dapat memulihkan cache, tetapi penulisan cache dibatasi pada push tepercaya ke `main`. `.venv`, profil/cookie browser, data pajak, checkpoint, output tes, Downloads, dan executable browser tidak disimpan dalam cache. Jangan menambahkan seluruh workspace ke cache demi mempercepat setup.
+PRs may restore the cache, but cache writes are restricted to trusted pushes to `main`. `.venv`, browser profiles/cookies, tax data, checkpoints, test outputs, Downloads, and browser executables are not cached. Do not add the whole workspace to the cache to speed up setup.
 
-Pada Windows, [scripts/ci_python_cache.py](../scripts/ci_python_cache.py) memeriksa alias minor Python setelah restore cache dan sebelum `uv python install`. Penanganan ini berasal dari kegagalan yang diamati pada uv 0.12.22: alias seperti `cpython-3.14-windows-x86_64-none` dipulihkan sebagai file atau symlink, sementara uv mengharapkan direktori/junction dan gagal dengan `os error 267`. Helper tetap menjadi bagian jalur bootstrap pada [pin uv produksi](python-314.md#versi-yang-didukung); nomor versi lama pada catatan insiden bukan pin aktif. Helper stdlib dijalankan terisolasi sebelum `.venv` tersedia. Root harus tepat `RUNNER_TEMP/uv-python-dir` tanpa pengalihan; hanya alias minor untuk versi yang dipin boleh dilepas sebagai entry file/symlink. Direktori interpreter patch, direktori nyata, target link, dan cache paket tidak dihapus. uv tetap memasang/memilih interpreter exact dan instalasi paket tetap memverifikasi hash.
+On Windows, [scripts/ci_python_cache.py](../scripts/ci_python_cache.py) checks Python minor aliases after cache restore and before `uv python install`. This handling comes from a failure observed on uv 0.12.22: aliases such as `cpython-3.14-windows-x86_64-none` were restored as files or symlinks, while uv expected a directory/junction and failed with `os error 267`. The helper remains part of the bootstrap path at the [production uv pin](python-314.md#versi-yang-didukung); the old version number in the incident note is not the active pin. The stdlib helper runs isolated before `.venv` is available. The root must be exactly `RUNNER_TEMP/uv-python-dir` with no redirection; only minor aliases for pinned versions may be removed as file/symlink entries. Patch interpreter directories, real directories, link targets, and the package cache are not deleted. uv still installs/selects the exact interpreter and package installation still verifies hashes.
 
-Tes regresi membuktikan file/tautan alias dapat dibersihkan tanpa menyentuh interpreter atau target di luar cache. Job Windows produksi 3.14.8 juga menguji instalasi baru, arsip/pemulihan dengan GNU tar milik Git for Windows, lalu penggunaan ulang interpreter yang dipulihkan secara offline. Job audit dan build memakai restore serta helper yang sama; pengujian arsip besar tidak diulang pada semua job. Diagnostik hanya mencatat nama alias dan tipe/atribut entry, bukan isi data pengguna atau target tautan.
+Regression tests prove alias files/links can be cleaned without touching interpreters or targets outside the cache. The production 3.14.8 Windows job also tests a fresh install, archive/restore with Git for Windows' GNU tar, then offline reuse of the restored interpreter. Audit and build jobs use the same restore and helper; large-archive testing is not repeated on every job. Diagnostics record only alias names and entry type/attributes, not user data contents or link targets.
 
-Beberapa keputusan menjaga beban tetap terukur:
+Several decisions keep the load measured:
 
-- Perubahan dokumentasi yang terbukti aman tidak menjalankan semua interpreter, browser, dan build.
-- Subset Linux memberi feedback portable tanpa browser/GUI; suite Windows penuh mempertahankan seluruh perilaku target.
-- Satu proses pytest per runner menghindari perkalian proses browser dan perebutan resource Tk/Windows Job Object.
-- Fase tes memakai satu runner portable, empat runner shard Windows (satu untuk dispatch serial/dua shard), dan satu audit; satu runner build dimulai setelah gate tersebut. Run PR usang dibatalkan; push `main` memakai grup per run agar bukti build kode tidak hilang.
-- Audit mingguan tidak membuat ulang executable dan tidak menjalankan suite browser.
-- Artifact executable yang sudah terkompresi diunggah tanpa kompresi tambahan.
-- Durasi job dan keadaan cache perlu dibandingkan pada scope yang setara sebelum menyatakan penghematan numerik.
+- Documentation changes proven safe do not run all interpreters, browsers, and builds.
+- The Linux subset gives portable feedback without browser/GUI; the full Windows suite retains all target behavior.
+- One pytest process per runner avoids multiplying browser processes and contention for Tk/Windows Job Object resources.
+- The test phases use one portable runner, four Windows shard runners (one for serial/two-shard dispatch), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
+- The weekly audit does not rebuild executables or run the browser suite.
+- Already-compressed executable artifacts are uploaded without additional compression.
+- Job durations and cache state must be compared at equivalent scope before claiming numerical savings.
 
-Pengurangan kerja tersebut bukan jaminan persentase percepatan. Catat waktu total, CPU bila diukur, jumlah job, hit/miss cache, dan ukuran artifact saat menilai optimasi. Jangan mempercepat CI dengan menghapus pemeriksaan asal data atau kelengkapan hasil.
+These work reductions are not a guaranteed speedup percentage. Record total time, CPU if measured, job count, cache hit/miss, and artifact size when evaluating optimizations. Do not speed up CI by removing data-provenance or result-completeness checks.
 
-## Dependensi dan izin workflow
+<a id="dependensi-dan-izin-workflow"></a>
+## Dependencies and workflow permissions
 
-Instalasi runtime/test/build memakai `uv pip sync --require-hashes --only-binary :all:` terhadap lock sesuai peran. Audit memeriksa environment dependensi yang dipakai serta tool auditnya dengan mode strict; layanan advisory yang tidak tersedia tidak boleh dianggap hasil aman. Toolchain audit dipisahkan agar dependency tool audit tidak diam-diam menjadi dependency aplikasi. Lock saat ini tidak memakai marker Python yang membedakan paket menurut versi interpreter. Satu environment build Windows 3.14.8 mengaudit paket produksi; bila kelak diperkenalkan profil/marker lain, cakupan audit harus ditinjau ulang.
+Runtime/test/build installation uses `uv pip sync --require-hashes --only-binary :all:` against the role-specific lock. Audit checks the dependency environment used and its audit tool in strict mode; an unavailable advisory service must not be treated as a safe result. The audit toolchain is separated so audit-tool dependencies do not silently become application dependencies. Locks currently use no Python markers that distinguish packages by interpreter version. One Windows 3.14.8 build environment audits production packages; if other profiles/markers are introduced later, audit coverage must be reviewed again.
 
-Actions dipin dengan commit SHA penuh. Checkout tidak menyimpan kredensial Git. Job tes/build memakai token baca. Job `attest` pada push `main` mendapat `id-token: write` dan `attestations: write`; job `cleanup` sesudah gate mendapat `contents: write` serta akses baca PR. Secret penandatanganan penerbit tidak tersedia pada run PR.
+Actions are pinned to full commit SHAs. Checkout does not store Git credentials. Test/build jobs use a read token. The `attest` job on `main` pushes gets `id-token: write` and `attestations: write`; the `cleanup` job after the gate gets `contents: write` plus PR read access. Publisher signing secrets are not available on PR runs.
 
-Bootstrap `setup-uv` juga memeriksa SHA-256 arsip upstream **uv 0.14.0** yang
-ditinjau, selain pin action dan versi. Nilai berasal dari
-[release upstream](https://github.com/astral-sh/uv/releases/tag/0.14.0):
+The `setup-uv` bootstrap also checks the SHA-256 of the reviewed **uv 0.14.0**
+upstream archive, in addition to the action and version pins. Values come from
+the [upstream release](https://github.com/astral-sh/uv/releases/tag/0.14.0):
 
-| Runner | Arsip | SHA-256 |
+| Runner | Archive | SHA-256 |
 | --- | --- | --- |
 | Ubuntu x64 | `uv-x86_64-unknown-linux-gnu.tar.gz` | `5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9` |
 | Windows x64 | `uv-x86_64-pc-windows-msvc.zip` | `4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f` |
 
-Pembaruan uv harus meninjau versi dan kedua digest bersama. Binary uv yang dibundel
-tetap berasal dari paket build yang terkunci dengan hash dan diperiksa versinya.
-`distribution-sbom.json` menggunakan CycloneDX 1.6: hash executable akhir,
-identitas build, hash/ukuran setiap binary native dalam CArchive PyInstaller,
-versi CPython/Tcl/Tk/uv yang diamati, versi PE bila tersedia, serta pin dan digest
-lock worker yang diunduh terpisah. Versi native yang tidak tersedia tidak ditebak.
-Inventaris ini **bukan audit kerentanan native**; pip-audit memeriksa paket Python,
-dan Edge merupakan prasyarat eksternal yang dikelola pengguna. Hash executable
-mencakup bootloader PyInstaller; tidak ada klaim penilaian kerentanan bootloader
-tersendiri.
+uv updates must review the version and both digests together. The bundled uv
+binary still comes from a locked, hashed build package and its version is
+checked. `distribution-sbom.json` uses CycloneDX 1.6: final executable hash,
+build identity, hash/size of each native binary in the PyInstaller CArchive,
+observed CPython/Tcl/Tk/uv versions, PE version if available, and pins/digests
+of separately downloaded worker locks. Unavailable native versions are not
+guessed. This inventory is **not a native vulnerability audit**; pip-audit
+checks Python packages, and Edge is an external prerequisite managed by the
+user. The executable hash includes the PyInstaller bootloader; there is no
+separate bootloader vulnerability assessment claim.
 
-Tidak ada capture, profil, log pribadi, atau hasil wajib pajak dalam artifact. Laporan self-test hanya memuat fakta non-rahasia tentang interpreter, resource, GUI, dan apakah akses kredensial/live scrape dilakukan.
+No captures, profiles, private logs, or taxpayer results are in artifacts. Self-test reports contain only non-secret facts about the interpreter, resources, GUI, and whether credential/live-scrape access occurred.
 
-## Kebijakan metadata distribusi
+<a id="kebijakan-metadata-distribusi"></a>
+## Distribution metadata policy
 
-SPT Downloader didistribusikan sebagai aplikasi Windows EXE, bukan paket Python
-yang dipasang dengan `pip install .`. `pyproject.toml` hanya mengatur tooling;
-berkas itu tidak mendeklarasikan backend build PEP517, sumber versi dinamis atau
-nomor versi semantik aplikasi. Lingkungan development/worker
-tetap dipasang dari lock yang sudah ditinjau.
+SPT Downloader is distributed as a Windows EXE application, not as a Python
+package installed with `pip install .`. `pyproject.toml` only configures
+tooling; that file does not declare a PEP517 build backend, dynamic version
+source, or application semantic version number. Development/worker
+environments are still installed from reviewed locks.
 
-Identitas distribusi tetap dimiliki `build-info.json`: schema, commit penuh,
-run ID dan run attempt. Nama artifact, SBOM, self-test dan verifikasi bootstrap
-mengikuti identitas itu. Jangan menggantinya dengan versi fallback setuptools
-atau menganggap nomor Python sebagai versi aplikasi. Setuptools pada lock build
-tetap diperlukan oleh toolchain PyInstaller; penghapusan deklarasi paket tidak
-menghapus atau mengubah dependensi tersebut. Kebijakan paket Python di masa
-depan memerlukan desain, dependency lock dan verifikasi tersendiri.
+Distribution identity remains owned by `build-info.json`: schema, full commit,
+run ID and run attempt. Artifact names, SBOM, self-tests and bootstrap
+verification follow that identity. Do not replace it with setuptools fallback
+versions or treat the Python version as the application version. Setuptools in
+the build lock is still required by the PyInstaller toolchain; removing the
+package declaration does not remove or change those dependencies. A future
+Python package policy requires its own design, dependency lock and
+verification.
 
-## Memverifikasi artifact
+<a id="memverifikasi-artifact"></a>
+## Verifying artifacts
 
-Nama artifact menyertakan commit penuh dan versi interpreter:
+Artifact names include the full commit and interpreter version:
 
 ```text
 SPTDownloader-Windows-x64-<commit>-python<versi>-attempt<nomor>
 ```
 
-Produksi menggunakan `python3.14.8` saja. Artifact 3.11.17 dari run terdahulu tetap dapat disimpan terpisah sebagai opsi rollback yang diverifikasi, bukan artifact produksi baru. Workflow promosi meminta `source_python_version` secara eksplisit sesuai build/receipt asal; versi tersebut tidak diganti otomatis dengan pin produksi saat ini. Promosi terkelola tetap memerlukan format tujuh berkas dan seluruh provenance yang dijelaskan dalam [panduan promosi dan rollback](promosi-dan-rollback.md).
+Production uses `python3.14.8` only. The 3.11.17 artifact from an earlier run may still be stored separately as a verified rollback option, not as a new production artifact. The promotion workflow requests `source_python_version` explicitly according to the original build/receipt; that version is not automatically replaced by the current production pin. Managed promotion still requires the seven-file format and all provenance described in the [promotion and rollback guide](promosi-dan-rollback.md).
 
-1. Buka run workflow yang dimaksud. Cocokkan repository, event, branch, commit penuh, dan kesimpulan seluruh gate. Untuk rilis produksi gunakan commit `main` yang telah disetujui.
-2. Catat **run ID, attempt, head PR/branch, commit checkout yang diuji, artifact ID, nama artifact, dan profil Python**. Pada PR, commit checkout dapat berupa merge commit seperti dijelaskan di [alur verifikasi](#menjalankan-dan-membaca-verifikasi). Unduh artifact berdasarkan ID/run tersebut; jangan memilih hanya berdasarkan nama atau waktu terbaru.
-3. Pastikan set berkas hanya `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `build-info.json`, `distribution-sbom.json`, dan `SHA256SUMS.txt`. Folder internal build, source capture, profil, dan log pribadi tidak termasuk distribusi.
-4. Hitung SHA-256 tiap berkas yang disebut dalam manifest dan cocokkan seluruh nilainya. Perbedaan apa pun berarti artifact belum layak digunakan.
-5. Baca `build-selftest.json`: `ok` dan `frozen` harus benar, bitness 64, profil/interpreter sesuai build, resource lengkap, serta `credentials_accessed` dan `live_scrape` salah. `build-info.json` harus mencatat schema 1, commit penuh, run ID dan attempt yang sama; SBOM harus mengikat identitas tersebut dan hash executable. Laporan source self-test terpisah dari laporan frozen yang didistribusikan.
-6. Pembukaan GUI dan penerimaan pada mesin Windows target mengikuti scope operator yang berizin. Untuk pekerjaan yang dibatasi AGENTS, eksekusi EXE tetap pada runner. Bedakan hasil self-test sintetis dari [penerimaan Coretax/Excel aktual](penerimaan-manual.md); tandai penerimaan yang belum dilakukan secara eksplisit.
+1. Open the intended workflow run. Match the repository, event, branch, full commit, and the conclusion of all gates. For a production release, use an approved `main` commit.
+2. Record the **run ID, attempt, PR/branch head, tested checkout commit, artifact ID, artifact name, and Python profile**. On PRs, the checkout commit may be a merge commit as described in the [verification flow](#menjalankan-dan-membaca-verifikasi). Download artifacts by that ID/run; do not choose only by name or newest time.
+3. Ensure the file set is only `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `build-info.json`, `distribution-sbom.json`, and `SHA256SUMS.txt`. Internal build folders, source captures, profiles, and private logs are not part of the distribution.
+4. Compute SHA-256 for each file named in the manifest and match all values. Any difference means the artifact is not yet fit to use.
+5. Read `build-selftest.json`: `ok` and `frozen` must be true, bitness 64, profile/interpreter matching the build, resources complete, and `credentials_accessed` and `live_scrape` false. `build-info.json` must record schema 1, full commit, run ID and the same attempt; the SBOM must bind that identity and the executable hash. The source self-test report is separate from the distributed frozen report.
+6. GUI opening and acceptance on a target Windows machine follow the authorized operator's scope. For AGENTS-restricted work, EXE execution stays on the runner. Distinguish synthetic self-test results from [actual Coretax/Excel acceptance](penerimaan-manual.md); explicitly mark acceptance that has not been performed.
 
-Contoh pemeriksaan manual di PowerShell dari direktori ekstraksi:
+Example manual checks in PowerShell from the extraction directory:
 
 ```powershell
 Get-Content -LiteralPath .\SHA256SUMS.txt
@@ -365,36 +390,37 @@ Get-Content -LiteralPath .\build-selftest.json | ConvertFrom-Json
 Get-AuthenticodeSignature -LiteralPath .\SPTDownloader.exe | Select-Object Status, SignerCertificate
 ```
 
-Cocokkan hash berdasarkan nama file, bukan urutan tampilan. Perintah PowerShell
-di atas membaca berkas/metadata tanpa menjalankan EXE. Verifier repository berikut
-merupakan **referensi langkah runner** dari checkout commit yang sesuai: modulnya
-mengimpor runtime produk, sehingga tetap tunduk pada batas eksekusi AGENTS.
+Match hashes by filename, not display order. The PowerShell commands above read
+files/metadata without running the EXE. The following repository verifier is a
+**runner-step reference** from the matching commit checkout: its module imports
+the product runtime, so it remains subject to AGENTS execution limits.
 
 ```powershell
 .venv/Scripts/python.exe -m scripts.ci_artifact verify "$env:RUNNER_TEMP/artifact-readback" --python-version 3.14.8
 ```
 
-Setiap job package CI mengunduh ulang hasil upload menggunakan **artifact ID yang persis**, memeriksa tujuh berkas, hash, identitas build, SBOM dan laporan frozen. Executable hasil readback kemudian menjalankan bootstrap worker dingin, reuse dan cancellation sintetis dengan uv bundel, tanpa uv dari PATH. Laporan `packaged-bootstrap.json` mengikat hash EXE ke artifact ID/run/attempt/commit dan disimpan terpisah. Kegagalan smoke tersebut menggagalkan package; artifact yang sudah terunggah belum otomatis layak rilis. Manifest koleksi tes, laporan audit dan bootstrap merupakan artifact diagnostik terpisah dari tujuh berkas distribusi.
+Each CI package job downloads the upload results again using the **exact artifact ID**, checks the seven files, hashes, build identity, SBOM and frozen report. The readback executable then runs cold worker bootstrap, reuse and synthetic cancellation with the bundled uv, without uv from PATH. The `packaged-bootstrap.json` report binds the EXE hash to artifact ID/run/attempt/commit and is stored separately. Those smoke failures fail packaging; an uploaded artifact is not automatically release-ready. Test collection manifests, audit reports and bootstrap reports are diagnostic artifacts separate from the seven distribution files.
 
-Checksum dalam arsip yang sama tidak sendirian membuktikan identitas penerbit. Pernyataan berhasil di PR/release perlu menyebut run, commit, dan artifact yang benar-benar dibaca kembali.
+Checksums in the same archive do not alone prove publisher identity. Success statements on PRs/releases must name the run, commit, and artifact actually read back.
 
-## SHA-256, provenance, dan Authenticode
+<a id="sha-256-provenance-dan-authenticode"></a>
+## SHA-256, provenance, and Authenticode
 
-| Mekanisme | Fungsi | Batas |
+| Mechanism | Function | Limit |
 | --- | --- | --- |
-| `SHA256SUMS.txt` | Membuktikan byte cocok dengan manifest yang dibandingkan. | Manifest dan executable dapat diganti bersama jika sumber unduh tidak tepercaya. |
-| Provenance/attestation build | Mengaitkan digest artifact dengan workflow, repository, dan commit pembuatnya bila diverifikasi. | Tidak sama dengan tanda tangan publisher Windows dan tidak menyatakan aplikasi telah menjalani acceptance nyata. |
-| Authenticode | Memungkinkan verifikasi identitas penerbit dan integritas executable melalui sertifikat penandatanganan kode. | Memerlukan identitas, sertifikat, private key, kebijakan timestamp, serta proses signing yang dikelola maintainer. |
+| `SHA256SUMS.txt` | Proves bytes match the manifest being compared. | Manifest and executable can be replaced together if the download source is untrusted. |
+| Build provenance/attestation | Binds the artifact digest to the workflow, repository, and originating commit when verified. | Not the same as a Windows publisher signature and does not state the application underwent real acceptance. |
+| Authenticode | Enables publisher identity and executable integrity verification through a code-signing certificate. | Requires identity, certificate, private key, timestamp policy, and a signing process managed by the maintainer. |
 
-Executable saat ini belum ditandatangani dengan sertifikat penerbit tepercaya. Jangan menyebut manifest atau attestation sebagai Authenticode, memakai sertifikat buatan sebagai pengganti identitas tepercaya, atau menyarankan menonaktifkan Defender/TLS agar aplikasi berjalan.
+The executable is currently not signed with a trusted publisher certificate. Do not call a manifest or attestation Authenticode, use a self-made certificate as a replacement for a trusted identity, or suggest disabling Defender/TLS to make the application run.
 
-Pada push kode ke `main`, job `attest` membaca ulang artifact run yang sama,
-memeriksa isinya tanpa mengeksekusinya, lalu membuat attestation untuk executable,
-manifest, build-info dan SBOM. Attestation kelima mengikat digest ZIP asli dari
-output `upload-artifact`, agar rollback dapat membuktikan byte arsip asli setelah
-artifact Actions kedaluwarsa. PR/manual dispatch build tidak menerbitkan
-attestation `main`. Contoh verifikasi executable dan manifest dengan commit yang
-telah dicocokkan pada run:
+On code pushes to `main`, the `attest` job reads back the same run's artifacts,
+checks their contents without executing them, then creates attestations for the
+executable, manifest, build-info and SBOM. The fifth attestation binds the
+original ZIP digest from the `upload-artifact` output, so rollback can prove
+the original archive bytes after Actions artifacts expire. PR/manual dispatch
+builds do not publish `main` attestations. Example verification of the
+executable and manifest with a commit matched on the run:
 
 ```powershell
 $SptVerifiedCommit = "GANTI_DENGAN_SHA_MAIN_40_KARAKTER"
@@ -402,70 +428,84 @@ gh attestation verify .\SPTDownloader.exe --repo cepeter-job/spt-downloader --si
 gh attestation verify .\SHA256SUMS.txt --repo cepeter-job/spt-downloader --signer-workflow cepeter-job/spt-downloader/.github/workflows/windows-build.yml --source-ref refs/heads/main --source-digest $SptVerifiedCommit --signer-digest $SptVerifiedCommit --deny-self-hosted-runners
 ```
 
-Perintah mengikat identitas repo/workflow, ref, commit sumber, dan digest artifact; lihat [manual resmi GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Laporan sukses run yang sebenarnya tetap diperlukan untuk menyatakan attestation tersedia dan lolos verifikasi.
+The commands bind repo/workflow identity, ref, source commit, and artifact digest; see the [official GitHub CLI manual](https://cli.github.com/manual/gh_attestation_verify). An actual successful run report is still required to state that attestations are available and pass verification.
 
-[Promosi dan rollback](promosi-dan-rollback.md) menggunakan dispatch terpisah yang
-secara default hanya memverifikasi kandidat. ZIP asli dan kelima bundle provenance
-dipertahankan sebagai aset release setelah publikasi eksplisit. Penyimpanan
-artifact Actions selama 14 hari tetap untuk bukti CI sementara; itu bukan kanal
-distribusi atau penyimpanan rollback jangka panjang.
+[Promotion and rollback](promosi-dan-rollback.md) uses a separate dispatch that
+by default only verifies the candidate. The original ZIP and all five
+provenance bundles are retained as release assets after explicit publication.
+The 14-day Actions artifact retention remains for temporary CI evidence; it is
+not a distribution channel or long-term rollback storage.
 
-Sebelum signing produksi diaktifkan, maintainer perlu menetapkan pemilik sertifikat, penyimpanan key, akses job tepercaya, layanan timestamp, dan verifikasi signature setelah signing. Urutannya harus menghasilkan checksum/provenance untuk **byte akhir setelah signing**. Self-test perlu tetap memeriksa executable yang benar-benar didistribusikan. Pengadaan identitas signing dan kebijakan distribusi adalah prasyarat di luar perubahan kode biasa.
+Before production signing is enabled, maintainers must establish certificate
+ownership, key storage, trusted job access, a timestamp service, and
+post-signing signature verification. The sequence must produce
+checksums/provenance for the **final bytes after signing**. Self-tests must
+keep checking the executable that is actually distributed. Procuring a signing
+identity and distribution policy are prerequisites outside ordinary code
+changes.
 
-## Aktivasi aturan repository
+<a id="aktivasi-aturan-repository"></a>
+## Repository rules activation
 
-Template `.github/rulesets/main.json` disiapkan sebagai konfigurasi yang dapat ditinjau, bukan bukti bahwa aturan remote sudah aktif. Targetnya `main`, PR wajib, check gabungan CI dan CodeQL wajib, serta larangan force-push/penghapusan main. Jumlah approval manusia wajib adalah **0** untuk workflow maintainer tunggal; PR dan pemeriksaan tetap diwajibkan.
+The `.github/rulesets/main.json` template is prepared as reviewable configuration, not proof that remote rules are active. Its target is `main`, required PRs, required combined CI and CodeQL checks, and a ban on force-push/deletion of main. The required human approval count is **0** for the single-maintainer workflow; PRs and checks are still required.
 
-Admin repository yang terautentikasi dapat membuka **Settings → Rulesets → New ruleset → Import a ruleset**, memilih JSON, meninjau target/check/bypass, lalu membuat dan mengaktifkan aturan. Cocokkan nama check persis dengan check run yang terdaftar sebelum aktivasi. Periksa status enforcement dan aturan efektif setelah tersimpan. Langkah resmi tersedia pada [panduan impor ruleset GitHub](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset).
+An authenticated repository admin can open **Settings → Rulesets → New ruleset → Import a ruleset**, choose the JSON, review targets/checks/bypasses, then create and activate the rule. Match check names exactly to registered check runs before activation. Verify enforcement status and effective rules after saving. Official steps are in the [GitHub ruleset import guide](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset).
 
-Pada **12 Oktober 2026**, [ruleset main ID 24914050](https://github.com/cepeter-job/spt-downloader/rules/24914050) telah dibaca kembali melalui API: enforcement `active`, target `refs/heads/main`, tanpa bypass, serta larangan penghapusan dan force-push. PR wajib dengan 0 approval manusia; `Windows tests and dependency audit` dari GitHub Actions dan `CodeQL` dari GitHub Advanced Security wajib lulus. Kebijakan strict mengharuskan branch PR mengikuti main terbaru. Metadata branch juga menyatakan `protected: true`. Ini catatan verifikasi pada tanggal tersebut, bukan jaminan konfigurasi tidak akan berubah.
+On **12 October 2026**, [main ruleset ID 24914050](https://github.com/cepeter-job/spt-downloader/rules/24914050) was read back through the API: enforcement `active`, target `refs/heads/main`, no bypass, and deletion and force-push forbidden. PRs are required with 0 human approvals; `Windows tests and dependency audit` from GitHub Actions and `CodeQL` from GitHub Advanced Security must pass. The strict policy requires PR branches to be up to date with latest main. Branch metadata also states `protected: true`. This is a verification note as of that date, not a guarantee the configuration will not change.
 
-## Pembersihan branch selesai
+<a id="pembersihan-branch-selesai"></a>
+## Completed branch cleanup
 
-Job `cleanup` berjalan hanya pada push `main` setelah check gabungan sukses. [scripts/cleanup_branches.py](../scripts/cleanup_branches.py) secara bawaan hanya membuat pratinjau. Untuk inspeksi manual gunakan SHA main yang telah diuji:
+The `cleanup` job runs only on `main` pushes after the combined check succeeds. [scripts/cleanup_branches.py](../scripts/cleanup_branches.py) by default only creates a preview. For manual inspection, use a tested main SHA:
 
 ```powershell
 .venv/Scripts/python.exe scripts/cleanup_branches.py --repository cepeter-job/spt-downloader --base main --expected-base SHA_MAIN_YANG_TELAH_DIUJI
 ```
 
-Kandidat harus berasal dari PR tertutup di repo yang sama, bukan branch default/protected atau head maupun base PR terbuka, dan SHA branch saat ini harus sama dengan head PR. Perlindungan base juga berlaku untuk PR dari fork. Riwayat harus membuktikan head tersebut ancestor dari main yang diuji. Branch hasil squash/rebase yang belum memiliki bukti ancestry dipertahankan. Main yang berubah membuat cleanup berhenti.
+Candidates must come from closed PRs in the same repo, not default/protected branches or the head or base of an open PR, and the current branch SHA must equal the PR head. Base protection also applies to PRs from forks. History must prove that head is an ancestor of the tested main. Squash/rebase result branches without ancestry evidence are retained. A changing main makes cleanup stop.
 
-Jika API memberikan SHA `main` lain yang valid, cleanup berhenti dengan kode keluar
-0 dan hasil `status: stopped`, `reason: base_changed`. Hasil tersebut tetap mencatat
-penghapusan yang sudah terkonfirmasi sebelum perubahan teramati; tidak ada
-penghapusan lanjutan. Push baru dengan demikian tidak mengubah build lama yang
-sudah terverifikasi menjadi run gagal hanya karena cleanup tidak lagi sesuai.
-SHA yang hilang/tidak valid, kegagalan API/autentikasi dan penolakan deletion lease
-tetap menghasilkan kode keluar 1; penghentian aman ini bukan pengabaian error.
+If the API returns another valid `main` SHA, cleanup stops with exit code 0 and
+result `status: stopped`, `reason: base_changed`. That result still records
+deletions confirmed before the change was observed; there is no further
+deletion. A new push therefore does not turn an old verified build into a
+failed run just because cleanup is no longer current. Missing/invalid SHA,
+API/authentication failures and deletion-lease refusal still produce exit
+code 1; this safe stop is not error suppression.
 
-Opsi `--apply` mengaktifkan penghapusan dan memerlukan `GH_TOKEN` dengan `contents: write`. Jangan menulis nilai token ke command, file, atau log. Script mengecek kembali metadata dan memakai Git `--force-with-lease=<ref>:<sha>` pada penghapusan, sehingga push baru pada branch yang sama ditolak oleh server alih-alih ikut terhapus. Tidak ada penghapusan branch berdasarkan umur atau status PR tertutup saja.
+The `--apply` option enables deletion and requires `GH_TOKEN` with `contents: write`. Do not write token values into commands, files, or logs. The script rechecks metadata and uses Git `--force-with-lease=<ref>:<sha>` on deletion, so a new push to the same branch is refused by the server instead of being deleted as well. There is no branch deletion based on age or closed-PR status alone.
 
-## Menutup tindak lanjut audit
+<a id="menutup-tindak-lanjut-audit"></a>
+## Closing audit follow-up
 
-Tindak lanjut audit harus mengacu ke commit, run, artifact dan scope pemeriksaan
-baru. [Indeks catatan historis](README.md#catatan-teknis-dan-bukti-historis) menyimpan
-asal keputusan; hasil lama tidak menggantikan verifikasi ulang. Ikuti
-[verifikasi artifact](#memverifikasi-artifact) dan pisahkan bukti sintetis, signing
-serta penerimaan live.
+Audit follow-up must reference a new commit, run, artifact and inspection scope.
+The [historical notes index](README.md#catatan-teknis-dan-bukti-historis) keeps
+the origin of decisions; old results do not replace re-verification. Follow
+[artifact verification](#memverifikasi-artifact) and separate synthetic evidence,
+signing and live acceptance.
 
-## Kontrak struktur workflow
+<a id="kontrak-struktur-workflow"></a>
+## Workflow structure contract
 
-`tests/test_workflow_contracts.py` memeriksa struktur YAML melalui parser PyYAML
-terkunci di environment test/build, bukan melalui pencarian teks seluruh file.
-Runtime aplikasi tidak bergantung pada parser tersebut. Pemeriksaan mengikat
-job yang benar, dependency packaging, urutan self-test/checksum/upload/readback,
-artifact ID, izin per job, check gabungan yang selalu berjalan, dan setiap upload
-diagnostik ketika pytest gagal. Komentar tidak dapat menggantikan perintah build.
+`tests/test_workflow_contracts.py` checks the YAML structure through the PyYAML
+parser locked in the test/build environment, not through whole-file text
+search. The application runtime does not depend on that parser. The checks bind
+the correct jobs, packaging dependencies, self-test/checksum/upload/readback
+order, artifact IDs, per-job permissions, the always-running combined check,
+and every diagnostic upload when pytest fails. Comments cannot replace build
+commands.
 
-Kasus mutasi membuktikan dependency hilang, urutan salah, izin berlebih, matrix
-shard yang tidak lengkap, dan upload bukti tanpa failure guard tetap ditolak.
-Bentuk flow/block YAML, urutan `needs`, serta pembungkus ekspresi yang ekuivalen
-diterima. Key `on` tetap berupa nama event dan duplicate key ditolak. Helper ini
-bukan interpreter Bash/PowerShell atau evaluator ekspresi Actions; actionlint dan
-hasil runner tetap diperlukan untuk sintaks, eksekusi, dan verifikasi artifact.
+Mutation cases prove missing dependencies, wrong order, excessive permissions,
+incomplete shard matrices, and evidence upload without a failure guard are
+still rejected. Flow/block YAML forms, `needs` order, and equivalent expression
+wrappers are accepted. The `on` key remains event names and duplicate keys are
+rejected. This helper is not a Bash/PowerShell interpreter or an Actions
+expression evaluator; actionlint and runner results remain required for syntax,
+execution, and artifact verification.
 
 
-## Hasil evaluasi optimasi 16 Oktober 2026
+<a id="hasil-evaluasi-optimasi-16-oktober-2026"></a>
+## Optimization evaluation results, 16 October 2026
 
-Hasil lengkap dan batas pengukuran tetap berada pada
-[laporan optimasi](audits/2026-10-16-optimization-completion.md).
+Full results and measurement limits remain in the
+[optimization report](audits/2026-10-16-optimization-completion.md).
+

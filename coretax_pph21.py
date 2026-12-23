@@ -1,13 +1,13 @@
 """Render observed PPh21/26 forms without restyling their reference cells."""
 from copy import copy
 from pathlib import Path
-from decimal import Decimal
-import math
 import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
-                                    _grow, _table_projection, _compact_rows, _whole_accounting,
-                                    _parse_percent_rate, _unmapped_identities)
+                                    _grow, _table_projection, _compact_rows,
+                                    _whole_accounting, _parse_percent_rate,
+                                    _unmapped_identities,
+                                    _write_amount as _shared_write_amount)
 
 
 RESOURCE = Path(__file__).resolve().parent / 'resources' / 'pph21_format.xlsx'
@@ -61,19 +61,10 @@ def _unresolved(table):
 
 def _write_amount(sheet, row, column, value):
     """Convert verified monetary slots only; retain unsafe source literals."""
-    numeric, source = value, None
-    valid = value is None or value == ''
-    if isinstance(value, str) and re.fullmatch(
-            r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)(?:,[0-9]{1,2})?', value):
-        source = Decimal(value.replace('.', '').replace(',', '.'))
-    # Check the decimal source before float conversion, which could already
-    # have rounded an unsafe value. Blank source cells are not invented zeroes.
-    if source is not None and source.is_finite() and Decimal(format(source, '.15g')) == source:
-        converted = float(source)
-        if math.isfinite(converted) and Decimal(str(converted)) == source:
-            numeric, valid = converted, True
-    _write(sheet, row, column, numeric)
-    return valid
+    return _shared_write_amount(
+        sheet, row, column, value,
+        strict_str_roundtrip=True,
+    )
 
 
 def _write_rate(sheet, row, column, value):
