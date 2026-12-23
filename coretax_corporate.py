@@ -2248,12 +2248,9 @@ def _corporate_digest_admissible(digest, approved_digest, pins, cit_url):
 
 
 def _corporate_refresh_build(page, record, selected, cit_url, digest, check_cancel):
-    import coretax_browser as _browser
+    from coretax_browser import _check_cancel, list_taxpayer_id, verify_detail_url
     from coretax_json import _check_corporate_route
     from spt_desktop import diagnostics
-    _check_cancel = _browser._check_cancel
-    verify_detail_url = _browser.verify_detail_url
-    list_taxpayer_id = _browser.list_taxpayer_id
     # A redeploy is the common cause, so try to re-measure the pinned
     # assets from this authenticated page before giving up. This runs
     # when the loaded digest is missing as well as when it mismatches:
@@ -2296,13 +2293,10 @@ def _corporate_refresh_build(page, record, selected, cit_url, digest, check_canc
 
 
 def _corporate_partial_refresh_build(page, record, selected, cit_url, digest, urls, pins, check_cancel):
-    import coretax_browser as _browser
+    from coretax_browser import _check_cancel, list_taxpayer_id, verify_detail_url
     from coretax_build_pins import claim_partial_refresh
     from coretax_json import _check_corporate_route
     from spt_desktop import diagnostics
-    _check_cancel = _browser._check_cancel
-    verify_detail_url = _browser.verify_detail_url
-    list_taxpayer_id = _browser.list_taxpayer_id
     _check_cancel(check_cancel)
     previous = claim_partial_refresh()
     if previous:
@@ -2327,8 +2321,7 @@ def _corporate_partial_refresh_build(page, record, selected, cit_url, digest, ur
 
 
 def _corporate_admit_build(page, record, selected, approved_digest, check_cancel):
-    import coretax_browser as _browser
-    _check_cancel = _browser._check_cancel
+    from coretax_browser import _check_cancel
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
     digest = page.evaluate(_STRUCTURAL_BUILD_HASH, cit_url)
@@ -2442,13 +2435,13 @@ class _CorporateFormContext:
 
 
 def _corporate_tab_disabled(tab, check_cancel):
-    import coretax_browser as _browser
-    return _browser._read_tab_control(
+    from coretax_browser import DETAIL_PANEL_TIMEOUT, _read_tab_control
+    return _read_tab_control(
         lambda timeout: tab.evaluate(
             '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
             timeout=timeout),
         check_cancel,
-        _browser.time.monotonic() + _browser.DETAIL_PANEL_TIMEOUT)
+        time.monotonic() + DETAIL_PANEL_TIMEOUT)
 
 
 def _observe_form_induk(ctx):
@@ -3096,11 +3089,7 @@ def _corporate_finalize_forms(forms, names, digest):
 
 
 def observe_forms(page, record, scope, capture, *, approved_digest, max_pages=1000, check_cancel=None):
-    import coretax_browser as _browser
-    _check_cancel = _browser._check_cancel
-    verify_detail_url = _browser.verify_detail_url
-    list_taxpayer_id = _browser.list_taxpayer_id
-    CaptureCancelled = _browser.CaptureCancelled
+    from coretax_browser import CaptureCancelled, _check_cancel, list_taxpayer_id, verify_detail_url
     from coretax_json import _check_corporate_route, _corporate_selected
     from spt_desktop import diagnostics
     state = _CorporateObserveState(diagnostics)

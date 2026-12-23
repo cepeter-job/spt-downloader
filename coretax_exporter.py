@@ -1018,7 +1018,7 @@ def export_workbook(run, path, *, include_details=True, detail_targets=None, res
     if mapping_reports:
         ar = _write_mapping_audit(summary, audit, ar, mapping_reports)
     if any(record.get('attachments') for record in records):
-        ar = _write_attachment_audit(audit, records, ar)
+        _write_attachment_audit(audit, records, ar)
     title_groups = (checked_title_plan(records, workbook_sheet_titles(records, reserved=wb.sheetnames))
                     if include_details else [])
     for ordinal, record in enumerate(records, 1):
