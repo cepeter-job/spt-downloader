@@ -8,8 +8,8 @@ from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
-                                   _reference_order_build, _MASA_GRID_BUDGET_SECONDS,
-                                   _MASA_TAB_CEILING_SECONDS)
+                                   _acquire_or_reacquire, _failure_gate, _reference_order_build,
+                                   _MASA_GRID_BUDGET_SECONDS, _MASA_TAB_CEILING_SECONDS)
 
 MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ARTICLE_SOURCE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'
@@ -413,10 +413,12 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                                 or not all(initial_metadata['headers'])):
                             return _gate('table_shape')
                         stage = 'grid_navigation'
-                        if not capture.acquire_masa_grid(table, record, endpoint, max_pages, check_cancel, deadline):
-                            last_gate = getattr(capture, '_masa_last_gate', None)
-                            return _gate(last_gate if last_gate in (
-                                'budget', 'locale', 'timezone', 'stale_document') else 'grid_structure')
+                        acquired = capture.acquire_masa_grid(
+                            table, record, endpoint, max_pages, check_cancel, deadline) or _acquire_or_reacquire(
+                            page, view, tab, caption, record, capture, table, endpoint,
+                            max_pages, check_cancel, deadline, tab_deadline)
+                        if not acquired:
+                            return _gate(_failure_gate(capture))
                     elif table.count() != 1 or not _turn_grid(page, table, max_pages, check_cancel):
                         return _gate('grid_structure')
                     verify_detail_url(page.url, taxpayer, record['record_id'])
@@ -432,7 +434,11 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                             or initial_metadata is not None and metadata != initial_metadata):
                         return _gate('table_shape')
                     stage = 'grid_requests'
-                    pages = _pages(_observations(capture, record, scope), endpoint, record['record_id'], total)
+                    events = _observations(capture, record, scope)
+                    failed = capture.masa_failed_seed_sequences(endpoint) \
+                        if hasattr(capture, 'masa_failed_seed_sequences') else set()
+                    pages = _pages([item for item in events if item['sequence'] not in failed],
+                                   endpoint, record['record_id'], total)
                     binding['tables'].append({'name': suffix, **metadata, 'endpoint': endpoint,
                                                'pages': pages, 'source_total': total})
             forms.append(binding)

@@ -66,7 +66,15 @@ and agreement between `.p-paginator-current` total and seed `TotalRecords` befor
 dispatching any missing offset. Retain the observed seed once (including zero-record,
 single-page or non-zero initial offsets) and derive only `First` for missing offsets.
 Never click or mutate a paginator, invent a query, retry an uncertain driver error,
-or combine partial sources.
+or combine partial sources. One failed natural grid seed is the sole exception to
+whole-capture poisoning: quarantine only that Masa/PPh21 grid observation
+(no global `request-failed` reason), re-enter its tab once through the inspected
+tab control, and require one fresh natural portal seed before resuming direct
+acquisition from it. The failed observation never enters bindings, page
+inventory, or projection; a second failure poisons the capture as before, and
+no fresh seed inside the existing grid/tab budgets falls back whole-record.
+Primary, footer, reference, passive-capture, and corporate failures are not
+quarantined.
 
 PPN `loadndvat` grid seeds additionally carry the portal boolean `IsNormalVAT`.
 The direct query admission accepts that key only for PPN `loadndvat` endpoints,
