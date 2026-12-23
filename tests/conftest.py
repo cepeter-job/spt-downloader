@@ -41,8 +41,34 @@ def _no_page_pacing(monkeypatch):
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
+_TK_MODULE_CACHE = {}
+_TK_TOKENS = ('tkinter', 'support_gui', 'support_mode_gui', '_tkinter')
+
+
+def _module_uses_tk(path):
+    """Cheap source scan: does this test module touch Tk or a real-Tk helper?"""
+    if path not in _TK_MODULE_CACHE:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as handle:
+                source = handle.read()
+        except OSError:
+            _TK_MODULE_CACHE[path] = True  # unknown: keep the safe default
+        else:
+            _TK_MODULE_CACHE[path] = any(token in source for token in _TK_TOKENS)
+    return _TK_MODULE_CACHE[path]
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark Tk-touching modules so the full GC walk runs only where needed."""
+    for item in items:
+        module = getattr(item, 'module', None)
+        path = getattr(module, '__file__', None)
+        if path and _module_uses_tk(path):
+            item.add_marker(pytest.mark.tk_gc)
+
+
 @pytest.fixture(autouse=True)
-def _collect_test_garbage():
+def _collect_test_garbage(request):
     """Finalize cyclic test garbage on the owning test thread.
 
     Tk variable finalizers have thread affinity. If cyclic GC later runs on a
@@ -50,9 +76,17 @@ def _collect_test_garbage():
     wait while the test thread is blocked in a flush or browser call. Test
     roots are destroyed by test teardown before this finalizer runs; collect
     their unreachable cycles here instead of on a later worker thread.
+
+    A full collection walks the whole live heap, so it runs only for tests
+    whose module touches Tk. Every other test still gets the cheap young
+    generation sweep, which finalizes fresh cycles on the owning thread.
     """
     yield
-    gc.collect()
+    n = gc.collect(0)
+    if request.node.get_closest_marker('tk_gc'):
+        gc.collect()
+    elif n:
+        gc.collect(1)
 
 
 def pin_override(monkeypatch, pins, *, raising=True):
