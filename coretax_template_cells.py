@@ -30,6 +30,27 @@ def _key(value):
     return re.sub(r'[\W_]+', '', str(value or '').casefold())
 
 
+def _remove_rows(sheet, first, count):
+    """Delete an approved body range while moving merges and row dimensions."""
+    last = first + count - 1
+    moving = [copy(region) for region in sheet.merged_cells.ranges if region.max_row >= first]
+    if any(region.min_row < first <= region.max_row or region.min_row <= last < region.max_row
+           for region in moving):
+        raise ValueError('Pemadatan body memotong merge template.')
+    for region in moving:
+        sheet.unmerge_cells(str(region))
+    dimensions = [(row, sheet.row_dimensions.pop(row)) for row in list(sheet.row_dimensions) if row >= first]
+    sheet.delete_rows(first, count)
+    for row, dimension in dimensions:
+        if row > last:
+            dimension.index = row - count
+            sheet.row_dimensions[row - count] = dimension
+    for region in moving:
+        if region.min_row > last:
+            region.shift(row_shift=-count)
+            sheet.merge_cells(str(region))
+
+
 def _write(sheet, row, column, value):
     cell = sheet.cell(row, column)
     cell.value = value if value is not None else ''
@@ -143,11 +164,24 @@ def _grow(sheet, boundary, count, style_row):
 
 
 def _compact_rows(sheet, deleted):
-    """Remove only declared empty rows, preserving merges and row dimensions."""
-    ordered = sorted(set(deleted))
+    """Validate and remove declared empty rows via the shared run-removal primitive."""
+    ordered = _ordered_deleted_rows(deleted)
+    _validate_deleted_rows(sheet, ordered)
+    _remove_deleted_runs(sheet, ordered)
+
+
+def _ordered_deleted_rows(deleted):
+    return sorted(set(deleted))
+
+
+def _validate_deleted_rows(sheet, ordered):
     for row in ordered:
-        if row < 1 or any(c.value is not None and str(c.value).strip() for c in sheet[row]):
+        if row < 1 or any(c.value is not None and str(c.value).strip()
+                          for c in sheet[row]):
             raise ValueError('Pemadatan template menargetkan baris berisi data.')
+
+
+def _remove_deleted_runs(sheet, ordered):
     runs = []
     for row in ordered:
         if runs and runs[-1][0] + runs[-1][1] == row:
@@ -155,22 +189,32 @@ def _compact_rows(sheet, deleted):
         else:
             runs.append([row, 1])
     for first, count in reversed(runs):
-        last = first + count - 1
-        moving = [copy(m) for m in sheet.merged_cells.ranges if m.max_row >= first]
-        if any(m.min_row < first <= m.max_row or m.min_row <= last < m.max_row for m in moving):
-            raise ValueError('Pemadatan body memotong merge template.')
-        for region in moving:
-            sheet.unmerge_cells(str(region))
-        dimensions = [(r, sheet.row_dimensions.pop(r)) for r in list(sheet.row_dimensions) if r >= first]
-        sheet.delete_rows(first, count)
-        for row, dimension in dimensions:
-            if row > last:
-                dimension.index = row - count
-                sheet.row_dimensions[row - count] = dimension
-        for region in moving:
-            if region.min_row > last:
-                region.shift(row_shift=-count)
-                sheet.merge_cells(str(region))
+        _remove_rows(sheet, first, count)
+
+
+def _remap_compacted_layout(der_row, averages, ordered):
+    def moved(row):
+        return row - sum(old < row for old in ordered)
+    new_averages = {}
+    if averages:
+        for index, address in averages.items():
+            new_averages[index] = re.sub(
+                r'[0-9]+$', lambda match: str(moved(int(match.group(0)))), address)
+    return moved(der_row), new_averages
+
+
+def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
+                    whole_accounting=False, validate=False):
+    """Shared compaction: remove deleted rows, optionally accounting + DER remap."""
+    if whole_accounting:
+        _whole_accounting(sheet)
+    ordered = _ordered_deleted_rows(deleted)
+    if validate:
+        _validate_deleted_rows(sheet, ordered)
+    _remove_deleted_runs(sheet, ordered)
+    if der_row is None:
+        return None
+    return _remap_compacted_layout(der_row, averages, ordered)
 
 
 def _whole_accounting(sheet):
