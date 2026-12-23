@@ -312,7 +312,7 @@ class _UpdateMixin:
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
-                                   or self._tools_dialog is not None or self._tool_scope_dialog is not None
+                                   or self._tool_scope_dialog is not None
                                    or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
                                    or not manual and self._audit_program_window is not None
                                    or self._settings_dialog is not None and not manual
@@ -822,92 +822,36 @@ class _IncompleteCleanupMixin:
 
 
 class _ToolWindowsMixin:
-    def show_tools(self):
-        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
-            return
-        dialog = self._tools_dialog
-        if dialog is not None and dialog.winfo_exists():
-            dialog.lift()
-            dialog.focus_lastfor().focus_set()
-            return
-        if self.root.grab_current() is not None:
-            return
-        if self.root.state() in ('iconic', 'withdrawn'):
-            self.root.deiconify()
-        dialog = tk.Toplevel(self.root)
-        self._tools_dialog = dialog
-        dialog.title(copy_text('tools.title'))
-        dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 520))
-
-        px = self.view.px
-        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        ttk.Label(body, text=copy_text('tools.scope'), style='SPT.Caption.TLabel',
-                  wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        choices = (
-            (copy_text('tools.faktur'), copy_text('tools.faktur.help'), self.download_faktur),
-            (copy_text('tools.mpn'), copy_text('tools.mpn.help'), self.start_mpn),
-            (copy_text('tools.kkp'), copy_text('tools.kkp.help'), self.show_kkp),
-            (copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.help'), self.download_kkp_ews),
-            (copy_text('tools.audit_program'), copy_text('tools.audit_program.help'), self.show_audit_program),
-        )
-        for row, (caption, detail, command) in enumerate(choices, start=1):
-            body.rowconfigure(row, weight=1, uniform='tools')
-            option = ttk.Frame(body, style='SPT.Card.TFrame')
-            option.grid(row=row, column=0, sticky='ew', pady=px(4))
-            ttk.Button(option, text=caption, style='SPT.Tools.Primary.TButton',
-                       command=command).pack(anchor='w')
-            ttk.Label(option, text=detail, style='SPT.Caption.TLabel', wraplength=px(460)).pack(
-                anchor='w', pady=(px(4), 0))
-        close = ttk.Button(body, text=copy_text('tools.close'), style='SPT.Tools.TButton',
-                           command=self._close_tools)
-        close.grid(row=len(choices) + 1, column=0, sticky='e', pady=(px(8), 0))
-        dialog.protocol('WM_DELETE_WINDOW', self._close_tools)
-        dialog.bind('<Escape>', lambda _event: self._close_tools())
-        dialog.grab_set()
-        dialog.lift()
-        close.focus_set()
-
-    def _close_tools(self):
-        dialog = self._tools_dialog
-        if dialog is None:
-            return
-        self._tools_dialog = None
-        try:
-            if dialog.grab_current() is dialog:
-                dialog.grab_release()
-            if dialog.winfo_exists():
-                dialog.destroy()
-            if not self._disposed:
-                self.view.tools_button.focus_set()
-        except tk.TclError:
-            # The owner may already have destroyed the dialog during shutdown.
-            pass
-
     def start_mpn(self):
-        self._show_tool_scope(faktur=False)
+        self._show_tool_scope(mode='mpn', trigger=self.view.mpn_button)
 
     def download_faktur(self):
-        self._show_tool_scope(faktur=True)
+        self._show_tool_scope(mode='faktur', trigger=self.view.faktur_button)
 
-    def _show_tool_scope(self, *, faktur):
+    def download_spt(self):
+        self._show_tool_scope(mode='export', trigger=self.start_button)
+
+    def _show_tool_scope(self, *, mode, trigger):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
         if self._tool_scope_dialog is not None:
             self._tool_scope_dialog.lift()
             self._tool_scope_dialog.focus_lastfor().focus_set()
             return
-        self._close_tools()
         if self.root.grab_current() is not None:
             return
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
         dialog = tk.Toplevel(self.root)
         self._tool_scope_dialog = dialog
-        caption = copy_text('tools.faktur') if faktur else copy_text('tools.mpn')
-        prompt = copy_text('tools.faktur.scope') if faktur else copy_text('tools.mpn.scope')
+        self._tool_scope_trigger = trigger
+        specs = {
+            'export': ('action.start', 'form.title'),
+            'mpn': ('tools.mpn', 'tools.mpn.scope'),
+            'faktur': ('tools.faktur', 'tools.faktur.scope'),
+        }
+        title_key, prompt_key = specs[mode]
+        caption, prompt = copy_text(title_key), copy_text(prompt_key)
         dialog.title(caption)
         dialog.transient(self.root)
         configure_dialog(dialog, self.root, size_dip=(540, 390))
@@ -917,7 +861,6 @@ class _ToolWindowsMixin:
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text=prompt, style='SPT.Caption.TLabel',
                   wraplength=px(460)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        # Never copy or mutate the SPT form's StringVars.
         npwp, year = tk.StringVar(dialog, value=''), tk.StringVar(dialog, value='')
         entries, errors = {}, {}
         fields = (('npwp', npwp, copy_text('form.npwp.label')),
@@ -949,7 +892,14 @@ class _ToolWindowsMixin:
                 entries['npwp' if 'npwp' in invalid else 'year'].focus_set()
                 return
             self._close_tool_scope_dialog()
-            self._start_scope(*values, faktur=faktur, mpn_only=not faktur)
+            if mode == 'export':
+                self.npwp.set(values[0])
+                self.year.set(values[1])
+                self._start_scope(*values)
+            elif mode == 'faktur':
+                self._start_scope(*values, faktur=True)
+            else:
+                self._start_scope(*values, mpn_only=True)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -964,6 +914,7 @@ class _ToolWindowsMixin:
 
     def _close_tool_scope_dialog(self):
         dialog, self._tool_scope_dialog = self._tool_scope_dialog, None
+        trigger, self._tool_scope_trigger = getattr(self, '_tool_scope_trigger', None), None
         if dialog is None:
             return
         try:
@@ -972,18 +923,20 @@ class _ToolWindowsMixin:
             if dialog.winfo_exists():
                 dialog.destroy()
             if not self._disposed:
-                self.view.tools_button.focus_set()
+                if trigger is None or not trigger.winfo_exists():
+                    trigger = self.start_button
+                trigger.focus_set()
         except tk.TclError:
-            # Closing is best effort: the dialog or the Tools button can
+            # Closing is best effort: the dialog or its trigger button can
             # already be destroyed while the main window shuts down.
             pass
 
 
 class _KkpWindowsMixin:
     def show_audit_program(self):
-        if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
             return
-        self._close_tools()
         editor = self._audit_program_window
         if editor is not None:
             if editor.state() == 'iconic':
@@ -1049,7 +1002,6 @@ class _KkpWindowsMixin:
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
                 or self._tool_scope_dialog is not None):
             return
-        self._close_tools()
         if self._kkp_catalog_dialog is not None:
             self._kkp_catalog_dialog.lift()
             return
@@ -1179,13 +1131,13 @@ class _KkpEwsMixin:
                 or self._tool_scope_dialog is not None or self._kkp_dialog is not None
                 or self._kkp_catalog_dialog is not None):
             return
-        self._close_tools()
         if self.root.grab_current() is not None:
             return
         if self.root.state() in ('iconic', 'withdrawn'):
             self.root.deiconify()
         dialog = tk.Toplevel(self.root)
         self._tool_scope_dialog = dialog
+        self._tool_scope_trigger = self.view.kkp_ews_button
         title = copy_text('tools.kkp_ews')
         dialog.title(title)
         dialog.transient(self.root)
@@ -1303,13 +1255,9 @@ class _JobControlMixin:
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
                 or self._tool_scope_dialog is not None):
             return
-        self._close_tools()
         values = self.npwp.get(), self.year.get()
-        errors = scope_errors(*values)
-        self.view.show_errors(errors)
-        if errors:
+        if scope_errors(*values):
             self.status.set(copy_text('main.status.periksa.kembali.npwp.dan.tahun'))
-            (self.npwp_entry if 'npwp' in errors else self.year_entry).focus_set()
             return
         self._start_scope(*values)
 
@@ -1473,7 +1421,6 @@ class _LifecycleMixin:
         if self._disposed:
             return
         self._disposed = True
-        self._close_tools()
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -1641,7 +1588,7 @@ class _InteractionMixin:
         try:
             if (focus is None or not focus.winfo_exists()
                     or (isinstance(focus,ttk.Widget) and focus.instate(['disabled']))):
-                focus=self.stop_button if self.controller.active else self.npwp_entry
+                focus=self.stop_button if self.controller.active else self.start_button
             focus.focus_set()
         except tk.TclError:
             # Focus cannot be restored after its widget or Tcl interpreter is destroyed.
@@ -2521,8 +2468,8 @@ class App(
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False
         self._result=None
-        self._tools_dialog = None
         self._tool_scope_dialog = None
+        self._tool_scope_trigger = None
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None
@@ -2554,23 +2501,23 @@ class App(
         self._update_deferred_logged = False
         self._update_notice_deferred_logged = False
         root.title(copy_text('app.title'))
-        self.view = MainView(root, year_default=str(date.today().year),
-                            on_start=self.start, on_stop=self.stop,
+        self.npwp = tk.StringVar(root, value='')
+        self.year = tk.StringVar(root, value=str(date.today().year))
+        self.view = MainView(root, on_start=self.download_spt, on_stop=self.stop,
                             on_settings=self.settings, on_open_result=self.open_result,
-                            on_tools=self.show_tools)
+                            on_faktur=self.download_faktur, on_mpn=self.start_mpn,
+                            on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
+                            on_audit_program=self.show_audit_program)
         self.view.pack(fill='both', expand=True)
-        for name in ('npwp', 'year', 'status', 'percent', 'npwp_entry', 'year_entry',
-                     'start_button', 'stop_button', 'settings_button', 'open_button',
-                     'bar', 'results_label'):
+        for name in ('status', 'percent', 'start_button', 'stop_button', 'settings_button',
+                     'open_button', 'bar', 'results_label'):
             setattr(self, name, getattr(self.view, name))
         root.protocol('WM_DELETE_WINDOW', self.request_close)
-        root.bind('<Alt-m>', lambda event: self.start())
+        root.bind('<Alt-m>', lambda event: self.download_spt())
         root.bind('<Alt-s>', lambda event: self.stop())
         root.bind('<Alt-p>', lambda event: self.settings())
-        self.npwp_entry.bind('<Return>', lambda event: self.start())
-        self.year_entry.bind('<Return>', lambda event: self.start())
         root.bind('<Destroy>', self._on_destroy, add='+')
-        self.npwp_entry.focus_set()
+        self.start_button.focus_set()
         self._poll_after = root.after(100, self._poll)
         # Start the automatic check on the first Tk event-loop turn after the
         # window is built; the fetch itself remains on the background thread.

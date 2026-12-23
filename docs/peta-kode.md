@@ -32,7 +32,7 @@ user behavior from one function's default alone.
 
 ```mermaid
 flowchart TD
-    A["App: thread Tk"] -->|"Mulai atau Stop"| B["JobController"]
+    A["App: thread Tk"] -->|"Download SPT atau Stop"| B["JobController"]
     B -->|"Persiapan di thread terpisah"| C["ensure_runtime"]
     C --> D["ProcessJob.spawn"]
     D --> E["Worker: proses terisolasi"]

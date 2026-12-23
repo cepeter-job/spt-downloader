@@ -30,11 +30,16 @@ offline tests and frozen GUI self-test gates. See
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
-The selection reply contains only the confirmed SPT IDs. Tools beside the
-result button starts **Unduh MPN** or **Unduh detail faktur** using the NPWP and
-tax year entered in that tool's own dialog. **Unduh MPN** uses the scoped-only
-acquisition described in the [MPN contract](mpn.md) for that year.
-**Coretax KKP Generator** uses its own case and period fields.
+The selection reply contains only the confirmed SPT IDs. The main window has an
+action column with **Download SPT** and direct buttons for every tool, beside an
+information/progress column. No NPWP/year field is shown on the main window;
+**Download SPT** opens a modal scope dialog that asks for and validates NPWP and
+tax year before starting. Each tool opens its own dialog or window:
+**Unduh MPN** and **Unduh detail faktur** ask for their own NPWP and tax year,
+**Coretax KKP Generator** uses its own case and period fields, **Download KKP
+EWS** asks for its case link, and **Audit Program Generator** opens its editor.
+**Unduh MPN** uses the scoped-only acquisition described in the
+[MPN contract](mpn.md) for that year.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole
@@ -88,7 +93,7 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 
 ## GUI and worker isolation
 
-- The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows reserve enough vertical space for the summary and initial inputs; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
+- The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows stack the action column above the information/progress column and keep the primary action reachable; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
 - The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
 - The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
 - Desktop `json-first` jobs forward `masa_api_first='all'` to `collect_details`; Desktop DOM jobs keep the existing call contract. Direct-grid evidence, fallback and refusal contracts remain owned by [native-masa.md](native-masa.md).

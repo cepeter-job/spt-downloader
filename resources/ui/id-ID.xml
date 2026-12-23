@@ -14,7 +14,7 @@
   <string id="form.npwp.error">Isi NPWP dengan 16 angka (0–9), tanpa pemisah.</string>
   <string id="form.year.help">Gunakan tahun pajak, bukan tahun pelaporan.</string>
   <string id="form.year.error">Gunakan 4 angka, dari 1900 sampai 2100.</string>
-  <string id="action.start">Mulai Sedot</string>
+  <string id="action.start">Download SPT</string>
   <string id="action.stop">Hentikan Proses</string>
   <string id="action.open_result">Buka folder hasil</string>
   <string id="tools.title">Tools</string>
@@ -48,7 +48,7 @@
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.</string>
   <string id="worker.kkp_ews.controller_error">Worker berakhir tanpa hasil KKP EWS terverifikasi.</string>
-  <string id="tools.scope">Pilih alat. MPN dan Detail Faktur meminta NPWP dan tahun pajak tersendiri.</string>
+  <string id="tools.scope">Pilih alat. Setiap unduhan meminta NPWP dan tahun pajak tersendiri.</string>
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
@@ -250,9 +250,9 @@ Pilih SPT yang ingin disedot.</string>
   <string id="scope.title">Ringkasan sedotan</string>
   <string id="scope.year.label">Tahun pajak</string>
   <string id="scope.selected.label">SPT dipilih</string>
-  <string id="status.initial">Masukkan NPWP dan tahun pajak, lalu klik Mulai Sedot.</string>
+  <string id="status.initial">Klik Download SPT untuk memasukkan NPWP dan tahun pajak.</string>
   <string id="form.year.label">Tahun pajak</string>
-  <string id="setup.hint">Setup Python/uv otomatis saat Mulai. Password hanya tersimpan di Windows Credential Manager.</string>
+  <string id="setup.hint">Setup Python/uv otomatis saat mulai. Password hanya tersimpan di Windows Credential Manager.</string>
   <!-- bootstrap: application presentation only -->
   <string id="bootstrap.dialog.body.aplikasi.sudah.berjalan.gunakan.jendela">Aplikasi sudah berjalan. Gunakan jendela yang sudah terbuka.</string>
   <string id="bootstrap.dialog.body.runtime.ownership">Izin cache runtime tidak sesuai. Untuk file cache lama yang memenuhi syarat, executable resmi dapat dijalankan sekali sebagai administrator dengan akun pengguna yang sama. Direktori tidak diperbaiki otomatis; jika masalah ada pada direktori atau akses tetap ditolak, minta administrator memeriksa ownership dan ACL LocalAppData tanpa perubahan rekursif.</string>

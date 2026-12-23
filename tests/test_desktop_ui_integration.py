@@ -116,38 +116,65 @@ def progress(controller, **values):
     (NPWP, '2025 ', 'year'), (NPWP, '2101', 'year'), ('', '', 'npwp'),
 ])
 def test_invalid_fields_do_not_start_and_focus_first_error(window, npwp, year, first):
+    from spt_desktop.ui_state import scope_errors
+
     root, app, controller, messages = window
-    app.npwp.set(npwp)
-    app.year.set(year)
-    app.start()
+    app.start_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    npwp_entry, year_entry = tool_scope_entries(dialog)
+    assert (npwp_entry.get(), year_entry.get()) == ('', '')
+    if npwp:
+        npwp_entry.insert(0, npwp)
+    if year:
+        year_entry.insert(0, year)
+    tool_buttons(dialog)[copy_text('action.start')].invoke()
     root.update()
+    errors = scope_errors(npwp, year)
     assert not controller.starts and not messages
-    assert (app.npwp.get(), app.year.get()) == (npwp, year)
-    assert getattr(app.view, first + '_error').get()
-    assert root.focus_get() is getattr(app, first + '_entry')
+    assert (npwp_entry.get(), year_entry.get()) == (npwp, year)
+    assert npwp_entry.instate(['invalid']) == ('npwp' in errors)
+    assert year_entry.instate(['invalid']) == ('year' in errors)
+    assert root.focus_get() is (npwp_entry if first == 'npwp' else year_entry)
+    assert app._tool_scope_dialog is dialog
 
 
-@pytest.mark.parametrize('first', ['click', 'enter', 'alt'])
+@pytest.mark.parametrize('first', ['click', 'alt', 'enter'])
 def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     root, app, controller, _ = window
-    app.npwp.set(NPWP)
-    app.year.set('2025')
-    app.npwp_entry.focus_set()
+    if first == 'click':
+        app.start_button.invoke()
+    elif first == 'alt':
+        root.event_generate('<Alt-m>')
+    else:
+        app.download_spt()
     root.update()
-    actions = {'click': app.start_button.invoke,
-               'enter': lambda: app.npwp_entry.event_generate('<Return>'),
-               'alt': lambda: root.event_generate('<Alt-m>')}
-    actions[first]()
+    dialog = app._tool_scope_dialog
+    assert dialog is not None and dialog.title() == copy_text('action.start')
+    app.start_button.invoke()
     root.update()
-    assert len(controller.starts) == 1
-    for action in actions.values():
-        action()
+    assert app._tool_scope_dialog is dialog
+    npwp, year = tool_scope_entries(dialog)
+    npwp.insert(0, NPWP)
+    year.insert(0, '2025')
+    capture = []
+    original = controller.start
+
+    def start(*args, **kwargs):
+        capture.append(args)
+        return original(*args, **kwargs)
+
+    controller.start = start
+    tool_buttons(dialog)[copy_text('action.start')].invoke()
+    root.update()
+    assert len(capture) == 1 and len(controller.starts) == 1
+    assert (app.npwp.get(), app.year.get()) == (NPWP, '2025')
+    assert app._ui_state.job_id == controller.job_id
+    assert app.start_button.instate(['disabled']) and app.settings_button.instate(['disabled'])
+    assert app.view.mpn_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.start()
     root.update()
     assert len(controller.starts) == 1
-    assert app._ui_state.job_id == controller.job_id
-    assert all(w.instate(['disabled']) for w in (app.start_button, app.settings_button, app.npwp_entry, app.year_entry))
-    assert app.stop_button.instate(['!disabled'])
 
 
 def test_settings_refocuses_existing_dialog_without_creating_another(window, monkeypatch):
@@ -184,83 +211,32 @@ def tool_buttons(dialog):
     return {widget.cget('text'): widget for widget in descendants(dialog) if widget.winfo_class() == 'TButton'}
 
 
-@pytest.mark.parametrize('dismissal', ['button', 'escape', 'window'])
-def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
+def test_main_window_tools_are_direct_buttons(window):
     root, app, controller, _ = window
-    root.geometry('900x620+110+100')
-    root.update()
-    tool_button = app.view.tools_button
-    assert tool_button.cget('text') == copy_text('tools.title')
-    tool_button.invoke()
+    root.geometry('1120x800+110+100')
     settle(root)
-    dialog = app._tools_dialog
-    assert dialog.winfo_viewable() and str(dialog.transient()) == str(root)
-    assert dialog.title() == copy_text('tools.title')
-    assert root.grab_current() is dialog
-    assert dialog.winfo_width() >= app.view.px(500)
-    assert dialog.winfo_height() >= app.view.px(340)
-    center_x = root.winfo_rootx() + root.winfo_width() / 2
-    center_y = root.winfo_rooty() + root.winfo_height() / 2
-    assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
-    assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
-    buttons = tool_buttons(dialog)
-    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'),
-                            copy_text('tools.audit_program'), copy_text('tools.close')}
-    faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
-    assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
-               for button in (faktur, mpn))
-    assert all(button.winfo_width() < button.master.winfo_width() for button in (faktur, mpn))
-    assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()
-    close = buttons[copy_text('tools.close')]
-    assert root.focus_get() is close
-    app.show_tools()
-    assert app._tools_dialog is dialog
-
-    if dismissal == 'button':
-        close.invoke()
-    elif dismissal == 'escape':
-        close.event_generate('<Escape>')
-    else:
-        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
+    expected = {
+        copy_text('tools.faktur'): app.view.faktur_button,
+        copy_text('tools.mpn'): app.view.mpn_button,
+        copy_text('tools.kkp'): app.view.kkp_button,
+        copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.audit_program'): app.view.audit_program_button,
+    }
+    assert all(button.cget('text') in expected for button in app.view._tool_buttons)
+    assert all(button.winfo_ismapped() for button in app.view._tool_buttons)
+    app.view.mpn_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.mpn')
+    app._close_tool_scope_dialog()
     root.update()
-    assert app._tools_dialog is None and not dialog.winfo_exists()
-    assert root.grab_current() is None and root.focus_get() is tool_button
+    assert root.focus_get() is app.view.mpn_button
+    app.view.faktur_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.faktur')
+    app._close_tool_scope_dialog()
     assert not controller.starts and not controller.faktur_starts
-
-
-def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
-    from tkinter import ttk
-    root, app, _, _ = window
-    style = ttk.Style(root)
-    original = {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
-                for name in ('SPT.TLabel', 'SPT.TButton', 'SPT.Primary.TButton')}
-    app.show_tools()
-    settle(root)
-    dialog = app._tools_dialog
-    buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews',
-                'tools.audit_program', 'tools.close'):
-        button = buttons[copy_text(key)]
-        name = button.cget('style')
-        expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
-        assert name == expected
-        assert int(root.tk.call('font', 'actual', style.lookup(name, 'font'), '-size')) == 10
-        assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
-            app.view.px(8), app.view.px(4))
-    body = dialog.winfo_children()[0]
-    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 6
-    labels = [w for parent in (body, *body.winfo_children())
-              for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
-    assert {w.cget('text') for w in labels} == {
-        copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
-        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help'),
-        copy_text('tools.audit_program.help')}
-    for label in labels:
-        assert label.cget('style') == 'SPT.Caption.TLabel'
-        assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
-    assert original == {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
-                        for name in original}
 
 
 def test_audit_program_tools_opens_one_maximizable_window(window):
@@ -268,8 +244,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     from spt_desktop.audit_program_window import AuditProgramWindow
 
     root, app, controller, _ = window
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    app.view.audit_program_button.invoke()
     root.update()
     editor = app._audit_program_window
     assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
@@ -283,9 +258,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.period_start_entry.instate(['readonly'])
     assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active
-    assert app._tools_dialog is None
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    app.view.audit_program_button.invoke()
     assert app._audit_program_window is editor
     editor.tk.call(editor.protocol('WM_DELETE_WINDOW'))
     assert not editor.winfo_exists() and app._audit_program_window is None
@@ -932,18 +905,17 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     app.year.set(main_scope[1])
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
-    app.view.tools_button.invoke()
-    tools = app._tools_dialog
-    tool_buttons(tools)[copy_text(tool)].invoke()
+    button_widget = app.view.mpn_button if tool == 'tools.mpn' else app.view.faktur_button
+    button_widget.invoke()
     settle(root)
     dialog = app._tool_scope_dialog
-    assert app._tools_dialog is None and not tools.winfo_exists()
     assert root.grab_current() is dialog and dialog.title() == copy_text(tool)
     npwp, year = tool_scope_entries(dialog)
     assert (npwp.get(), year.get()) == ('', '')
     assert root.focus_get() is npwp
     app.download_faktur()
     app.start_mpn()
+    app.download_spt()
     app.start()
     app.show_kkp()
     assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
@@ -987,11 +959,11 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == ('0000000000000002', '2025')
     assert app._ui_state.job_id == controller.job_id
     assert app.status.get() == copy_text(f'{tool}.preparing')
-    assert app.view.tools_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-    app.show_tools()
+    assert app.view.mpn_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.download_faktur()
     app.start_mpn()
-    assert app._tool_scope_dialog is None and app._tools_dialog is None
+    app.download_spt()
+    assert app._tool_scope_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
     assert controller.stops == 1
@@ -1185,14 +1157,13 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     expected = getattr(app, focus_name)
     assert focus is expected, 'Focus must remain on an actionable visible control after result scroll'
     assert expected.winfo_ismapped() and expected.instate(['!disabled'])
-    assert app.start_button.winfo_y() == app.open_button.winfo_y() == app.view.tools_button.winfo_y()
+    assert not hasattr(app.view, 'npwp_entry')
     assert app.view.result_title_label.winfo_ismapped()
     top = app.view.canvas.winfo_rooty()
     bottom = top + app.view.canvas.winfo_height()
     title = app.view.result_title_label
     assert top <= title.winfo_rooty()
     assert title.winfo_rooty() + title.winfo_height() <= bottom
-    assert root.focus_get() is not app.npwp_entry
 
 
 def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, monkeypatch):
@@ -1255,11 +1226,10 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     save_catalog(app.workspace, {'ppn': {'Synthetic A': ['One'], 'Synthetic B': ['Synthetic object']}})
     app.preferences.update(browser='chrome', headless=False, identifier='Synthetic account')
     app.year.set('2025')
-    app.view.tools_button.invoke()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp')].invoke()
+    app.view.kkp_button.invoke()
     root.update()
     dialog = app._kkp_dialog
-    assert dialog.winfo_viewable() and app._tools_dialog is None
+    assert dialog.winfo_viewable()
     url_entry = dialog.settings[0]
     url_label = next(widget for widget in url_entry.master.winfo_children()
                      if widget.winfo_class() == 'TLabel' and widget.cget('text') == copy_text('kkp.url'))
@@ -1777,8 +1747,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
         return controller.job_id
 
     monkeypatch.setattr(controller, 'start_kkp_ews', start, raising=False)
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
@@ -1832,8 +1801,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert app.open_button.instate(['!disabled'])
 
     # Opt-in unblock applies only when explicitly checked and resets on reopen.
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
@@ -1848,8 +1816,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
                            app.preferences['identifier'], True)
     controller.active = False
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     reopened_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()

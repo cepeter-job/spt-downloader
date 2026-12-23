@@ -170,7 +170,7 @@ def test_real_mode_widget_saves_reloads_and_launches_selected_mode(window, mode,
     button(app._settings_dialog, 'Tutup').invoke()
     app.npwp.set('0000000000000001')
     app.year.set('2025')
-    app.start_button.invoke()
+    app.start()
     assert controller.exports == [('0000000000000001', '2025', 'msedge', True, mode)]
     assert controller.checks == [] and app.settings_button.instate(['disabled'])
 
