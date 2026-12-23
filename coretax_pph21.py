@@ -1,8 +1,6 @@
 """Render observed PPh21/26 forms without restyling their reference cells."""
 from copy import copy
 from pathlib import Path
-from decimal import Decimal
-import math
 import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
