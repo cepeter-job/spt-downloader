@@ -547,6 +547,11 @@ def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkey
     assert editor.add_button.instate(['disabled'])
     assert editor.edit_button.instate(['disabled'])
     assert editor.remove_button.instate(['disabled'])
+    editor.position_table.selection_set('0')
+    editor.position_table.event_generate('<<TreeviewSelect>>')
+    root.update()
+    assert editor.edit_button.instate(['disabled'])
+    assert editor.remove_button.instate(['disabled'])
     editor._sync_catalog()
     assert not controller.audit_starts
     prompts = []

@@ -222,7 +222,9 @@ class _AuditProgramLayout:
         self.remove_button.pack(side='left')
 
         def update_selection(_event=None):
-            state = ['!disabled'] if self.position_table.selection() else ['disabled']
+            enabled = (bool(self.position_table.selection()) and not self._catalog_recovery
+                       and not self._load_active)
+            state = ['!disabled'] if enabled else ['disabled']
             self.edit_button.state(state)
             self.remove_button.state(state)
 
