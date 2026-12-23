@@ -106,6 +106,20 @@ transport for `view`/`routing` and the write transport for `save`.
 The desktop editor still saves local JSON drafts. A direct-save action remains
 disabled until its confirmation flow is reviewed and wired.
 
+## Live form load
+
+The editor button **Muat Data dari Coretax** replaces the former **Buka Kasus
+di Coretax** action. It starts the owned `audit_program` worker with the
+operator's saved browser and the **jalankan proses sedot di background**
+preference: headless when enabled, visible when disabled. The worker uses the
+same owned authentication and `AuditProgramPage`/`AuditProgramApi` read path,
+maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
+through the private interaction channel. No Coretax write is sent. The editor
+asks before discarding unsaved changes and disables editing while the load is
+active. Loaded positions may be empty; local draft save still requires at least
+one position. Local notes are not loaded from Coretax and are not part of the
+payload overlay.
+
 ## Transport and response
 
 The call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum

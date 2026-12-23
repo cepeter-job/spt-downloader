@@ -87,7 +87,8 @@ def _has_valid_text(record, *, exclude=()) -> bool:
                if field.name not in exclude)
 
 
-def validate_draft(draft: AuditDraft) -> None:
+def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
+                   require_papers: bool = True) -> None:
     if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
         raise AuditDraftError('text')
     validate_case_url(draft.case_url)
@@ -96,14 +97,56 @@ def validate_draft(draft: AuditDraft) -> None:
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
-    if (not isinstance(draft.working_papers, tuple) or not draft.working_papers
+    if (not isinstance(draft.working_papers, tuple)
+            or (require_papers and not draft.working_papers)
             or any(paper not in WORKING_PAPERS for paper in draft.working_papers)
             or len(set(draft.working_papers)) != len(draft.working_papers)):
         raise AuditDraftError('papers')
-    if not isinstance(draft.positions, tuple) or not draft.positions:
+    if not isinstance(draft.positions, tuple) or (require_positions and not draft.positions):
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers)
+
+
+def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
+                    require_papers: bool = True) -> dict:
+    """Return a JSON-safe draft record for private worker/GUI delivery."""
+    validate_draft(draft, require_positions=require_positions, require_papers=require_papers)
+    record = asdict(draft)
+    record['working_papers'] = list(draft.working_papers)
+    record['positions'] = [asdict(position) for position in draft.positions]
+    return record
+
+
+def draft_from_record(record, *, require_positions: bool = True,
+                      require_papers: bool = True) -> AuditDraft:
+    """Validate one draft record without accepting substitute types or unknown fields."""
+    if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
+        raise AuditDraftError('file')
+    papers = record['working_papers']
+    positions = record['positions']
+    scalars = (value for key, value in record.items()
+               if key not in ('working_papers', 'positions'))
+    if (not isinstance(papers, list) or not isinstance(positions, list)
+            or not all(_valid_text(value) for value in (*papers, *scalars))
+            or not all(_valid_position_record(row) for row in positions)):
+        raise AuditDraftError('file')
+    draft = AuditDraft(
+        **{key: value for key, value in record.items()
+           if key not in ('working_papers', 'positions')},
+        working_papers=tuple(papers),
+        positions=tuple(AuditPosition(**row) for row in positions),
+    )
+    validate_draft(draft, require_positions=require_positions, require_papers=require_papers)
+    return draft
+
+
+def load_packet_draft(packet) -> AuditDraft:
+    """Validate the private live-load packet and return its draft."""
+    if (not isinstance(packet, dict) or set(packet) != {'step', 'draft'}
+            or packet.get('step') != 'loaded'):
+        raise AuditDraftError('file')
+    return draft_from_record(packet['draft'], require_positions=False, require_papers=False)
 
 
 def load_draft(path: Path) -> AuditDraft:
@@ -118,18 +161,9 @@ def load_draft(path: Path) -> AuditDraft:
             object_pairs_hook=lambda pairs: strict_object_pairs(pairs, lambda: AuditDraftError('file')),
         )
         if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
-                or record.pop('schema_version') != _SCHEMA_VERSION
-                or record.keys() != AuditDraft.__dataclass_fields__.keys()):
+                or record.pop('schema_version') != _SCHEMA_VERSION):
             raise AuditDraftError('file')
-        papers = record.pop('working_papers')
-        positions = record.pop('positions')
-        if (not isinstance(papers, list) or not isinstance(positions, list)
-                or not all(_valid_text(value) for value in (*papers, *record.values()))
-                or not all(_valid_position_record(row) for row in positions)):
-            raise AuditDraftError('file')
-        draft = AuditDraft(**record, working_papers=tuple(papers),
-                           positions=tuple(AuditPosition(**row) for row in positions))
-        validate_draft(draft)
+        draft = draft_from_record(record)
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
     return draft

@@ -10,7 +10,10 @@ as returned by Coretax.
 import copy
 import re
 
-from .audit_program import DOCUMENT_VERSIONS, AuditDraftError, validate_case_url
+from .audit_program import (
+    DOCUMENT_VERSIONS, AuditDraft, AuditDraftError, AuditPosition, validate_case_url,
+    validate_draft,
+)
 from .audit_program_api import (
     AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, validate_loaded_profile,
     validate_save_payload,
@@ -117,7 +120,12 @@ _URAIAN_COLLECTIONS = {
     'WP_VAT_VAT': 'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
 }
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
+_PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])\1([0-9]{4})')
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+_WORKING_PAPER_LABELS = {code: label for label, code in _WORKING_PAPER_CODES.items()}
+_RETURN_TYPE_LABELS = {code: label for label, code in _RETURN_TYPE_CODES.items()}
+_METHOD_LABELS = {code: label for label, code in _METHOD_CODES.items()}
+_TECHNIQUE_LABELS = {code: label for label, code in _TECHNIQUE_CODES.items()}
 
 
 def _text(value):
@@ -287,3 +295,155 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     }
     validate_save_payload(envelope)
     return envelope
+
+
+def _decode_period(value):
+    if not isinstance(value, str):
+        raise AuditProgramRefused('period')
+    match = _PERIOD_CODE.fullmatch(value)
+    if match is None:
+        raise AuditProgramRefused('period')
+    return f'{match[2]}-{match[1]}'
+
+
+def _decode_return_type(value):
+    if not _text(value):
+        raise AuditProgramRefused('mapping')
+    if value in _RETURN_TYPE_LABELS:
+        return _RETURN_TYPE_LABELS[value]
+    if value in _KNOWN_RETURN_SHEET_CODES:
+        return value
+    raise AuditProgramRefused('mapping')
+
+
+def _decode_method(value):
+    if value is None or value == '':
+        return ''
+    if not _text(value):
+        raise AuditProgramRefused('mapping')
+    if value in _METHOD_LABELS:
+        return _METHOD_LABELS[value]
+    if value in _KNOWN_METHOD_CODES:
+        return value
+    raise AuditProgramRefused('mapping')
+
+
+def _decode_techniques(value):
+    if value is None:
+        return ''
+    if type(value) is not list or not all(_text(item) for item in value):
+        raise AuditProgramRefused('row')
+    labels = []
+    for code in value:
+        if code in _TECHNIQUE_LABELS:
+            label = _TECHNIQUE_LABELS[code]
+        elif code in _KNOWN_TECHNIQUE_CODES:
+            label = code
+        else:
+            raise AuditProgramRefused('mapping')
+        if label not in labels:
+            labels.append(label)
+    return '; '.join(labels)
+
+
+def _loaded_optional_text(value):
+    if value is None:
+        return ''
+    if not _text(value):
+        raise AuditProgramRefused('text')
+    return value
+
+
+def _require_row(row, keys):
+    if type(row) is not dict or frozenset(row) != keys:
+        raise AuditProgramRefused('row')
+    return row
+
+
+def _position_from_uraian(label, return_type, position, row, suffix):
+    return AuditPosition(
+        working_paper=label,
+        return_type=return_type,
+        position=position,
+        objective=_loaded_optional_text(
+            row[f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A']),
+        method=_decode_method(row[f'AuditMethods{suffix}A']),
+        technique=_decode_techniques(row[f'AuditTechnique{suffix}As']),
+        procedure=_loaded_optional_text(row[f'AuditProcedures{suffix}A']),
+        assignee=_loaded_optional_text(row[f'PersonInCharge{suffix}A']),
+    )
+
+
+def _loaded_positions(data, code, label):
+    suffix = _WORKING_PAPER_SUFFIX[code]
+    plan_keys = frozenset({
+        f'ReturnSheetType{suffix}Normal', f'TaxReturnsAccounts{suffix}Normal',
+    })
+    uraian_keys = frozenset({
+        f'ReturnSheetType{suffix}A', f'TaxReturnsAccounts{suffix}A',
+        f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A', f'AuditMethods{suffix}A',
+        f'AuditTechnique{suffix}As', f'AuditProcedures{suffix}A', f'PersonInCharge{suffix}A',
+    })
+    plan_rows = data[_PLAN_COLLECTIONS[code]]
+    uraian_rows = data[_URAIAN_COLLECTIONS[code]]
+    if type(plan_rows) is not list or type(uraian_rows) is not list:
+        raise AuditProgramRefused('collection')
+    pending = []
+    for row in uraian_rows:
+        row = _require_row(row, uraian_keys)
+        return_type = _decode_return_type(row[f'ReturnSheetType{suffix}A'])
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}A'], code)
+        pending.append((return_type, position, row))
+    positions = []
+    for row in plan_rows:
+        row = _require_row(row, plan_keys)
+        return_type = _decode_return_type(row[f'ReturnSheetType{suffix}Normal'])
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}Normal'], code)
+        match_index = next((index for index, item in enumerate(pending)
+                            if item[0] == return_type and item[1] == position), None)
+        if match_index is None:
+            positions.append(AuditPosition(label, return_type, position))
+            continue
+        _, _, uraian = pending.pop(match_index)
+        positions.append(_position_from_uraian(label, return_type, position, uraian, suffix))
+    for return_type, position, uraian in pending:
+        positions.append(_position_from_uraian(label, return_type, position, uraian, suffix))
+    return positions
+
+
+def draft_from_view_payload(view_payload, case_url):
+    """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
+    _validate_view_payload(view_payload)
+    validate_loaded_profile(view_payload['Data'])
+    try:
+        validate_case_url(case_url)
+    except AuditDraftError as error:
+        raise AuditProgramRefused('case') from error
+    if case_url.rsplit('/', 1)[-1].lower() != view_payload['CaseAggregateIdentifier'].lower():
+        raise AuditProgramRefused('case_binding')
+    data = view_payload['Data']
+    if data['DocumentVersioning'] != DOCUMENT_VERSIONS[0] or data['AuditPurpose'] != 'COMPLIANCE':
+        raise AuditProgramRefused('profile')
+    period_start = _decode_period(data['StartTaxablePeriod'])
+    period_end = _decode_period(data['EndTaxablePeriod'])
+    if period_start > period_end:
+        raise AuditProgramRefused('period')
+    codes = data['WorkingPaperTypeSelectionNormals']
+    if (type(codes) is not list or len(set(codes)) != len(codes)
+            or any(not isinstance(code, str) or code not in _WORKING_PAPER_LABELS for code in codes)):
+        raise AuditProgramRefused('papers')
+    labels = tuple(_WORKING_PAPER_LABELS[code] for code in codes)
+    positions = []
+    for code, label in zip(codes, labels, strict=True):
+        positions.extend(_loaded_positions(data, code, label))
+    draft = AuditDraft(
+        case_url=case_url,
+        document_version=DOCUMENT_VERSIONS[0],
+        purpose='Menguji Kepatuhan',
+        period_start=period_start,
+        period_end=period_end,
+        working_papers=labels,
+        positions=tuple(positions),
+    )
+    validate_draft(draft, require_positions=False, require_papers=False)
+    return draft

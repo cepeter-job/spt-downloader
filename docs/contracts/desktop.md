@@ -52,11 +52,13 @@ Stop/stale-job guards and empty initial selection.
 
 Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
 Editor memvalidasi tautan Alur Kasus dan simpan/buka file JSON versi 1.
-Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Kontrak
-[Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan** Coretax
-yang sempit setelah profil payload lengkap ditinjau. Sampai jalur baca formulir,
-baca ulang dan pemetaan kode tersedia, jendela hanya menyimpan draf lokal dan
-tidak memanggil worker atau penulisan Coretax. Lihat
+Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Tombol **Muat
+Data dari Coretax** menjalankan worker `audit_program` dengan pengaturan
+browser dan background yang sama dengan pekerjaan lain, membaca formulir
+melalui jalur baca yang ditinjau, lalu mengisi editor tanpa menulis ke Coretax.
+Kontrak [Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan**
+Coretax yang sempit setelah profil payload lengkap ditinjau. Jendela desktop
+masih menyimpan draf lokal dan tidak memanggil penulisan Coretax. Lihat
 [panduan](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary

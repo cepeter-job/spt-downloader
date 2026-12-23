@@ -145,6 +145,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/event_messages.py',
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
+    'spt_desktop/audit_program_load.py',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
@@ -449,7 +450,7 @@ ENUMS = {
         'routing', 'routing_shape', 'route_changed', 'frame', 'frame_changed',
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
-        'mapping', 'text'}),
+        'mapping', 'text', 'input', 'receipt'}),
     'audit_program_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed',
                                              'token', 'token_expired', 'origin', 'timeout',
                                              'transport', 'too_large', 'uncertain'}),
@@ -512,12 +513,13 @@ ENUMS = {
                        'kkp_pre_dispatch_inventory', 'kkp_post_dispatch_inventory',
                        'kkp_verifier_navigation', 'kkp_verifier_snapshot'}),
     'stage': frozenset({'setup', 'authentication', 'inventory', 'details', 'mpn', 'faktur', 'kkp_ews', 'export',
-                       'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp'}),
+                       'publish', 'finished', 'login_check', 'selection', 'overwrite', 'kkp',
+                       'audit_program'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp',
                             'kkp_ews', 'audit_program'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
-    'kind': frozenset({'selection', 'overwrite', 'start', 'stop', 'kkp'}),
+    'kind': frozenset({'selection', 'overwrite', 'start', 'stop', 'kkp', 'audit_program'}),
     'browser': frozenset({'msedge', 'chrome'}),
     'expected_origin': frozenset({'coretax', 'satu', 'other'}),
     'observed_origin': frozenset({'coretax', 'satu', 'other'}),
@@ -578,7 +580,8 @@ MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_b
         'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
         'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews',
-        'audit_program_api', 'audit_program_browser', 'audit_program_payload', 'audit_program'))})
+        'audit_program_api', 'audit_program_browser', 'audit_program_payload', 'audit_program',
+        'audit_program_load'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
@@ -605,6 +608,7 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
     'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
     'view', 'routing_binding', 'build_save_payload', 'validate_loaded_profile', 'evaluate_read', 'evaluate_write',
+    'run_audit_program_load', 'draft_from_view_payload',
     'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})

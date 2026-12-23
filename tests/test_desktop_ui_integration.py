@@ -16,6 +16,7 @@ class Controller:
         self.job_id = None
         self.starts = []
         self.faktur_starts = []
+        self.audit_starts = []
         self.stops = 0
         self.closes = 0
 
@@ -35,6 +36,14 @@ class Controller:
         self.job_id = f'synthetic-faktur-{len(self.faktur_starts)}'
         self.active = True
         self.operation = 'faktur'
+        return self.job_id
+
+    def start_audit_program(self, url, browser, headless, *, account=''):
+        assert not self.active
+        self.audit_starts.append((url, browser, headless, account))
+        self.job_id = f'synthetic-audit-{len(self.audit_starts)}'
+        self.active = True
+        self.operation = 'audit_program'
         return self.job_id
 
     def poll(self):
@@ -264,6 +273,10 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     editor = app._audit_program_window
     assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
     assert not editor.transient() and editor.resizable() == (1, 1)
+    assert editor.fields['document_version'].get() == 'Normal'
+    assert editor.fields['purpose'].get() == copy_text('audit_program.purpose.compliance')
+    assert editor.fields['period_start'].get().endswith('-01')
+    assert editor.fields['period_end'].get().endswith('-12')
     assert not root.grab_current() and not controller.active
     assert app._tools_dialog is None
     app.show_tools()
@@ -288,11 +301,9 @@ def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, 
     root.update_idletasks()
     editor = app._audit_program_window
     editor._populate(draft)
-    opens = []
-    monkeypatch.setattr(audit_program_window.webbrowser, 'open', lambda url: opens.append(url) or True)
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(destination))
     tool_buttons(editor)[copy_text('audit_program.save')].invoke()
-    assert load_draft(destination) == draft and not opens and not controller.active
+    assert load_draft(destination) == draft and not controller.active
 
     editor._populate(AuditDraft())
     broken = tmp_path / 'broken.json'
@@ -309,9 +320,47 @@ def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, 
     assert editor.fields['purpose'].get() == 'Perubahan lokal'
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
     tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor._snapshot() == draft and not opens
-    tool_buttons(editor)[copy_text('audit_program.open_case')].invoke()
-    assert opens == [url] and not controller.active
+    assert editor._snapshot() == draft
+    tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', True, '')]
+    assert editor._load_active
+
+
+def test_audit_program_load_live_follows_background_setting(window, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.preferences['headless'] = False
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
+    tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', False, '')]
+    assert editor._load_active
+
+
+def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    draft = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                       (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                'EWS_SDT_SD_TOT01_ACC01'),))
+    app.show_audit_program()
+    editor = app._audit_program_window
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
+    assert editor.present_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    assert editor._snapshot() == draft
+    assert editor.status.get() == copy_text('audit_program.loaded_live')
 
 
 def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkeypatch):

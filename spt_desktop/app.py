@@ -27,6 +27,7 @@ from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
 from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog
+from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_window import AuditProgramWindow
 from . import update_notice
@@ -989,10 +990,37 @@ class _KkpWindowsMixin:
             editor.lift()
             editor.focus_lastfor().focus_set()
             return
-        self._audit_program_window = AuditProgramWindow(self.root, self._close_audit_program)
+        self._audit_program_window = AuditProgramWindow(
+            self.root, self._close_audit_program,
+            start_load=self._start_audit_program, stop_load=self.stop,
+            year=self.year.get())
+
+    def _start_audit_program(self, url):
+        if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
+            return False
+        try:
+            self.controller.start_audit_program(
+                url, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'])
+        except (RuntimeError, ValueError, OSError):
+            return False
+        self._poll_failed = False
+        self.open_button.state(['disabled'])
+        self.view.set_busy(True)
+        if self._settings_refresh is not None:
+            self._settings_refresh(preserve_status=True)
+        self.status.set(copy_text('audit_program.loading'))
+        return True
 
     def _close_audit_program(self):
         editor = self._audit_program_window
+        if (editor is not None and self.controller.active
+                and getattr(self.controller, 'operation', '') == 'audit_program'
+                and editor._load_active):
+            if not self._disposed:
+                self.stop()
+                return
+            self.controller.stop()
         self._audit_program_window = None
         try:
             if editor is not None and editor.winfo_exists():
@@ -1065,6 +1093,37 @@ class _KkpWindowsMixin:
         except tk.TclError:
             # Root teardown may already have destroyed the dialog.
             pass
+
+    def _on_audit_program_event(self, event):
+        editor = self._audit_program_window
+        kind = event['type']
+        if kind == 'audit_program_required':
+            if editor is None:
+                self.controller.stop()
+                return
+            try:
+                packet = self.controller.read_request(event)
+                applied = editor.present_loaded(packet)
+            except (KeyError, OSError, RuntimeError, ValueError):
+                self.stop()
+                return
+            reply = ({'received': True, 'digest': preview_digest(packet)} if applied
+                     else {'received': False})
+            try:
+                accepted = self.controller.respond('audit_program', event['request_id'], reply)
+            except (KeyError, OSError, RuntimeError, ValueError):
+                accepted = False
+            if not accepted:
+                self.stop()
+            return
+        display_message = _event_display_message(event, 'audit_program')
+        self.status.set(display_message[:500])
+        if editor is not None:
+            editor.update_load({**event, 'message': display_message[:500]})
+        if kind == 'terminal':
+            self.view.render(self._ui_state, active=False)
+            if self._settings_refresh is not None:
+                self._settings_refresh(preserve_status=True)
 
     def _on_kkp_event(self, event):
         dialog = self._kkp_catalog_dialog or self._kkp_dialog
@@ -1286,6 +1345,17 @@ class _JobControlMixin:
             if dialog is not None:
                 dialog.update_job({'type': 'stopping', 'message': message})
             return
+        if getattr(self.controller, 'operation', '') == 'audit_program':
+            if self.controller.stop() is False:
+                self.stop_button.state(['disabled'])
+                return
+            message = copy_text('audit_program.stopping')
+            self.status.set(message)
+            self.view.set_busy(True, stopping=True)
+            editor = self._audit_program_window
+            if editor is not None:
+                editor.update_load({'type': 'stopping', 'message': message})
+            return
         if self._interaction_stopped_job == job_id:
             return
         self._close_interaction()
@@ -1309,6 +1379,9 @@ class _JobControlMixin:
             return
         if getattr(self.controller, 'operation', '') == 'kkp':
             self._on_kkp_event(event)
+            return
+        if getattr(self.controller, 'operation', '') == 'audit_program':
+            self._on_audit_program_event(event)
             return
         if kind in ('selection_required', 'overwrite_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))

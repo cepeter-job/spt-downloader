@@ -1,0 +1,158 @@
+"""Synthetic coverage of Audit Program live-load packets and controller start."""
+
+import pytest
+
+
+CASE_URL = (
+    'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+    '00000000-0000-4000-8000-000000000001'
+)
+
+
+def draft():
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    paper = WORKING_PAPERS[0]
+    return AuditDraft(
+        case_url=CASE_URL,
+        document_version='Normal',
+        purpose='Menguji Kepatuhan',
+        period_start='2025-01',
+        period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),),
+    )
+
+
+def test_load_packet_round_trips_one_draft():
+    from spt_desktop.audit_program import draft_to_record, load_packet_draft
+
+    original = draft()
+    packet = {'step': 'loaded', 'draft': draft_to_record(original)}
+    assert load_packet_draft(packet) == original
+    with pytest.raises(ValueError):
+        load_packet_draft({'step': 'other', 'draft': packet['draft']})
+    with pytest.raises(ValueError):
+        load_packet_draft({'step': 'loaded', 'draft': {**packet['draft'], 'extra': True}})
+
+
+def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    calls = []
+    controller = JobController(tmp_path, lambda _event: None)
+
+    def start_worker(arguments, browser, headless, operation, *, start_payload=None):
+        calls.append((arguments, browser, headless, operation, start_payload))
+        return 'synthetic-audit'
+
+    monkeypatch.setattr(controller, '_start_worker', start_worker)
+    assert controller.start_audit_program(
+        CASE_URL, 'chrome', False, account='SYNTHETIC_ACCOUNT') == 'synthetic-audit'
+    assert calls == [
+        (['--audit-program'], 'chrome', False, 'audit_program',
+         {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT'}),
+    ]
+    with pytest.raises(ValueError):
+        controller.start_audit_program('https://example.com/case', 'msedge', True)
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', 'yes')
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, account='   ')
+
+
+def _run_worker_load(monkeypatch, tmp_path, reply):
+    from contextlib import contextmanager
+    from spt_desktop import audit_program_load as load
+    from spt_desktop.audit_program import draft_to_record
+
+    original = draft()
+    events = []
+    requests_seen = []
+    closed = []
+    folder = tmp_path / 'requests'
+    folder.mkdir()
+
+    class FakeRequests:
+        def __init__(self):
+            self.folder = folder
+
+        def request(self, kind, packet, percent):
+            requests_seen.append((kind, packet, percent))
+            return reply(packet)
+
+    class FakeContext:
+        def close(self):
+            closed.append(True)
+
+    class FakePage:
+        def __init__(self, page, url, check_cancel):
+            self.case_id = '00000000-0000-4000-8000-000000000001'
+
+        def frame_ids(self):
+            return ('00000000-0000-4000-8000-000000000002',
+                    '00000000-0000-4000-8000-000000000003')
+
+    class FakeApi:
+        def __init__(self, portal, check_cancel, case_id):
+            pass
+
+        def routing_binding(self, sub_process_id):
+            return ('00000000-0000-4000-8000-000000000004',
+                    '00000000-0000-4000-8000-000000000003')
+
+        def view(self, sub_process_id, workflow_step_id):
+            return {'synthetic': True}
+
+    @contextmanager
+    def fake_profile(root, kind):
+        yield tmp_path / 'profile'
+
+    @contextmanager
+    def fake_ca(playwright):
+        yield object()
+
+    def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
+        return FakeContext(), object()
+
+    monkeypatch.setattr(load, 'temporary_profile', fake_profile)
+    monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
+    monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    monkeypatch.setattr(load, 'AuditProgramPage', FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', FakeApi)
+    monkeypatch.setattr(load, 'draft_from_view_payload', lambda payload, url: original)
+    monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    code = load.run_audit_program_load(
+        {'url': CASE_URL, 'account': ''}, tmp_path, 'synthetic-job', 'msedge', True,
+        events.append, lambda: None, FakeRequests(), playwright_factory=lambda: object())
+    return code, events, requests_seen, closed, draft_to_record(
+        original, require_positions=False, require_papers=False)
+
+
+def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkeypatch):
+    from spt_desktop.kkp_plan import preview_digest
+
+    code, events, requests_seen, closed, record = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)})
+    assert code == 0
+    assert requests_seen == [
+        ('audit_program', {'step': 'loaded', 'draft': record}, 5),
+    ]
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['percent'] == 100
+    assert events[-1]['stage'] == 'audit_program'
+    assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatch):
+    code, events, requests_seen, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path, lambda packet: {'received': False})
+    assert code == 4
+    assert len(requests_seen) == 1
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'CANCELLED'
+    assert events[-1]['percent'] == 5

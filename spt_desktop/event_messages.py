@@ -432,6 +432,40 @@ MESSAGES = {
     "kkp.controller.error": MessageSpec(
         "worker.kkp.controller_error", "terminal", "*", "ERROR", "kkp", "none",
         "Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.", (), True),
+    "audit_program.auth": MessageSpec(
+        "worker.audit_program.auth", "login_required", "audit_program", None, "audit_program", "none",
+        "Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.", (), False),
+    "audit_program.loading": MessageSpec(
+        "worker.audit_program.loading", "progress", "audit_program", None, "audit_program", "none",
+        "Memuat data Program Pemeriksaan dari Coretax…", (), False),
+    "audit_program.review": MessageSpec(
+        "worker.audit_program.review", "audit_program_required", "audit_program", None,
+        "audit_program", "none",
+        "Data Program Pemeriksaan dari Coretax siap dimuat ke editor.", (), False),
+    "audit_program.complete": MessageSpec(
+        "worker.audit_program.complete", "terminal", "audit_program", "COMPLETE",
+        "audit_program", "none",
+        "Data Program Pemeriksaan berhasil dimuat dari Coretax.", (), False),
+    "audit_program.blocked": MessageSpec(
+        "worker.audit_program.blocked", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Data Program Pemeriksaan belum dapat dimuat dari Coretax.", (), False),
+    "audit_program.cancelled": MessageSpec(
+        "worker.audit_program.cancelled", "terminal", "audit_program", "CANCELLED",
+        "audit_program", "none",
+        "Pemuatan data Program Pemeriksaan dihentikan.", (), False),
+    "audit_program.error": MessageSpec(
+        "worker.audit_program.error", "terminal", "audit_program", "ERROR",
+        "audit_program", "none",
+        "Pemuatan data Program Pemeriksaan gagal.", (), False),
+    "audit_program.controller.cancelled": MessageSpec(
+        "worker.audit_program.cancelled", "terminal", "*", "CANCELLED",
+        "audit_program", "none",
+        "Pemuatan data Program Pemeriksaan dihentikan.", (), True),
+    "audit_program.controller.error": MessageSpec(
+        "worker.audit_program.controller_error", "terminal", "*", "ERROR",
+        "audit_program", "none",
+        "Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.", (), True),
 }
 
 UNKNOWN_CODE = 'message_unavailable'
@@ -479,8 +513,8 @@ def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool
 
 
 def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
-    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or spec.local != local
-            or spec.operation not in ('*', operation)):
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'audit_program')
+            or spec.local != local or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status
             or (spec.stage != '*' and event.get('stage') != spec.stage)):
@@ -503,7 +537,8 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
         return False
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
-                                    'selection_required', 'overwrite_required', 'kkp_required', 'setup') and (
+                                    'selection_required', 'overwrite_required', 'kkp_required',
+                                    'audit_program_required', 'setup') and (
             local or event.get('type') != 'setup')
     spec = MESSAGES.get(code)
     return spec is not None and _matches(event, spec, operation, local)
