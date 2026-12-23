@@ -2435,7 +2435,7 @@ class _CorporateFormContext:
 
 
 def _corporate_tab_disabled(tab, check_cancel):
-    from coretax_browser import DETAIL_PANEL_TIMEOUT, _read_tab_control
+    from coretax_browser import DETAIL_PANEL_TIMEOUT, _read_tab_control, time
     return _read_tab_control(
         lambda timeout: tab.evaluate(
             '(e)=>e.closest("li").classList.contains("p-disabled")||e.getAttribute("aria-disabled")==="true"',
