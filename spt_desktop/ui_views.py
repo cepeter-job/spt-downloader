@@ -25,6 +25,21 @@ _TITLES = {
 }
 
 
+def _attachment_metrics(attachment):
+    if attachment is None or attachment.label is None:
+        return []
+    total_text = f"/{attachment.total}" if attachment.total is not None else ""
+    mode_text = ''
+    if attachment.mode and attachment.mode != 'direct_api':
+        mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})"
+    metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
+                           done=attachment.done if attachment.done is not None else 0,
+                           total=total_text, mode=mode_text)]
+    if attachment.verified is not None:
+        metrics.append(format_text('view.metric.lengkap.verified', verified=attachment.verified))
+    return metrics
+
+
 class _MainViewRenderMixin:
     def render(self, state: ExportState, *, active: bool) -> None:
         if self._disposed:
@@ -57,6 +72,7 @@ class _MainViewRenderMixin:
                 metrics.append(format_text('view.metric.lengkap.verified', verified=counts.verified))
                 if counts.processed is not None:
                     metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
+        metrics.extend(_attachment_metrics(state.attachment))
         self.metric_text.set('\n'.join(metrics))
         is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
         if is_form:

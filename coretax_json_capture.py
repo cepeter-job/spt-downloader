@@ -2514,8 +2514,20 @@ class _L3bPacketMixin:
                 raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
             original = body
         return original if not self._reasons and sequences() == observed else None
-    @staticmethod
-    def _report_l3b_progress(pages, total):
+    def _notify_attachment_progress(self, done, total, mode):
+        callback = getattr(self, 'on_attachment_progress', None)
+        if not callable(callback):
+            return
+        try:
+            callback('L3-B', done, total, None, mode=mode)
+        except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
+            pass
+
+    def report_attachment_fallback(self):
+        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
+        self._notify_attachment_progress(0, None, 'fallback')
+
+    def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
         # Best-effort console output cannot authorize or interrupt capture.
         diagnostics.record('corporate.l3b_api_progress', pages=pages, total=total,
@@ -2523,7 +2535,8 @@ class _L3bPacketMixin:
         try:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
-            return
+            pass
+        self._notify_attachment_progress(pages, total, 'direct_api')
 
 class _L3bPaginatorMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -3297,7 +3310,7 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
-                 l3b_api_first=False, masa_api_first=False):
+                 l3b_api_first=False, masa_api_first=False, on_attachment_progress=None):
         if (not isinstance(scope, (list, tuple)) or len(scope) != 3
                 or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
                 or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
@@ -3364,6 +3377,7 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._corporate = corporate
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
+        self.on_attachment_progress = on_attachment_progress
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_tax = tax if self.masa_api_first else None
         self._masa_document = None

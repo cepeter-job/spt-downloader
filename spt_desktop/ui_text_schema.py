@@ -5,6 +5,8 @@ COUNT_PARAMETERS = {
     'overwrite.files_count': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
+    'worker.progress.attachment': frozenset({'attachment_done', 'attachment_total'}),
+    'worker.progress.attachment_unknown_total': frozenset({'attachment_done'}),
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
@@ -33,5 +35,6 @@ DISPLAY_PARAMETERS = {
     'view.metric.belum.pasti.lengkap.value1': frozenset({'value1'}),
     'view.metric.caption.processed.total': frozenset({'caption', 'processed', 'total'}),
     'view.metric.lengkap.verified': frozenset({'verified'}),
+    'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
     'view.widget.value1.label': frozenset({'label', 'value1'}),
 }

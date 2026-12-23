@@ -10,6 +10,7 @@ test module is imported. Each test also gets its own profile so a synthetic
 refresh cannot poison another test or an isolated worker subprocess.
 """
 import atexit
+import gc
 import os
 import shutil
 import tempfile
@@ -38,6 +39,20 @@ def _no_page_pacing(monkeypatch):
     import coretax_browser
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_SECONDS', 0.0)
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _collect_test_garbage():
+    """Finalize cyclic test garbage on the owning test thread.
+
+    Tk variable finalizers have thread affinity. If cyclic GC later runs on a
+    diagnostics sink or browser helper thread, Tcl cross-thread cleanup can
+    wait while the test thread is blocked in a flush or browser call. Test
+    roots are destroyed by test teardown before this finalizer runs; collect
+    their unreachable cycles here instead of on a later worker thread.
+    """
+    yield
+    gc.collect()
 
 
 def pin_override(monkeypatch, pins, *, raising=True):
