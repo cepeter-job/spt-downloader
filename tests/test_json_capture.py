@@ -391,7 +391,7 @@ def test_second_failed_masa_seed_before_reacquire_poisons(tmp_path):
         assert result['complete'] is False and 'request-failed' in result['reasons']
 
 
-def test_direct_dispatch_failed_masa_page_poisons_without_quarantine(tmp_path):
+def test_late_direct_dispatch_failed_masa_page_poisons_without_quarantine(tmp_path):
     module = capture_module()
     context = Context()
     page = Page(context, DETAIL_URL)
@@ -403,14 +403,41 @@ def test_direct_dispatch_failed_masa_page_poisons_without_quarantine(tmp_path):
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
         capture._masa_dispatch_active = 1
-        try:
-            direct = Request(page, url=grid_url, post=post)
-            context.emit('request', direct)
-            context.emit('requestfailed', direct)
-        finally:
-            capture._masa_dispatch_active = 0
+        direct = Request(page, url=grid_url, post=post)
+        context.emit('request', direct)
+        # The dispatch depth closes before the late failure callback arrives.
+        capture._masa_dispatch_active = 0
+        context.emit('requestfailed', direct)
         assert 'request-failed' in capture._reasons
         assert capture.masa_failed_seed_sequences(grid_url) == set()
+        assert grid_url in capture._masa_direct_sequences
+        result = capture.drain()
+        assert result['complete'] is False and 'request-failed' in result['reasons']
+
+
+def test_successful_natural_seed_then_failed_duplicate_poisons(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
+    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
+    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
+                                  ordinal=7, masa_api_first='unifikasi') as capture:
+        capture.bind_detail_page(page)
+        first = Request(page, url=grid_url, post=post)
+        context.emit('request', first)
+        response = Response(first, b'{}', status=200, content_type='application/json')
+        context.emit('response', response)
+        context.emit('requestfinished', first)
+        assert capture.masa_failed_seed_sequences(grid_url) == set()
+        duplicate = Request(page, url=grid_url, post=post)
+        context.emit('request', duplicate)
+        context.emit('requestfailed', duplicate)
+        assert 'request-failed' in capture._reasons
+        assert capture.masa_failed_seed_sequences(grid_url) == set()
+        assert not capture.masa_seed_reacquire_pending(grid_url)
         result = capture.drain()
         assert result['complete'] is False and 'request-failed' in result['reasons']
 
@@ -500,6 +527,7 @@ def test_wait_masa_seed_does_not_accept_in_flight_none_status():
         _verify_binding=lambda: None,
         request_observations=lambda: observations.pop(0),
         masa_failed_seed_sequences=lambda endpoint: {1},
+        _masa_reacquired_sequences={},
     )
     assert module.DetailJsonCapture.wait_masa_seed(
         fake, grid_url, after_sequence=1, deadline=float('inf')) is True

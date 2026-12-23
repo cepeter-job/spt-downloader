@@ -749,8 +749,11 @@ class _DeadlineTab:
     def __init__(self):
         self.clicks = []
         self.attributes = {'aria-controls': 'p1', 'href': '#p1'}
+        self.on_attribute = None
 
     def get_attribute(self, name, timeout=None):
+        if self.on_attribute is not None:
+            self.on_attribute(name)
         return self.attributes[name]
 
     def inner_text(self, timeout=None):
@@ -808,6 +811,59 @@ def test_native_panel_reacquire_deadline_caps_click_and_wait(monkeypatch):
     assert len(tab.clicks) == 1 and 0 < tab.clicks[0] <= 200
     assert wait_calls and 0 < wait_calls[0] <= 200
     assert panel_deadlines == [deadline]
+
+
+def test_native_panel_deadline_crossing_between_reads_skips_click(monkeypatch):
+    page = SimpleNamespace(url=MASA_FRAME)
+    owner = SimpleNamespace(dispose=lambda: None)
+    panel = SimpleNamespace(evaluate=lambda js, arg, timeout=None: True)
+    view = SimpleNamespace(
+        locator=lambda selector: SimpleNamespace(count=lambda: 1),
+        element_handle=lambda timeout=None: owner,
+    )
+    record = {'list_url': MASA_FRAME, 'record_id': RECORD}
+    clock = [1000.0]
+    deadline = 1005.0
+    monkeypatch.setattr('coretax_corporate.time.monotonic', lambda: clock[0])
+    tab = _DeadlineTab()
+
+    def advance_after_first_read(name):
+        if name == 'aria-controls':
+            clock[0] = deadline + 1
+
+    tab.on_attribute = advance_after_first_read
+    assert masa_observer._native_panel(
+        page, view, tab, 'INDUK', record, None, deadline=deadline) is None
+    assert tab.clicks == []
+
+
+def test_native_panel_stop_during_attribute_read_skips_click():
+    page = SimpleNamespace(url=MASA_FRAME)
+    owner = SimpleNamespace(dispose=lambda: None)
+    panel = SimpleNamespace(evaluate=lambda js, arg, timeout=None: True)
+    view = SimpleNamespace(
+        locator=lambda selector: SimpleNamespace(count=lambda: 1),
+        element_handle=lambda timeout=None: owner,
+    )
+    record = {'list_url': MASA_FRAME, 'record_id': RECORD}
+    cancelled = False
+
+    def check_cancel():
+        if cancelled:
+            raise driver.CaptureCancelled('SYNTHETIC STOP')
+
+    tab = _DeadlineTab()
+
+    def stop_after_attribute_read(name):
+        nonlocal cancelled
+        cancelled = True
+
+    tab.on_attribute = stop_after_attribute_read
+    with pytest.raises(driver.CaptureCancelled):
+        masa_observer._native_panel(
+            page, view, tab, 'INDUK', record, check_cancel,
+            deadline=time.monotonic() + 10)
+    assert tab.clicks == []
 
 
 @pytest.mark.parametrize('branch_summary', [False, True])
@@ -1270,6 +1326,10 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         _reason=reasons.append,
         _masa_failed_seeds={endpoint: {1}} if defect == 'failed-seed' else {},
         _masa_consumed_seeds={},
+        _masa_completed_endpoints=set(),
+        _masa_direct_sequences={},
+        _masa_reacquired_sequences={endpoint: 2} if defect == 'failed-seed' else {},
+        _masa_seed_reacquire_attempted={endpoint} if defect == 'failed-seed' else set(),
         _masa_dispatch_active=0,
     )
     table = SimpleNamespace(
@@ -1298,6 +1358,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             assert fake._masa_dispatch_active == 0
             if defect == 'failed-seed':
                 assert fake._masa_consumed_seeds == {endpoint: {1}}
+                assert fake._masa_completed_endpoints == {endpoint}
+                assert fake._masa_reacquired_sequences == {endpoint: 2}
         assert log.flush()
 
     if defect == 'auth-401':

@@ -394,74 +394,55 @@ def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=No
     from coretax_browser import (_check_cancel, _wait_tab_panel, wait_idle,
                                  verify_detail_url, list_taxpayer_id)
     _check_cancel(check_cancel)
-    if deadline is not None and time.monotonic() >= deadline:
-        return None
 
-    def remaining_ms():
+    def operation_timeout():
+        _check_cancel(check_cancel)
         if deadline is None:
             return None
         remaining = deadline - time.monotonic()
-        return max(1, int(remaining * 1000)) if remaining > 0 else 0
-
-    def timeout_kwargs():
-        ms = remaining_ms()
-        return {} if ms is None else {'timeout': ms}
+        if remaining <= 0:
+            raise PlaywrightTimeoutError('Masa panel deadline exhausted')
+        return max(1, int(remaining * 1000))
 
     try:
-        ms = remaining_ms()
-        if ms == 0:
-            return None
-        initial_id = tab.get_attribute('aria-controls', **timeout_kwargs())
+        timeout = operation_timeout()
+        initial_id = tab.get_attribute('aria-controls', timeout=timeout)
         allowed_href = (None, '', '#') + (('#' + initial_id,) if initial_id else ())
-        ms = remaining_ms()
-        if ms == 0:
+        timeout = operation_timeout()
+        if tab.get_attribute('href', timeout=timeout) not in allowed_href:
             return None
-        if tab.get_attribute('href', **timeout_kwargs()) not in allowed_href:
+        timeout = operation_timeout()
+        if tab.inner_text(timeout=timeout).strip() != caption:
             return None
-        ms = remaining_ms()
-        if ms == 0:
-            return None
-        if tab.inner_text(**timeout_kwargs()).strip() != caption:
-            return None
-        ms = remaining_ms()
-        if ms == 0:
-            return None
-        tab.click(**timeout_kwargs())
+        timeout = operation_timeout()
+        tab.click(timeout=timeout)
         if deadline is None:
             wait_idle(page, settle=False)
         else:
-            ms = remaining_ms()
-            if ms == 0:
-                raise PlaywrightTimeoutError('Masa panel deadline exhausted before idle wait')
-            wait_idle(page, settle=False, timeout_ms=ms)
+            timeout = operation_timeout()
+            wait_idle(page, settle=False, timeout_ms=timeout)
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         panel = _wait_tab_panel(view, tab, caption, check_cancel,
                                 initial_panel_id=initial_id or None, deadline=deadline)
-        _check_cancel(check_cancel)
-        ms = remaining_ms()
-        if ms == 0:
-            return None
-        current_id = tab.get_attribute('aria-controls', **timeout_kwargs())
+        timeout = operation_timeout()
+        current_id = tab.get_attribute('aria-controls', timeout=timeout)
         allowed_href = (None, '', '#') + (('#' + current_id,) if current_id else ())
-        ms = remaining_ms()
-        if ms == 0:
-            return None
-        if tab.get_attribute('href', **timeout_kwargs()) not in allowed_href:
+        timeout = operation_timeout()
+        if tab.get_attribute('href', timeout=timeout) not in allowed_href:
             return None
         # Native bindings still reject duplicate IDs, including nested targets.
-        ms = remaining_ms()
-        if ms == 0:
-            return None
+        timeout = operation_timeout()
         if current_id and view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
             return None
-        owner = view.element_handle(**timeout_kwargs())
+        owner = view.element_handle(timeout=timeout)
         try:
+            timeout = operation_timeout()
             direct = panel.evaluate('''(e, owner) => {
                 const parent = e.parentElement;
                 const panels = parent.matches('p-tabpanel') ? parent.parentElement : parent;
                 return e.matches('.p-tabview-panel') && panels.matches('.p-tabview-panels') &&
                     panels.parentElement === owner && e.closest('.p-tabview') === owner;
-            }''', owner, **timeout_kwargs())
+            }''', owner, timeout=timeout)
             if direct is not True:
                 return None
         finally:
