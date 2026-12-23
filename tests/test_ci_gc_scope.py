@@ -1,5 +1,4 @@
 import gc
-import json
 import subprocess
 import sys
 import textwrap
@@ -16,108 +15,131 @@ class _Node:
         self.self = self
 
 
-def test_unclassified_default_is_full_gc(monkeypatch):
-    calls = []
-
-    def fake_collect(gen=None):
-        calls.append(gen)
-        return 0
-
-    monkeypatch.setattr(conftest.gc, "collect", fake_collect)
-    marker = type("M", (), {"get_closest_marker": staticmethod(lambda name: None)})()
-    request = type("R", (), {"node": marker})()
-
-    gen = conftest._collect_test_garbage.__wrapped__(request)
-    next(gen)
-    with pytest.raises(StopIteration):
-        next(gen)
-    assert calls == [None]
-
-
-@pytest.mark.non_tk_gc
-def test_explicit_non_tk_marker_uses_cheap_sweep(monkeypatch):
+def test_non_tk_path_uses_cheap_sweep(monkeypatch):
     calls = []
 
     def fake_collect(gen=None):
         calls.append(gen)
         return 1 if gen == 0 else 0
 
-    monkeypatch.setattr(conftest.gc, "collect", fake_collect)
-    marker = type("M", (), {"get_closest_marker": staticmethod(lambda name: object())})()
-    request = type("R", (), {"node": marker})()
+    monkeypatch.setattr(conftest, '_TK_GC', {'seen_tk_entrypoint': False, 'installed': True})
+    monkeypatch.setattr(conftest.gc, 'collect', fake_collect)
+    monkeypatch.setattr(conftest, '_tk_gc_needed', lambda: False)
 
-    gen = conftest._collect_test_garbage.__wrapped__(request)
+    gen = conftest._collect_test_garbage.__wrapped__()
     next(gen)
     with pytest.raises(StopIteration):
         next(gen)
     assert calls == [0, 1]
 
 
-def test_full_gc_collects_promoted_old_gen_cycle_for_unclassified():
-    # Reviewer case: gen0 returning 0 is not proof old-gen garbage is absent.
-    # Unclassified tests take full collection.
-    gc.collect()
-    obj = _Node()
-    ref = weakref.ref(obj)
-    gc.collect(0)
-    gc.collect(0)
-    del obj
-    assert gc.collect(0) == 0
-    assert ref() is not None
+def test_tk_entrypoint_observed_triggers_full_gc(monkeypatch):
+    calls = []
+    state = {'seen_tk_entrypoint': True, 'installed': True}
 
-    marker = type("M", (), {"get_closest_marker": staticmethod(lambda name: None)})()
-    request = type("R", (), {"node": marker})()
-    gen = conftest._collect_test_garbage.__wrapped__(request)
+    def fake_collect(gen=None):
+        calls.append(gen)
+        return 0
+
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+    monkeypatch.setattr(conftest.gc, 'collect', fake_collect)
+
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert calls == [None]
+    assert state['seen_tk_entrypoint'] is False
+
+
+def test_real_tk_root_sets_entrypoint_flag(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    root = tk.Tk()
+    try:
+        assert state['seen_tk_entrypoint'] is True
+    finally:
+        root.destroy()
+
+    # destroyed root: flag still set so teardown does full GC on test thread
+    assert state['seen_tk_entrypoint'] is True
+
+
+def test_full_gc_collects_promoted_cycle_after_destroyed_tk_root(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    gc.collect()
+    root = tk.Tk()
+    try:
+        obj = _Node()
+        ref = weakref.ref(obj)
+        gc.collect(0)
+        gc.collect(0)
+        del obj
+        # promote to old gen; gen0 alone must not prove absence
+        assert gc.collect(0) == 0
+        assert ref() is not None
+    finally:
+        root.destroy()
+
+    assert state['seen_tk_entrypoint'] is True
+    gen = conftest._collect_test_garbage.__wrapped__()
     next(gen)
     with pytest.raises(StopIteration):
         next(gen)
     assert ref() is None
+    assert state['seen_tk_entrypoint'] is False
 
 
-def test_collection_routing_marker_is_explicit_not_source_inferred(tmp_path):
-    """Collection-level routing: marker => cheap path; no marker => full GC.
-
-    Unmarked module imports an alias from another test module (indirect import
-    case). No source scan => no false proven non-Tk classification.
-    """
-    (tmp_path / "conftest.py").write_text(
-        Path(conftest.__file__).read_text(encoding="utf-8"), encoding="utf-8"
+def test_indirect_tk_entrypoint_routes_to_full_gc(tmp_path):
+    # Collection-level routing via actual Tk constructor, not source scan.
+    (tmp_path / 'conftest.py').write_text(
+        Path(conftest.__file__).read_text(encoding='utf-8'), encoding='utf-8'
     )
-    (tmp_path / "pyproject.toml").write_text(
-        "[tool.pytest.ini_options]\nmarkers=['non_tk_gc: audited opt-in']\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "test_marked_non_tk.py").write_text(
+    (tmp_path / 'tk_helper.py').write_text(
         textwrap.dedent(
-            """
-            import pytest
-
-            @pytest.mark.non_tk_gc
-            def test_marked():
-                pass
-            """
+            '''
+            def make_root():
+                import tkinter as tk
+                root = tk.Tk()
+                root.withdraw()
+                return root
+            '''
         ),
-        encoding="utf-8",
+        encoding='utf-8',
     )
-    (tmp_path / "test_unmarked_alias.py").write_text(
+    (tmp_path / 'test_tk_indirect.py').write_text(
         textwrap.dedent(
-            """
-            import test_marked_non_tk as alias_mod  # alias/import, not proof of Tk safety
+            '''
+            import tk_helper
 
-            def test_unmarked():
-                assert alias_mod.__name__ == 'test_marked_non_tk'
-            """
+            def test_indirect():
+                root = tk_helper.make_root()
+                root.destroy()
+            '''
         ),
-        encoding="utf-8",
+        encoding='utf-8',
     )
-    (tmp_path / "assert_plugin.py").write_text(
+    (tmp_path / 'test_plain.py').write_text(
         textwrap.dedent(
-            """
+            '''
+            def test_plain():
+                assert 1 + 1 == 2
+            '''
+        ),
+        encoding='utf-8',
+    )
+    (tmp_path / 'assert_plugin.py').write_text(
+        textwrap.dedent(
+            '''
             import gc, json, os
             results = {}
             current = {'name': None}
             orig = gc.collect
-
             _sentinel = object()
 
             def tracking(gen=_sentinel):
@@ -130,10 +152,8 @@ def test_collection_routing_marker_is_explicit_not_source_inferred(tmp_path):
 
             def pytest_runtest_setup(item):
                 current['name'] = item.name
-
             def pytest_runtest_call(item):
                 current['name'] = item.name
-
             def pytest_runtest_teardown(item, nextitem):
                 current['name'] = item.name
 
@@ -142,31 +162,23 @@ def test_collection_routing_marker_is_explicit_not_source_inferred(tmp_path):
                 if path:
                     with open(path, 'w', encoding='utf-8') as f:
                         json.dump(results, f)
-            """
+            '''
         ),
-        encoding="utf-8",
+        encoding='utf-8',
     )
 
-    out = tmp_path / "gcresult.json"
-    env = dict(__import__("os").environ)
-    env["GCRESULT_PATH"] = str(out)
+    out = tmp_path / 'gcresult.json'
+    env = dict(__import__('os').environ)
+    env['GCRESULT_PATH'] = str(out)
     repo = str(Path(conftest.__file__).resolve().parent.parent)
     parts = [str(tmp_path), repo]
-    existing_pp = env.get("PYTHONPATH", "")
+    existing_pp = env.get('PYTHONPATH', '')
     if existing_pp:
         parts.append(existing_pp)
-    env["PYTHONPATH"] = __import__("os").pathsep.join(parts)
+    env['PYTHONPATH'] = __import__('os').pathsep.join(parts)
     proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "assert_plugin",
-            "test_marked_non_tk.py",
-            "test_unmarked_alias.py",
-        ],
+        [sys.executable, '-m', 'pytest', '-q', '-p', 'assert_plugin',
+         'test_tk_indirect.py', 'test_plain.py'],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -174,13 +186,11 @@ def test_collection_routing_marker_is_explicit_not_source_inferred(tmp_path):
         env=env,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    results = json.loads(out.read_text(encoding="utf-8"))
+    import json
+    results = json.loads(out.read_text(encoding='utf-8'))
 
-    # Marked test: cheap gen0 sweep (+ gen1 only if gen0 found garbage).
-    assert results["test_marked"][0] == 0
-    assert set(results["test_marked"]).issubset({0, 1})
-    assert results["test_marked"] != [None]
-
-    # Unmarked test: full collection, even though it imports an alias from a
-    # non-Tk-marked test module.
-    assert results["test_unmarked"] == [None]
+    # Indirect Tk root creation => full GC.
+    assert any(g is None or g == 2 for g in results['test_indirect'])
+    # Pure non-Tk test => cheap gen0 sweep (no full GC required).
+    assert 0 in results['test_plain']
+    assert not any(g is None or g == 2 for g in results['test_plain'])

@@ -41,18 +41,55 @@ def _no_page_pacing(monkeypatch):
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
-def _non_tk_gc_opt_in(request):
-    """Explicit, audited opt-in for cheap GC on a known-non-Tk test.
+_TK_GC = {"seen_tk_entrypoint": False, "installed": False}
 
-    Default is full collection. Negative source scanning is not proof a test is
-    Tk-free (indirect imports/fixtures/aliases can own Tk roots), so only tests
-    explicitly marked ``non_tk_gc`` may use the cheap gen0/gen1 path.
+
+def _install_tk_gc_probe():
+    """Observe actual Tk root entry points; do not guess from source tokens.
+
+    The probe marks Tk ownership when tkinter.Tk is constructed. This is an
+    auditable runtime signal tied to the real Tk entry point, including
+    indirect helpers (e.g. self_test/support_gui) that create roots.
     """
-    return request.node.get_closest_marker("non_tk_gc") is not None
+    if _TK_GC["installed"]:
+        return
+    try:
+        import tkinter as tk
+    except Exception:
+        _TK_GC["installed"] = True
+        return
+    orig_init = tk.Tk.__init__
+
+    def tracked_init(self, *args, **kwargs):
+        _TK_GC["seen_tk_entrypoint"] = True
+        return orig_init(self, *args, **kwargs)
+
+    tk.Tk.__init__ = tracked_init
+    _TK_GC["installed"] = True
+
+
+_install_tk_gc_probe()
+
+
+def _tk_gc_needed():
+    """Full GC when Tk ownership was observed or a live default root exists.
+
+    The seen flag covers destroyed-root cycles: a test may destroy its root
+    before teardown, leaving unreachable Tk-owned cycles that still need full
+    collection on the test thread (#540). Live default root is a conservative
+    fallback for any still-active Tk state.
+    """
+    try:
+        import _tkinter
+
+        live_root = getattr(_tkinter, "_default_root", None) is not None
+    except Exception:
+        live_root = False
+    return _TK_GC["seen_tk_entrypoint"] or live_root
 
 
 @pytest.fixture(autouse=True)
-def _collect_test_garbage(request):
+def _collect_test_garbage():
     """Finalize cyclic test garbage on the owning test thread.
 
     Tk variable finalizers have thread affinity. If cyclic GC later runs on a
@@ -62,16 +99,17 @@ def _collect_test_garbage(request):
     their unreachable cycles here instead of on a later worker thread.
 
     Full-heap collection is the safe default for #540's Tk finalizer hazard.
-    It is expensive on large heaps, so only tests explicitly audited/marked as
-    ``non_tk_gc`` take the cheap young-generation sweep; unclassified tests
-    always take full collection.
+    It runs when an actual Tk root entry point was observed in this process or
+    a live Tk default root exists. Pure non-Tk tests take a cheap gen0/gen1
+    sweep (gen1 only when gen0 found garbage).
     """
     yield
-    if _non_tk_gc_opt_in(request):
-        if gc.collect(0):
-            gc.collect(1)
+    if _tk_gc_needed():
+        _TK_GC["seen_tk_entrypoint"] = False
+        gc.collect()
         return
-    gc.collect()
+    if gc.collect(0):
+        gc.collect(1)
 
 
 def pin_override(monkeypatch, pins, *, raising=True):
