@@ -1,0 +1,80 @@
+﻿name: Run row compaction benchmark
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark_row_compaction.py'
+      - 'coretax_badan_template.py'
+      - 'coretax_template_cells.py'
+      - 'coretax_masa_templates.py'
+      - 'coretax_pph21.py'
+      - '.github/workflows/run-row-compaction-benchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-row-compaction-benchmark-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Benchmark (windows-2022, ${{ matrix.case }})
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        case:
+          - contiguous-100
+          - alternating-1000
+          - alternating-5000
+          - sparse-10000
+          - no-delete-10000
+    env:
+      BENCHMARK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PYTHONUTF8: '1'
+      PYTHON_VERSION: '3.14.8'
+      PYTHON_KEY: windows-x86_64-none
+      BENCHMARK_PYTHON: .venv/Scripts/python.exe
+      BENCHMARK_CASES: ${{ matrix.case }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BENCHMARK_SHA }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          checksum: 4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f
+          python-version: '3.14.8'
+          enable-cache: false
+      - name: Install the reviewed hash-locked Python environment
+        run: |
+          uv python install "cpython-${env:PYTHON_VERSION}-${env:PYTHON_KEY}" --no-bin --no-registry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv venv --managed-python --python "$env:PYTHON_VERSION+gil" .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip sync --python $env:BENCHMARK_PYTHON --require-hashes --only-binary :all: locks/test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip check --python $env:BENCHMARK_PYTHON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Benchmark synthetic row compaction in isolated processes
+        run: |
+          & $env:BENCHMARK_PYTHON -m scripts.benchmark_row_compaction --cases $env:BENCHMARK_CASES --output "$env:RUNNER_TEMP/row-compaction-benchmark.json"
+          exit $LASTEXITCODE
+      - name: Retain synthetic measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: row-compaction-benchmark-windows-2022-${{ matrix.case }}-${{ env.BENCHMARK_SHA }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/row-compaction-benchmark.json
+          if-no-files-found: error
+          retention-days: 14

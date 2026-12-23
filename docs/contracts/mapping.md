@@ -60,6 +60,28 @@ reference-merge checks. Plan against copied post-growth merge geometry before
 mutating the sheet; retain existing totals, subsequent blocks, styles and final
 compaction. Do not append5322 after totals or change the sanitized resource.
 
+## Row compaction benchmark (#410)
+
+Row compaction remains deferred until measured on a hosted runner. The
+`run-row-compaction-benchmark.yml` workflow runs the current Corporate
+`_compact_layout`/`_remove_rows` and Masa `_compact_rows` paths on synthetic
+sheets for contiguous (100 rows), alternating (1,000 and 5,000), sparse
+(10,000) and no-delete (10,000) cases. Each fixture has header row 1, body
+rows `2..rows+1` and footer row `rows+2`, so the footer formula range is
+`C2:C{rows+1}` and the expected surviving row count is `rows+2-len(deleted)`.
+The production engine module is imported before RSS baseline, tracemalloc and
+the timer, so the reported sample measures only compaction. Each sample runs in
+its own process, reports deletion/run counts, native RSS and ordinary timings,
+and is persisted before the next sample starts under a per-job budget; traced
+samples are separate. `tests/test_row_compaction_parity.py` checks
+saved/reopened values, int/float/bool/formula/blank types, nondefault
+fonts/fills/alignment/protection/borders (including merged edges), number
+formats, merged ranges, row dimensions and footers for both engines, pins
+literal formula references after compaction and reopen, and covers
+whole/partial merge intersections and unsafe deletions. No production
+compaction change follows from the benchmark alone; caller-specific deletion
+policy stays separate.
+
 ## Masa compaction and percentage cells
 
 Approved compact Masa presentation: bind against original reference coordinates,
