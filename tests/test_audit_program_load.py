@@ -124,17 +124,29 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
         return _FakeContext(closed), object()
 
+    def fake_draft(payload, url):
+        return original
+
+    def fake_record(*args, **kwargs):
+        return None
+
+    def no_cancel():
+        pass
+
+    def fake_playwright():
+        return object()
+
     monkeypatch.setattr(load, 'temporary_profile', fake_profile)
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', _FakeApi)
-    monkeypatch.setattr(load, 'draft_from_view_payload', lambda payload, url: original)
-    monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    monkeypatch.setattr(load, 'draft_from_view_payload', fake_draft)
+    monkeypatch.setattr(load.diagnostics, 'record', fake_record)
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': ''}, tmp_path, 'synthetic-job', 'msedge', True,
-        events.append, lambda: None, _FakeRequests(folder, requests_seen, reply),
-        playwright_factory=lambda: object())
+        events.append, no_cancel, _FakeRequests(folder, requests_seen, reply),
+        playwright_factory=fake_playwright)
     return code, events, requests_seen, closed, draft_to_record(
         original, require_positions=False, require_papers=False)
 
@@ -166,3 +178,29 @@ def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatc
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'CANCELLED'
     assert events[-1]['percent'] == 5
+
+
+def test_controller_refuses_packet_for_another_case(tmp_path):
+    from dataclasses import replace
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    controller = JobController(tmp_path, lambda _event: None)
+    job_id = 'synthetic-audit'
+    request_id = 'a' * 32
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = SimpleNamespace(poll=lambda: None, stdin=io.StringIO())
+    controller._pending_request = (job_id, 'audit_program', request_id)
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    wrong = replace(draft(), case_url=CASE_URL[:-1] + '2')
+    packet = {'step': 'loaded',
+              'draft': draft_to_record(wrong, require_positions=False, require_papers=False)}
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    event = {'job_id': job_id, 'type': 'audit_program_required', 'request_id': request_id}
+    with pytest.raises(ValueError, match='case'):
+        controller.read_request(event)

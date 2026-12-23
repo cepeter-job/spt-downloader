@@ -264,11 +264,21 @@ def _validate_envelope(payload):
         raise AuditProgramRefused('flags')
 
 
+def _valid_selection(data):
+    normals = data.get('WorkingPaperTypeSelectionNormals')
+    zeroes = data.get('WorkingPaperTypeSelection001s')
+    return (type(normals) is list and type(zeroes) is list and normals == zeroes
+            and bool(normals)
+            and all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
+            and len(set(normals)) == len(normals))
+
+
 def validate_loaded_profile(data):
     """Require the loaded record to be the supported Normal/COMPLIANCE profile."""
     if (type(data) is not dict
             or data.get('DocumentVersioning') != 'Normal'
-            or data.get('AuditPurpose') != 'COMPLIANCE'):
+            or data.get('AuditPurpose') != 'COMPLIANCE'
+            or not _valid_selection(data)):
         raise AuditProgramRefused('profile')
     for key in _REVISION_COLLECTIONS:
         if data.get(key):
@@ -286,13 +296,6 @@ def _validate_profile(data):
     start = data['StartTaxablePeriod']
     end = data['EndTaxablePeriod']
     if start[4:] + start[:2] > end[4:] + end[:2]:
-        raise AuditProgramRefused('profile')
-    normals = data['WorkingPaperTypeSelectionNormals']
-    zeroes = data['WorkingPaperTypeSelection001s']
-    if (type(normals) is not list or type(zeroes) is not list or normals != zeroes
-            or not normals
-            or not all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
-            or len(set(normals)) != len(normals)):
         raise AuditProgramRefused('profile')
 
 

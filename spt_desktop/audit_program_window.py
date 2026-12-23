@@ -64,14 +64,15 @@ class _AuditProgramLayout:
         panel.columnconfigure(1, minsize=self._px(12))
         url = self._entry(panel, 'case_url', self.fields['case_url'], 0, 0)
         url.grid(columnspan=3)
-        self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
-                    choices=DOCUMENT_VERSIONS, readonly=True)
-        self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
-                    choices=(copy_text('audit_program.purpose.compliance'),))
+        version = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
+                              choices=DOCUMENT_VERSIONS, readonly=True)
+        purpose = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
+                              choices=(copy_text('audit_program.purpose.compliance'),))
         self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,
                                               readonly=True)
         self.period_end_entry = self._entry(panel, 'period_end', self.fields['period_end'], 4, 2,
                                             readonly=True)
+        self._case_inputs = (url, version, purpose, self.period_start_entry, self.period_end_entry)
 
         ttk.Label(panel, text=copy_text('audit_program.field.working_paper'),
                   style='SPT.Label.TLabel').grid(row=6, column=0, sticky='w', pady=(self._px(12), 0))
@@ -177,6 +178,8 @@ class _AuditProgramLayout:
         self._load_active = active
         state = ['disabled'] if active else ['!disabled']
         for widget in (self.template_button, self.load_button):
+            widget.state(state)
+        for widget in self._case_inputs:
             widget.state(state)
         self.notebook.state(state)
         self.paper_list.configure(state='disabled')
@@ -295,73 +298,8 @@ class _AuditProgramPositions:
         paper.focus_set()
 
 
-class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Toplevel):
-    def __init__(self, root, close, *, start_load=None, stop_load=None, year=None):
-        super().__init__(root)
-        self.title(copy_text('tools.audit_program'))
-        self.scale = configure_dialog(self, root, size_dip=(990, 650))
-        self._close = close
-        self._start_load = start_load
-        self._stop_load = stop_load
-        self._load_active = False
-        self._live_loaded = False
-        self.protocol('WM_DELETE_WINDOW', self._close_requested)
-        self.status = tk.StringVar(self)
-        self.fields = {name: tk.StringVar(self) for name in _HEADER}
-        self.positions = []
-        self._position_dialog = None
-        self._paper_order = ()
-
-        shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
-        shell.pack(fill='both', expand=True)
-        ttk.Label(shell, text=copy_text('audit_program.scope'),
-                  style='SPT.Caption.TLabel', wraplength=self._px(490)).pack(anchor='w')
-        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
-        footer.pack(side='bottom', fill='x', pady=(self._px(10), 0))
-        ttk.Label(footer, textvariable=self.status, style='SPT.TLabel',
-                  wraplength=self._px(490)).pack(anchor='w')
-        buttons = ttk.Frame(footer, style='SPT.Card.TFrame')
-        buttons.pack(fill='x', pady=(self._px(6), 0))
-        self.template_button = self._button(buttons, 'audit_program.save_template', self._save_template)
-        self.template_button.pack(side='left', padx=(0, self._px(8)))
-        self.load_button = self._button(buttons, 'audit_program.load_live', self._load_live)
-        self.load_button.pack(side='left')
-        self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
-        self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
-        self.save_button.state(['disabled'])
-        self.save_button.pack(side='right')
-
-        self.notebook = ttk.Notebook(shell)
-        self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
-        self._make_case_tab(self._tab(self.notebook, 'audit_program.tab.case'))
-        self._make_positions_tab(self._tab(self.notebook, 'audit_program.tab.positions'))
-        self._make_notes_tab(self._tab(self.notebook, 'audit_program.tab.notes'))
-        self.notebook.enable_traversal()
-        default_year = (str(year) if isinstance(year, (str, int))
-                        and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
-        self._populate(AuditDraft(
-            document_version=DOCUMENT_VERSIONS[0],
-            purpose=copy_text('audit_program.purpose.compliance'),
-            period_start=f'{default_year}-01',
-            period_end=f'{default_year}-12',
-            working_papers=WORKING_PAPERS,
-        ))
-
-    def allow_discard(self):
-        if self._position_editor_open():
-            return False
-        return self._snapshot() == self._baseline or messagebox.askyesno(
-            self.title(), copy_text('audit_program.discard'), parent=self, default='no')
-
-    def _close_requested(self):
-        if self._load_active:
-            self._stop_loading()
-            return
-        if self.allow_discard():
-            self._close()
-
-    def _filetypes(self):
-        return ((copy_text('audit_program.filetype'), '*.json'),)
+class _AuditProgramLoad:
+    """Stage, verify and commit one live-loaded draft."""
 
     def _save_template(self):
         if self._load_active or self._position_editor_open():
@@ -389,10 +327,22 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         self._baseline = draft
         self.status.set(copy_text('audit_program.template_saved'))
 
+    def _invalidate_loaded(self):
+        self._live_loaded = False
+        self._loaded_case_url = None
+        self.save_button.state(['disabled'])
+
+    def _case_changed(self, *_args):
+        if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
+            self._invalidate_loaded()
+
     def _save(self):
         if not self._live_loaded or self._load_active or self._position_editor_open():
             return
         draft = self._snapshot()
+        if draft.case_url != self._loaded_case_url:
+            self._invalidate_loaded()
+            return
         try:
             validate_draft(draft)
         except AuditDraftError as error:
@@ -436,37 +386,143 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         if not started:
             self.status.set(copy_text('audit_program.error.start'))
             return
+        self._discard_staged()
+        self._load_start_snapshot = self._snapshot()
         self._set_loading(True)
 
     def _stop_loading(self):
         if not self._load_active:
             return
+        self._discard_staged()
         self.status.set(copy_text('audit_program.stopping'))
         self.stop_button.state(['disabled'])
         if self._stop_load is not None:
             try:
                 self._stop_load()
             except (OSError, RuntimeError, ValueError):
+                # Stop is best effort; the terminal event restores the editor.
                 pass
 
-    def update_load(self, event):
-        message = event.get('message')
-        if isinstance(message, str):
-            self.status.set(message)
-        if event.get('type') == 'terminal':
-            self._set_loading(False)
+    def _discard_staged(self):
+        self._staged_draft = None
+        self._staged_accepted = False
+        self._load_start_snapshot = None
 
-    def present_loaded(self, packet):
+    def stage_loaded(self, packet):
         try:
             draft = load_packet_draft(packet)
         except AuditDraftError:
             self.status.set(copy_text('audit_program.error.load'))
             return False
-        if not self.allow_discard():
+        self._staged_draft = draft
+        self._staged_accepted = False
+        return True
+
+    def mark_staged_accepted(self):
+        if self._staged_draft is not None:
+            self._staged_accepted = True
+
+    def commit_loaded(self):
+        draft = self._staged_draft
+        if draft is None or not self._staged_accepted:
             return False
+        if (self._load_start_snapshot is not None
+                and self._snapshot() != self._load_start_snapshot
+                and not self.allow_discard()):
+            self._discard_staged()
+            return False
+        self._live_loaded = False
+        self._loaded_case_url = None
         self._populate(draft)
         self._live_loaded = True
+        self._loaded_case_url = draft.case_url
+        self._discard_staged()
         if not self._load_active:
             self.save_button.state(['!disabled'])
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
+
+    def update_load(self, event):
+        message = event.get('message')
+        if isinstance(message, str):
+            self.status.set(message)
+        if event.get('type') != 'terminal':
+            return
+        self._set_loading(False)
+        if event.get('status') == 'COMPLETE' and self.commit_loaded():
+            return
+        self._discard_staged()
+
+
+class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProgramLoad, tk.Toplevel):
+    def __init__(self, root, close, *, start_load=None, stop_load=None, year=None):
+        super().__init__(root)
+        self.title(copy_text('tools.audit_program'))
+        self.scale = configure_dialog(self, root, size_dip=(990, 650))
+        self._close = close
+        self._start_load = start_load
+        self._stop_load = stop_load
+        self._load_active = False
+        self._live_loaded = False
+        self._loaded_case_url = None
+        self._staged_draft = None
+        self._staged_accepted = False
+        self._load_start_snapshot = None
+        self.protocol('WM_DELETE_WINDOW', self._close_requested)
+        self.status = tk.StringVar(self)
+        self.fields = {name: tk.StringVar(self) for name in _HEADER}
+        self.positions = []
+        self._position_dialog = None
+        self._paper_order = ()
+
+        shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
+        shell.pack(fill='both', expand=True)
+        ttk.Label(shell, text=copy_text('audit_program.scope'),
+                  style='SPT.Caption.TLabel', wraplength=self._px(490)).pack(anchor='w')
+        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
+        footer.pack(side='bottom', fill='x', pady=(self._px(10), 0))
+        ttk.Label(footer, textvariable=self.status, style='SPT.TLabel',
+                  wraplength=self._px(490)).pack(anchor='w')
+        buttons = ttk.Frame(footer, style='SPT.Card.TFrame')
+        buttons.pack(fill='x', pady=(self._px(6), 0))
+        self.template_button = self._button(buttons, 'audit_program.save_template', self._save_template)
+        self.template_button.pack(side='left', padx=(0, self._px(8)))
+        self.load_button = self._button(buttons, 'audit_program.load_live', self._load_live)
+        self.load_button.pack(side='left')
+        self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
+        self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
+        self.save_button.state(['disabled'])
+        self.save_button.pack(side='right')
+
+        self.notebook = ttk.Notebook(shell)
+        self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        self._make_case_tab(self._tab(self.notebook, 'audit_program.tab.case'))
+        self._make_positions_tab(self._tab(self.notebook, 'audit_program.tab.positions'))
+        self._make_notes_tab(self._tab(self.notebook, 'audit_program.tab.notes'))
+        self.notebook.enable_traversal()
+        self.fields['case_url'].trace_add('write', self._case_changed)
+        default_year = (str(year) if isinstance(year, (str, int))
+                        and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
+        self._populate(AuditDraft(
+            document_version=DOCUMENT_VERSIONS[0],
+            purpose=copy_text('audit_program.purpose.compliance'),
+            period_start=f'{default_year}-01',
+            period_end=f'{default_year}-12',
+            working_papers=WORKING_PAPERS,
+        ))
+
+    def allow_discard(self):
+        if self._position_editor_open():
+            return False
+        return self._snapshot() == self._baseline or messagebox.askyesno(
+            self.title(), copy_text('audit_program.discard'), parent=self, default='no')
+
+    def _close_requested(self):
+        if self._load_active:
+            self._stop_loading()
+            return
+        if self.allow_discard():
+            self._close()
+
+    def _filetypes(self):
+        return ((copy_text('audit_program.filetype'), '*.json'),)

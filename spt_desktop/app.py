@@ -1103,18 +1103,23 @@ class _KkpWindowsMixin:
                 return
             try:
                 packet = self.controller.read_request(event)
-                applied = editor.present_loaded(packet)
+                staged = editor.stage_loaded(packet)
             except (KeyError, OSError, RuntimeError, ValueError):
+                editor.discard_staged()
                 self.stop()
                 return
-            reply = ({'received': True, 'digest': preview_digest(packet)} if applied
+            reply = ({'received': True, 'digest': preview_digest(packet)} if staged
                      else {'received': False})
             try:
                 accepted = self.controller.respond('audit_program', event['request_id'], reply)
             except (KeyError, OSError, RuntimeError, ValueError):
                 accepted = False
-            if not accepted:
-                self.stop()
+            if accepted and staged:
+                editor.mark_staged_accepted()
+            else:
+                editor.discard_staged()
+                if not accepted:
+                    self.stop()
             return
         display_message = _event_display_message(event, 'audit_program')
         self.status.set(display_message[:500])

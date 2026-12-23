@@ -18,7 +18,7 @@ Saat jendela dibuka, editor mengisi nilai awal berikut:
 
 Ini sejalan dengan Coretax KKP Generator yang memakai bulan awal `01`, bulan
 akhir `12`, dan tahun dari formulir utama/tahun berjalan. Nilai awal hanya
-mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
+mengisi draf lokal; operator tetap dapat mengubah isian lain sebelum menyimpan.
 
 ## Fungsi antarmuka
 
@@ -35,7 +35,9 @@ mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
 
 - **Tautan Alur Kasus Coretax**: hanya menerima tautan HTTPS
   `case-management/id-ID/case-routing/{uuid}` yang sudah diperiksa. Tautan ini
-  mengikat kasus untuk pemuatan live dan validasi draf.
+  mengikat kasus untuk pemuatan live dan validasi draf. Mengubah tautan setelah
+  pemuatan live berhasil membatalkan status data live dan menonaktifkan
+  **Simpan** sampai pemuatan berikutnya berhasil.
 - **Versi Dokumen**: pilihan `Normal`, `Perubahan`, dan `Perubahan Selanjutnya`.
   Nilai awal `Normal`. Versi adalah metadata draf; pemuatan live hanya menerima
   profil `Normal`/`COMPLIANCE` yang didukung jalur baca.
@@ -82,21 +84,28 @@ mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
   melalui sesi aplikasi, mengikat halaman kasus dan iframe formulir, membaca
   rekaman melalui jalur baca yang ditinjau, lalu mengirim satu draf tervalidasi
   ke editor. Tidak ada panggilan tulis Coretax. Saat berjalan, tombol
-  **Hentikan Proses** muncul dan kontrol editor dinonaktifkan sampai selesai.
+  **Hentikan Proses** muncul dan kontrol editor, termasuk isian kasus,
+  dinonaktifkan sampai selesai. Draf ditahan sementara dan baru diterapkan
+  setelah bukti terima cocok dan worker melaporkan terminal `COMPLETE` tanpa
+  Stop; kegagalan, pembatalan, atau Stop mempertahankan draf sebelumnya.
 - **Simpan**: hanya aktif setelah **Muat Data dari Coretax** berhasil memuat
-  data sekali. Tombol ini memvalidasi draf, meminta lokasi berkas JSON, lalu
-  menulis draf secara atomik. Tombol ini tidak menulis ke Coretax.
+  data sekali untuk tautan kasus yang sama. Tombol ini memvalidasi draf,
+  meminta lokasi berkas JSON, lalu menulis draf secara atomik. Tombol ini tidak
+  menulis ke Coretax.
 
 ## Batas data live
 
 Pemuatan live memetakan versi `Normal`, tujuan `COMPLIANCE`, periode
 `TTTT-BB`, pilihan kertas kerja, serta baris rencana dan uraian Normal ke draf
-editor. Kode yang dikenal dipetakan kembali ke label tampilan; kode yang tidak
-dikenal ditolak. Baris pos umum, baris perubahan, identitas wajib pajak,
-lampiran, dan catatan lokal tidak diubah oleh pemetaan ini. Payload **Simpan**
-Coretax tetap dibangun hanya dari rekaman yang dimuat dan menimpa field draf
-yang ditinjau. Kontrak [Audit Program](contracts/audit-program.md) mengizinkan
-satu panggilan **Simpan** Coretax yang sempit; jendela desktop masih menyimpan
-draf lokal sampai aksi Simpan langsung beserta konfirmasinya dipasang dan
-diuji. [Analisis Coretax](superpowers/reports/2026-12-21-audit-program-coretax.md)
+editor. Kedua daftar pilihan kertas kerja harus sama; kode yang dikenal
+dipetakan kembali ke label tampilan, kode yang tidak dikenal ditolak. Koleksi
+rencana atau uraian Normal yang tidak kosong untuk kertas kerja yang tidak
+dipilih juga ditolak agar pemetaan tidak diam-diam kehilangan baris. Baris pos
+umum, baris perubahan, identitas wajib pajak, lampiran, dan catatan lokal tidak
+diubah oleh pemetaan ini. Payload **Simpan** Coretax tetap dibangun hanya dari
+rekaman yang dimuat dan menimpa field draf yang ditinjau. Kontrak
+[Audit Program](contracts/audit-program.md) mengizinkan satu panggilan
+**Simpan** Coretax yang sempit; jendela desktop masih menyimpan draf lokal
+sampai aksi Simpan langsung beserta konfirmasinya dipasang dan diuji.
+[Analisis Coretax](superpowers/reports/2026-12-21-audit-program-coretax.md)
 · [Rencana](superpowers/plans/2026-12-21-audit-program-generator.md)

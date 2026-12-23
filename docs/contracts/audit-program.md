@@ -85,8 +85,9 @@ revision collections, unknown row keys and unsupported scalar types.
 `spt_desktop/audit_program_payload.py` builds a complete payload only from one
 loaded form record. It uses the same loaded-profile check as the API and
 refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
-`AuditPurpose` is not `COMPLIANCE`, or whose revision collections are non-empty,
-then preserves that loaded profile and identity. It preserves the loaded `Data` object and overlays
+`AuditPurpose` is not `COMPLIANCE`, whose two working-paper selector lists
+disagree, or whose revision collections are non-empty, then preserves that
+loaded profile and identity. It preserves the loaded `Data` object and overlays
 only the reviewed draft fields: periods, working-paper selection and the Normal
 plan/uraian rows. Loaded identity, attachments, other rows and revision
 collections stay as returned by Coretax; the validator still refuses a
@@ -94,7 +95,10 @@ non-empty revision collection because this flow is Normal-only. The local draft
 never replaces the whole `Data` object, and the builder refuses unknown
 working-paper, return-type, position, method or technique mappings instead of
 guessing codes. The draft's exact case-routing link must also match the loaded
-`CaseAggregateIdentifier`.
+`CaseAggregateIdentifier`. The live loader additionally refuses a non-empty
+Normal plan or uraian collection for an unselected working paper, or a malformed
+reviewed collection, instead of silently projecting a partial record as
+complete.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
@@ -115,15 +119,26 @@ operator's saved browser and the **jalankan proses sedot di background**
 preference: headless when enabled, visible when disabled. The worker uses the
 same owned authentication and `AuditProgramPage`/`AuditProgramApi` read path,
 maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
-through the private interaction channel. No Coretax write is sent. The editor
-asks before discarding unsaved changes and disables editing while the load is
-active. Loaded positions may be empty; local draft save still requires at least
-one position. The editor prefills the period range and all 14 working papers and
-keeps both fields locked. **Simpan** stays disabled until one live load has succeeded, while
-**Simpan Template** replaces the former **Buka Draf Lokal** action and writes
-the current editor values to a local JSON template. Local notes are not loaded
-from Coretax and are not part of the
-payload overlay.
+through the private interaction channel. No Coretax write is sent. The active
+job retains the authorized case URL and UUID, and the controller refuses any
+packet whose draft case does not match before the editor stages it. The editor
+asks before discarding unsaved changes and disables individual case, position
+and note inputs while the load is active. Loaded positions may be empty; local
+draft save still requires at least one position. The editor prefills the period
+range and all 14 working papers and keeps both fields locked. **Simpan** stays
+disabled until one live load has succeeded, while **Simpan Template** replaces
+the former **Buka Draf Lokal** action and writes the current editor values to a
+local JSON template. Local notes are not loaded from Coretax and are not part
+of the payload overlay.
+
+The validated packet is staged privately and applied only after the controller
+accepts the matching receipt and the worker reports terminal `COMPLETE` without
+Stop. A rejected receipt, failed or cancelled terminal, or Stop preserves the
+previous editor draft and loaded provenance. The editor does not ask for a
+second discard confirmation when the operator already authorized replacement
+and the editor state has not changed since the load started. Changing the case
+link after a successful load invalidates loaded provenance and disables
+**Simpan**, so rows loaded for one case cannot be saved under another case link.
 
 ## Transport and response
 

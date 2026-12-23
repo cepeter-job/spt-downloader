@@ -54,10 +54,15 @@ Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
 Editor memvalidasi tautan Alur Kasus dan menyimpan template/draf JSON versi 1.
 Periode awal/akhir dan pilihan kertas kerja terisi awal dan tidak dapat diubah.
 Tombol **Simpan** baru aktif setelah **Muat Data dari Coretax** berhasil dimuat
-sekali. Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Tombol **Muat
-Data dari Coretax** menjalankan worker `audit_program` dengan pengaturan
-browser dan background yang sama dengan pekerjaan lain, membaca formulir
-melalui jalur baca yang ditinjau, lalu mengisi editor tanpa menulis ke Coretax.
+sekali untuk tautan kasus yang sama. Tautan yang lolos hanya boleh dibuka
+melalui tindakan operator. Tombol **Muat Data dari Coretax** menjalankan worker
+`audit_program` dengan pengaturan browser dan background yang sama dengan
+pekerjaan lain, membaca formulir melalui jalur baca yang ditinjau, lalu
+menahan draf tervalidasi secara privat sampai bukti terima cocok dan terminal
+`COMPLETE` tanpa Stop; kegagalan atau Stop mempertahankan draf sebelumnya.
+Kontrol editor, termasuk isian kasus, dinonaktifkan saat pemuatan aktif, dan
+mengubah tautan setelah pemuatan berhasil membatalkan status data live. Tidak
+ada penulisan ke Coretax.
 Kontrak [Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan**
 Coretax yang sempit setelah profil payload lengkap ditinjau. Jendela desktop
 masih menyimpan draf lokal dan tidak memanggil penulisan Coretax. Lihat

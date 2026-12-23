@@ -329,3 +329,41 @@ def test_loader_allows_empty_positions_and_refuses_bad_bindings():
     bad_paper['Data']['WorkingPaperTypeSelection001s'] = ['WP_UNKNOWN']
     with pytest.raises(AuditProgramRefused, match='profile'):
         draft_from_view_payload(bad_paper, CASE_URL)
+
+
+def test_loader_refuses_contradictory_selection_lists():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data']['WorkingPaperTypeSelection001s'] = ['WP_VAT_VAT']
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        draft_from_view_payload(loaded, CASE_URL)
+
+
+@pytest.mark.parametrize('collection', [
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+])
+def test_loader_refuses_nonempty_unselected_reviewed_collection(collection):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data'][collection] = [{'synthetic': 'drift'}]
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        draft_from_view_payload(loaded, CASE_URL)
+
+
+@pytest.mark.parametrize('collection', [
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+])
+def test_loader_refuses_malformed_unselected_reviewed_collection(collection):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data'][collection] = {'synthetic': 'drift'}
+    with pytest.raises(AuditProgramRefused, match='collection'):
+        draft_from_view_payload(loaded, CASE_URL)

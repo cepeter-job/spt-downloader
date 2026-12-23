@@ -70,6 +70,7 @@ def _remove_requests_folder(requests):
     try:
         requests.folder.rmdir()
     except OSError:
+        # Cleanup is best effort; the load result is already fixed.
         pass
 
 

@@ -37,6 +37,15 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
+def _audit_program_case(operation, start_payload):
+    if operation != 'audit_program' or not isinstance(start_payload, dict):
+        return None
+    url = start_payload.get('url')
+    if not isinstance(url, str):
+        return None
+    return (url, url.rsplit('/', 1)[-1].lower())
+
+
 def _valid_attachment_event(event, operation, kind):
     if not any(key in event for key in ATTACHMENT_KEYS):
         return True
@@ -199,6 +208,7 @@ class _JobLaunchMixin:
         self.operation=operation
         self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
                                     and start_payload['input'].get('list_existing') is True)
+        self._audit_program_case = _audit_program_case(operation, start_payload)
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -347,6 +357,14 @@ class _JobConsentMixin:
                 and self._pending_request==(job_id,kind,request_id)
                 and self.process is not None and self.process.poll() is None)
 
+    def _audit_program_packet(self, packet):
+        draft = load_packet_draft(packet)
+        expected = self._audit_program_case
+        if (expected is None or draft.case_url != expected[0]
+                or draft.case_url.rsplit('/', 1)[-1].lower() != expected[1]):
+            raise ValueError('Audit program packet case does not match the active job')
+        return packet
+
     def read_request(self,event):
         event_type = event.get('type', '')
         kind = (event_type.removesuffix('_required')
@@ -360,7 +378,7 @@ class _JobConsentMixin:
             if self._kkp_inventory_only:
                 inventory_display_rows(packet)
         elif kind == 'audit_program':
-            load_packet_draft(packet)
+            self._audit_program_packet(packet)
         return packet
 
     def respond(self,kind,request_id,payload):
@@ -519,6 +537,7 @@ class _JobLifecycleMixin:
         self._pending_request=None
         self._seen_requests.clear()
         self._kkp_inventory_only=False
+        self._audit_program_case=None
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -597,3 +616,4 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._pending_request=None
         self._seen_requests=set()
         self._kkp_inventory_only=False
+        self._audit_program_case=None

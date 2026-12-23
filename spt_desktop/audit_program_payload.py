@@ -411,6 +411,17 @@ def _loaded_positions(data, code, label):
     return positions
 
 
+def _validate_reviewed_collections(data, codes):
+    selected = set(codes)
+    for code in _WORKING_PAPER_CODES.values():
+        plan = data[_PLAN_COLLECTIONS[code]]
+        uraian = data[_URAIAN_COLLECTIONS[code]]
+        if type(plan) is not list or type(uraian) is not list:
+            raise AuditProgramRefused('collection')
+        if code not in selected and (plan or uraian):
+            raise AuditProgramRefused('profile')
+
+
 def draft_from_view_payload(view_payload, case_url):
     """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
     _validate_view_payload(view_payload)
@@ -429,9 +440,7 @@ def draft_from_view_payload(view_payload, case_url):
     if period_start > period_end:
         raise AuditProgramRefused('period')
     codes = data['WorkingPaperTypeSelectionNormals']
-    if (type(codes) is not list or len(set(codes)) != len(codes)
-            or any(not isinstance(code, str) or code not in _WORKING_PAPER_LABELS for code in codes)):
-        raise AuditProgramRefused('papers')
+    _validate_reviewed_collections(data, codes)
     labels = tuple(_WORKING_PAPER_LABELS[code] for code in codes)
     positions = []
     for code, label in zip(codes, labels, strict=True):
