@@ -41,8 +41,18 @@ def _no_page_pacing(monkeypatch):
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
+def _non_tk_gc_opt_in(request):
+    """Explicit, audited opt-in for cheap GC on a known-non-Tk test.
+
+    Default is full collection. Negative source scanning is not proof a test is
+    Tk-free (indirect imports/fixtures/aliases can own Tk roots), so only tests
+    explicitly marked ``non_tk_gc`` may use the cheap gen0/gen1 path.
+    """
+    return request.node.get_closest_marker("non_tk_gc") is not None
+
+
 @pytest.fixture(autouse=True)
-def _collect_test_garbage():
+def _collect_test_garbage(request):
     """Finalize cyclic test garbage on the owning test thread.
 
     Tk variable finalizers have thread affinity. If cyclic GC later runs on a
@@ -52,17 +62,16 @@ def _collect_test_garbage():
     their unreachable cycles here instead of on a later worker thread.
 
     Full-heap collection is the safe default for #540's Tk finalizer hazard.
-    It is expensive on large heaps, so skip it unless this test (or a prior
-    test in the same process) actually created a Tk root. _tkinter reports a
-    live default root while Tk-owned objects exist.
+    It is expensive on large heaps, so only tests explicitly audited/marked as
+    ``non_tk_gc`` take the cheap young-generation sweep; unclassified tests
+    always take full collection.
     """
     yield
-    tk = __import__("sys").modules.get("tkinter") or __import__("sys").modules.get("_tkinter")
-    has_tk_root = bool(getattr(tk, "_default_root", None)) if tk else False
-    if has_tk_root:
-        gc.collect()
-    elif gc.collect(0):
-        gc.collect(1)
+    if _non_tk_gc_opt_in(request):
+        if gc.collect(0):
+            gc.collect(1)
+        return
+    gc.collect()
 
 
 def pin_override(monkeypatch, pins, *, raising=True):

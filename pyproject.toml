@@ -1,6 +1,9 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --durations=10"
+markers = [
+    "non_tk_gc: audited opt-in for cheap gen0/gen1 GC (default is full GC for Tk-finalizer safety)",
+]
 
 [tool.mypy]
 python_version = "3.14"
