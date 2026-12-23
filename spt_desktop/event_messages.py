@@ -458,6 +458,26 @@ MESSAGES = {
         "worker.audit_program.error", "terminal", "audit_program", "ERROR",
         "audit_program", "none",
         "Pemuatan data Program Pemeriksaan gagal.", (), False),
+    "audit_program.sync_loading": MessageSpec(
+        "worker.audit_program.sync_loading", "progress", "audit_program", None,
+        "audit_program", "none",
+        "Memperbarui daftar referensi Program Pemeriksaan dari Coretax.", (), False),
+    "audit_program.sync_complete": MessageSpec(
+        "worker.audit_program.sync_complete", "terminal", "audit_program", "COMPLETE",
+        "audit_program", "none",
+        "Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.", (), False),
+    "audit_program.sync_blocked": MessageSpec(
+        "worker.audit_program.sync_blocked", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.", (), False),
+    "audit_program.sync_cancelled": MessageSpec(
+        "worker.audit_program.sync_cancelled", "terminal", "audit_program", "CANCELLED",
+        "audit_program", "none",
+        "Pembaruan daftar referensi Program Pemeriksaan dihentikan.", (), False),
+    "audit_program.sync_error": MessageSpec(
+        "worker.audit_program.sync_error", "terminal", "audit_program", "ERROR",
+        "audit_program", "none",
+        "Pembaruan daftar referensi Program Pemeriksaan gagal.", (), False),
     "audit_program.controller.cancelled": MessageSpec(
         "worker.audit_program.cancelled", "terminal", "*", "CANCELLED",
         "audit_program", "none",
@@ -466,6 +486,14 @@ MESSAGES = {
         "worker.audit_program.controller_error", "terminal", "*", "ERROR",
         "audit_program", "none",
         "Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.", (), True),
+    "audit_program.sync_controller.cancelled": MessageSpec(
+        "worker.audit_program.sync_cancelled", "terminal", "*", "CANCELLED",
+        "audit_program", "none",
+        "Pembaruan daftar referensi Program Pemeriksaan dihentikan.", (), True),
+    "audit_program.sync_controller.error": MessageSpec(
+        "worker.audit_program.sync_controller_error", "terminal", "*", "ERROR",
+        "audit_program", "none",
+        "Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.", (), True),
 }
 
 UNKNOWN_CODE = 'message_unavailable'

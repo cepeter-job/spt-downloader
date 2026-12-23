@@ -124,7 +124,7 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
         return _FakeContext(closed), object()
 
-    def fake_draft(payload, url):
+    def fake_draft(payload, url, catalog=None):
         return original
 
     def fake_record(*args, **kwargs):
@@ -204,3 +204,92 @@ def test_controller_refuses_packet_for_another_case(tmp_path):
     event = {'job_id': job_id, 'type': 'audit_program_required', 'request_id': request_id}
     with pytest.raises(ValueError, match='case'):
         controller.read_request(event)
+
+
+def _reference_groups():
+    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+
+    entries = load_bundled_catalog()
+    return [
+        {'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
+            for code, caption in entries[section].items()
+        ]}
+        for section, kind in REFERENCE_TYPES.items()
+    ]
+
+
+def test_controller_starts_audit_program_catalog_sync(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    calls = []
+    controller = JobController(tmp_path, lambda _event: None)
+
+    def start_worker(arguments, browser, headless, operation, *, start_payload=None):
+        calls.append((arguments, browser, headless, operation, start_payload))
+        return 'synthetic-sync'
+
+    monkeypatch.setattr(controller, '_start_worker', start_worker)
+    assert controller.start_audit_program(
+        CASE_URL, 'msedge', True, account='SYNTHETIC_ACCOUNT', sync_catalog=True) == 'synthetic-sync'
+    assert calls == [
+        (['--audit-program'], 'msedge', True, 'audit_program',
+         {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT', 'mode': 'sync_catalog'}),
+    ]
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog='yes')
+
+
+def test_worker_sync_saves_catalog_without_write(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from spt_desktop import audit_program_load as load
+    from spt_desktop.audit_program_catalog import load_catalog
+
+    events = []
+    closed = []
+    folder = tmp_path / 'requests'
+    folder.mkdir()
+
+    class SyncApi:
+        def __init__(self, portal, check_cancel, case_id):
+            pass
+
+        def read_reference(self):
+            return _reference_groups()
+
+    @contextmanager
+    def fake_profile(root, kind):
+        yield tmp_path / 'profile'
+
+    @contextmanager
+    def fake_ca(playwright):
+        yield object()
+
+    def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
+        return _FakeContext(closed), object()
+
+    def no_cancel():
+        pass
+
+    def fake_playwright():
+        return object()
+
+    monkeypatch.setattr(load, 'temporary_profile', fake_profile)
+    monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
+    monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', SyncApi)
+    monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    code = load.run_audit_program_load(
+        {'url': CASE_URL, 'account': '', 'mode': 'sync_catalog'}, tmp_path, 'synthetic-sync',
+        'msedge', True, events.append, no_cancel, _FakeRequests(folder, [], lambda packet: {}),
+        playwright_factory=fake_playwright)
+    assert code == 0
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['percent'] == 100
+    assert events[-1]['stage'] == 'audit_program'
+    assert (tmp_path / 'audit-program-catalog.json').is_file()
+    assert load_catalog(tmp_path)['working_papers']
+    assert not (tmp_path / 'requests').exists()

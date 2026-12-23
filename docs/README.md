@@ -19,7 +19,7 @@ Status integrasi, penerimaan dan backlog pada 10 Desember 2026: [snapshot proyek
 | Menemukan fungsi yang perlu diubah | [Peta kode](peta-kode.md) | Alur CLI/desktop, pemilik data, fungsi penting dan tes terkait. |
 | Versi dan dependensi | [Kebijakan Python](python-314.md) | Pin produksi, lock, migrasi worker dan batas rollback; bukan salinan setup. |
 | Kontrak backend | [Arsitektur](arsitektur.md) | Scope, akses baca, proses, sumber nilai, Excel/PDF dan publikasi. |
-| Menyiapkan Program Pemeriksaan | [Audit Program Generator](audit-program-generator.md) | Pilihan kertas kerja, pos, uraian, muat data live dari Coretax, dan simpan draf lokal. |
+| Menyiapkan Program Pemeriksaan | [Audit Program Generator](audit-program-generator.md) | Pilihan kertas kerja, pos, uraian, muat data live dari Coretax, sinkronisasi katalog referensi, dan simpan draf lokal. |
 | Desain antarmuka | [UI/UX desain B](ui-ux/README.md) | Navigasi ke baseline, bahasa, interaksi dan checklist; bukan kontrak backend kedua. |
 | Pipeline dan distribusi | [CI dan rilis](ci-dan-rilis.md) | Routing, cache, gate, artifact, provenance dan branch cleanup. |
 | Error yang sedang terjadi | [Pemecahan masalah](pemecahan-masalah.md) | Gejala, tindakan aman, dan arah ke panduan rinci. |

@@ -11,6 +11,9 @@ from . import diagnostics
 from .audit_program import AuditDraftError, draft_to_record, validate_case_url
 from .audit_program_api import AuditProgramApi, AuditProgramRefused
 from .audit_program_browser import AuditProgramPage
+from .audit_program_catalog import (
+    AuditCatalogError, catalog_entries, load_catalog, save_catalog,
+)
 from .audit_program_payload import draft_from_view_payload
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
@@ -24,8 +27,12 @@ def _valid_account(account):
 
 
 def _valid_payload(payload):
-    return (isinstance(payload, dict) and set(payload) == {'url', 'account'}
-            and _valid_account(payload['account']))
+    if not isinstance(payload, dict) or not _valid_account(payload.get('account')):
+        return False
+    keys = set(payload)
+    if keys == {'url', 'account'}:
+        return True
+    return keys == {'url', 'account', 'mode'} and payload['mode'] == 'sync_catalog'
 
 
 def _receipt_ok(reply, packet):
@@ -45,16 +52,17 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
         context, page = authenticate_owned(playwright, profile, browser, headless,
                                            auth_event, check_cancel, account=account)
         try:
-            send('progress', 'Memuat data Program Pemeriksaan dari Coretax…')
+            send('progress', 'Memuat data Program Pemeriksaan dari Coretax.')
             portal = AuditProgramPage(page, url, check_cancel)
             api = AuditProgramApi(portal, check_cancel, portal.case_id)
             sub_process_id, _ = portal.frame_ids()
             workflow_step_id, _ = api.routing_binding(sub_process_id)
             view_payload = api.view(sub_process_id, workflow_step_id)
-            draft = draft_from_view_payload(view_payload, url)
+            catalog = load_catalog(root)
+            draft = draft_from_view_payload(view_payload, url, catalog=catalog)
             packet = {'step': 'loaded',
                       'draft': draft_to_record(draft, require_positions=False,
-                                               require_papers=False)}
+                                               require_papers=False, catalog=catalog)}
             reply = requests.request('audit_program', packet, 5)
             if reply == {'received': False}:
                 return None
@@ -62,6 +70,33 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                 raise AuditProgramRefused('receipt')
             check_cancel()
             return draft
+        finally:
+            context.close()
+
+
+def _read_live_catalog(payload, root, browser, headless, auth_event, check_cancel,
+                       playwright_factory, send):
+    try:
+        url = validate_case_url(payload['url'])
+    except AuditDraftError as error:
+        raise AuditProgramRefused('case') from error
+    account = payload['account']
+    with (temporary_profile(root, 'login-run') as profile,
+          system_ca_manager(playwright_factory()) as playwright):
+        context, page = authenticate_owned(playwright, profile, browser, headless,
+                                           auth_event, check_cancel, account=account)
+        try:
+            send('progress', 'Memperbarui daftar referensi Program Pemeriksaan dari Coretax.')
+            portal = AuditProgramPage(page, url, check_cancel)
+            api = AuditProgramApi(portal, check_cancel, portal.case_id)
+            groups = api.read_reference()
+            try:
+                entries = catalog_entries(groups)
+                save_catalog(root, entries)
+            except AuditCatalogError as error:
+                raise AuditProgramRefused('catalog') from error
+            check_cancel()
+            return True
         finally:
             context.close()
 
@@ -74,18 +109,43 @@ def _remove_requests_folder(requests):
         pass
 
 
+def _is_sync(payload):
+    return isinstance(payload, dict) and payload.get('mode') == 'sync_catalog'
+
+
+def _auth_event(send):
+    def event(kind, _message):
+        if kind == 'login_required':
+            send(kind, 'Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.')
+    return event
+
+
+def _messages(sync):
+    if sync:
+        return {
+            'complete': 'Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.',
+            'blocked': 'Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.',
+            'cancelled': 'Pembaruan daftar referensi Program Pemeriksaan dihentikan.',
+        }
+    return {
+        'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
+        'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
+        'cancelled': 'Pemuatan data Program Pemeriksaan dihentikan.',
+    }
+
+
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
                            requests, *, playwright_factory):
-    """Load one live Audit Program draft and deliver it to the GUI."""
+    """Load one live Audit Program draft or refresh its reference catalog."""
     percent = 0
+    sync = _is_sync(payload)
+    messages = _messages(sync)
 
     def send(kind, message, **fields):
         emit({'job_id': job_id, 'type': kind, 'stage': 'audit_program',
               'percent': percent, 'message': message, **fields})
 
-    def auth_event(kind, _message):
-        if kind == 'login_required':
-            send(kind, 'Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.')
+    auth_event = _auth_event(send)
 
     def finish(status, message, code):
         diagnostics.record('operation.finished', job_id=job_id, operation='audit_program',
@@ -100,20 +160,25 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
         diagnostics.record('operation.started', job_id=job_id, operation='audit_program',
                            headless=headless)
         percent = 5
+        if sync:
+            _read_live_catalog(payload, root, browser, headless, auth_event, check_cancel,
+                               playwright_factory, send)
+            percent = 100
+            return finish('COMPLETE', messages['complete'], 0)
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                  requests, playwright_factory, send)
         if draft is None:
-            return finish('CANCELLED', 'Pemuatan data Program Pemeriksaan dihentikan.', 4)
+            return finish('CANCELLED', messages['cancelled'], 4)
         percent = 100
-        return finish('COMPLETE', 'Data Program Pemeriksaan berhasil dimuat dari Coretax.', 0)
+        return finish('COMPLETE', messages['complete'], 0)
     except CaptureCancelled:
-        return finish('CANCELLED', 'Pemuatan data Program Pemeriksaan dihentikan.', 4)
+        return finish('CANCELLED', messages['cancelled'], 4)
     except (AuthBlocked, ConsentTimeout):
-        return finish('BLOCKED', 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.', 3)
+        return finish('BLOCKED', messages['blocked'], 3)
     except Exception as error:
         reason = error.reason if isinstance(error, AuditProgramRefused) else None
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR', audit_program_refusal_reason=reason)
-        return finish('BLOCKED', 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.', 3)
+        return finish('BLOCKED', messages['blocked'], 3)
     finally:
         _remove_requests_folder(requests)

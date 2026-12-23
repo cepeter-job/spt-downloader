@@ -21,6 +21,7 @@ from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
 from .audit_program import AuditDraftError, load_packet_draft, validate_case_url
+from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -189,7 +190,8 @@ class _JobLaunchMixin:
         return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
                                   start_payload={'url': url, 'account': account, 'unblock': unblock})
 
-    def start_audit_program(self, url, browser='msedge', headless=True, *, account=''):
+    def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
+                            sync_catalog=False):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         try:
@@ -200,8 +202,13 @@ class _JobLaunchMixin:
             raise ValueError('Akun login tidak valid.')
         if type(headless) is not bool:
             raise ValueError('Mode browser tidak valid.')
+        if type(sync_catalog) is not bool:
+            raise ValueError('Mode sinkronisasi tidak valid.')
+        payload = {'url': url, 'account': account}
+        if sync_catalog:
+            payload['mode'] = 'sync_catalog'
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
-                                  start_payload={'url': url, 'account': account})
+                                  start_payload=payload)
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -209,6 +216,8 @@ class _JobLaunchMixin:
         self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
                                     and start_payload['input'].get('list_existing') is True)
         self._audit_program_case = _audit_program_case(operation, start_payload)
+        self._audit_program_sync = (operation == 'audit_program' and isinstance(start_payload, dict)
+                                    and start_payload.get('mode') == 'sync_catalog')
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -358,7 +367,7 @@ class _JobConsentMixin:
                 and self.process is not None and self.process.poll() is None)
 
     def _audit_program_packet(self, packet):
-        draft = load_packet_draft(packet)
+        draft = load_packet_draft(packet, catalog=load_audit_program_catalog(self.root))
         expected = self._audit_program_case
         if (expected is None or draft.case_url != expected[0]
                 or draft.case_url.rsplit('/', 1)[-1].lower() != expected[1]):
@@ -498,6 +507,8 @@ class _JobLifecycleMixin:
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
                                             if self.operation == 'kkp_ews' else
+                                            'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
+                                            if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Pemuatan data Program Pemeriksaan dihentikan.'
                                             if self.operation == 'audit_program' else
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
@@ -508,6 +519,8 @@ class _JobLifecycleMixin:
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
                                             if self.operation == 'kkp_ews' else
+                                            'Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.'
+                                            if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
                                             if self.operation == 'audit_program' else
                                             'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
@@ -538,6 +551,7 @@ class _JobLifecycleMixin:
         self._seen_requests.clear()
         self._kkp_inventory_only=False
         self._audit_program_case=None
+        self._audit_program_sync=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -617,3 +631,4 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._seen_requests=set()
         self._kkp_inventory_only=False
         self._audit_program_case=None
+        self._audit_program_sync=False

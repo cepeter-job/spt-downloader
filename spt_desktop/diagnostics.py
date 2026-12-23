@@ -65,7 +65,8 @@ EVENTS = frozenset({
     'kkp.runtime_sample', 'kkp.runtime_cleanup', 'kkp.runtime_probe_unavailable',
     'kkp_ews.file_failed', 'kkp_ews.download_retry', 'kkp_ews.inventory', 'kkp_ews.boundary', 'kkp_ews.metadata',
     'audit_program.load_timing', 'audit_program.api_call', 'audit_program.view_call',
-    'audit_program.routing_call',
+    'audit_program.routing_call', 'audit_program.reference_call',
+    'audit_program.catalog_read_failed',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -145,7 +146,8 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/event_messages.py',
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
-    'spt_desktop/audit_program_load.py',
+    'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
+    'resources/audit-program-catalog-default.json',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
 ENUMS = {
@@ -450,7 +452,11 @@ ENUMS = {
         'routing', 'routing_shape', 'route_changed', 'frame', 'frame_changed',
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
-        'mapping', 'text', 'input', 'receipt'}),
+        'mapping', 'text', 'input', 'receipt', 'reference', 'catalog'}),
+    'audit_program_catalog_source': frozenset({'bundled', 'local'}),
+    'audit_program_catalog_read_reason': frozenset({
+        'oversized', 'schema', 'missing', 'unreadable', 'invalid_json', 'invalid_entries',
+    }),
     'audit_program_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed',
                                              'token', 'token_expired', 'origin', 'timeout',
                                              'transport', 'too_large', 'uncertain'}),
@@ -573,7 +579,7 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
     'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused', 'RunJsonTooLarge',
-    'AuditProgramRefused', 'AuditProgramWriteNotSent'})
+    'AuditProgramRefused', 'AuditProgramWriteNotSent', 'AuditCatalogError'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_mpn_period_probe', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
     'spt_gui', *('spt_desktop.' + name for name in (
@@ -581,7 +587,7 @@ MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_b
         'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
         'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews',
         'audit_program_api', 'audit_program_browser', 'audit_program_payload', 'audit_program',
-        'audit_program_load'))})
+        'audit_program_load', 'audit_program_catalog'))})
 FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare', '_run',
     'start', '_start_worker', 'poll', '_poll', '_finish', '_drain', '_enqueue',
     'read_events', 'drain_errors', 'respond', 'read_request', 'check', 'save', 'remove',
@@ -607,8 +613,11 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'pdf_custody', '_verify_stream', 'locked_file', 'move_no_replace', 'remove_zone_identifier',
     'run_kkp_ews', 'collect_ews', '_retry_transient_lock', 'open_ews_case', 'inventory', 'case_scope',
     'plan_ews_downloads', '_verify_macro_workbook', '_write_monitor', 'kkp_ews_output', 'kkp_ews_scope',
-    'view', 'routing_binding', 'build_save_payload', 'validate_loaded_profile', 'evaluate_read', 'evaluate_write',
-    'run_audit_program_load', 'draft_from_view_payload',
+    'view', 'routing_binding', 'read_reference', 'build_save_payload', 'validate_loaded_profile',
+    'evaluate_read', 'evaluate_write', 'run_audit_program_load', 'draft_from_view_payload',
+    'catalog_entries', 'parse_reference', 'load_catalog', 'save_catalog', 'load_bundled_catalog',
+    '_read_catalog', '_validate', '_live', '_caption', '_valid_label', '_read_live_catalog',
+    '_read_live_draft', '_messages',
     'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})

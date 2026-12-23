@@ -13,7 +13,7 @@ It permits only the captured Audit Program **Simpan** call:
   operator-provided `case-management/id-ID/case-routing/{case}` page
 - with the reviewed complete envelope and `RequestingAction: "Save"`.
 
-The same owned, authenticated form iframe may call two reviewed read routes:
+The same owned, authenticated form iframe may call three reviewed read routes:
 
 - `POST /casemanagement/api/generichandler/view` with the six captured request
   keys (`CaseAggregateIdentifier`, `CaseSubProcessIdentifier`,
@@ -22,6 +22,10 @@ The same owned, authenticated form iframe may call two reviewed read routes:
 - `POST /casemanagement/api/caserouting/view` with
   `{AggregateIdentifier, LanguageId: "id-ID"}` to resolve the matching
   `WorkflowStepIdentifier` and the `FC I.02.1_FORM002` component `RecordId`.
+- `GET /referencedata/api/currentreferencedata/id-ID/<types>` with the six
+  reviewed reference type names (`WORKING_PAPER_TYPE`, `RETURN_SHEET_TYPE`,
+  `AUDIT_METHODS`, `AUDIT_TECHNIQUES`, `VERSIONING`, `AUDIT_PURPOSE`) to refresh
+  the Audit Program caption catalog.
 
 The exception does not authorize any other Coretax write, document generation,
 signature, attachment upload, workflow advance or submitted-return change. The
@@ -139,6 +143,25 @@ second discard confirmation when the operator already authorized replacement
 and the editor state has not changed since the load started. Changing the case
 link after a successful load invalidates loaded provenance and disables
 **Simpan**, so rows loaded for one case cannot be saved under another case link.
+
+## Reference catalog sync
+
+The editor button **Sync Data Coretax** refreshes the Audit Program reference
+catalog the same way the KKP catalog refresh works. It requires a valid case
+link, starts the owned `audit_program` worker with `mode: "sync_catalog"`, and
+uses the same browser and background preference as live load. The worker calls
+only the reviewed reference `GET` route, parses the six reference groups, and
+publishes the complete caption catalog atomically to the workspace file
+`audit-program-catalog.json`. It sends no Coretax write and no draft packet.
+The editor reloads the workspace catalog only after terminal `COMPLETE` without
+Stop; a failed, cancelled or stopped sync keeps the previous catalog.
+
+The bundled `resources/audit-program-catalog-default.json` supplies the
+reviewed default captions. Catalog-aware validation and payload mapping use the
+active catalog captions while retaining the structural code maps. The exact
+live method and technique type names remain unverified until authorized manual
+acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
+`AUDIT_TECHNIQUES_*` are recorded.
 
 ## Transport and response
 

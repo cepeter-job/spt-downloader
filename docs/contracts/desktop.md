@@ -61,8 +61,11 @@ pekerjaan lain, membaca formulir melalui jalur baca yang ditinjau, lalu
 menahan draf tervalidasi secara privat sampai bukti terima cocok dan terminal
 `COMPLETE` tanpa Stop; kegagalan atau Stop mempertahankan draf sebelumnya.
 Kontrol editor, termasuk isian kasus, dinonaktifkan saat pemuatan aktif, dan
-mengubah tautan setelah pemuatan berhasil membatalkan status data live. Tidak
-ada penulisan ke Coretax.
+mengubah tautan setelah pemuatan berhasil membatalkan status data live. Tombol
+**Sync Data Coretax** menjalankan worker `audit_program` mode `sync_catalog`
+untuk memperbarui katalog referensi dari jalur baca yang ditinjau dan memuat
+ulang katalog setelah terminal `COMPLETE` tanpa Stop. Tidak ada penulisan ke
+Coretax.
 Kontrak [Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan**
 Coretax yang sempit setelah profil payload lengkap ditinjau. Jendela desktop
 masih menyimpan draf lokal dan tidak memanggil penulisan Coretax. Lihat

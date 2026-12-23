@@ -38,9 +38,9 @@ class Controller:
         self.operation = 'faktur'
         return self.job_id
 
-    def start_audit_program(self, url, browser, headless, *, account=''):
+    def start_audit_program(self, url, browser, headless, *, account='', sync_catalog=False):
         assert not self.active
-        self.audit_starts.append((url, browser, headless, account))
+        self.audit_starts.append((url, browser, headless, account, sync_catalog))
         self.job_id = f'synthetic-audit-{len(self.audit_starts)}'
         self.active = True
         self.operation = 'audit_program'
@@ -327,7 +327,7 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     buttons[copy_text('audit_program.save')].invoke()
     assert load_draft(destination) == draft and not controller.active
     tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
-    assert controller.audit_starts == [(url, 'msedge', True, '')]
+    assert controller.audit_starts == [(url, 'msedge', True, '', False)]
     assert editor._load_active
 
 
@@ -343,9 +343,39 @@ def test_audit_program_load_live_follows_background_setting(window, monkeypatch)
     editor.fields['case_url'].set(url)
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
     tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
-    assert controller.audit_starts == [(url, 'msedge', False, '')]
+    assert controller.audit_starts == [(url, 'msedge', False, '', False)]
     assert editor._load_active
     assert all(widget.instate(['disabled']) for widget in editor._case_inputs)
+
+
+def test_audit_program_sync_catalog_reloads_reference_choices(window, tmp_path):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    tool_buttons(editor)[copy_text('audit_program.sync_catalog')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', True, '', True)]
+    assert editor._load_active and editor._sync_active
+    assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['disabled'])
+
+    changed = copy.deepcopy(load_bundled_catalog())
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung diperbarui'
+    save_catalog(app.workspace, changed)
+    app._on_audit_program_event({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100,
+        'message_code': 'audit_program.sync_complete',
+        'message': copy_text('worker.audit_program.sync_complete'),
+    })
+    assert not editor._load_active and not editor._sync_active
+    assert editor._catalog['methods']['AUDIT_METHODS_01'] == 'Langsung diperbarui'
+    assert editor.status.get() == copy_text('audit_program.sync_complete')
+    assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['!disabled'])
 
 
 def test_audit_program_presents_loaded_live_packet(window, monkeypatch):

@@ -7,10 +7,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .audit_program import (
-    AuditDraft, AuditDraftError, AuditPosition, DOCUMENT_VERSIONS, WORKING_PAPERS,
+    AuditDraft, AuditDraftError, AuditPosition,
     load_packet_draft, save_draft, save_template, validate_case_url, validate_draft,
     validate_position, validate_template,
 )
+from .audit_program_catalog import load_bundled_catalog
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -18,7 +19,6 @@ from .ui_theme import configure_dialog, dip_to_px
 _HEADER = ('case_url', 'document_version', 'purpose', 'period_start', 'period_end')
 _NOTES = ('business_process', 'documents_to_borrow', 'attachments')
 _POSITION = ('working_paper', 'return_type', 'position', 'objective', 'method', 'technique', 'assignee')
-_RETURN_TYPES = ('SPT PPh Badan Rupiah', 'SPT Masa PPh Pasal 21/26', 'SPT Masa PPh Unifikasi', 'SPT Masa PPN')
 _ERRORS = {
     'case': 'audit_program.error.case',
     'version': 'audit_program.error.version',
@@ -58,21 +58,41 @@ class _AuditProgramLayout:
         entry.grid(row=row + 1, column=col, sticky='ew')
         return entry
 
+    def _working_papers(self):
+        return tuple(self._catalog['working_papers'].values())
+
+    def _document_versions(self):
+        return tuple(self._catalog['document_versions'].values())
+
+    def _purpose_caption(self):
+        return self._catalog['audit_purposes'].get(
+            'COMPLIANCE', copy_text('audit_program.purpose.compliance'))
+
+    def _return_types(self):
+        return tuple(self._catalog['return_sheet_types'].values())
+
+    def _methods(self):
+        return tuple(self._catalog['methods'].values())
+
+    def _techniques(self):
+        return tuple(self._catalog['techniques'].values())
+
     def _make_case_tab(self, panel):
         panel.columnconfigure(0, weight=1)
         panel.columnconfigure(2, weight=1)
         panel.columnconfigure(1, minsize=self._px(12))
         url = self._entry(panel, 'case_url', self.fields['case_url'], 0, 0)
         url.grid(columnspan=3)
-        version = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
-                              choices=DOCUMENT_VERSIONS, readonly=True)
-        purpose = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
-                              choices=(copy_text('audit_program.purpose.compliance'),))
+        self.version_entry = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
+                                         choices=self._document_versions(), readonly=True)
+        self.purpose_entry = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
+                                         choices=(self._purpose_caption(),))
         self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,
                                               readonly=True)
         self.period_end_entry = self._entry(panel, 'period_end', self.fields['period_end'], 4, 2,
                                             readonly=True)
-        self._case_inputs = (url, version, purpose, self.period_start_entry, self.period_end_entry)
+        self._case_inputs = (url, self.version_entry, self.purpose_entry,
+                             self.period_start_entry, self.period_end_entry)
 
         ttk.Label(panel, text=copy_text('audit_program.field.working_paper'),
                   style='SPT.Label.TLabel').grid(row=6, column=0, sticky='w', pady=(self._px(12), 0))
@@ -86,7 +106,7 @@ class _AuditProgramLayout:
         vertical = ttk.Scrollbar(papers, command=self.paper_list.yview)
         horizontal = ttk.Scrollbar(papers, orient='horizontal', command=self.paper_list.xview)
         self.paper_list.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        self.paper_list.insert('end', *WORKING_PAPERS)
+        self.paper_list.insert('end', *self._working_papers())
         self.paper_list.configure(state='disabled')
         self.paper_list.grid(row=0, column=0, sticky='nsew')
         vertical.grid(row=0, column=1, sticky='ns')
@@ -158,8 +178,9 @@ class _AuditProgramLayout:
         paper_state = str(self.paper_list.cget('state'))
         self.paper_list.configure(state='normal')
         self.paper_list.selection_clear(0, 'end')
+        papers = self._working_papers()
         for paper in draft.working_papers:
-            self.paper_list.selection_set(WORKING_PAPERS.index(paper))
+            self.paper_list.selection_set(papers.index(paper))
         self.paper_list.configure(state=paper_state)
         self.positions[:] = draft.positions
         self._show_positions()
@@ -171,13 +192,37 @@ class _AuditProgramLayout:
             box.configure(state=box_state)
         self._baseline = draft
 
+    def set_catalog(self, entries):
+        """Replace reference choices after a verified Coretax catalog refresh."""
+        self._catalog = entries
+        selected = self._selected_papers()
+        papers = self._working_papers()
+        keep = tuple(paper for paper in selected if paper in papers)
+        if not keep and not self._live_loaded:
+            keep = papers
+        self._paper_order = keep
+        paper_state = str(self.paper_list.cget('state'))
+        self.paper_list.configure(state='normal')
+        self.paper_list.delete(0, 'end')
+        self.paper_list.insert('end', *papers)
+        self.paper_list.selection_clear(0, 'end')
+        for paper in keep:
+            self.paper_list.selection_set(papers.index(paper))
+        self.paper_list.configure(state=paper_state)
+        self.version_entry.configure(values=self._document_versions())
+        self.purpose_entry.configure(values=(self._purpose_caption(),))
+        if self.fields['document_version'].get() not in self._document_versions():
+            self.fields['document_version'].set(self._document_versions()[0])
+        if self.fields['purpose'].get() not in (self._purpose_caption(),):
+            self.fields['purpose'].set(self._purpose_caption())
+
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
 
     def _set_loading(self, active):
         self._load_active = active
         state = ['disabled'] if active else ['!disabled']
-        for widget in (self.template_button, self.load_button):
+        for widget in (self.template_button, self.load_button, self.sync_button):
             widget.state(state)
         for widget in self._case_inputs:
             widget.state(state)
@@ -265,10 +310,15 @@ class _AuditProgramPositions:
         values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _POSITION}
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0, choices=papers, readonly=True)
         paper.grid(columnspan=3)
+        choices = {
+            'return_type': self._return_types(),
+            'method': self._methods(),
+            'technique': self._techniques(),
+        }
         for offset, name in enumerate(_POSITION[1:]):
             col = 0 if offset % 2 == 0 else 2
             self._entry(body, name, values[name], 2 + 2 * (offset // 2), col,
-                        choices=_RETURN_TYPES if name == 'return_type' else ())
+                        choices=choices.get(name, ()))
         procedure = self._text_area(body, 'procedure', 8, colspan=3)
         procedure.insert('1.0', item.procedure)
         error = tk.StringVar(dialog)
@@ -306,7 +356,7 @@ class _AuditProgramLoad:
             return
         draft = self._snapshot()
         try:
-            validate_template(draft)
+            validate_template(draft, catalog=self._catalog)
         except AuditDraftError as error:
             self._set_error(str(error))
             return
@@ -316,7 +366,7 @@ class _AuditProgramLoad:
         if not path:
             return
         try:
-            save_template(Path(path), draft)
+            save_template(Path(path), draft, catalog=self._catalog)
         except AuditDraftError as error:
             self._set_error(str(error))
             return
@@ -353,7 +403,7 @@ class _AuditProgramLoad:
             self._invalidate_loaded()
             return
         try:
-            validate_draft(draft)
+            validate_draft(draft, catalog=self._catalog)
         except AuditDraftError as error:
             self._set_error(str(error))
             return
@@ -363,7 +413,7 @@ class _AuditProgramLoad:
         if not path:
             return
         try:
-            save_draft(Path(path), draft)
+            save_draft(Path(path), draft, catalog=self._catalog)
         except AuditDraftError as error:
             self._set_error(str(error))
             return
@@ -399,11 +449,34 @@ class _AuditProgramLoad:
         self._load_start_snapshot = self._snapshot()
         self._set_loading(True)
 
+    def _sync_catalog(self):
+        if self._load_active or self._position_editor_open():
+            return
+        try:
+            url = validate_case_url(self.fields['case_url'].get())
+        except AuditDraftError as error:
+            self._set_error(str(error))
+            return
+        if self._start_sync is None:
+            self.status.set(copy_text('audit_program.error.sync_start'))
+            return
+        self.status.set(copy_text('audit_program.sync_loading'))
+        try:
+            started = self._start_sync(url)
+        except (OSError, RuntimeError, ValueError):
+            started = False
+        if not started:
+            self.status.set(copy_text('audit_program.error.sync_start'))
+            return
+        self._sync_active = True
+        self._set_loading(True)
+
     def _stop_loading(self):
         if not self._load_active:
             return
         self.discard_staged()
-        self.status.set(copy_text('audit_program.stopping'))
+        self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active
+                                  else 'audit_program.stopping'))
         self.stop_button.state(['disabled'])
         if self._stop_load is not None:
             try:
@@ -419,7 +492,7 @@ class _AuditProgramLoad:
 
     def stage_loaded(self, packet):
         try:
-            draft = load_packet_draft(packet)
+            draft = load_packet_draft(packet, catalog=self._catalog)
         except AuditDraftError:
             self.status.set(copy_text('audit_program.error.load'))
             return False
@@ -451,27 +524,49 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
+    def _reload_catalog(self):
+        if self._catalog_loader is None:
+            return
+        try:
+            entries = self._catalog_loader()
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.error.catalog'))
+            return
+        self.set_catalog(entries)
+
     def update_load(self, event):
         message = event.get('message')
         if isinstance(message, str):
             self.status.set(message)
         if event.get('type') != 'terminal':
             return
+        was_sync = self._sync_active
+        self._sync_active = False
         self._set_loading(False)
+        if was_sync:
+            if event.get('status') == 'COMPLETE':
+                self._reload_catalog()
+                self.status.set(copy_text('audit_program.sync_complete'))
+            return
         if event.get('status') == 'COMPLETE' and self.commit_loaded():
             return
         self.discard_staged()
 
 
 class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProgramLoad, tk.Toplevel):
-    def __init__(self, root, close, *, start_load=None, stop_load=None, year=None):
+    def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
+                 catalog=None, catalog_loader=None, year=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
         self._close = close
         self._start_load = start_load
         self._stop_load = stop_load
+        self._start_sync = start_sync
+        self._catalog = catalog or load_bundled_catalog()
+        self._catalog_loader = catalog_loader
         self._load_active = False
+        self._sync_active = False
         self._live_loaded = False
         self._loaded_case_url = None
         self._staged_draft = None
@@ -498,6 +593,8 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProg
         self.template_button.pack(side='left', padx=(0, self._px(8)))
         self.load_button = self._button(buttons, 'audit_program.load_live', self._load_live)
         self.load_button.pack(side='left')
+        self.sync_button = self._button(buttons, 'audit_program.sync_catalog', self._sync_catalog)
+        self.sync_button.pack(side='left', padx=(self._px(8), 0))
         self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
         self.save_button.state(['disabled'])
@@ -514,11 +611,11 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProg
         default_year = (str(year) if isinstance(year, (str, int))
                         and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
         self._populate(AuditDraft(
-            document_version=DOCUMENT_VERSIONS[0],
-            purpose=copy_text('audit_program.purpose.compliance'),
+            document_version=self._document_versions()[0],
+            purpose=self._purpose_caption(),
             period_start=f'{default_year}-01',
             period_end=f'{default_year}-12',
-            working_papers=WORKING_PAPERS,
+            working_papers=self._working_papers(),
         ))
 
     def allow_discard(self):

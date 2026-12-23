@@ -26,9 +26,10 @@ from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
 from .paths import downloads_folder, kkp_ews_case_parts
 from .build_info import read_build_info
-from .kkp_catalog import load_catalog
+from .kkp_catalog import load_catalog as load_kkp_catalog
 from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
+from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
 from . import update_notice
 
@@ -993,15 +994,29 @@ class _KkpWindowsMixin:
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
+            start_sync=self._start_audit_program_sync,
+            catalog=load_audit_program_catalog(self.workspace),
+            catalog_loader=lambda: load_audit_program_catalog(self.workspace),
             year=self.year.get())
 
     def _start_audit_program(self, url):
+        return self._start_audit_program_job(url, sync_catalog=False)
+
+    def _start_audit_program_sync(self, url):
+        return self._start_audit_program_job(url, sync_catalog=True)
+
+    def _start_audit_program_job(self, url, *, sync_catalog):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
         try:
-            self.controller.start_audit_program(
-                url, self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'])
+            if sync_catalog:
+                self.controller.start_audit_program(
+                    url, self.preferences['browser'], self.preferences['headless'],
+                    account=self.preferences['identifier'], sync_catalog=True)
+            else:
+                self.controller.start_audit_program(
+                    url, self.preferences['browser'], self.preferences['headless'],
+                    account=self.preferences['identifier'])
         except (RuntimeError, ValueError, OSError):
             return False
         self._poll_failed = False
@@ -1009,7 +1024,8 @@ class _KkpWindowsMixin:
         self.view.set_busy(True)
         if self._settings_refresh is not None:
             self._settings_refresh(preserve_status=True)
-        self.status.set(copy_text('audit_program.loading'))
+        self.status.set(copy_text('audit_program.sync_loading' if sync_catalog
+                                  else 'audit_program.loading'))
         return True
 
     def _close_audit_program(self):
@@ -1038,7 +1054,7 @@ class _KkpWindowsMixin:
             self._kkp_catalog_dialog.lift()
             return
         if not catalog_refresh and self._kkp_dialog is not None:
-            self._kkp_dialog.set_catalog(load_catalog(self.workspace))
+            self._kkp_dialog.set_catalog(load_kkp_catalog(self.workspace))
             self._kkp_dialog.lift()
             return
         parent = self._settings_dialog if catalog_refresh else self.root
@@ -1049,7 +1065,7 @@ class _KkpWindowsMixin:
             year = str(date.today().year)
         dialog = KkpWindow(self.root, year, self._start_kkp, self._reply_kkp,
                            lambda: self._close_kkp(catalog_refresh=catalog_refresh),
-                           catalog=None if catalog_refresh else load_catalog(self.workspace),
+                           catalog=None if catalog_refresh else load_kkp_catalog(self.workspace),
                            catalog_refresh=catalog_refresh, parent=parent)
         if catalog_refresh:
             self._kkp_catalog_dialog = dialog
@@ -1154,7 +1170,7 @@ class _KkpWindowsMixin:
                     and (self._kkp_catalog_dialog is not None
                          or (dialog is not None and dialog._batch_config
                              and dialog._batch_config.get('catalog_refresh') is True))):
-                self._kkp_dialog.set_catalog(load_catalog(self.workspace))
+                self._kkp_dialog.set_catalog(load_kkp_catalog(self.workspace))
 
 
 class _KkpEwsMixin:

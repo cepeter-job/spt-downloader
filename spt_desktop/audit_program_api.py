@@ -14,10 +14,13 @@ from coretax_portal_request import (
     CORETAX_SESSION_PREFIX as _SESSION_STORAGE_PREFIX,
 )
 from . import diagnostics
+from .audit_program_catalog import AuditCatalogError, REFERENCE_TYPE_NAMES, parse_reference
 
 SAVE_PATH = '/casemanagement/api/generichandler/save'
 VIEW_PATH = '/casemanagement/api/generichandler/view'
 ROUTING_VIEW_PATH = '/casemanagement/api/caserouting/view'
+REFERENCE_PATH = ('/referencedata/api/currentreferencedata/id-ID/'
+                  + ','.join(REFERENCE_TYPE_NAMES))
 FORM_ID = 'FC I.02.1_FORM002'
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
@@ -315,14 +318,22 @@ def validate_save_payload(payload):
     _validate_data(payload['Data'])
 
 
-def _post(portal, check_cancel, path, body, *, write=False):
+def _request(portal, check_cancel, method, path, body=None, *, write=False):
     request = {
         'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
-        'method': 'POST', 'path': path, 'body': body,
+        'method': method, 'path': path, 'body': body,
         'timeoutMs': _CALL_MS, 'maxChars': _MAX_RESPONSE_CHARS, 'profile': True,
     }
     call = portal.evaluate_write if write else portal.evaluate_read
     return call(_CALL, request)
+
+
+def _post(portal, check_cancel, path, body, *, write=False):
+    return _request(portal, check_cancel, 'POST', path, body, write=write)
+
+
+def _get(portal, check_cancel, path):
+    return _request(portal, check_cancel, 'GET', path)
 
 
 def _response_outcome(result):
@@ -488,6 +499,33 @@ class AuditProgramApi:
             'component_id': binding[1].lower(),
         }
         return binding
+
+    def read_reference(self):
+        """Read the reviewed Audit Program reference catalogs without any write."""
+        self.check_cancel()
+        _guard(self.portal, self.check_cancel)
+        started = time.perf_counter()
+        try:
+            result = _get(self.portal, self.check_cancel, REFERENCE_PATH)
+        except Exception as error:
+            diagnostics.record('audit_program.api_call', operation='audit_program',
+                               audit_program_api_outcome='uncertain',
+                               duration_ms=(time.perf_counter() - started) * 1000)
+            self.check_cancel()
+            raise AuditProgramRefused('reference') from error
+        outcome, status, document = _response_outcome(result)
+        diagnostics.record('audit_program.reference_call', operation='audit_program',
+                           audit_program_api_outcome=outcome,
+                           audit_program_api_status=status if type(status) is int else None,
+                           duration_ms=(time.perf_counter() - started) * 1000)
+        self.check_cancel()
+        _guard(self.portal, self.check_cancel)
+        if outcome != 'ok' or not isinstance(document, dict):
+            raise AuditProgramRefused('reference')
+        try:
+            return parse_reference(document.get('Payload'), REFERENCE_TYPE_NAMES)
+        except AuditCatalogError as error:
+            raise AuditProgramRefused('reference') from error
 
     def _require_bound_evidence(self, payload):
         if self._routing is None or self._view is None:

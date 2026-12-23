@@ -88,6 +88,14 @@ mengisi draf lokal; operator tetap dapat mengubah isian lain sebelum menyimpan.
   dinonaktifkan sampai selesai. Draf ditahan sementara dan baru diterapkan
   setelah bukti terima cocok dan worker melaporkan terminal `COMPLETE` tanpa
   Stop; kegagalan, pembatalan, atau Stop mempertahankan draf sebelumnya.
+- **Sync Data Coretax**: memvalidasi tautan kasus lalu menjalankan worker
+  `audit_program` dengan mode `sync_catalog` dan pengaturan browser/background
+  yang sama dengan pemuatan live. Worker hanya memanggil jalur baca referensi
+  yang ditinjau, menyimpan katalog keterangan lengkap ke berkas ruang kerja
+  `audit-program-catalog.json`, dan tidak mengirim draf atau penulisan Coretax.
+  Editor memuat ulang katalog hanya setelah terminal `COMPLETE` tanpa Stop;
+  kegagalan, pembatalan, atau Stop mempertahankan katalog sebelumnya. Katalog
+  bawaan ada di `resources/audit-program-catalog-default.json`.
 - **Simpan**: hanya aktif setelah **Muat Data dari Coretax** berhasil memuat
   data sekali untuk tautan kasus yang sama. Tombol ini memvalidasi draf,
   meminta lokasi berkas JSON, lalu menulis draf secara atomik. Tombol ini tidak

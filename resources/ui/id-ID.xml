@@ -78,6 +78,7 @@
   <string id="audit_program.remove_position">Hapus Pos</string>
   <string id="audit_program.apply_position">Terapkan</string>
   <string id="audit_program.load_live">Muat Data dari Coretax</string>
+  <string id="audit_program.sync_catalog">Sync Data Coretax</string>
   <string id="audit_program.save_template">Simpan Template</string>
   <string id="audit_program.save">Simpan</string>
   <string id="audit_program.save_local">Simpan Draf Lokal</string>
@@ -87,6 +88,9 @@
   <string id="audit_program.loading">Memuat data Program Pemeriksaan dari Coretax…</string>
   <string id="audit_program.stopping">Menghentikan pemuatan data Program Pemeriksaan…</string>
   <string id="audit_program.loaded_live">Data Program Pemeriksaan dimuat dari Coretax.</string>
+  <string id="audit_program.sync_loading">Memperbarui daftar referensi Program Pemeriksaan dari Coretax.</string>
+  <string id="audit_program.sync_complete">Daftar referensi Program Pemeriksaan diperbarui dari Coretax.</string>
+  <string id="audit_program.sync_stopping">Menghentikan pembaruan daftar referensi Program Pemeriksaan.</string>
   <string id="audit_program.discard">Buang perubahan draf yang belum disimpan?</string>
   <string id="audit_program.error.case">Tempel tautan HTTPS Alur Kasus Coretax yang lengkap.</string>
   <string id="audit_program.error.version">Pilih Versi Dokumen.</string>
@@ -97,6 +101,8 @@
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
   <string id="audit_program.error.save">Berkas draf tidak dapat disimpan. Periksa folder dan akses berkas.</string>
   <string id="audit_program.error.start">Pemuatan data Program Pemeriksaan belum dapat dimulai.</string>
+  <string id="audit_program.error.sync_start">Pembaruan daftar referensi Program Pemeriksaan belum dapat dimulai.</string>
+  <string id="audit_program.error.catalog">Daftar referensi Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.error.load">Data Program Pemeriksaan dari Coretax tidak dapat dibaca.</string>
   <string id="worker.audit_program.auth">Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.</string>
   <string id="worker.audit_program.loading">Memuat data Program Pemeriksaan dari Coretax…</string>
@@ -106,6 +112,12 @@
   <string id="worker.audit_program.cancelled">Pemuatan data Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.error">Pemuatan data Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.controller_error">Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.</string>
+  <string id="worker.audit_program.sync_loading">Memperbarui daftar referensi Program Pemeriksaan dari Coretax.</string>
+  <string id="worker.audit_program.sync_complete">Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.</string>
+  <string id="worker.audit_program.sync_blocked">Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.</string>
+  <string id="worker.audit_program.sync_cancelled">Pembaruan daftar referensi Program Pemeriksaan dihentikan.</string>
+  <string id="worker.audit_program.sync_error">Pembaruan daftar referensi Program Pemeriksaan gagal.</string>
+  <string id="worker.audit_program.sync_controller_error">Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.</string>
   <string id="tools.mpn">Unduh MPN</string>
   <string id="tools.mpn.help">Unduh riwayat pembayaran pajak dari Coretax.</string>
   <string id="tools.mpn.scope">Masukkan NPWP dan tahun pajak untuk unduhan MPN.</string>
