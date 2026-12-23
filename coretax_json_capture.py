@@ -2990,8 +2990,8 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
     return True, pages
 
 
-class _MasaGridMixin:
-    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+class _MasaSeedMixin:
+    """Failed natural Masa grid seed quarantine/reacquire; no state of its own."""
 
     def masa_failed_seed_sequences(self, endpoint):
         return set(getattr(self, '_masa_failed_seeds', {}).get(endpoint, ()))
@@ -3028,6 +3028,10 @@ class _MasaGridMixin:
                 return True
             self._bound.wait_for_timeout(100)
         return False
+
+
+class _MasaGridMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
@@ -3209,7 +3213,7 @@ class _MasaGridMixin:
                 pages=pages, total=total,
                 duration_ms=(time.monotonic() - started) * 1000)
 
-class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin):
+class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,

@@ -1071,10 +1071,9 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         return item
 
     obs = [observation(seed, 1)]
-    if defect == 'ambiguous':
+    if defect in ('ambiguous', 'failed-seed'):
+        obs[0] = observation(seed, 1, status=None if defect == 'failed-seed' else 200)
         obs.append(observation(seed, 2))
-    if defect == 'failed-seed':
-        obs = [observation(seed, 1, status=None), observation(seed, 2)]
     counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
     reasons = ['prior'] if defect == 'prior-reason' else []
 
