@@ -59,6 +59,38 @@ def _write(sheet, row, column, value):
         cell.data_type = 's'
 
 
+def _parse_amount_text(text, *, max_fraction, currency_marker):
+    if currency_marker:
+        marker = re.fullmatch(r'Rp\.?\s*\|\s*([^|]+)', text)
+        if marker:
+            text = marker.group(1)
+    fraction = r'(?:,[0-9]{1,' + str(max_fraction) + r'})?'
+    pattern = r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)' + fraction
+    if not re.fullmatch(pattern, text):
+        return None
+    return Decimal(text.replace('.', '').replace(',', '.'))
+
+
+def _coerce_amount_number(value, *, max_fraction, currency_marker, accept_number_types,
+                          blank_strings, normalize_blank_to_none, sheet, row, column):
+    if isinstance(value, str):
+        if value in blank_strings:
+            _write(sheet, row, column, None if normalize_blank_to_none else value)
+            return True, None
+        number = _parse_amount_text(value, max_fraction=max_fraction, currency_marker=currency_marker)
+        if number is None:
+            _write(sheet, row, column, value)
+            return False, None
+        return None, number
+    if accept_number_types and type(value) in (int, float):
+        return None, Decimal(str(value))
+    if value is None:
+        _write(sheet, row, column, None)
+        return True, None
+    _write(sheet, row, column, value)
+    return False, None
+
+
 def _write_amount(sheet, row, column, value, *, subtract=False, number_format=None,
                   max_fraction=2, currency_marker=False, accept_number_types=False,
                   blank_strings=('',), normalize_blank_to_none=False,
@@ -66,28 +98,13 @@ def _write_amount(sheet, row, column, value, *, subtract=False, number_format=No
     """Convert verified monetary slots only; retain unsafe source literals."""
     if number_format is not None:
         sheet.cell(row, column).number_format = number_format
-    text = value
-    if isinstance(text, str):
-        if text in blank_strings:
-            _write(sheet, row, column, None if normalize_blank_to_none else text)
-            return True
-        if currency_marker:
-            marker = re.fullmatch(r'Rp\.?\s*\|\s*([^|]+)', text)
-            if marker:
-                text = marker.group(1)
-        fraction = r'(?:,[0-9]{1,' + str(max_fraction) + r'})?'
-        if not re.fullmatch(r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)' + fraction, text):
-            _write(sheet, row, column, value)
-            return False
-        number = Decimal(text.replace('.', '').replace(',', '.'))
-    elif accept_number_types and type(text) in (int, float):
-        number = Decimal(str(text))
-    elif text is None:
-        _write(sheet, row, column, None)
-        return True
-    else:
-        _write(sheet, row, column, value)
-        return False
+    done, number = _coerce_amount_number(
+        value, max_fraction=max_fraction, currency_marker=currency_marker,
+        accept_number_types=accept_number_types, blank_strings=blank_strings,
+        normalize_blank_to_none=normalize_blank_to_none, sheet=sheet, row=row, column=column,
+    )
+    if done is not None:
+        return done
     if not number.is_finite() or Decimal(format(number, '.15g')) != number:
         _write(sheet, row, column, value)
         return False
