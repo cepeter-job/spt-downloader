@@ -4,526 +4,329 @@
 
 ## Scope, catalog acquisition and output verification
 
-Full live CLI jobs require a separate owned Accounting MPN capture after SPT
-details and before browser cleanup, including valid empty SPT inventories. The
-desktop starts MPN only from Tools and reuses the inspected exact taxpayer
-selection and unique submitted link to bind Accounting. It does not enumerate
-SPT pages or open details for an MPN job. Desktop SPT, inventory-only CLI, and
-offline legacy exports do not acquire new MPN scope.
-The inspected same-taxpayer list/listdetail reads remain separate from SPT
-native admission. Select Debit in Menampilkan Debit/Kredit, No in Tampilkan
-Transaksi yang Dibatalkan, and No in Menampilkan transaksi dengan nilai 0.
-Every admitted list query must carry only the three exact predicates:
-IsCancelled equals string "0", TransactionType equals "Debit", and Amount
-notEquals numeric 0. Verify each original parent is non-cancelled, Debit, and
-has a nonzero numeric Amount. Include other parent years in the inventory,
-then capture details only for parents whose
-header PeriodCode year equals the SPT scope year. The header PeriodCode is the
-canonical scope: an out-of-year parent keeps its list evidence but its detail
-dialog is never opened, and held custody must re-prove that same header year
-before it accepts completeness; a malformed header code is captured, never
-skipped. Row qualification then requires strictly negative original detail
-Amounts by the header's literal tax period/year; a divergent detail period can
-neither rescue an out-of-year header nor condemn an in-year one, but its code
-must still be well-formed. Never substitute payment date for the header year.
-Same-year ranges need the exact captured PERIOD meaning;
-cross-year/malformed/missing meanings remain unresolved. Fresh direct-list-first
-captures with the reviewed current provider pair record a blank-classification
-policy for held replay when a qualifying negative detail exports blank accounting
-classification cells when both original detail codes are explicit JSON null and
-both echoed header codes exactly match the nonempty literals on its independently
-held parent. The workbook preserves the payment and the original source retains
-both nulls. Positive and zero details remain excluded. Captures with no recorded
-policy, single nulls, absent keys, and missing or contradictory echoes retain the
-original qualification rules. Only original same-
-attempt id-ID reference bytes with unique codes and explicit null ValidTo supply
-labels; no cache clock/version selection is admitted. The operator-approved
-exception permits one adapter-owned GET of the exact four-type id-ID reference
-route when missing catalogs explain all parent reference mismatches. It requires
-the owned Service-Worker-blocked context, both loaded source pins, retained
-Document/attempt/literal ledger, original selected-scope unfiltered list and no
-pending admitted source. Read the current Document identity and connected
-provider script URLs in one bounded page evaluation using the retained
-Document handle. Recheck ownership and the deadline around the read.
-Keep one five-second transaction, eight MiB body,
-zero redirects/retries, Stop and sticky source/identity failures. Never fetch for
-empty inventories, already sufficient raw-code bindings or known contradictions.
-Acquire before strict parent comparison; do not demote MpnSafetyError. Preserve
-original bytes privately with observed-get-v1 versus adapter-get-v1 origins;
-legacy missing origin remains readable and unknown explicit origins are refused.
-This grants no cache access, token extraction, alternate route/locale, POST,
-Detail authorization or capture/publication completion by itself.
-Keep loaded Accounting main/vendor pins, committed request-object ownership,
-owned pagination, Stop, terminal failures, source/privacy budgets and final drain.
-DOM needs complete ordered visible binding and exact decimal validation of all
-three amounts/rate; otherwise replace the whole detail with verified JSON.
+Require separate owned Accounting MPN capture for full live CLI jobs after SPT details and before browser cleanup, including valid empty SPT inventories.
+Start desktop MPN only from Tools. Reuse inspected exact taxpayer selection and unique submitted link to bind Accounting.
+Do not enumerate SPT pages or open details for MPN job.
+Do not acquire new MPN scope for desktop SPT, inventory-only CLI, or offline legacy exports.
+Keep inspected same-taxpayer list/listdetail reads separate from SPT native admission.
+Select Debit in Menampilkan Debit/Kredit, No in Tampilkan Transaksi yang Dibatalkan, and No in Menampilkan transaksi dengan nilai 0.
+Require every admitted list query to carry only these three exact predicates: IsCancelled equals string "0", TransactionType equals "Debit", and Amount notEquals numeric 0.
+Verify each original parent is non-cancelled, Debit, and has nonzero numeric Amount.
+Include other parent years in inventory, then capture details only for parents whose header PeriodCode year equals SPT scope year.
+Treat header PeriodCode as canonical scope: keep out-of-year parent list evidence but never open its detail dialog; require held custody to re-prove same header year before accepting completeness.
+Capture malformed header code; never skip it.
+Require row qualification to use strictly negative original detail Amounts by header literal tax period/year.
+Never let divergent detail period rescue out-of-year header or condemn in-year one, but require its code well-formed.
+Never substitute payment date for header year.
+Require exact captured PERIOD meaning for same-year ranges; keep cross-year/malformed/missing meanings unresolved.
+Record blank-classification policy for held replay only for fresh direct-list-first captures with reviewed current provider pair when qualifying negative detail exports blank accounting classification cells, both original detail codes are explicit JSON null, and both echoed header codes exactly match nonempty literals on independently held parent.
+Preserve payment in workbook and keep both nulls in original source.
+Keep positive and zero details excluded.
+Keep original qualification rules for captures with no recorded policy, single nulls, absent keys, or missing/contradictory echoes.
+Admit labels only from original same-attempt id-ID reference bytes with unique codes and explicit null ValidTo; admit no cache clock/version selection.
+Permit operator-approved exception: one adapter-owned GET of exact four-type id-ID reference route only when missing catalogs explain all parent reference mismatches.
+Require owned Service-Worker-blocked context, both loaded source pins, retained Document/attempt/literal ledger, original selected-scope unfiltered list, and no pending admitted source.
+Read current Document identity and connected provider script URLs in one bounded page evaluation using retained Document handle.
+Recheck ownership and deadline around read.
+Keep one five-second transaction, eight MiB body, zero redirects/retries, Stop, and sticky source/identity failures.
+Never fetch for empty inventories, already sufficient raw-code bindings, or known contradictions.
+Acquire before strict parent comparison; do not demote MpnSafetyError.
+Preserve original bytes privately with observed-get-v1 versus adapter-get-v1 origins; keep legacy missing origin readable and refuse unknown explicit origins.
+Grant no cache access, token extraction, alternate route/locale, POST, Detail authorization, or capture/publication completion by itself.
+Keep loaded Accounting main/vendor pins, committed request-object ownership, owned pagination, Stop, terminal failures, source/privacy budgets, and final drain.
+Require DOM to have complete ordered visible binding and exact decimal validation of all three amounts/rate; otherwise replace whole detail with verified JSON.
 
-MPN bootstrap skips a uniquely owned visible filter label already equal to the
-required caption; this does not authorize capture without original Search
-predicates and parent-row verification. Otherwise use bounded trial readiness
-and one actual click per trigger/option, wait for panel closure, then verify the
-label again. Keep the original preparation deadline. Filter diagnostics use only
-fixed control/step/state categories and bounded renderer/RPC timing; residual
-delay suggests scheduling or transport contention, not proof of a renderer stall.
-No overlay dismissal, forced clicks, selector text or credential/payload logging.
+Skip MPN bootstrap for uniquely owned visible filter label already equal to required caption; do not authorize capture without original Search predicates and parent-row verification.
+Otherwise use bounded trial readiness and one actual click per trigger/option, wait for panel closure, then verify label again.
+Keep original preparation deadline.
+Use only fixed control/step/state categories and bounded renderer/RPC timing for filter diagnostics; treat residual delay as scheduling or transport contention, not proof of renderer stall.
+Never use overlay dismissal, forced clicks, selector text, or credential/payload logging.
 
-Fresh CLI runs may use `--mpn-only` to bind the exact taxpayer through the
-existing desktop MPN scope helper without collecting SPT inventory or details.
-The run records `cli_detail_scope=mpn-only`, zero SPT records, parent tax
-period basis and a distinct scope description; COMPLETE depends on MPN capture
-and verified publication. Require a new output directory and owned browser;
-refuse resume, submission basis, SPT-only options and inventory-only mode.
-Offline workbook rebuilding retains the original evidence contract.
-The standalone MPN tool in Windows uses direct API pagination. Fresh full or
-MPN-only CLI runs may opt in with `--mpn-direct-api`. Ordinary all-years
-startup still requires the owned Accounting Search at offset zero.
-The Windows **Unduh MPN** dialog uses [scoped-only mode](../mpn-period-probe.md#native-scoped-only)
-for the entered year. CLI users can select this mode with `--mpn-scoped-only`
-together with `--mpn-direct-api`. This applies to standalone `--mpn-only` and
-fresh combined SPT+MPN CLI runs; combined runs keep the ordinary all-years
-default unless both flags are explicit.
-This mode verifies coverage with independent guards before publishing; if a
-guard fails, the result stays PARTIAL with no automatic all-years retry.
-Fresh scoped-only startup can use one owned 50-row list POST at offset zero
-after verifying the current source pair, provided there have been no other
-list requests on the retained document. The separate scoped-only receipt
-preserves that POST and its original response for held replay.
-Page two and later use the verified list request with only the offset changed;
-no UI Next click or prior detail response is required. If an eligible parent is
-on the observed first page, retain the inspected detail dialog and use its
-completed original query as the detail template. If the first eligible parent
-is on a later API page, the reviewed current provider pair alone permits a fixed
-10-row, empty-filter TransactionDate-descending detail query under the same
-language and validated parent. Unsupported provider pairs stay PARTIAL there. Retain the reviewed loaded Accounting pins, exact
-taxpayer and document, nonzero non-cancelled Debit list query, page size, ordering, locale,
-period scope and final drain. Direct list requests change only the reviewed
-offset. Direct detail requests use the completed observed empty-filter query
-when available, otherwise the fixed reviewed list-first query, and change
-only the offset or the parent identifier from the current validated list page.
-If no original reference catalog is held when the first eligible detail is
-on a direct list page, use the existing bounded, owned reference GET once
-before requesting details. Retain its original bytes; a missing or refused
-catalog cannot authorize unproved multi-month period labels. Keep credentials in the browser using the existing in-page
-transport. Each exact same-origin grid POST uses one bounded 15-second
-transaction with no redirect or retry. Bind its single observed browser
-request and original response to the dispatch. Unavailable evidence stays
-PARTIAL and identity contradictions remain fatal. Store the private
-versioned `direct-list-first-v1` transport and `direct-post-v1` evidence origin and re-prove
-the observed bootstrap and every direct query in held replay. Historical
-`direct-api-v1` checkpoints still require their completed observed detail before
-direct continuation. CLI MPN without the opt-in keeps UI transport. Both
-transports use the same three filters. The Windows tool retains its detail
-source preference and does not automatically retry a refused capture in UI mode. The Accounting capture accepts the reviewed 17 December 2026 `main.f298e8d090419ba2.js` /
-`vendor.af967961a4e3aedd.js` pair by exact SHA-256. Both must be loaded in the
-same owned document. Mixed pairs grant no capture. Live UI and static
-provider inspection do not establish direct capture acceptance.
+Allow fresh CLI runs to use `--mpn-only` to bind exact taxpayer through existing desktop MPN scope helper without collecting SPT inventory or details.
+Record `cli_detail_scope=mpn-only`, zero SPT records, parent tax period basis, and distinct scope description; require MPN capture and verified publication for COMPLETE.
+Require new output directory and owned browser; refuse resume, submission basis, SPT-only options, and inventory-only mode.
+Retain original evidence contract for offline workbook rebuilding.
+Use direct API pagination for standalone MPN tool in Windows.
+Allow fresh full or MPN-only CLI runs to opt in with `--mpn-direct-api`.
+Require owned Accounting Search at offset zero for ordinary all-years startup.
+Use [scoped-only mode](../mpn-period-probe.md#native-scoped-only) for entered year in Windows **Unduh MPN** dialog.
+Allow CLI users to select this mode with `--mpn-scoped-only` together with `--mpn-direct-api`.
+Apply to standalone `--mpn-only` and fresh combined SPT+MPN CLI runs; keep ordinary all-years default for combined runs unless both flags are explicit.
+Verify coverage with independent guards before publishing; if guard fails, keep result PARTIAL with no automatic all-years retry.
+Allow fresh scoped-only startup to use one owned 50-row list POST at offset zero after verifying current source pair, only if no other list requests exist on retained document.
+Preserve that POST and original response in separate scoped-only receipt for held replay.
+Use verified list request for page two and later and change only offset; use no UI Next click or prior detail response.
+If eligible parent is on observed first page, retain inspected detail dialog and use its completed original query as detail template.
+If first eligible parent is on later API page, permit only reviewed current provider pair to use fixed 10-row, empty-filter TransactionDate-descending detail query under same language and validated parent.
+Keep unsupported provider pairs PARTIAL there.
+Retain reviewed loaded Accounting pins, exact taxpayer and document, nonzero non-cancelled Debit list query, page size, ordering, locale, period scope, and final drain.
+Change only reviewed offset for direct list requests.
+Use completed observed empty-filter query for direct detail requests when available, otherwise fixed reviewed list-first query, and change only offset or parent identifier from current validated list page.
+If no original reference catalog is held when first eligible detail is on direct list page, use existing bounded, owned reference GET once before requesting details.
+Retain its original bytes; missing or refused catalog cannot authorize unproved multi-month period labels.
+Keep credentials in browser using existing in-page transport.
+Use one bounded 15-second transaction with no redirect or retry for each exact same-origin grid POST.
+Bind its single observed browser request and original response to dispatch.
+Keep unavailable evidence PARTIAL and identity contradictions fatal.
+Store private versioned `direct-list-first-v1` transport and `direct-post-v1` evidence origin and re-prove observed bootstrap and every direct query in held replay.
+Require completed observed detail before direct continuation for historical `direct-api-v1` checkpoints.
+Keep UI transport for CLI MPN without opt-in.
+Use same three filters for both transports.
+Retain detail source preference in Windows tool and do not automatically retry refused capture in UI mode.
+Accept reviewed 17 December 2026 `main.f298e8d090419ba2.js` / `vendor.af967961a4e3aedd.js` pair for Accounting capture by exact SHA-256.
+Require both loaded in same owned document.
+Grant no capture for mixed pairs.
+Do not treat live UI and static provider inspection as direct capture acceptance.
 
-New MPN captures record `debit-nonzero-v1` in private evidence and the
-workbook's physical proof and Audit. Held reconciliation requires the same
-three predicates and original parent fields. Historical untagged and
-`debit-v1` captures and workbooks retain their original inventory contracts.
+Record `debit-nonzero-v1` in private evidence and workbook physical proof and Audit for new MPN captures.
+Require same three predicates and original parent fields for held reconciliation.
+Retain original inventory contracts for historical untagged and `debit-v1` captures and workbooks.
 
-MPN_<year>.xlsx has its own physical scope/ordered-row proof and Audit; it never
-enters SPT workbook_groups, tax-type counts or model grouping. Keep original
-numeric lexemes in proof and unsafe Excel numbers literal with a presentation
-audit. Required MPN partial/failure keeps the full job PARTIAL. Publish the
-verified workbook and resume link/status under existing consent, collision,
-rollback and process-death recovery; preserve unselected existing workbooks.
-Original Accounting JSON stays under private mpn/<attempt>/ only, outside public
-SPT JSON namespaces. Bind every page to its exact query and scope, reconcile
-qualified rows against original held bytes, pin ordinary directories and deny
-write/delete sharing during publication. Bounds are 4096 responses, 20MiB per
-body, 256MiB raw evidence and 10000/10MiB canonical rows; a reached capture cap
-stays PARTIAL. New MPN/resume modules and the sanitized resource belong only to
-the explicit worker allowlist; GUI dependencies and native SPT gates are intact.
+Keep MPN_<year>.xlsx own physical scope/ordered-row proof and Audit; never enter SPT workbook_groups, tax-type counts, or model grouping.
+Keep original numeric lexemes in proof and keep unsafe Excel numbers literal with presentation audit.
+Keep full job PARTIAL when required MPN partial/failure occurs.
+Publish verified workbook and resume link/status under existing consent, collision, rollback, and process-death recovery; preserve unselected existing workbooks.
+Keep original Accounting JSON under private mpn/<attempt>/ only, outside public SPT JSON namespaces.
+Bind every page to its exact query and scope, reconcile qualified rows against original held bytes, pin ordinary directories, and deny write/delete sharing during publication.
+Keep bounds 4096 responses, 20MiB per body, 256MiB raw evidence, and 10000/10MiB canonical rows; keep capture PARTIAL when capture cap is reached.
+Add new MPN/resume modules and sanitized resource only to explicit worker allowlist; keep GUI dependencies and native SPT gates intact.
 
-A narrowly scoped preparation-only short page may authorize the already reviewed
-TransactionDate clear action, never inventory: owned list Search/clear action,
-First=0, Rows=TotalRecords=10, null Index, 1..9 unique matching taxpayer Debit
-nonzero non-cancelled rows, exact ordinary predicates plus one reviewed
-TransactionDate between filter. Keep only a control-flow receipt on the action,
-not latest or evidence; retain the first diagnostic body separately under
-preparation-cardinality. Require one fresh unfiltered Search; never use a stale
-clear response as final inventory. The unfiltered Search and every subsequent
-page retain strict fixed/frontier count, identity, query and terminal gates.
-No new total interpretation is authorized by the dated 7/10 observation.
+Authorize already reviewed TransactionDate clear action for narrowly scoped preparation-only short page, never inventory: require owned list Search/clear action, First=0, Rows=TotalRecords=10, null Index, 1..9 unique matching taxpayer Debit nonzero non-cancelled rows, exact ordinary predicates plus one reviewed TransactionDate between filter.
+Keep only control-flow receipt on action, not latest or evidence; retain first diagnostic body separately under preparation-cardinality.
+Require one fresh unfiltered Search; never use stale clear response as final inventory.
+Require strict fixed/frontier count, identity, query, and terminal gates for unfiltered Search and every subsequent page.
+Authorize no new total interpretation from dated 7/10 observation.
 Emit bounded cardinality for each successfully validated inventory page.
 
-Final inventory cardinality refusals remain terminal. Log only bounded numeric First, Rows,
-TotalRecords (valid original integer only), expected and actual row counts and
-Index shape. One rejected original body (max MAX_BODY) may be retained under the
-current private MPN attempt's rejected-cardinality directory with a digest and
-normalized request receipt; require owned request/document state and matching
-row owner, exclusive files and pinned ordinary directories. Never admit this
-diagnostic into evidence, replay, workbook or Downloads; storage failure cannot
-authorize capture. Alternate reference route diagnostics count known and unknown
-catalog types and PERIOD presence only; do not admit variants or infer a new
-contract without actual original observations.
+Keep final inventory cardinality refusals terminal.
+Log only bounded numeric First, Rows, TotalRecords (valid original integer only), expected and actual row counts, and Index shape.
+Retain at most one rejected original body (max MAX_BODY) under current private MPN attempt's rejected-cardinality directory with digest and normalized request receipt; require owned request/document state and matching row owner, exclusive files, and pinned ordinary directories.
+Never admit this diagnostic into evidence, replay, workbook, or Downloads; never let storage failure authorize capture.
+Count only known and unknown alternate reference route catalog types and PERIOD presence; do not admit variants or infer new contract without actual original observations.
 
-MPN physical verification reads the fixed header and bounded ordered body in
-one worksheet stream and the fixed Audit scope in one bounded stream, including
-read-only workbooks. Keep exact dimensions, every value/literal type, empty
-normalization, precision, scope, provenance, evidence and status checks. Refuse
-missing/extra iterator rows. Do not return to per-cell read-only XML rescans or
-treat streaming as new capture, completion or publication permission.
+Read fixed header and bounded ordered body in one worksheet stream and fixed Audit scope in one bounded stream for MPN physical verification, including read-only workbooks.
+Keep exact dimensions, every value/literal type, empty normalization, precision, scope, provenance, evidence, and status checks.
+Refuse missing/extra iterator rows.
+Do not return to per-cell read-only XML rescans or treat streaming as new capture, completion, or publication permission.
 
 ## Owned Accounting preparation and response custody
 
-Accounting source admission requires post-commit main-frame GET script requests
-for the exact reviewed providers, or GET xhr/fetch requests for the exact reviewed
-reference route. Nonqualifying asset/catalog observations establish no proof and
-do not enter source-response custody. Retain admitted URL and resource kind and
-reject later ownership changes before reading bytes. Safety refusals are sticky;
-later unsupported traffic cannot clear them. Record only the first source refusal
-as `mpn.source_rejected`, with a fixed `mpn_source_stage` and sanitized error frames;
-never retain an exception, traceback, URL, header or body for deferred logging.
-A COMPLETE empty MPN capture requires its owned original zero-row inventory
-response and final drain. An iterator yielding no pages remains PARTIAL, and a
-capture attempt cannot omit original inventory evidence even when headers are zero.
-These rules grant no new source pins, requests, locale or native admission.
+Require Accounting source admission to use post-commit main-frame GET script requests for exact reviewed providers, or GET xhr/fetch requests for exact reviewed reference route.
+Establish no proof from nonqualifying asset/catalog observations and do not enter them into source-response custody.
+Retain admitted URL and resource kind and reject later ownership changes before reading bytes.
+Keep safety refusals sticky; never let later unsupported traffic clear them.
+Record only first source refusal as `mpn.source_rejected`, with fixed `mpn_source_stage` and sanitized error frames; never retain exception, traceback, URL, header, or body for deferred logging.
+Require owned original zero-row inventory response and final drain for COMPLETE empty MPN capture.
+Keep iterator yielding no pages PARTIAL, and never omit original inventory evidence from capture attempt even when headers are zero.
+Grant no new source pins, requests, locale, or native admission with these rules.
 
-Accounting first completes a separate bounded session-preparation navigation
-before constructing any capture observer. Only the literal selected ledger,
-query-free origin root and `/accounting/id-ID/` root, and exact same-origin
-`/accounting/id-ID/auth-callback` path are admitted during preparation; every
-fragment, foreign route/origin or selected-identity contradiction stays fatal
-after returning. Never read or retain callback queries, tokens or browser
-storage. Recheck Stop, refusal, literal ledger and the original 60-second
-deadline after readiness reads, and remove the listener on every exit. Begin a
-fresh literal navigation and request custody afterward; preparation bytes,
-scripts, catalogs and grid responses grant no capture proof or completion.
-This is session initialization, never a retry/reset of a rejected capture.
+Complete separate bounded session-preparation navigation in Accounting before constructing any capture observer.
+Admit only literal selected ledger, query-free origin root and `/accounting/id-ID/` root, and exact same-origin `/accounting/id-ID/auth-callback` path during preparation; keep every fragment, foreign route/origin, or selected-identity contradiction fatal after return.
+Never read or retain callback queries, tokens, or browser storage.
+Recheck Stop, refusal, literal ledger, and original 60-second deadline after readiness reads, and remove listener on every exit.
+Begin fresh literal navigation and request custody afterward; grant no capture proof or completion from preparation bytes, scripts, catalogs, or grid responses.
+Treat this as session initialization, never retry/reset of rejected capture.
 
-Owned Accounting capture retains the first committed actual Document through a
-value-free handle and attempt token. Same-literal-route router notifications
-require that identical Document; new main-frame Document requests, temporary
-route/query/fragment changes, unreadable identity and late acquisition remain
-fatal. Pending identity may only hold bounded request objects inside the
-existing deadline; defer source reads until identity is proved. Reset/close
-invalidates late callbacks and releases handles. Sticky observer failures stop
-UI preparation before another action. The shared 45-second UI-preparation
-deadline covers owned component/control/grid readiness and searches. Wait for
-zero matching controls to become unique/visible, reject duplicates, and retry
-only value-free actionability probes; each actual inspected click occurs once.
-The real list grid is created by the first Cari, so bind it only after that
-owned original response. Retain at most the existing second Cari to remove
-default dates/period filters and require the exact nonzero non-cancelled Debit
-query. Source pins, genuine-empty inventory, Stop, budgets and final drain
-remain independent completion gates.
+Retain first committed actual Document in owned Accounting capture through value-free handle and attempt token.
+Require identical Document for same-literal-route router notifications; keep new main-frame Document requests, temporary route/query/fragment changes, unreadable identity, and late acquisition fatal.
+Allow pending identity to hold only bounded request objects inside existing deadline; defer source reads until identity is proved.
+Invalidate late callbacks and release handles on reset/close.
+Stop UI preparation before another action on sticky observer failures.
+Cover owned component/control/grid readiness and searches with shared 45-second UI-preparation deadline.
+Wait for zero matching controls to become unique/visible, reject duplicates, and retry only value-free actionability probes; perform each actual inspected click once.
+Bind real list grid only after first Cari and its owned original response.
+Retain at most existing second Cari to remove default dates/period filters and require exact nonzero non-cancelled Debit query.
+Keep source pins, genuine-empty inventory, Stop, budgets, and final drain as independent completion gates.
 
-After selecting an inspected Accounting preparation dropdown option, wait
-for its visible panel to close before the next action. Use value-free structure
-and the same shared 45-second deadline, with retained Document, Stop and sticky
-source/observer checks before and after each bounded RPC. Multiple panels stay
-unsupported; a stuck panel stays PARTIAL. Never repeat an option click, add a
-fixed settling sleep, read a selected value or extend preparation's deadline.
+After selecting inspected Accounting preparation dropdown option, wait for visible panel to close before next action.
+Use value-free structure and same shared 45-second deadline, with retained Document, Stop, and sticky source/observer checks before and after each bounded RPC.
+Keep multiple panels unsupported; keep stuck panel PARTIAL.
+Never repeat option click, add fixed settling sleep, read selected value, or extend preparation deadline.
 
-For the pinned Accounting initial TransactionDate/between rule alongside only
-the supported IsCancelled, Amount, and Debit rules, preparation may clear its inspected calendar
-once between the first and second Search. Require one owned ui-grid/p-table,
-one p-calendar#filterTransactionDate in its table header with input#TransactionDate,
-the direct ui-input-date/div.input-date-container.p-inputgroup ancestry and one
-visible enabled button[type=button][aria-label="Clear date"].p-button-secondary
-with its sole pi-times icon. Read no input values. Ambiguous or changed present
-structure remains unsupported; absent calendar retains the legacy period path.
-Drain the original clear response before taking the second Search marker: that
-reply can still contain the initial date filter and grants no inventory proof.
-Never repeat the clear action or clear after the final Search. Keep the shared
-45-second preparation deadline, maximum two Searches, retained Document/Stop/
-sticky failures and the exact final nonzero non-cancelled Debit predicates.
-Preparation Search/date-Clear waits bind one private token armed immediately
-before the actual click to the first newly admitted original list request.
-Pre-action pending responses cannot satisfy it; keep its validated snapshot
-separate from latest, without changing evidence/output fields. Release request
-references on response/failure and invalidate tokens on rejection/reset/close;
-old cleanup cannot clear a newer token. Require the calendar in the held
-p-table's sole actual table header and grid-wide uniqueness. Refuse an absent
-direct container before attribute reads; cap auto-waiting metadata reads at
-1000ms and the remaining shared deadline. Reconcile Stop and sticky fatal state
-on both successful and exceptional trial/actual click RPC exits. Only trial
-actionability timeouts may retry; an actual click still occurs once.
+Allow preparation to clear inspected calendar once between first and second Search for pinned Accounting initial TransactionDate/between rule alongside only supported IsCancelled, Amount, and Debit rules.
+Require one owned ui-grid/p-table, one p-calendar#filterTransactionDate in its table header with input#TransactionDate, direct ui-input-date/div.input-date-container.p-inputgroup ancestry, and one visible enabled button[type=button][aria-label="Clear date"].p-button-secondary with its sole pi-times icon.
+Read no input values.
+Keep ambiguous or changed present structure unsupported; keep absent calendar on legacy period path.
+Drain original clear response before taking second Search marker: that reply can still contain initial date filter and grants no inventory proof.
+Never repeat clear action or clear after final Search.
+Keep shared 45-second preparation deadline, maximum two Searches, retained Document/Stop/sticky failures, and exact final nonzero non-cancelled Debit predicates.
+Bind preparation Search/date-Clear waits to one private token armed immediately before actual click to first newly admitted original list request.
+Never let pre-action pending responses satisfy it; keep its validated snapshot separate from latest, without changing evidence/output fields.
+Release request references on response/failure and invalidate tokens on rejection/reset/close; never let old cleanup clear newer token.
+Require calendar in held p-table's sole actual table header and grid-wide uniqueness.
+Refuse absent direct container before attribute reads; cap auto-waiting metadata reads at 1000ms and remaining shared deadline.
+Reconcile Stop and sticky fatal state on both successful and exceptional trial/actual click RPC exits.
+Allow retry only for trial actionability timeouts; perform actual click once.
 
-Accounting grid requests preserve either reviewed literal `en-US` or `id-ID`
-LanguageId. Bind one language throughout the owned attempt and held original
-query reconciliation; a change between known languages is fatal, unknown codes
-remain unsupported. The reference GET stays strictly id-ID. Retain the already
-verified initial page size for legacy owned pagination. The explicit direct API
-transport now requests an initial owned list size of 50 (rollback
-SPT_MPN_DIRECT_PAGE_SIZE=10; other values refuse). If the original Search uses
-a different size, select the exact numeric option from the single owned
-paginator, within the shared preparation deadline, and require its original
-offset-zero unfiltered response, unchanged normalized query except Rows,
-and matching label. Allow the label to settle within the original shared
-preparation deadline without repeating the selection. A missing/late label
-keeps the run PARTIAL; a changed original query remains fatal. Never force
-clicks or silently fall back. Keep the ordinary observed list before direct continuation;
-the chosen size must stay fixed in capture and held custody. Detail
-grid size is not deliberately changed. The live 50-row API contract matched
-903/903 original parent identities and content, with 20 list reads including
-terminal proof vs 92 for 10. The initial UI picker is a distinct live
-acceptance requirement. The pinned read-only detail action may use the exact
-source-named `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain the
-legacy exact Detail Transaksi title branch and reject contradictory action
-metadata. Bind the selected row first, and require the unique visible Detail
-Transaksi dialog/title/grid within one five-second readiness deadline.
+Preserve either reviewed literal `en-US` or `id-ID` LanguageId for Accounting grid requests.
+Bind one language throughout owned attempt and held original query reconciliation; treat change between known languages as fatal and keep unknown codes unsupported.
+Keep reference GET strictly id-ID.
+Retain already verified initial page size for legacy owned pagination.
+Request initial owned list size of 50 for explicit direct API transport (rollback SPT_MPN_DIRECT_PAGE_SIZE=10; refuse other values).
+If original Search uses different size, select exact numeric option from single owned paginator, within shared preparation deadline, and require its original offset-zero unfiltered response, unchanged normalized query except Rows, and matching label.
+Allow label to settle within original shared preparation deadline without repeating selection.
+Keep run PARTIAL for missing/late label; keep changed original query fatal.
+Never force clicks or silently fall back.
+Keep ordinary observed list before direct continuation; keep chosen size fixed in capture and held custody.
+Do not deliberately change detail grid size.
+Match live 50-row API contract to 903/903 original parent identities and content, with 20 list reads including terminal proof vs 92 for 10.
+Keep initial UI picker as distinct live acceptance requirement.
+Allow pinned read-only detail action to use exact source-named `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain legacy exact Detail Transaksi title branch and reject contradictory action metadata.
+Bind selected row first, and require unique visible Detail Transaksi dialog/title/grid within one five-second readiness deadline.
 
-The original admitted reference response may finish before the first parent
-binding, including after initial UI preparation. Wait at most five seconds for
-already owned pending or in-flight source processing before freezing that
-binding. Only the separately
-approved bounded adapter GET above may acquire a missing catalog before the
-strict parent comparison; never use browser cache. Retain its original bytes once in private
-evidence even if they were unavailable at open. Changed snapshots stay fatal;
-first catalogs arriving after binding stay unsupported. Preserve the earlier
-pending-reply and in-flight source latches at final sampling, including valid
-empty inventories.
-Sticky source/observer safety failures outrank transport failures and deadlines.
-Recoverable grid failures preserve Document custody for classification but admit
-no more evidence/actions. After the final Document RPC, recheck local Stop/source/
-observer state before every actual action; no callback-pumped refusal may be
-masked as a successful click or a new identity contradiction.
+Allow original admitted reference response to finish before first parent binding, including after initial UI preparation.
+Wait at most five seconds for already owned pending or in-flight source processing before freezing that binding.
+Allow only separately approved bounded adapter GET above to acquire missing catalog before strict parent comparison; never use browser cache.
+Retain its original bytes once in private evidence even if unavailable at open.
+Keep changed snapshots fatal; keep first catalogs arriving after binding unsupported.
+Preserve earlier pending-reply and in-flight source latches at final sampling, including valid empty inventories.
+Keep sticky source/observer safety failures above transport failures and deadlines.
+Preserve Document custody for classification on recoverable grid failures but admit no more evidence/actions.
+After final Document RPC, recheck local Stop/source/observer state before every actual action; never mask callback-pumped refusal as successful click or new identity contradiction.
 
 ## Parent and detail binding, pagination and safety refusals
 
-The same fatal-state reconciliation applies when observer RPCs/waits raise;
-never demote a callback-pumped source safety refusal to recoverable PARTIAL.
-After final provider reads and retained-Document validation, recheck local flags,
-original pending latch, current pending objects and both sampling sequences.
-Freeze admitted catalogs before reading the parent DOM snapshot used for
-identity. Parent binding includes the observed accounting type/detail captions
-from those same original catalogs (literal codes remain a bound fallback), plus
-the existing currency/KAP/KJS/period/transaction columns. Repeated projections
-may use the additional Referensi caption only through the pinned helper's
-present-string ReferenceType branch with populated classification codes. Start
-from literal ReferenceNumber, apply its exact reviewed tax-type/Replacement
-caption and TaxNotice/Adjustment-AIP overrides; never copy the raw Reference
-link field, follow that link or guess another source alias. Require every
-matching peer's caption and a unique selected-record match. Still-identical or
-unproved captions remain unsupported; original source fields stay unchanged.
+Apply same fatal-state reconciliation when observer RPCs/waits raise; never demote callback-pumped source safety refusal to recoverable PARTIAL.
+After final provider reads and retained-Document validation, recheck local flags, original pending latch, current pending objects, and both sampling sequences.
+Freeze admitted catalogs before reading parent DOM snapshot used for identity.
+Include observed accounting type/detail captions from those same original catalogs in parent binding (keep literal codes as bound fallback), plus existing currency/KAP/KJS/period/transaction columns.
+Allow repeated projections to use additional Referensi caption only through pinned helper's present-string ReferenceType branch with populated classification codes.
+Start from literal ReferenceNumber, apply its exact reviewed tax-type/Replacement caption and TaxNotice/Adjustment-AIP overrides; never copy raw Reference link field, follow that link, or guess another source alias.
+Require every matching peer's caption and unique selected-record match.
+Keep still-identical or unproved captions unsupported; keep original source fields unchanged.
 
-The ordinary Accounting parent detail-caption column may bind blank for a
-nonempty literal AccountingTypeDetailCode only when the complete same-attempt
-original ACCOUNTING_TYPE_DETAIL code inventory proves that code absent. Retain
-all original codes separately from eligible null-ValidTo labels; malformed or
-non-string code entries leave absence unproved, and present ineligible codes
-never become absent. Default catalog readers remain unchanged. Recompute every
-peer's projected caption before uniqueness/reference/numeric binding, so missing
-codes that both display blank cannot manufacture identity. Other columns and
-fallbacks retain their boundaries; preserve raw metadata/bytes, source/catalog
-custody, Document, Stop and all independent completion/publication gates.
+Allow ordinary Accounting parent detail-caption column to bind blank for nonempty literal AccountingTypeDetailCode only when complete same-attempt original ACCOUNTING_TYPE_DETAIL code inventory proves that code absent.
+Retain all original codes separately from eligible null-ValidTo labels; keep absence unproved for malformed or non-string code entries, and never make present ineligible codes absent.
+Keep default catalog readers unchanged.
+Recompute every peer's projected caption before uniqueness/reference/numeric binding, so missing codes that both display blank cannot manufacture identity.
+Retain other columns and fallbacks boundaries; preserve raw metadata/bytes, source/catalog custody, Document, Stop, and all independent completion/publication gates.
 
-The inspected detail dialog may render below a direct body-level
-`.p-dialog-mask.p-component-overlay` wrapper. Require the unique selected
-`p-dialog#isShowDetail` host, no visible role=dialog before clicking, the owned
-selected-parent response, exactly one new visible dialog, the exact Detail
-Transaksi host/title with matching aria-labelledby/title id, and its unique
-grid. Keep the legacy descendant dialog branch. No pre-existing/ambiguous
-overlay, foreign caption or absent title binding authorizes a detail action.
+Allow inspected detail dialog to render below direct body-level `.p-dialog-mask.p-component-overlay` wrapper.
+Require unique selected `p-dialog#isShowDetail` host, no visible role=dialog before clicking, owned selected-parent response, exactly one new visible dialog, exact Detail Transaksi host/title with matching aria-labelledby/title id, and its unique grid.
+Keep legacy descendant dialog branch.
+Never authorize detail action from pre-existing/ambiguous overlay, foreign caption, or absent title binding.
 
-Accounting detail open/close clicks each occur once within a five-second
-action bound and no implicit driver navigation wait. Explicit owned-response,
-retained Document/route, five-second dialog readiness and hidden-dialog checks
-remain required; the single hidden-dialog wait has a five-second bound. Reconcile
-Stop and callback-pumped source/observer refusals
-after both clicks and the hidden wait, including RPC exceptions. Never retry a
-completed or uncertain click or admit a new main-frame Document through this
-wait policy.
+Execute Accounting detail open/close clicks once each within five-second action bound and no implicit driver navigation wait.
+Require explicit owned-response, retained Document/route, five-second dialog readiness, and hidden-dialog checks; give single hidden-dialog wait five-second bound.
+Reconcile Stop and callback-pumped source/observer refusals after both clicks and hidden wait, including RPC exceptions.
+Never retry completed or uncertain click or admit new main-frame Document through this wait policy.
 
-If the existing seven-column parent identity and supported original Referensi
-caption still repeat, the five inspected list number cells may supply a final
-bounded identity. Bind CurrencyAmount/CurrencyAmountLeft/ExchangeRate/Amount/
-AmountLeft at cells7..11 for every matching peer in the same ordered snapshot.
-Require original numeric literals, exact finite integers within fifteen digits
-and exact strict id-ID DOM equality. Missing, fractional, unsafe or malformed
-proof stays unsupported; known differing values/row order remain fatal. One
-RecordId alone must have the selected numeric tuple; equivalent lexemes and
-signed zero never manufacture uniqueness. This grants only the already
-inspected detail action, adds no source/request or output metadata, and retains
-Document/Stop/final-action fences and independent completion/publication gates.
-Validate every participating peer's original taxpayer/cancellation ownership
-before caption or numeric fallback. Latch unsupported numeric fields/peers while
-still checking every independently supported value and visible binding; an
-earlier unsupported field/peer cannot hide a later known contradiction.
+If existing seven-column parent identity and supported original Referensi caption still repeat, allow five inspected list number cells to supply final bounded identity.
+Bind CurrencyAmount/CurrencyAmountLeft/ExchangeRate/Amount/AmountLeft at cells7..11 for every matching peer in same ordered snapshot.
+Require original numeric literals, exact finite integers within fifteen digits, and exact strict id-ID DOM equality.
+Keep missing, fractional, unsafe, or malformed proof unsupported; keep known differing values/row order fatal.
+Require one RecordId alone to have selected numeric tuple; never let equivalent lexemes and signed zero manufacture uniqueness.
+Grant only already inspected detail action, add no source/request or output metadata, and retain Document/Stop/final-action fences and independent completion/publication gates.
+Validate every participating peer's original taxpayer/cancellation ownership before caption or numeric fallback.
+Latch unsupported numeric fields/peers while still checking every independently supported value and visible binding; never let earlier unsupported field/peer hide later known contradiction.
 
-Accounting original null-Index/full-page totals may declare the bounded
-`frontier-v1` continuation contract: the first total must be Rows+1 and every
-continuation total First+Rows+1. Bind identical queries, page sizes and languages,
-contiguous offsets and previous frontier=next First+1. Query identity fills the
-reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for comparison
-only, so a Search request that omits those optional keys and a paginator request
-that writes them explicitly are the same query. For the exact reviewed three
-nonzero Debit list predicates only, canonicalize order after strict per-rule
-name/operator/value-type/default validation; other filter sets remain ordered.
-The observed 17 December page-two refusal identified Filters after both scopes
-passed, so order is the remaining semantic difference under existing comparison.
-Do not infer the exact second-page order from old logs; log the fixed acd/cad/etc
-order and six optional-key presence bits on new accepted pages. Direct dispatch
-and held direct-origin checks retain literal original order and parameters.
-Non-default explicit values and every other field remain exact, and stored raw
-requests are never rewritten. Only an original nonempty
-terminal page with total=First+row count closes it, including a full terminal
-page. A promised continuation followed by an empty page contradicts that proof.
-Missing/non-null Index, arbitrary total changes, gaps, changed identities/content,
-pending replies and reached caps remain refused/PARTIAL. Derive each list or
-parent-detail mode from its first original response; persist literal totals and
-an explicit per-page descriptor, never a fabricated final count. Missing mode
-retains legacy `fixed-v1` exact-total semantics. Held readers independently
-reconcile eligibility, mode consistency, every transition and terminal counts;
-unknown/mixed descriptors are fatal. These rules admit no extra route or request
-and do not relax selected taxpayer, source pins, privacy or publication gates.
+Allow Accounting original null-Index/full-page totals to declare bounded `frontier-v1` continuation contract: require first total to be Rows+1 and every continuation total First+Rows+1.
+Bind identical queries, page sizes, and languages, contiguous offsets, and previous frontier=next First+1.
+Fill reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for query identity comparison only, so Search request omitting those optional keys and paginator request writing them explicitly are same query.
+Canonicalize order after strict per-rule name/operator/value-type/default validation only for exact reviewed three nonzero Debit list predicates; keep other filter sets ordered.
+Keep original 17 December page-two refusal identified at Filters after both scopes passed, so treat order as remaining semantic difference under existing comparison.
+Do not infer exact second-page order from old logs; log fixed acd/cad/etc order and six optional-key presence bits on new accepted pages.
+Retain literal original order and parameters for direct dispatch and held direct-origin checks.
+Keep non-default explicit values and every other field exact, and never rewrite stored raw requests.
+Close contract only with original nonempty terminal page with total=First+row count, including full terminal page.
+Treat promised continuation followed by empty page as contradiction of that proof.
+Keep missing/non-null Index, arbitrary total changes, gaps, changed identities/content, pending replies, and reached caps refused/PARTIAL.
+Derive each list or parent-detail mode from its first original response; persist literal totals and explicit per-page descriptor, never fabricated final count.
+Retain legacy `fixed-v1` exact-total semantics when mode is missing.
+Require held readers to reconcile independently eligibility, mode consistency, every transition, and terminal counts; treat unknown/mixed descriptors as fatal.
+Admit no extra route or request and do not relax selected taxpayer, source pins, privacy, or publication gates with these rules.
 
-Rounded list frontier extension (17 December 2026 observation): only the
-reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal
-frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows
-rows and literal TotalRecords=First+Rows may declare rounded-tail-v1. Validate contiguous prior coverage and unique parent
-identities across the entire list, including the tail. Do not reinterpret
-detail grids or fixed totals. A tail never proves COMPLETE by itself.
-After its detail work, dispatch one same-owned-document read-only POST with
-the original list query and First=tail's literal total, under the existing
-provider/observer/response-byte and Stop fences. No retries or forced disabled
-UI controls. Both API and legacy use this isolated terminal proof, marked
-empty-probe-v1 and terminal-probe-v1 (not direct inventory acquisition).
-The original response must be successful, null Index and empty Data, with
-literal total zero, derived exact count, aligned probe offset, or probe
-offset+Rows (rounded, without continuation marker). Other totals, any rows,
-scope drift, gaps, duplicates, caps and missing proof refuse. The probe does
-not add rows or change any original response metadata. Held replay must check
-literal query, unique coverage, ordering, role, original bytes and probe
-before accepting the derived count. Do not permit additional evidence after
-the probe. Legacy fixed/frontier exact terminal contracts remain unchanged.
-The original 10-row live terminal was proved by an empty probe whose total
-was probe offset+Rows; the generalized sizes and first-page shapes still
-require independent live acceptance. A first-page rounded empty candidate
-requires the same independent probe; noninitial empty rounded tails remain
-refused. Do not reinterpret exact zero or fixed/detail pagination.
+Apply rounded list frontier extension (17 December 2026 observation) only to reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows rows, and literal TotalRecords=First+Rows; declare rounded-tail-v1 only then.
+Validate contiguous prior coverage and unique parent identities across entire list, including tail.
+Do not reinterpret detail grids or fixed totals.
+Never let tail prove COMPLETE by itself.
+After tail detail work, dispatch one same-owned-document read-only POST with original list query and First=tail's literal total, under existing provider/observer/response-byte and Stop fences.
+Never retry or force disabled UI controls.
+Use this isolated terminal proof for both API and legacy, marked empty-probe-v1 and terminal-probe-v1 (not direct inventory acquisition).
+Require original response to be successful, null Index, and empty Data, with literal total zero, derived exact count, aligned probe offset, or probe offset+Rows (rounded, without continuation marker).
+Refuse other totals, any rows, scope drift, gaps, duplicates, caps, and missing proof.
+Do not let probe add rows or change any original response metadata.
+Require held replay to check literal query, unique coverage, ordering, role, original bytes, and probe before accepting derived count.
+Do not permit additional evidence after probe.
+Keep legacy fixed/frontier exact terminal contracts unchanged.
+Accept original 10-row live terminal proved by empty probe whose total was probe offset+Rows; require independent live acceptance for generalized sizes and first-page shapes.
+Require same independent probe for first-page rounded empty candidate; keep noninitial empty rounded tails refused.
+Do not reinterpret exact zero or fixed/detail pagination.
 
-Opt-in CLI --mpn-period-probe requires --mpn-only --mpn-direct-api and a
-COMPLETE held baseline. It reopens a fresh owned Accounting Document for each
-experimental scan, verifies the exact original PERIOD catalog inventory,
-and compares a 50-row all-years scan and a 50-row candidate multi-period
-OR-equality scan to baseline parent RecordId and original typed content.
-Warm Accounting Search may retain First=10 (observed 17 December 2026)
-with zero rows and rounded TotalRecords=20, even during ordinary capture.
-For the reviewed Debit nonzero scope only, a positively owned preparation
-action at a nonzero aligned offset can yield a diagnostic-only stale receipt.
-Validate the exact scope (plus optional reviewed TransactionDate), row count
-envelope, unique identities, taxpayer ownership, status and amount. Retain
-the first stale response privately under stale-preparation. Never use it
-as inventory or as proof of an empty result. Clear the reviewed date filter
-when necessary; if Search still starts at a nonzero offset, require a unique
-visible enabled first-page button (or numbered page 1) in the owned paginator.
-Click at most once, verify the original unfiltered offset-zero response and
-unchanged normalized query, then require a fresh Search at First=0 before
-admitting any inventory. No forced clicks, storage edits, request rewriting,
-or sticky-failure resets. Missing/disabled/ambiguous/ineffective reset controls
-must refuse. Retain the same preparation deadline; at most four Search
-actions, with the original two-action bound for ordinary filter failures.
-For the explicit experiment, use the verified held baseline query with
-First=0 and Rows=50 after the same owned diagnostic Search anchor, matching
-reviewed source pins and catalog, with no preparation rows admitted.
-For callback-aware scans, check Stop before starting a private page write.
-Keep the body and receipt checkpoint together once the write starts. Recheck
-Stop after baseline partition reads before setting up the single-period probe.
-For held coverage probes and scoped-only proof replay, recheck Stop after
-baseline custody closes, before deciding coverage or starting UI setup, and
-after UI teardown, before interpreting the scan or reading proof.
-Safe same-taxpayer rejected experimental pages retain private diagnostic
-receipts; foreign-owner or unsafe bodies remain refused. Live availability
-and behavior of the first-page control remain to be established; synthetic
-tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
+Require opt-in CLI --mpn-period-probe to use --mpn-only --mpn-direct-api and COMPLETE held baseline.
+Reopen fresh owned Accounting Document for each experimental scan, verify exact original PERIOD catalog inventory, and compare 50-row all-years scan and 50-row candidate multi-period OR-equality scan to baseline parent RecordId and original typed content.
+Allow warm Accounting Search to retain First=10 (observed 17 December 2026) with zero rows and rounded TotalRecords=20, even during ordinary capture.
+Allow diagnostic-only stale receipt for reviewed Debit nonzero scope only when positively owned preparation action at nonzero aligned offset yields it.
+Validate exact scope (plus optional reviewed TransactionDate), row count envelope, unique identities, taxpayer ownership, status, and amount.
+Retain first stale response privately under stale-preparation.
+Never use it as inventory or as proof of empty result.
+Clear reviewed date filter when necessary; if Search still starts at nonzero offset, require unique visible enabled first-page button (or numbered page 1) in owned paginator.
+Click at most once, verify original unfiltered offset-zero response and unchanged normalized query, then require fresh Search at First=0 before admitting any inventory.
+Never use forced clicks, storage edits, request rewriting, or sticky-failure resets.
+Refuse missing/disabled/ambiguous/ineffective reset controls.
+Retain same preparation deadline; allow at most four Search actions, with original two-action bound for ordinary filter failures.
+For explicit experiment, use verified held baseline query with First=0 and Rows=50 after same owned diagnostic Search anchor, matching reviewed source pins and catalog, with no preparation rows admitted.
+For callback-aware scans, check Stop before starting private page write.
+Keep body and receipt checkpoint together once write starts.
+Recheck Stop after baseline partition reads before setting up single-period probe.
+For held coverage probes and scoped-only proof replay, recheck Stop after baseline custody closes, before deciding coverage or starting UI setup, and after UI teardown, before interpreting scan or reading proof.
+Retain safe same-taxpayer rejected experimental pages as private diagnostic receipts; keep foreign-owner or unsafe bodies refused.
+Keep live availability and behavior of first-page control unestablished; cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths with synthetic tests.
 
-17 December live operator acceptance (same taxpayer/year): all-years
-50 matched 903/903; single equality matched 73/73 (13 nonempty codes
-plus one empty test); OR and reversed OR returned only the first candidate
-(5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in
-three original list responses (50, 23, empty probe); endsWith was unsupported.
-Production 50-row capture COMPLETE with 145 details, 73 qualified rows and
-identical workbook cells to the 10-row baseline. No other taxpayer tested.
+Record 17 December live operator acceptance (same taxpayer/year): all-years 50 matched 903/903; single equality matched 73/73 (13 nonempty codes plus one empty test); OR and reversed OR returned only first candidate (5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in three original list responses (50, 23, empty probe); endsWith was unsupported.
+Record production 50-row capture COMPLETE with 145 details, 73 qualified rows, and identical workbook cells to 10-row baseline.
+Test no other taxpayer.
 
-The transitional `--mpn-year-scoped` / `guarded-in-v1` production gate was
-removed after scoped-only live acceptance (21 December 2026, one authorized
-taxpayer/year: COMPLETE, `scoped-only-in-v3`, 114 parents, empty unknown/null
-partitions with a positive complement control; see the PR #500 acceptance
-note). Its all-years-witness role is superseded by the scoped-only
-complement, unknown-code and null guards plus the held v3 proof;
-`--mpn-scoped-only` is the desktop default and `--mpn-all-years` remains the
-explicit rollback. The safety principle is unchanged: a PERIOD catalog alone
-cannot prove absence of malformed, null or uncatalogued parent codes, so
-scoped-only must keep its independent partitions, positive control,
-exact-query/bootstrap custody and held replay. Nonempty unknown/null
-partitions, identity or snapshot contradictions, or missing/changed original
-bytes refuse COMPLETE and stay PARTIAL with no automatic all-years retry.
-No scoped raw archive is published to public JSON output, and one-taxpayer
-live evidence does not establish cross-taxpayer generality. Old
-`guarded-in-v1` private receipts no longer validate through the strict reader
-and fail closed as an unsupported scope mode; already-published workbooks and
-retained raw evidence on disk are preserved. The read-only
-`--mpn-period-probe` and `--mpn-coverage-probe` diagnostics and the ordinary
-all-years capture are unchanged.
+Remove transitional `--mpn-year-scoped` / `guarded-in-v1` production gate after scoped-only live acceptance (21 December 2026, one authorized taxpayer/year: COMPLETE, `scoped-only-in-v3`, 114 parents, empty unknown/null partitions with positive complement control; see PR #500 acceptance note).
+Treat scoped-only complement, unknown-code and null guards plus held v3 proof as superseding all-years-witness role; keep `--mpn-scoped-only` as desktop default and `--mpn-all-years` as explicit rollback.
+Keep safety principle unchanged: PERIOD catalog alone cannot prove absence of malformed, null, or uncatalogued parent codes, so require scoped-only to keep independent partitions, positive control, exact-query/bootstrap custody, and held replay.
+Refuse COMPLETE and keep PARTIAL with no automatic all-years retry on nonempty unknown/null partitions, identity or snapshot contradictions, or missing/changed original bytes.
+Publish no scoped raw archive to public JSON output, and do not treat one-taxpayer live evidence as cross-taxpayer generality.
+Reject old `guarded-in-v1` private receipts through strict reader and fail closed as unsupported scope mode; preserve already-published workbooks and retained raw evidence on disk.
+Keep read-only `--mpn-period-probe` and `--mpn-coverage-probe` diagnostics and ordinary all-years capture unchanged.
 
-The 78-code OR experiment returned only the first candidate's five parents
-against the 73-parent held year (13 observed codes). Do not enable it.
-Investigate on the same authorized taxpayer: single equality for every
-nonempty baseline partition and one empty catalog candidate; compare each
-RecordId and typed digest to its held partition and require the exact code.
-Run reversed OR, candidate IN, and candidate endsWith(year) separately against
-the complete held year, not as fallback production queries. Each operator is
-unproved on Accounting until live comparison. Single partitions use one
-owned document, a bounded fresh offset-zero query each, the same catalog,
-a final drain, independent private receipts, and aggregate caps of 256
-pages/64 MiB; the entire catalog is not certified by that sampled experiment.
-A transport/unsupported operator may be recorded and the next explicit
-experiment may open a fresh owned document; any safety refusal ends the
-experiment. Do not expose the query or record identifiers. All results
-remain diagnostic-only even if they match. One-taxpayer consistency testing
-does not establish cross-taxpayer generality.
+Return only first candidate's five parents for 78-code OR experiment against 73-parent held year (13 observed codes).
+Do not enable it.
+Investigate on same authorized taxpayer: run single equality for every nonempty baseline partition and one empty catalog candidate; compare each RecordId and typed digest to its held partition and require exact code.
+Run reversed OR, candidate IN, and candidate endsWith(year) separately against complete held year, not as fallback production queries.
+Treat each operator unproved on Accounting until live comparison.
+Use one owned document, bounded fresh offset-zero query each, same catalog, final drain, independent private receipts, and aggregate caps of 256 pages/64 MiB for single partitions; do not certify entire catalog by that sampled experiment.
+Allow transport/unsupported operator to be recorded and next explicit experiment to open fresh owned document; end experiment on any safety refusal.
+Do not expose query or record identifiers.
+Keep all results diagnostic-only even if they match.
+Do not treat one-taxpayer consistency testing as cross-taxpayer generality.
 
-The OR serializer is known from submitted SPT, not yet established on
-Accounting. Candidate codes derive from the current header PeriodCode
-year predicate; report malformed/unknown catalog entries and refuse scoped
-comparison if any baseline in-scope parent is uncovered. Preserve the normal
-production all-years capture and workbook, with separate diagnostic-only
-bytes/receipts in mpn-period-probe. No experimental response may enter
-capture evidence, custody, or replay. An experiment failure cannot authorize
-a new production query. Require independent additional-taxpayer evidence
-before considering removal of the all-years witness. Never publish private responses,
-identities, query values, or workbook data in the PR.
+Know OR serializer from submitted SPT, not yet established on Accounting.
+Derive candidate codes from current header PeriodCode year predicate; report malformed/unknown catalog entries and refuse scoped comparison if any baseline in-scope parent is uncovered.
+Preserve normal production all-years capture and workbook, with separate diagnostic-only bytes/receipts in mpn-period-probe.
+Never enter experimental response into capture evidence, custody, or replay.
+Never let experiment failure authorize new production query.
+Require independent additional-taxpayer evidence before considering removal of all-years witness.
+Never publish private responses, identities, query values, or workbook data in PR.
 
-MPN source ownership refusals additionally report only the first failed fixed
-`mpn_ownership_reason`: navigation, frame, method, page_route, request_url or
-resource_kind, in the existing short-circuit order. Keep the original first
-refusal event and sticky fatal escalation. Other source stages omit the reason;
-never log the compared values or infer a live repair from the new diagnostic.
+Report only first failed fixed `mpn_ownership_reason` for MPN source ownership refusals: navigation, frame, method, page_route, request_url, or resource_kind, in existing short-circuit order.
+Keep original first refusal event and sticky fatal escalation.
+Omit reason for other source stages; never log compared values or infer live repair from new diagnostic.
 
 ## Qualified-row occurrence and partial coverage
 
-MPN published proof also retains qualified-row original response hashes and
-page-local indices, including duplicate occurrences, without private paths or
-raw bodies. Reconcile those bindings against held original pages. COMPLETE
-requires exact occurrence/coverage reconciliation; PARTIAL may retain only a
-proved processed prefix when a capture budget stops processing. Audit reports
-requested mode, qualified DOM/JSON rows, excluded/unresolved/duplicate detail
-counts separately, plus held details not yet processed at a partial budget.
+Retain qualified-row original response hashes and page-local indices in MPN published proof, including duplicate occurrences, without private paths or raw bodies.
+Reconcile those bindings against held original pages.
+Require exact occurrence/coverage reconciliation for COMPLETE; allow PARTIAL to retain only proved processed prefix when capture budget stops processing.
+Report requested mode, qualified DOM/JSON rows, excluded/unresolved/duplicate detail counts separately, plus held details not yet processed at partial budget in Audit.
 Preserve absent legacy counters as blank rather than guessing.
-Accounting's route owner may mount after DOMContentLoaded: wait inside one
-45-second Stop-aware deadline before requiring uniqueness/visibility. Unsupported
-detail DOM shape/readiness uses the complete owned JSON detail inventory; dialog,
-paginator, source and identity contradictions retain their independent gates.
+Wait inside one 45-second Stop-aware deadline before requiring uniqueness/visibility because Accounting route owner may mount after DOMContentLoaded.
+Use complete owned JSON detail inventory for unsupported detail DOM shape/readiness; keep dialog, paginator, source, and identity contradictions as independent gates.
 
 ## Scoped period clear
 
-Issue #156 (1 Nov 2026): for the owned MPN Accounting period clear
-action, count the `#filterPeriodCode` widgets inside the uniquely bound
-`ui-grid` before even considering its clear icon. Two period widgets
-with one clear button are ambiguous; refuse the action and keep MPN
-PARTIAL. Record only fixed `mpn_period_widget_state` categories,
-never controls' labels, values or paths. This cannot authorize a
-different widget, a filter bypass or unreviewed reference GET.
+Issue #156 (1 Nov 2026): for owned MPN Accounting period clear action, count `#filterPeriodCode` widgets inside uniquely bound `ui-grid` before considering its clear icon.
+Treat two period widgets with one clear button as ambiguous; refuse action and keep MPN PARTIAL.
+Record only fixed `mpn_period_widget_state` categories, never controls' labels, values, or paths.
+Do not authorize different widget, filter bypass, or unreviewed reference GET with this.
 
 ## Date clear dispatch bound
 
-The source-proven MPN transaction-date Clear date uses the same5000ms maximum
-actual dispatch timeout as Search, always within preparation's original45s
-deadline. Trial-only readiness retries remain separate from the single actual
-click. Preserve final ownership/Stop/sticky-failure checks, exact clear-response
-custody and the second Search's independent unfiltered-query proof.
+Use same5000ms maximum actual dispatch timeout for source-proven MPN transaction-date Clear date as Search, always within preparation original 45s deadline.
+Keep trial-only readiness retries separate from single actual click.
+Preserve final ownership/Stop/sticky-failure checks, exact clear-response custody, and second Search's independent unfiltered-query proof.
