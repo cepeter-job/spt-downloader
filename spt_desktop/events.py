@@ -41,7 +41,8 @@ class Progress:
 
     def detail_fallback(self,done,total,verified,reason=None):
         if not 0 <= verified <= done: raise ValueError('Invalid verified count')
-        code = DETAIL_FALLBACK_CODES.get(reason, DEFAULT_DETAIL_FALLBACK_CODE)
+        code = (DETAIL_FALLBACK_CODES.get(reason, DEFAULT_DETAIL_FALLBACK_CODE)
+                if isinstance(reason, str) else DEFAULT_DETAIL_FALLBACK_CODE)
         message = MESSAGES[code].fallback.format(
             processed=done, total=total, verified=verified)
         self._send('details',20+55*self._fraction(done,total,empty=1),

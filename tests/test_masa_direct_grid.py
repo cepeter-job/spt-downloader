@@ -732,6 +732,43 @@ def test_unifikasi_failed_seed_reacquired_by_tab_reentry(browser, tmp_path, monk
         fixture.context.close()
 
 
+def test_unifikasi_recovery_ownership_refusal_reaches_detail_source(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: {
+        'sections': [{'name': 'DOM', 'fields': [], 'tables': [], 'text': ''}],
+        'capture_complete': True, 'attachments': [], 'errors': []})
+    diag_root = tmp_path / 'diag'
+    fixture = DirectUnifikasiFixture(browser, defect='failed-seed')
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            monkeypatch.setattr(capture, 'wait_masa_seed',
+                                lambda endpoint, **kwargs: True)
+            with diagnostics.session(diag_root, 'worker') as log:
+                result = driver._hybrid_detail(
+                    fixture.page, fixture.record, SCOPE, tmp_path, capture, 50, None)
+                manifest = capture.drain()
+                assert log.flush()
+        assert result['detail_source']['used'] == 'dom'
+        assert manifest['masa_direct']['last_gate'] == 'recovery_ownership'
+        assert manifest['masa_direct']['attempted_endpoints'] >= 1
+        rows = diagnostic_records(diag_root)
+        direct = [row for row in rows
+                  if row['event'] == 'masa.unifikasi_direct_acquisition']
+        assert any(row.get('masa_direct_gate') == 'recovery_ownership' for row in direct)
+        source = [row for row in rows if row['event'] == 'detail.source']
+        assert source[-1]['masa_direct_gate'] == 'recovery_ownership'
+        assert (source[-1]['masa_direct_attempted_endpoints']
+                == manifest['masa_direct']['attempted_endpoints'])
+    finally:
+        fixture.context.close()
+
+
 @pytest.mark.parametrize('observer_mod,endpoint', [
     (masa_observer, ORIGIN + '/returnsheet/api/loadndvat/la2-grid'),
     (pph21_observer, GRID_API_URL + 'l1a-grid'),
