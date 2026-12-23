@@ -98,7 +98,7 @@ def test_absent_parent_pages_are_not_a_verified_empty_inventory(monkeypatch, tmp
     class MissingPages(SyntheticUI):
         def list_pages(self, max_pages):
             return iter(())
-    monkeypatch.setattr(browser, 'AccountingUI', MissingPages, raising=False)
+    monkeypatch.setattr(browser, 'open_accounting_ui', MissingPages, raising=False)
     run = scope_run()
     browser.collect_mpn(object(), run, tmp_path)
     assert run['mpn']['status'] == 'PARTIAL', 'Absent pages were certified as empty'
@@ -107,7 +107,7 @@ def test_absent_parent_pages_are_not_a_verified_empty_inventory(monkeypatch, tmp
 
 def test_owned_zero_row_response_still_proves_a_complete_empty_inventory(monkeypatch, tmp_path):
     import coretax_mpn_browser as browser
-    monkeypatch.setattr(browser, 'AccountingUI', SyntheticUI, raising=False)
+    monkeypatch.setattr(browser, 'open_accounting_ui', SyntheticUI, raising=False)
     run = scope_run()
     browser.collect_mpn(object(), run, tmp_path)
     assert run['mpn']['status'] == 'COMPLETE' and run['mpn']['rows'] == []
@@ -117,7 +117,7 @@ def test_owned_zero_row_response_still_proves_a_complete_empty_inventory(monkeyp
 def test_complete_empty_attempt_cannot_discard_its_original_inventory_evidence(monkeypatch, tmp_path):
     import coretax_mpn_browser as browser
     from coretax_mpn import validate_mpn
-    monkeypatch.setattr(browser, 'AccountingUI', SyntheticUI, raising=False)
+    monkeypatch.setattr(browser, 'open_accounting_ui', SyntheticUI, raising=False)
     run = scope_run()
     browser.collect_mpn(object(), run, tmp_path)
     run['mpn']['evidence'] = []
@@ -145,7 +145,7 @@ def prepare(monkeypatch, *, dom=None, duplicate=False, language='en-US',
         ui = UI(*args, **kwargs)
         instances.append(ui)
         return ui
-    monkeypatch.setattr(browser, 'AccountingUI', make, raising=False)
+    monkeypatch.setattr(browser, 'open_accounting_ui', make, raising=False)
     return browser, instances
 
 
@@ -213,13 +213,13 @@ def test_exact_transport_duplicates_are_coalesced_with_occurrences_retained(monk
 
 def test_changed_duplicate_detail_is_fatal_before_completion(monkeypatch, tmp_path):
     browser, instances = prepare(monkeypatch, duplicate=True)
-    original = browser.AccountingUI
+    original = browser.open_accounting_ui
     def make(*args, **kwargs):
         ui = original(*args, **kwargs)
         ui.children = deepcopy(ui.children)
         ui.children[HEADER][-1]['ReferenceNumber'] = 'SYNTHETIC CHANGED'
         return ui
-    monkeypatch.setattr(browser, 'AccountingUI', make)
+    monkeypatch.setattr(browser, 'open_accounting_ui', make)
     run = scope_run()
     with pytest.raises(MpnSafetyError):
         browser.collect_mpn(object(), run, tmp_path)
@@ -231,7 +231,7 @@ def test_recoverable_mpn_refusal_keeps_spt_records_and_partial_state(monkeypatch
     browser, _ = prepare(monkeypatch)
     class Refused(SyntheticUI):
         failure = MpnUnsupported
-    monkeypatch.setattr(browser, 'AccountingUI', Refused)
+    monkeypatch.setattr(browser, 'open_accounting_ui', Refused)
     run = scope_run()
     run['records'] = [{'record_id': 'synthetic-preserved'}]
     before = deepcopy(run['records'])
@@ -292,7 +292,7 @@ def test_original_mpn_reader_denies_mutation_during_custody(monkeypatch, tmp_pat
 
 def test_identical_dom_rows_with_different_hidden_periods_require_whole_json_fallback(monkeypatch, tmp_path):
     browser, _ = prepare(monkeypatch)
-    original = browser.AccountingUI
+    original = browser.open_accounting_ui
     def make(*args, **kwargs):
         ui = original(*args, **kwargs)
         row = deepcopy(ui.children[HEADER][-1])
@@ -303,7 +303,7 @@ def test_identical_dom_rows_with_different_hidden_periods_require_whole_json_fal
                    'DBP', '-1.250,501', '1,00', '-1.250,501', '=SYNTHETIC-REFERENCE']
         ui.dom = [visible, deepcopy(visible)]
         return ui
-    monkeypatch.setattr(browser, 'AccountingUI', make)
+    monkeypatch.setattr(browser, 'open_accounting_ui', make)
     run = scope_run()
     browser.collect_mpn(object(), run, tmp_path)
     assert len(run['mpn']['rows']) == 2
@@ -347,7 +347,7 @@ def test_captured_attempt_cannot_omit_qualified_provenance(monkeypatch, tmp_path
 def test_partial_row_budget_keeps_proved_occurrence_prefix_publishable(monkeypatch, tmp_path):
     from coretax_mpn import mpn_custody, project_payment
     browser, _ = prepare(monkeypatch)
-    original = browser.AccountingUI
+    original = browser.open_accounting_ui
     def make(*args, **kwargs):
         ui = original(*args, **kwargs)
         first = deepcopy(ui.children[HEADER][-1])
@@ -355,7 +355,7 @@ def test_partial_row_budget_keeps_proved_occurrence_prefix_publishable(monkeypat
         second['RecordId'] = '00000000-0000-4000-8000-000000000005'
         ui.children = {HEADER: [first, second, deepcopy(first)]}
         return ui
-    monkeypatch.setattr(browser, 'AccountingUI', make)
+    monkeypatch.setattr(browser, 'open_accounting_ui', make)
     header, detail = payment_source(amount='-1250.501')
     row_bytes = len(json.dumps(project_payment(header, detail, year=2025), ensure_ascii=False).encode())
     monkeypatch.setattr(browser, 'MAX_BODY', row_bytes * 3)

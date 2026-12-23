@@ -71,7 +71,7 @@ def test_collector_and_held_custody_require_a_complete_frontier(monkeypatch,tmp_
             yield frontier_snapshot(headers[10:20],10,21)
             if terminal:
                 yield frontier_snapshot(headers[20:],20,23)
-    monkeypatch.setattr(module,'AccountingUI',UI)
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
     run=scope_run()
     module.collect_mpn(object(),run,tmp_path)
     assert (run['mpn']['status']=='COMPLETE') is terminal
@@ -206,7 +206,7 @@ def test_held_list_query_equates_explicit_filter_defaults(monkeypatch,tmp_path,e
             second['request']['Filters'][0].update(
                 {'CaseSensitive': explicit, 'AsString': False})
             yield second
-    monkeypatch.setattr(module,'AccountingUI',UI)
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
     run=scope_run()
     if held:
         module.collect_mpn(object(),run,tmp_path)
@@ -248,7 +248,7 @@ def test_out_of_year_headers_skip_detail_capture_with_custody_proof(monkeypatch,
             opened.append(header['RecordId'])
             yield snapshot(in_details[header['RecordId']],kind='detail',
                            parent=header['RecordId']),None
-    monkeypatch.setattr(module,'AccountingUI',UI)
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
     run=scope_run()
     module.collect_mpn(object(),run,tmp_path)
     assert opened==[h['RecordId'] for h in in_scope]+[malformed['RecordId']]
@@ -272,7 +272,7 @@ def test_out_of_year_skip_cannot_hide_missing_in_scope_details(monkeypatch,tmp_p
         children={headers[0]['RecordId']:[detail]}
         def list_pages(self,max_pages):
             yield snapshot(headers)
-    monkeypatch.setattr(module,'AccountingUI',UI)
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
     run=scope_run()
     module.collect_mpn(object(),run,tmp_path)
     assert run['mpn']['status']=='COMPLETE'
@@ -304,7 +304,7 @@ def test_held_detail_frontier_is_independent_and_cannot_omit_terminal(monkeypatc
                 packet['raw']=packet['raw'].replace(b'"Payload":{',b'"Payload":{"Index":null,',1)
                 packet['total_mode']='frontier-v1'
                 yield packet,None
-    monkeypatch.setattr(module,'AccountingUI',UI)
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
     run=scope_run()
     module.collect_mpn(object(),run,tmp_path)
     assert (run['mpn']['status']=='COMPLETE') is terminal
@@ -335,7 +335,7 @@ def test_held_frontier_reordered_reviewed_filters_preserve_original_request(monk
                 page = frontier_snapshot(rows, first, total)
                 (reviewed_query if index == 0 else reordered_query)(page['request'])
                 yield page
-    monkeypatch.setattr(module, 'AccountingUI', UI)
+    monkeypatch.setattr(module, 'open_accounting_ui', UI)
     run = scope_run()
     module.collect_mpn(object(), run, tmp_path)
     assert (run['mpn']['status'] == 'COMPLETE') is terminal
@@ -377,7 +377,7 @@ def test_rounded_903_terminal_capture_and_held_replay(monkeypatch, tmp_path, cas
             if case == 'bad_index':
                 probe['raw'] = probe['raw'].replace(b'"Index":null,', b'')
             yield probe
-    monkeypatch.setattr(module, 'AccountingUI', UI)
+    monkeypatch.setattr(module, 'open_accounting_ui', UI)
     run = scope_run()
     if case not in ('complete', 'missing_probe'):
         with pytest.raises(MpnSafetyError):
@@ -456,7 +456,7 @@ def test_generalized_rounded_list_and_held_probe(monkeypatch, tmp_path, size, co
             probe = page([], first+size, first+2*size)
             probe.update(origin=TERMINAL_PROBE_ORIGIN, terminal_role='empty-probe-v1')
             yield probe
-    monkeypatch.setattr(module, 'AccountingUI', UI)
+    monkeypatch.setattr(module, 'open_accounting_ui', UI)
     run = scope_run()
     module.collect_mpn(object(), run, tmp_path)
     assert run['complete'] and run['mpn']['headers'] == count
