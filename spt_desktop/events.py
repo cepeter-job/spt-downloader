@@ -1,5 +1,6 @@
 """Count-based progress never certifies a partial export as complete."""
 from . import diagnostics
+from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
 
 
 class Progress:
@@ -58,6 +59,26 @@ class Progress:
         self._send('kkp_ews', 5 + 90 * self._fraction(done, total),
                    f'KKP EWS terverifikasi {verified}/{total}.',
                    processed=done, total=total, verified=verified)
+
+    def attachment(self, label, done, total, verified=None, *, mode=None):
+        if (not isinstance(label, str) or label not in ATTACHMENT_LABELS
+                or type(done) is not int or done < 0
+                or (total is not None and (type(total) is not int or total < done))
+                or (verified is not None and (type(verified) is not int or verified < 0
+                                            or (total is not None and verified > total)
+                                            or verified > done))):
+            raise ValueError('Invalid attachment progress')
+        if mode is not None and (not isinstance(mode, str) or mode not in ATTACHMENT_MODES):
+            raise ValueError('Invalid attachment mode')
+        values = {'attachment': label, 'attachment_done': done,
+                  'attachment_mode': mode} if mode is not None else {'attachment': label, 'attachment_done': done}
+        if total is not None:
+            values['attachment_total'] = total
+        if verified is not None:
+            values['attachment_verified'] = verified
+        message = (f'Lampiran {label}: {done}/{total}.' if total is not None
+                   else f'Lampiran {label}: {done} halaman; total belum diketahui.')
+        self._send('details', self.percent, message, **values)
 
     def faktur_publishing(self):
         self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')

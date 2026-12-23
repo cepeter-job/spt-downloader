@@ -61,7 +61,7 @@ Title harus ada pada caption dan satu `Title.TLabel` yang nyata, bukan hanya dis
 | COMPLETE | Selesai | Hanya setelah controller mengesahkan hasil subset. |
 | PARTIAL | Belum lengkap | Bukan “selesai dengan catatan” atau centang hijau. |
 | Verified, hitungan SPT | Lengkap | Pemeriksaan kelengkapan capture, bukan kebenaran pajak. |
-| Belum terverifikasi | Belum pasti lengkap | Bukan otomatis gagal atau belum diproses. |
+| Belum terverifikasi | Partial | Bukan otomatis gagal atau belum diproses. |
 | Ringkasan pekerjaan | Ringkasan unduhan | NPWP/tahun, jumlah pilihan hanya bila diketahui. |
 
 ## Katalog teks inti

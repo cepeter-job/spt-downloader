@@ -4282,6 +4282,11 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
+def _report_attachment_fallback(capture, corporate):
+    if corporate and getattr(capture, 'l3b_api_first', False):
+        capture.report_attachment_fallback()
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -4416,6 +4421,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
+            _report_attachment_fallback(capture, corporate)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)
@@ -4803,7 +4809,8 @@ def _close_detail_resources(observer, group_routes, *, active_error):
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
                     check_cancel=None, *, detail_source='dom',
-                    l3b_api_first=False, masa_api_first=False):
+                    l3b_api_first=False, masa_api_first=False,
+                    on_attachment_progress=None):
     """Resume verified checkpoints and capture the selected inventoried returns.
 
     Mutate run and its private checkpoints in inventory order, retaining literal
@@ -4942,6 +4949,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                             api_options['l3b_api_first'] = True
                                         if masa_api_first:
                                             api_options['masa_api_first'] = masa_api_first
+                                        api_options['on_attachment_progress'] = on_attachment_progress
                                     session = DetailJsonCapture(page.context, page, record, scope, folder,
                                                                 ordinal=ordinal, check_cancel=check_cancel, **api_options)
                                 with session as json_capture:
