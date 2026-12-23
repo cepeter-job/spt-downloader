@@ -10,8 +10,11 @@ Saat jendela dibuka, editor mengisi nilai awal berikut:
 - **Versi Dokumen**: `Normal`.
 - **Tujuan Pemeriksaan**: `Menguji Kepatuhan` (satu pilihan yang tersedia).
 - **Masa dan Tahun Pajak Awal/Akhir**: `TTTT-01` dan `TTTT-12` dari tahun pada
-  formulir utama, atau tahun berjalan bila tahun utama tidak valid.
-- **Kertas Kerja**, **Pos dan Uraian**, dan **Catatan Pendukung**: kosong.
+  formulir utama, atau tahun berjalan bila tahun utama tidak valid. Kedua isian
+  tidak dapat diubah.
+- **Kertas Kerja**: seluruh 14 kertas kerja terpilih secara awal dan pilihan
+  tidak dapat diubah.
+- **Pos dan Uraian** serta **Catatan Pendukung**: kosong.
 
 Ini sejalan dengan Coretax KKP Generator yang memakai bulan awal `01`, bulan
 akhir `12`, dan tahun dari formulir utama/tahun berjalan. Nilai awal hanya
@@ -37,11 +40,12 @@ mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
   Nilai awal `Normal`. Versi adalah metadata draf; pemuatan live hanya menerima
   profil `Normal`/`COMPLIANCE` yang didukung jalur baca.
 - **Tujuan Pemeriksaan**: pilihan `Menguji Kepatuhan`. Nilai awal sudah terisi.
-- **Masa dan Tahun Pajak Awal/Akhir**: format `TTTT-BB`. Periode akhir harus
-  sama atau setelah periode awal.
-- **Kertas Kerja**: daftar pilihan ganda 14 kertas kerja. Pilihan menentukan
-  kertas kerja yang boleh dipakai oleh setiap pos. Urutan pilihan dipertahankan
-  saat draf disimpan dan dibuka kembali.
+- **Masa dan Tahun Pajak Awal/Akhir**: format `TTTT-BB`. Nilai awal terisi dan
+  tidak dapat diubah. Periode akhir harus sama atau setelah periode awal.
+- **Kertas Kerja**: daftar pilihan ganda 14 kertas kerja. Seluruh pilihan terisi
+  secara awal dan tidak dapat diubah. Pilihan menentukan kertas kerja yang boleh
+  dipakai oleh setiap pos. Urutan pilihan dipertahankan saat draf disimpan dan
+  dibuka kembali.
 
 ### Tab Pos dan Uraian
 

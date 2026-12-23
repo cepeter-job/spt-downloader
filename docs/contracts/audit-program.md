@@ -118,7 +118,8 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The editor
 asks before discarding unsaved changes and disables editing while the load is
 active. Loaded positions may be empty; local draft save still requires at least
-one position. **Simpan** stays disabled until one live load has succeeded, while
+one position. The editor prefills the period range and all 14 working papers and
+keeps both fields locked. **Simpan** stays disabled until one live load has succeeded, while
 **Simpan Template** replaces the former **Buka Draf Lokal** action and writes
 the current editor values to a local JSON template. Local notes are not loaded
 from Coretax and are not part of the

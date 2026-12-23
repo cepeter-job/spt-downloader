@@ -264,6 +264,7 @@ def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
 
 
 def test_audit_program_tools_opens_one_maximizable_window(window):
+    from spt_desktop.audit_program import WORKING_PAPERS
     from spt_desktop.audit_program_window import AuditProgramWindow
 
     root, app, controller, _ = window
@@ -277,6 +278,10 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.fields['purpose'].get() == copy_text('audit_program.purpose.compliance')
     assert editor.fields['period_start'].get().endswith('-01')
     assert editor.fields['period_end'].get().endswith('-12')
+    assert editor._snapshot().working_papers == WORKING_PAPERS
+    assert str(editor.paper_list.cget('state')) == 'disabled'
+    assert editor.period_start_entry.instate(['readonly'])
+    assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active
     assert app._tools_dialog is None
     app.show_tools()
@@ -368,7 +373,6 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    editor.paper_list.selection_set(0)
     notebook = next(w for w in editor.winfo_children()[0].winfo_children()
                     if w.winfo_class() == 'TNotebook')
     notebook.select(1)
@@ -377,6 +381,9 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
     dialog = next(w for w in editor.winfo_children() if w.winfo_class() == 'Toplevel')
     body = dialog.winfo_children()[0]
+    paper_choice = next(w for w in body.winfo_children()
+                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1)
+    paper_choice.set(WORKING_PAPERS[0])
     return_type = next(w for w in body.winfo_children()
                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
     position = next(w for w in body.winfo_children()

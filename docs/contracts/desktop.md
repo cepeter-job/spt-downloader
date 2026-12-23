@@ -52,6 +52,7 @@ Stop/stale-job guards and empty initial selection.
 
 Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
 Editor memvalidasi tautan Alur Kasus dan menyimpan template/draf JSON versi 1.
+Periode awal/akhir dan pilihan kertas kerja terisi awal dan tidak dapat diubah.
 Tombol **Simpan** baru aktif setelah **Muat Data dari Coretax** berhasil dimuat
 sekali. Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Tombol **Muat
 Data dari Coretax** menjalankan worker `audit_program` dengan pengaturan

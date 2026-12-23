@@ -53,6 +53,8 @@ class _AuditProgramLayout:
                                  state='readonly' if readonly else 'normal')
         else:
             entry = ttk.Entry(parent, textvariable=value, width=16, style='SPT.TEntry')
+            if readonly:
+                entry.state(['readonly'])
         entry.grid(row=row + 1, column=col, sticky='ew')
         return entry
 
@@ -66,8 +68,10 @@ class _AuditProgramLayout:
                     choices=DOCUMENT_VERSIONS, readonly=True)
         self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
                     choices=(copy_text('audit_program.purpose.compliance'),))
-        self._entry(panel, 'period_start', self.fields['period_start'], 4, 0)
-        self._entry(panel, 'period_end', self.fields['period_end'], 4, 2)
+        self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,
+                                              readonly=True)
+        self.period_end_entry = self._entry(panel, 'period_end', self.fields['period_end'], 4, 2,
+                                            readonly=True)
 
         ttk.Label(panel, text=copy_text('audit_program.field.working_paper'),
                   style='SPT.Label.TLabel').grid(row=6, column=0, sticky='w', pady=(self._px(12), 0))
@@ -82,6 +86,7 @@ class _AuditProgramLayout:
         horizontal = ttk.Scrollbar(papers, orient='horizontal', command=self.paper_list.xview)
         self.paper_list.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.paper_list.insert('end', *WORKING_PAPERS)
+        self.paper_list.configure(state='disabled')
         self.paper_list.grid(row=0, column=0, sticky='nsew')
         vertical.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
@@ -287,6 +292,7 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
             purpose=copy_text('audit_program.purpose.compliance'),
             period_start=f'{default_year}-01',
             period_end=f'{default_year}-12',
+            working_papers=WORKING_PAPERS,
         ))
 
     def _snapshot(self):
@@ -325,7 +331,7 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         for widget in (self.template_button, self.load_button):
             widget.state(state)
         self.notebook.state(state)
-        self.paper_list.configure(state='disabled' if active else 'normal')
+        self.paper_list.configure(state='disabled')
         self.position_table.state(state)
         for box in self.notes.values():
             box.configure(state='disabled' if active else 'normal')
