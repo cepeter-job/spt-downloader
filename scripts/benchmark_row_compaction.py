@@ -21,7 +21,8 @@ import tracemalloc
 MIB = 1024 * 1024
 COLUMNS = 9
 REPETITIONS = 3
-CHILD_TIMEOUT = 900
+CHILD_TIMEOUT = 360
+BUDGET_SECONDS = 2400
 ENGINES = ('corporate', 'masa')
 CASES = {
     'contiguous-100': ('contiguous', 100),
@@ -76,6 +77,17 @@ def _deleted(pattern, rows):
     return set()
 
 
+def _expected_delete_calls(pattern, rows):
+    ordered = sorted(_deleted(pattern, rows))
+    runs = 0
+    previous = None
+    for row in ordered:
+        if previous is None or row != previous + 1:
+            runs += 1
+        previous = row
+    return runs
+
+
 def _populate(sheet, rows, footer):
     for row in range(1, footer + 1):
         for column in range(1, COLUMNS + 1):
@@ -84,7 +96,7 @@ def _populate(sheet, rows, footer):
             if row == 1:
                 cell.value = f'HEADER {column}'
             elif row == footer:
-                cell.value = f'=SUM(C2:C{rows})' if column == 3 else f'TOTAL {column}'
+                cell.value = f'=SUM(C2:C{rows + 1})' if column == 3 else f'TOTAL {column}'
             else:
                 cell.value = f'SYNTHETIC {row} {column}'
 
@@ -96,7 +108,7 @@ def _decorate(sheet, footer):
             sheet.row_dimensions[row].hidden = row % 20 == 3
         elif row % 10 == 2:
             sheet.row_dimensions[row].height = 24.0
-    for row in range(2, footer + 1, 50):
+    for row in range(2, footer - 1, 50):
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
         sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=2)
     sheet.merge_cells(start_row=footer, start_column=1, end_row=footer, end_column=2)
@@ -109,7 +121,7 @@ def _fixture(pattern, rows):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'synthetic'
-    footer = rows + 1
+    footer = rows + 2
     _populate(sheet, rows, footer)
     _decorate(sheet, footer)
     deleted = _deleted(pattern, rows)
@@ -118,7 +130,7 @@ def _fixture(pattern, rows):
             cell = sheet.cell(row, column)
             if not isinstance(cell, MergedCell):
                 cell.value = None
-    return sheet, deleted
+    return sheet, deleted, footer
 
 
 def _counted(sheet):
@@ -147,37 +159,59 @@ def _counted(sheet):
     return counts
 
 
-def _run_engine(sheet, engine, rows, deleted):
-    footer = rows + 1
+def _resolve_engine(engine):
     if engine == 'corporate':
-        import coretax_badan_template as corporate
-        corporate._compact_layout(sheet, 'l11-b', set(deleted), footer,
-                                  {'0': f'C{footer}', '1': f'D{footer}'})
+        import coretax_badan_template as module
+    else:
+        import coretax_template_cells as module
+    return module
+
+
+def _run_engine(sheet, module, engine, footer, deleted):
+    if engine == 'corporate':
+        module._compact_layout(sheet, 'l11-b', set(deleted), footer,
+                               {'0': f'C{footer}', '1': f'D{footer}'})
         return
-    import coretax_template_cells as cells
-    cells._compact_rows(sheet, set(deleted))
+    module._compact_rows(sheet, set(deleted))
+
+
+def _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls):
+    remaining = footer - len(deleted)
+    footer_row = footer - len(deleted)
+    _require(sheet.max_row == remaining, 'final-row-count')
+    _require(sheet['A1'].value == 'HEADER 1' and sheet['A1'].data_type == 's',
+             'header-survives')
+    _require(sheet.cell(footer_row, 1).value == 'TOTAL 1'
+             and sheet.cell(footer_row, 1).data_type == 's',
+             'footer-survives')
+    _require(sheet.cell(footer_row, 3).value == f'=SUM(C2:C{rows + 1})',
+             'footer-formula-survives')
+    _require(counts['delete_rows_calls'] == expected_calls, 'delete-call-count')
+    _require(counts['rows_deleted'] == len(deleted), 'rows-deleted-count')
 
 
 def _child(args):
     import openpyxl
 
     pattern, rows = CASES[args.case]
-    sheet, deleted = _fixture(pattern, rows)
+    sheet, deleted, footer = _fixture(pattern, rows)
+    module = _resolve_engine(args.engine)
     counts = _counted(sheet)
+    expected_calls = _expected_delete_calls(pattern, rows)
     baseline, prior_peak = _memory()
     if args.trace:
         tracemalloc.start()
     started = time.perf_counter()
     try:
-        _run_engine(sheet, args.engine, rows, deleted)
+        _run_engine(sheet, module, args.engine, footer, deleted)
         elapsed = time.perf_counter() - started
         _, peak = _memory()
         python_peak = tracemalloc.get_traced_memory()[1] if args.trace else None
     finally:
         if args.trace:
             tracemalloc.stop()
-    remaining = rows + 1 - len(deleted)
-    _require(sheet.max_row == remaining, 'final-row-count')
+    _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls)
+    remaining = footer - len(deleted)
     return {'status': 'ok', 'case': args.case, 'engine': args.engine, 'traced': args.trace,
             'rows': rows, 'deleted_rows': len(deleted), 'final_rows': remaining,
             **counts, 'openpyxl': openpyxl.__version__, 'seconds': elapsed,
@@ -187,7 +221,7 @@ def _child(args):
             'python_peak_bytes': python_peak}
 
 
-def _run_sample(case, engine, traced, repetition):
+def _run_sample(case, engine, traced, repetition, timeout):
     command = [sys.executable, '-m', 'scripts.benchmark_row_compaction',
                '--child', '--case', case, '--engine', engine]
     if traced:
@@ -195,7 +229,7 @@ def _run_sample(case, engine, traced, repetition):
     row = {'case': case, 'engine': engine, 'traced': traced, 'repetition': repetition}
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
-                                   timeout=CHILD_TIMEOUT, check=False)
+                                   timeout=timeout, check=False)
         if completed.returncode:
             row.update(status='child_failed', returncode=completed.returncode)
         else:
@@ -253,14 +287,28 @@ def _parent(args):
               'fixture': 'synthetic sheet with header, body, merged cells, row dimensions and footer',
               'repetitions': REPETITIONS, 'cases': list(cases), 'rows': []}
     output.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + BUDGET_SECONDS
+
+    def persist():
+        report['summaries'] = list(_summaries(report['rows']))
+        output.write_text(json.dumps(report, indent=2), encoding='utf-8')
+
     for case in cases:
         for engine in ENGINES:
-            for repetition in range(1, REPETITIONS + 1):
-                report['rows'].append(_run_sample(case, engine, False, repetition))
+            samples = [(False, repetition) for repetition in range(1, REPETITIONS + 1)]
             if case in TRACED_CASES:
-                report['rows'].append(_run_sample(case, engine, True, 1))
-            report['summaries'] = list(_summaries(report['rows']))
-            output.write_text(json.dumps(report, indent=2), encoding='utf-8')
+                samples.append((True, 1))
+            for traced, repetition in samples:
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    report['rows'].append({'case': case, 'engine': engine,
+                                           'traced': traced, 'repetition': repetition,
+                                           'status': 'budget_exhausted'})
+                    persist()
+                    continue
+                report['rows'].append(_run_sample(
+                    case, engine, traced, repetition, min(CHILD_TIMEOUT, remaining)))
+                persist()
     _write_summary(report)
     return int(any(row['status'] != 'ok' for row in report['rows']))
 

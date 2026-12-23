@@ -2,6 +2,8 @@
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 import pytest
 
 import coretax_badan_template as corporate
@@ -26,23 +28,51 @@ def _populate(sheet, rows, footer):
     for row in range(1, footer + 1):
         for column in range(1, COLUMNS + 1):
             cell = sheet.cell(row, column)
-            cell.number_format = '0.00' if column == 3 else '@'
+            cell.number_format = '0.00' if column == 3 else ('#,##0' if column == 2 else '@')
             if row == 1:
                 cell.value = f'HEADER {column}'
             elif row == footer:
                 cell.value = f'=SUM(C2:C{rows + 1})' if column == 3 else f'TOTAL {column}'
-            else:
+            elif column == 1:
                 cell.value = f'SYNTHETIC {row} {column}'
+            elif column == 2:
+                cell.value = row * 1000 + column
+            elif column == 3:
+                cell.value = row + 0.25
+            elif column == 4:
+                cell.value = row % 2 == 0
+            elif column == 5:
+                cell.value = f'=B{row}+C{row}'
+            else:
+                cell.value = None if row % 2 else ''
 
 
 def _decorate(sheet, footer):
-    for row in range(2, footer + 1):
+    for row in range(1, footer + 1):
+        for column in range(1, COLUMNS + 1):
+            cell = sheet.cell(row, column)
+            cell.font = Font(name='Consolas', size=13 if row % 5 == 0 else 12,
+                             bold=row % 7 == 0 or column == 1, italic=row % 3 == 0,
+                             color='FF123456')
+            if row % 5 == 0:
+                cell.fill = PatternFill(fill_type='solid', start_color='FF00FF00',
+                                        end_color='FF00FF00')
+            cell.alignment = Alignment(horizontal='right' if column % 2 else 'center',
+                                       vertical='center', wrap_text=True)
+            cell.border = Border(
+                left=Side(style='thick', color='FF0000FF'),
+                right=Side(style='medium' if column == 1 else 'dashed', color='FF00FF00'),
+                top=Side(style='thin', color='FFFF0000'),
+                bottom=Side(style='double', color='FF000000'))
+            if row % 9 == 0:
+                cell.protection = Protection(locked=False, hidden=True)
+    for row in range(2, footer - 1):
         if row % 10 == 3:
             sheet.row_dimensions[row].height = 18.0
             sheet.row_dimensions[row].hidden = row % 20 == 3
         elif row % 10 == 2:
             sheet.row_dimensions[row].height = 24.0
-    for row in range(2, footer + 1, 50):
+    for row in range(2, footer - 1, 50):
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
         sheet.merge_cells(start_row=row + 1, start_column=1, end_row=row + 1, end_column=2)
     sheet.merge_cells(start_row=footer, start_column=1, end_row=footer, end_column=2)
@@ -61,21 +91,47 @@ def build_sheet(pattern, rows):
             cell = sheet.cell(row, column)
             if not isinstance(cell, MergedCell):
                 cell.value = None
-    return sheet, deleted, footer
+    return workbook, deleted, footer
+
+
+def _color(color):
+    if color is None:
+        return None
+    if color.type == 'rgb':
+        value = color.rgb
+    elif color.type == 'theme':
+        value = color.theme
+    elif color.type == 'indexed':
+        value = color.indexed
+    else:
+        value = color.type
+    return (color.type, value, color.tint)
+
+
+def _border(side):
+    return (side.style, _color(side.color)) if side is not None else None
+
+
+def cell_fingerprint(cell):
+    border = cell.border
+    return (
+        type(cell).__name__, cell.data_type, type(cell.value), cell.value,
+        cell.number_format, cell.font.name, cell.font.size, cell.font.bold,
+        cell.font.italic, cell.font.underline, cell.font.strike, _color(cell.font.color),
+        cell.fill.fill_type, _color(cell.fill.start_color), _color(cell.fill.end_color),
+        cell.alignment.horizontal, cell.alignment.vertical, cell.alignment.wrap_text,
+        cell.alignment.text_rotation, cell.alignment.shrink_to_fit, cell.alignment.indent,
+        cell.protection.locked, cell.protection.hidden,
+        _border(border.left), _border(border.right), _border(border.top),
+        _border(border.bottom), _border(border.diagonal))
 
 
 def snapshot(sheet):
-    values = []
-    for row in range(1, sheet.max_row + 1):
-        cells_in_row = []
-        for column in range(1, sheet.max_column + 1):
-            cell = sheet.cell(row, column)
-            style = None if isinstance(cell, MergedCell) else (
-                cell.number_format, cell.font.bold, cell.fill.fill_type,
-                cell.border.left.style, cell.border.bottom.style)
-            cells_in_row.append((type(cell.value), cell.value, style))
-        values.append(tuple(cells_in_row))
-    dimensions = {key: (dimension.height, dimension.hidden)
+    values = [[cell_fingerprint(sheet.cell(row, column))
+               for column in range(1, sheet.max_column + 1)]
+              for row in range(1, sheet.max_row + 1)]
+    dimensions = {key: (dimension.height, dimension.hidden, dimension.outlineLevel,
+                        dimension.collapsed)
                   for key, dimension in sorted(sheet.row_dimensions.items())}
     merges = sorted(str(region) for region in sheet.merged_cells.ranges)
     return values, dimensions, merges
@@ -92,11 +148,11 @@ def expected_snapshot(sheet, deleted, footer):
             dimensions[mapping[old]] = dimension
     merges = []
     for region in original[2]:
-        start, end = region.split(':')
-        start_row = int(start[1:])
-        end_row = int(end[1:])
-        if start_row in mapping and end_row in mapping:
-            merges.append(f'A{mapping[start_row]}:B{mapping[end_row]}')
+        min_col, min_row, max_col, max_row = range_boundaries(region)
+        if min_row in mapping and max_row in mapping:
+            merges.append(
+                f'{get_column_letter(min_col)}{mapping[min_row]}:'
+                f'{get_column_letter(max_col)}{mapping[max_row]}')
     return values, dimensions, sorted(merges)
 
 
@@ -113,18 +169,61 @@ def run_engine(sheet, engine, deleted, footer):
 
 @pytest.mark.parametrize('engine', ['corporate', 'masa'])
 @pytest.mark.parametrize('pattern', PATTERNS)
-def test_compaction_preserves_values_styles_merges_dimensions_and_footer(tmp_path, engine, pattern):
+def test_compaction_preserves_values_styles_merges_dimensions_and_footer(
+        tmp_path, engine, pattern):
     rows = 120
-    sheet, deleted, footer = build_sheet(pattern, rows)
-    expected = expected_snapshot(sheet, deleted, footer)
-    run_engine(sheet, engine, deleted, footer)
-    assert snapshot(sheet) == expected
-    assert sheet.max_row == footer - len(deleted)
-    path = tmp_path / f'{engine}-{pattern}.xlsx'
-    sheet.parent.save(path)
+    workbook, deleted, footer = build_sheet(pattern, rows)
+    source = tmp_path / f'{engine}-{pattern}-source.xlsx'
+    workbook.save(source)
+    workbook.close()
+    canonical = load_workbook(source)
+    try:
+        sheet = canonical.active
+        expected = expected_snapshot(sheet, deleted, footer)
+        run_engine(sheet, engine, deleted, footer)
+        assert snapshot(sheet) == expected
+        assert sheet.max_row == footer - len(deleted)
+        path = tmp_path / f'{engine}-{pattern}.xlsx'
+        canonical.save(path)
+    finally:
+        canonical.close()
     reopened = load_workbook(path)
     try:
         assert snapshot(reopened.active) == expected
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize('engine', ['corporate', 'masa'])
+def test_formula_references_stay_literal_after_compaction_and_reopen(tmp_path, engine):
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in range(1, 9):
+        sheet.cell(row, 1).value = f'ROW {row}'
+        sheet.cell(row, 2).value = row
+        sheet.cell(row, 3).value = f'=B{row}+B{row + 1}'
+    sheet['A8'] = 'TOTAL'
+    sheet['C8'] = '=SUM(C2:C7)'
+    for row in (3, 5):
+        for column in range(1, 4):
+            sheet.cell(row, column).value = None
+    formulas = {cell.coordinate: cell.value for row in sheet for cell in row
+                if cell.data_type == 'f'}
+    assert formulas == {'C1': '=B1+B2', 'C2': '=B2+B3', 'C4': '=B4+B5',
+                        'C6': '=B6+B7', 'C7': '=B7+B8', 'C8': '=SUM(C2:C7)'}
+    run_engine(sheet, engine, {3, 5}, 8)
+    moved = {cell.coordinate: cell.value for row in sheet for cell in row
+             if cell.data_type == 'f'}
+    assert moved == {'C1': '=B1+B2', 'C2': '=B2+B3', 'C3': '=B4+B5',
+                     'C4': '=B6+B7', 'C5': '=B7+B8', 'C6': '=SUM(C2:C7)'}
+    path = tmp_path / f'{engine}-formulas.xlsx'
+    sheet.parent.save(path)
+    reopened = load_workbook(path)
+    try:
+        again = {cell.coordinate: cell.value for row in reopened.active for cell in row
+                 if cell.data_type == 'f'}
+        assert again == moved
+        assert reopened.active['C6'].value == '=SUM(C2:C7)'
     finally:
         reopened.close()
 
